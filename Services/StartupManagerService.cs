@@ -5,8 +5,7 @@ using PurgeWin.Models;
 
 namespace PurgeWin.Services;
 
-/// <summary>Enumerates and toggles Windows startup applications via Explorer\StartupApproved,
-/// matching Windows 11 Settings &gt; Apps &gt; Startup and Task Manager without deleting entries.</summary>
+/// <summary>Enumerates Windows startup applications and routes writes to their registered source.</summary>
 public static class StartupManagerService
 {
     private const string RunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -28,7 +27,7 @@ public static class StartupManagerService
     }
 
     public static Task<List<StartupAppItem>> ScanAsync(CancellationToken token = default) =>
-        Task.Run(() =>
+        Task.Run(async () =>
         {
             var items = new List<StartupAppItem>();
             bool admin = IsElevated;
@@ -44,9 +43,11 @@ public static class StartupManagerService
                 RegistryHive.CurrentUser, StartupSourceKind.UserStartupFolder, canToggle: true, token);
             ReadStartupFolder(items, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup),
                 RegistryHive.LocalMachine, StartupSourceKind.CommonStartupFolder, canToggle: admin, token);
+            await PackagedStartupTaskService.ScanAsync(items, token);
 
             return items
                 .OrderByDescending(i => i.IsEnabled)
+                .ThenByDescending(i => i.HasKnownState)
                 .ThenBy(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
         }, token);
@@ -54,6 +55,12 @@ public static class StartupManagerService
     public static bool SetStartupEnabled(StartupAppItem item, bool enabled)
     {
         if (!item.CanToggle) return false;
+        if (item.IsPackagedTask)
+        {
+            if (!PackagedStartupTaskService.SetEnabled(item, enabled)) return false;
+            item.IsEnabled = enabled;
+            return true;
+        }
         var (hive, view, subKey) = item.SourceKind switch
         {
             StartupSourceKind.CurrentUserRun => (RegistryHive.CurrentUser, RegistryView.Default, ApprovedRunSubKey),
@@ -61,8 +68,9 @@ public static class StartupManagerService
             StartupSourceKind.LocalMachineRun => (RegistryHive.LocalMachine, RegistryView.Registry64, ApprovedRunSubKey),
             StartupSourceKind.LocalMachineRun32 => (RegistryHive.LocalMachine, RegistryView.Registry64, ApprovedRun32SubKey),
             StartupSourceKind.CommonStartupFolder => (RegistryHive.LocalMachine, RegistryView.Registry64, ApprovedFolderSubKey),
-            _ => (RegistryHive.CurrentUser, RegistryView.Default, ApprovedRunSubKey),
+            _ => (RegistryHive.CurrentUser, RegistryView.Default, (string?)null),
         };
+        if (subKey is null) return false;
 
         try
         {

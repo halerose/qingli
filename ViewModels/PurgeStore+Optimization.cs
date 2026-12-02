@@ -13,12 +13,12 @@ public sealed partial class PurgeStore
     public ObservableCollection<MaintenanceTaskItem> MaintenanceTasks { get; } =
         new(MaintenanceRunner.CreateDefaultTasks());
 
-    [ObservableProperty] private ScanPhase _optimizationPhase;
-    [ObservableProperty] private OptimizationSubTab _optimizationSubTab = OptimizationSubTab.StartupApps;
-    [ObservableProperty] private string _startupSearchQuery = "";
+    [ObservableProperty] public partial ScanPhase OptimizationPhase { get; set; }
+    [ObservableProperty] public partial OptimizationSubTab OptimizationSubTab { get; set; } = OptimizationSubTab.StartupApps;
+    [ObservableProperty] public partial string StartupSearchQuery { get; set; } = "";
 
-    public int EnabledStartupCount => StartupItems.Count(i => i.IsEnabled);
-    public int DisabledStartupCount => StartupItems.Count(i => !i.IsEnabled);
+    public int EnabledStartupCount => StartupItems.Count(i => i.HasKnownState && i.IsEnabled);
+    public int DisabledStartupCount => StartupItems.Count(i => i.HasKnownState && !i.IsEnabled);
     public int SelectedMaintenanceCount => MaintenanceTasks.Count(t => t.IsSelected);
 
     public string OptimizationSubtitle => StartupItems.Count == 0 && OptimizationPhase != ScanPhase.Done
@@ -47,7 +47,10 @@ public sealed partial class PurgeStore
             items = items.Where(i =>
                 i.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 i.Publisher.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                i.Command.Contains(q, StringComparison.OrdinalIgnoreCase));
+                i.Command.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                (i.IsPackagedTask &&
+                    (i.PackageFamilyName?.Contains(q, StringComparison.OrdinalIgnoreCase) == true ||
+                     i.ValueName.Contains(q, StringComparison.OrdinalIgnoreCase))));
         }
         FilteredStartupItems.Clear();
         foreach (var item in items) FilteredStartupItems.Add(item);

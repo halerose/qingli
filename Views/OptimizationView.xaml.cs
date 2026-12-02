@@ -12,6 +12,7 @@ namespace PurgeWin.Views;
 public sealed partial class OptimizationView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
+    private bool _syncingStartupToggle;
 
     public OptimizationView()
     {
@@ -61,8 +62,8 @@ public sealed partial class OptimizationView : UserControl
 
         ToolbarHint.Text = isStartup
             ? Loc.T(
-                "Désactivez les programmes inutiles au démarrage (synchronisé avec Windows, réversible).",
-                "Disable unneeded login programs (synced with Task Manager; reversible).")
+                "Gérez les applications qui s’exécutent à l’ouverture de session Windows.",
+                "Manage apps that run when you sign in to Windows.")
             : Loc.T(
                 "Actions sûres et réversibles pour accélérer Windows et rafraîchir les caches système.",
                 "Safe, non-destructive tasks to speed up Windows and refresh system caches.");
@@ -74,8 +75,8 @@ public sealed partial class OptimizationView : UserControl
             ? Loc.T("Inspection du démarrage Windows…", "Inspecting Windows startup…")
             : Loc.T("Aucune application au démarrage", "No startup applications found");
         EmptySubtitle.Text = Loc.T(
-            "Aucune entrée correspondante dans le registre ou le dossier Démarrage.",
-            "No matching entries in Windows Registry or Startup folder.");
+            "Aucune application de démarrage correspondante.",
+            "No matching startup apps found.");
     }
 
     private void OnScanClick(object sender, RoutedEventArgs e) => _ = Store.ScanOptimizationAsync();
@@ -108,13 +109,67 @@ public sealed partial class OptimizationView : UserControl
         Store.ApplyOptimizationFilter();
     }
 
-    private void OnStartupItemToggled(object sender, RoutedEventArgs e)
+    private void OnStartupToggleLoaded(object sender, RoutedEventArgs e) =>
+        SyncStartupToggle((ToggleSwitch)sender);
+
+    private void OnStartupToggleContextChanged(FrameworkElement sender, DataContextChangedEventArgs e) =>
+        SyncStartupToggle((ToggleSwitch)sender);
+
+    private void SyncStartupToggle(ToggleSwitch toggle)
     {
-        if (sender is ToggleSwitch toggle && toggle.DataContext is StartupAppItem item)
+        bool wasSyncing = _syncingStartupToggle;
+        _syncingStartupToggle = true;
+        try
         {
-            if (item.IsEnabled == toggle.IsOn) return;
-            if (!Store.ToggleStartupApp(item, toggle.IsOn))
-                toggle.IsOn = item.IsEnabled;
+            toggle.IsOn = toggle.DataContext is StartupAppItem { IsEnabled: true };
+        }
+        finally
+        {
+            _syncingStartupToggle = wasSyncing;
+        }
+    }
+
+    private async void OnStartupItemToggled(object sender, RoutedEventArgs e)
+    {
+        if (_syncingStartupToggle || sender is not ToggleSwitch { IsLoaded: true, IsEnabled: true, DataContext: StartupAppItem item } toggle
+            || item.IsEnabled == toggle.IsOn)
+            return;
+        if (Store.ToggleStartupApp(item, toggle.IsOn)) return;
+
+        SyncStartupToggle(toggle);
+        if (item.IsPackagedTask && item.CanToggle && XamlRoot is { } root)
+        {
+            await new ContentDialog
+            {
+                XamlRoot = root,
+                Content = Loc.T("Impossible de modifier ce démarrage. Actualisez la liste ou utilisez les paramètres de Windows.",
+                    "Could not change this startup setting. Refresh the list or use Windows Settings."),
+                CloseButtonText = "OK",
+            }.ShowAsync();
+        }
+    }
+
+    private async void OnOpenStartupSettingsClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:startupapps")))
+                return;
+        }
+        catch (System.Runtime.InteropServices.COMException ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not open Windows startup settings: {ex.Message}");
+        }
+
+        if (XamlRoot is { } root)
+        {
+            await new ContentDialog
+            {
+                XamlRoot = root,
+                Content = Loc.T("Impossible d’ouvrir les paramètres de démarrage de Windows.",
+                    "Could not open Windows startup settings."),
+                CloseButtonText = "OK",
+            }.ShowAsync();
         }
     }
 

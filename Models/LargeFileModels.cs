@@ -48,10 +48,10 @@ public sealed partial class LargeFileItem : ObservableObject
     public string? SpecialExplanationEn { get; init; }
     public bool IsOneDriveSynced { get; init; }
 
-    [ObservableProperty] private bool _isSelected;
-    [ObservableProperty] private string? _duplicateGroupId;
-    [ObservableProperty] private bool _isDuplicateKeeper;
-    [ObservableProperty] private int _duplicateGroupCount;
+    [ObservableProperty] public partial bool IsSelected { get; set; }
+    [ObservableProperty] public partial string? DuplicateGroupId { get; set; }
+    [ObservableProperty] public partial bool IsDuplicateKeeper { get; set; }
+    [ObservableProperty] public partial int DuplicateGroupCount { get; set; }
 
     partial void OnDuplicateGroupIdChanged(string? value) => RefreshDuplicateBadge();
     partial void OnIsDuplicateKeeperChanged(bool value) => RefreshDuplicateBadge();

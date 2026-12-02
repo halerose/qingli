@@ -11,11 +11,11 @@ public sealed partial class PurgeStore
     public ObservableCollection<OneDriveFileItem> OneDriveItems { get; } = new BulkObservableCollection<OneDriveFileItem>();
     public ObservableCollection<OneDriveFileItem> FilteredOneDriveItems { get; } = [];
 
-    [ObservableProperty] private ScanPhase _oneDrivePhase;
-    [ObservableProperty] private OneDriveFilter _oneDriveStateFilter = OneDriveFilter.All;
-    [ObservableProperty] private string _oneDriveSearchQuery = "";
-    [ObservableProperty] private SortOrder _oneDriveSort = SortOrder.Largest;
-    [ObservableProperty] private bool? _isAllOneDriveSelected = false;
+    [ObservableProperty] public partial ScanPhase OneDrivePhase { get; set; }
+    [ObservableProperty] public partial OneDriveFilter OneDriveStateFilter { get; set; } = OneDriveFilter.All;
+    [ObservableProperty] public partial string OneDriveSearchQuery { get; set; } = "";
+    [ObservableProperty] public partial SortOrder OneDriveSort { get; set; } = SortOrder.Largest;
+    [ObservableProperty] public partial bool? IsAllOneDriveSelected { get; set; } = false;
 
     public bool IsOneDriveAvailable => OneDriveScanner.IsOneDriveAvailable;
     public long OneDriveLocalBytes => OneDriveItems.Where(i => i.IsLocalOnDisk).Sum(i => i.Bytes);

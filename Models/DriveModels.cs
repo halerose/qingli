@@ -18,7 +18,7 @@ public sealed partial class DriveVolumeItem : ObservableObject
     public double UsedPercent => UsedFraction * 100;
     public string PickerTitle => IsAllDrives ? DisplayTitle : $"{DisplayTitle} · {ByteFormatter.Format(FreeBytes)} {Loc.T("libres", "free")}";
 
-    [ObservableProperty] private bool _isActive;
+    [ObservableProperty] public partial bool IsActive { get; set; }
 
     public long UsedBytes => Math.Max(0, TotalBytes - FreeBytes);
     public double UsedFraction => TotalBytes > 0 ? Math.Clamp((double)UsedBytes / TotalBytes, 0, 1) : 0;

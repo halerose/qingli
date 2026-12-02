@@ -8,8 +8,8 @@ namespace PurgeWin.ViewModels;
 
 public sealed partial class PurgeStore
 {
-    [ObservableProperty] private CleanOutcome? _lastCleanOutcome;
-    [ObservableProperty] private bool _showCelebration;
+    [ObservableProperty] public partial CleanOutcome? LastCleanOutcome { get; set; }
+    [ObservableProperty] public partial bool ShowCelebration { get; set; }
     [ObservableProperty] public partial CleanProgress? ActiveClean { get; internal set; }
     private bool CanClean => !IsScanning && !IsCleaning && HasActiveDrives;
 

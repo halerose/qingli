@@ -1,8 +1,12 @@
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Windows.ApplicationModel;
+using Windows.Storage.Streams;
 
 namespace PurgeWin.Services;
 
@@ -63,6 +67,95 @@ public static class AppIconService
         if (brand != null && File.Exists(brand)) return brand;
 
         return null;
+    }
+
+    internal static async Task<byte[]?> ReadPackagedIconAsync(Package package, string? applicationId, CancellationToken token)
+    {
+        var size = new Windows.Foundation.Size(64, 64);
+        if (!string.IsNullOrWhiteSpace(applicationId))
+        {
+            try
+            {
+                var appUserModelId = $"{package.Id.FamilyName}!{applicationId}";
+                var displayInfo = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)
+                    ? AppInfo.GetFromAppUserModelId(appUserModelId)?.DisplayInfo
+                    : (await package.GetAppListEntriesAsync().AsTask(token))
+                        .FirstOrDefault(entry => entry.AppUserModelId == appUserModelId)?.DisplayInfo;
+                if (displayInfo is not null && await ReadLogoAsync(displayInfo.GetLogo(size), token) is { } bytes)
+                    return bytes;
+            }
+            catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                // Some helper applications have no separately resolvable logo.
+            }
+        }
+
+        try
+        {
+            var logo = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)
+                ? package.GetLogoAsRandomAccessStreamReference(size)
+                : RandomAccessStreamReference.CreateFromUri(package.Logo);
+            return await ReadLogoAsync(logo, token);
+        }
+        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<byte[]?> ReadLogoAsync(RandomAccessStreamReference? logo, CancellationToken token)
+    {
+        if (logo is null) return null;
+        using var source = await logo.OpenReadAsync().AsTask(token);
+        if (source.Size is 0 or > 1024 * 1024) return null;
+        using var input = source.AsStreamForRead();
+        using var buffer = new MemoryStream((int)source.Size);
+        await input.CopyToAsync(buffer, token);
+        token.ThrowIfCancellationRequested();
+        buffer.Position = 0;
+        return NormalizePackagedLogo(buffer);
+    }
+
+    private static byte[]? NormalizePackagedLogo(MemoryStream source)
+    {
+        using var logo = new Bitmap(source);
+        if (logo.Width > 1024 || logo.Height > 1024) return source.ToArray();
+
+        int left = logo.Width, top = logo.Height, right = -1, bottom = -1;
+        for (int y = 0; y < logo.Height; y++)
+        {
+            for (int x = 0; x < logo.Width; x++)
+            {
+                if (logo.GetPixel(x, y).A < 16) continue;
+                left = Math.Min(left, x);
+                top = Math.Min(top, y);
+                right = Math.Max(right, x);
+                bottom = Math.Max(bottom, y);
+            }
+        }
+        if (right < left || bottom < top) return null;
+
+        // Package tile assets include transparent margins. Retain one edge pixel for antialiasing.
+        var bounds = Rectangle.FromLTRB(Math.Max(0, left - 1), Math.Max(0, top - 1),
+            Math.Min(logo.Width, right + 2), Math.Min(logo.Height, bottom + 2));
+        const int canvasSize = 96;
+        const int artworkSize = 90;
+        double scale = (double)artworkSize / Math.Max(bounds.Width, bounds.Height);
+        int width = Math.Max(1, (int)Math.Round(bounds.Width * scale));
+        int height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
+        var destination = new Rectangle((canvasSize - width) / 2, (canvasSize - height) / 2, width, height);
+
+        using var image = new Bitmap(canvasSize, canvasSize, PixelFormat.Format32bppPArgb);
+        using (var graphics = Graphics.FromImage(image))
+        {
+            graphics.CompositingMode = CompositingMode.SourceCopy;
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            graphics.DrawImage(logo, destination, bounds, GraphicsUnit.Pixel);
+        }
+        using var png = new MemoryStream();
+        image.Save(png, ImageFormat.Png);
+        return png.ToArray();
     }
 
     private static string? FindBrandIcon(string appName)

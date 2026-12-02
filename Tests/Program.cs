@@ -181,6 +181,7 @@ Check("Installer waits for parent and requests relaunch", plan.ArgumentList.Cont
 Check("Update never reboots Windows or force-closes applications", plan.ArgumentList.Contains("/NORESTART") && plan.ArgumentList.Contains("/NOCLOSEAPPLICATIONS"));
 await ScopeTests.Run(Check);
 await FolderAndTrashTests.Run(Check);
+PackagedStartupTaskTests.Run(Check);
 var quotedUninstaller = UninstallCommand.CreateStartInfo("\"C:\\Program Files\\Sample App\\uninstall.exe\" /quiet /remove");
 Check("Quoted uninstall paths are launched directly", quotedUninstaller.FileName == @"C:\Program Files\Sample App\uninstall.exe"
     && quotedUninstaller.Arguments == "/quiet /remove" && quotedUninstaller.UseShellExecute);

@@ -16,10 +16,10 @@ public enum StartupSourceKind
     LocalMachineRun32,
     UserStartupFolder,
     CommonStartupFolder,
+    PackagedTask,
 }
 
-/// <summary>Represents a Windows startup application managed natively via
-/// Explorer\StartupApproved (the same mechanism used by Windows Task Manager).</summary>
+/// <summary>Represents a registered Windows startup application.</summary>
 public sealed partial class StartupAppItem : ObservableObject
 {
     public required string Id { get; init; }
@@ -29,39 +29,64 @@ public sealed partial class StartupAppItem : ObservableObject
     public required string Command { get; init; }
     public string? ExecutablePath { get; init; }
     public string? IconPath { get; init; }
+    public byte[]? PackagedIcon { get; init; }
+    public string? PackageFamilyName { get; init; }
     public required StartupSourceKind SourceKind { get; init; }
     public required bool CanToggle { get; init; }
+    public bool HasKnownState { get; init; } = true;
 
-    [ObservableProperty] private bool _isEnabled;
+    [ObservableProperty] public partial bool IsEnabled { get; set; }
 
     private ImageSource? _cachedIcon;
+    private bool _iconLoadFailed;
     public ImageSource? IconSource
     {
         get
         {
-            if (_cachedIcon == null && !string.IsNullOrEmpty(IconPath) && File.Exists(IconPath))
+            if (_cachedIcon is not null || _iconLoadFailed) return _cachedIcon;
+            try
             {
-                try { _cachedIcon = new BitmapImage(new Uri(IconPath)); } catch { }
+                if (PackagedIcon is { Length: > 0 } icon)
+                {
+                    using var bytes = new MemoryStream(icon, writable: false);
+                    using var stream = bytes.AsRandomAccessStream();
+                    var image = new BitmapImage();
+                    image.SetSource(stream);
+                    _cachedIcon = image;
+                }
+                else if (!string.IsNullOrEmpty(IconPath) && File.Exists(IconPath))
+                {
+                    _cachedIcon = new BitmapImage(new Uri(IconPath));
+                }
             }
+            catch { _iconLoadFailed = true; }
             return _cachedIcon;
         }
     }
 
-    public bool HasIcon => !string.IsNullOrEmpty(IconPath) && File.Exists(IconPath);
+    public bool HasIcon => IconSource is not null;
     public Visibility IconVisibility => HasIcon ? Visibility.Visible : Visibility.Collapsed;
     public Visibility FallbackIconVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;
+    public bool IsPackagedTask => SourceKind == StartupSourceKind.PackagedTask;
+    public Visibility RevealVisibility => IsPackagedTask ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility ToggleActionsVisibility => !IsPackagedTask || CanToggle ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility PackagedActionVisibility => IsPackagedTask && !CanToggle ? Visibility.Visible : Visibility.Collapsed;
+    public string StartupSettingsLabel => Loc.T("Paramètres de démarrage de Windows", "Windows startup settings");
 
     public string SourceBadgeText => SourceKind switch
     {
         StartupSourceKind.CurrentUserRun => Loc.T("Registre (Utilisateur)", "Registry (User)"),
         StartupSourceKind.UserStartupFolder => Loc.T("Dossier Démarrage", "Startup Folder"),
         StartupSourceKind.CommonStartupFolder => Loc.T("Dossier Système", "System Folder"),
+        StartupSourceKind.PackagedTask => Loc.T("Application empaquetée", "Packaged app"),
         _ => Loc.T("Registre (Système)", "Registry (System)"),
     };
 
-    public string StatusBadgeText => IsEnabled
-        ? Loc.T("Actif au démarrage", "Enabled at login")
-        : Loc.T("Désactivé", "Disabled");
+    public string StatusBadgeText => !HasKnownState
+        ? Loc.T("État inconnu", "Status unknown")
+        : IsEnabled
+            ? Loc.T("Actif au démarrage", "Enabled at login")
+            : Loc.T("Désactivé", "Disabled");
 
     public Brush StatusBgBrush => ThemeBrushes.Get(IsEnabled ? "StatusCheckFill" : "FillSecondary");
     public Brush StatusFgBrush => ThemeBrushes.Get(IsEnabled ? "StatusCheckText" : "TextTertiary");
@@ -98,6 +123,7 @@ public sealed partial class StartupAppItem : ObservableObject
         OnPropertyChanged(nameof(StatusFgBrush));
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(ToggleTooltip));
+        OnPropertyChanged(nameof(StartupSettingsLabel));
     }
 }
 
@@ -111,11 +137,11 @@ public sealed partial class MaintenanceTaskItem : ObservableObject
     public required string DescriptionFr { get; init; }
     public required string DescriptionEn { get; init; }
 
-    [ObservableProperty] private bool _isSelected = true;
-    [ObservableProperty] private bool _isRunning;
-    [ObservableProperty] private bool _lastSucceeded = true;
-    [ObservableProperty] private string _lastResultFr = "";
-    [ObservableProperty] private string _lastResultEn = "";
+    [ObservableProperty] public partial bool IsSelected { get; set; } = true;
+    [ObservableProperty] public partial bool IsRunning { get; set; }
+    [ObservableProperty] public partial bool LastSucceeded { get; set; } = true;
+    [ObservableProperty] public partial string LastResultFr { get; set; } = "";
+    [ObservableProperty] public partial string LastResultEn { get; set; } = "";
 
     public string Title => Loc.T(TitleFr, TitleEn);
     public string Description => Loc.T(DescriptionFr, DescriptionEn);

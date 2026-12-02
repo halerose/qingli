@@ -32,8 +32,8 @@ public sealed partial class OneDriveFileItem : ObservableObject
     public required DateTime LastModified { get; init; }
     public required LargeFileCategory Category { get; init; }
 
-    [ObservableProperty] private bool _isSelected;
-    [ObservableProperty] private OneDriveSyncState _syncState;
+    [ObservableProperty] public partial bool IsSelected { get; set; }
+    [ObservableProperty] public partial OneDriveSyncState SyncState { get; set; }
 
     partial void OnSyncStateChanged(OneDriveSyncState value)
     {

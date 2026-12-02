@@ -32,7 +32,7 @@ public sealed partial class DevItem : ObservableObject
     public string? ReinstallHint { get; init; }
     public GitWorktreeState GitState { get; init; } = GitWorktreeState.Clean;
 
-    [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] public partial bool IsSelected { get; set; }
 
     public bool IsSafe => Level == SafetyLevel.Safe;
     public bool CanSelect => Section != DevSectionKind.OrphanWorktree || GitState == GitWorktreeState.Clean;

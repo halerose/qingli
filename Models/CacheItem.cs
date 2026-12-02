@@ -16,7 +16,7 @@ public sealed partial class CacheItem : ObservableObject
     public required long Bytes { get; init; }
     public required DateTime LastModified { get; init; }
 
-    [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] public partial bool IsSelected { get; set; }
 
     public string Id => Entry.Key;
     public string Title => Entry.DisplayName;

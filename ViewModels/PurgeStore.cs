@@ -27,21 +27,21 @@ public sealed partial class PurgeStore : ObservableObject
     public ObservableCollection<CliToolItem> CliTools { get; } = new BulkObservableCollection<CliToolItem>();
     public ObservableCollection<EverythingElseFolder> EverythingElseFolders { get; } = new BulkObservableCollection<EverythingElseFolder>();
 
-    [ObservableProperty] private AppTab _selectedTab = AppTab.Overview;
-    [ObservableProperty] private OverviewSubPage _overviewPage;
-    [ObservableProperty] private ScanPhase _cachePhase;
-    [ObservableProperty] private ScanPhase _devPhase;
-    [ObservableProperty] private ScanPhase _largePhase;
-    [ObservableProperty] private ScanPhase _uninstallPhase;
-    [ObservableProperty] private ScanPhase _everythingElsePhase;
-    [ObservableProperty] private DateTime? _lastScan;
-    [ObservableProperty] private long _diskTotal;
-    [ObservableProperty] private long _diskFree;
-    [ObservableProperty] private long _trashBytes;
-    [ObservableProperty] private long _trashItemCount;
-    [ObservableProperty] private bool _isCleaning;
-    [ObservableProperty] private string _cleaningLabel = "";
-    [ObservableProperty] private string _scanLabel = "";
+    [ObservableProperty] public partial AppTab SelectedTab { get; set; } = AppTab.Overview;
+    [ObservableProperty] public partial OverviewSubPage OverviewPage { get; set; }
+    [ObservableProperty] public partial ScanPhase CachePhase { get; set; }
+    [ObservableProperty] public partial ScanPhase DevPhase { get; set; }
+    [ObservableProperty] public partial ScanPhase LargePhase { get; set; }
+    [ObservableProperty] public partial ScanPhase UninstallPhase { get; set; }
+    [ObservableProperty] public partial ScanPhase EverythingElsePhase { get; set; }
+    [ObservableProperty] public partial DateTime? LastScan { get; set; }
+    [ObservableProperty] public partial long DiskTotal { get; set; }
+    [ObservableProperty] public partial long DiskFree { get; set; }
+    [ObservableProperty] public partial long TrashBytes { get; set; }
+    [ObservableProperty] public partial long TrashItemCount { get; set; }
+    [ObservableProperty] public partial bool IsCleaning { get; set; }
+    [ObservableProperty] public partial string CleaningLabel { get; set; } = "";
+    [ObservableProperty] public partial string ScanLabel { get; set; } = "";
     private enum ScanNotice { None, Stopped, Incomplete }
     private ScanNotice _scanNotice;
     public string ScanError => _scanNotice switch

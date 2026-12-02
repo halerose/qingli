@@ -20,7 +20,7 @@ public sealed partial class AppLeftoverItem : ObservableObject
     public required long Bytes { get; init; }
     public required bool IsExactMatch { get; init; }
 
-    [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] public partial bool IsSelected { get; set; }
 
     partial void OnIsSelectedChanged(bool value)
     {
@@ -79,7 +79,7 @@ public sealed partial class InstalledAppItem : ObservableObject
     public required long AppBytes { get; init; }
     public required List<AppLeftoverItem> Leftovers { get; init; }
 
-    [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] public partial bool IsSelected { get; set; }
 
     partial void OnIsSelectedChanged(bool value)
     {
@@ -129,7 +129,7 @@ public sealed partial class OrphanLeftoverItem : ObservableObject
     public required long Bytes { get; init; }
     public required DateTime LastModified { get; init; }
 
-    [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] public partial bool IsSelected { get; set; }
 
     partial void OnIsSelectedChanged(bool value)
     {
@@ -160,7 +160,7 @@ public sealed partial class CliToolItem : ObservableObject
     public required long Bytes { get; init; }
     public string? UninstallCommand { get; init; }
 
-    [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] public partial bool IsSelected { get; set; }
 
     partial void OnIsSelectedChanged(bool value)
     {

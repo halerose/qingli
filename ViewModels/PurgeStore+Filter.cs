@@ -11,22 +11,22 @@ public enum DevSectionFilter { All, GlobalCache, AndroidAvd, ProjectArtifact, Or
 
 public sealed partial class PurgeStore
 {
-    [ObservableProperty] private SafetyFilter _currentFilter = SafetyFilter.All;
-    [ObservableProperty] private SortOrder _currentSort = SortOrder.Largest;
-    [ObservableProperty] private bool? _isAllSelected = false;
+    [ObservableProperty] public partial SafetyFilter CurrentFilter { get; set; } = SafetyFilter.All;
+    [ObservableProperty] public partial SortOrder CurrentSort { get; set; } = SortOrder.Largest;
+    [ObservableProperty] public partial bool? IsAllSelected { get; set; } = false;
 
-    [ObservableProperty] private DevSectionFilter _devFilter = DevSectionFilter.All;
-    [ObservableProperty] private SortOrder _devSort = SortOrder.Largest;
+    [ObservableProperty] public partial DevSectionFilter DevFilter { get; set; } = DevSectionFilter.All;
+    [ObservableProperty] public partial SortOrder DevSort { get; set; } = SortOrder.Largest;
 
-    [ObservableProperty] private LargeFileCategory _largeCategory = LargeFileCategory.All;
-    [ObservableProperty] private long _largeMinBytes = LargeFileScannerThreshold;
-    [ObservableProperty] private int _largeMinAgeDays = 0;
-    [ObservableProperty] private string _largeSearchQuery = "";
+    [ObservableProperty] public partial LargeFileCategory LargeCategory { get; set; } = LargeFileCategory.All;
+    [ObservableProperty] public partial long LargeMinBytes { get; set; } = LargeFileScannerThreshold;
+    [ObservableProperty] public partial int LargeMinAgeDays { get; set; } = 0;
+    [ObservableProperty] public partial string LargeSearchQuery { get; set; } = "";
 
-    [ObservableProperty] private UninstallerSubTab _uninstallSubTab = UninstallerSubTab.InstalledApps;
-    [ObservableProperty] private string _uninstallSearchQuery = "";
-    [ObservableProperty] private AppSortOption _uninstallSortOption = AppSortOption.Largest;
-    [ObservableProperty] private bool _isUninstallGridView = true;
+    [ObservableProperty] public partial UninstallerSubTab UninstallSubTab { get; set; } = UninstallerSubTab.InstalledApps;
+    [ObservableProperty] public partial string UninstallSearchQuery { get; set; } = "";
+    [ObservableProperty] public partial AppSortOption UninstallSortOption { get; set; } = AppSortOption.Largest;
+    [ObservableProperty] public partial bool IsUninstallGridView { get; set; } = true;
 
     private const long LargeFileScannerThreshold = 5L * 1024 * 1024;
 
