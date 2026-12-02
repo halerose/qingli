@@ -36,7 +36,7 @@ public sealed partial class OneDriveView : UserControl
         ScanBtn.IsEnabled = !Store.IsCleaning && !Store.IsScanning && Store.HasActiveDrives;
 
         EvictSelectedBtn.Content = Store.SelectedOneDriveLocalCount > 0
-            ? Loc.T($"Libérer ({ByteFormatter.Format(Store.SelectedOneDriveLocalBytes)})",
+            ? Loc.Format($"Libérer ({ByteFormatter.Format(Store.SelectedOneDriveLocalBytes)})",
                     $"Free up ({ByteFormatter.Format(Store.SelectedOneDriveLocalBytes)})")
             : Loc.T("Libérer l'espace local", "Free up local space");
         EvictSelectedBtn.IsEnabled = Store.SelectedOneDriveLocalCount > 0 && !Store.IsScanning && !Store.IsCleaning;
@@ -45,7 +45,7 @@ public sealed partial class OneDriveView : UserControl
         CleanSelectedBtn.Content = Store.IsCleaning
             ? Loc.T("Traitement...", "Processing...")
             : Store.SelectedOneDriveCount > 0
-                ? Loc.T($"Corbeille ({ByteFormatter.Format(Store.SelectedOneDriveBytes)})",
+                ? Loc.Format($"Corbeille ({ByteFormatter.Format(Store.SelectedOneDriveBytes)})",
                         $"Move to Trash ({ByteFormatter.Format(Store.SelectedOneDriveBytes)})")
                 : Loc.T("Envoyer à la Corbeille", "Move to Recycle Bin");
         CleanSelectedBtn.IsEnabled = Store.SelectedOneDriveCount > 0 && !Store.IsScanning && !Store.IsCleaning;
@@ -57,25 +57,25 @@ public sealed partial class OneDriveView : UserControl
 
         TxtAllCardLabel.Text = Loc.T("Tout OneDrive", "All OneDrive");
         TxtAllCardBytes.Text = ByteFormatter.Format(Store.OneDriveTotalBytes);
-        TxtAllCardSub.Text = Loc.T(
+        TxtAllCardSub.Text = Loc.Format(
             $"{totalCount} fichier{(totalCount > 1 ? "s" : "")} au total",
             $"{totalCount} file{(totalCount > 1 ? "s" : "")} total");
 
         TxtLocalCardLabel.Text = Loc.T("Sur ce PC", "On this PC");
         TxtLocalCardBytes.Text = ByteFormatter.Format(Store.OneDriveLocalBytes);
-        TxtLocalCardSub.Text = Loc.T(
+        TxtLocalCardSub.Text = Loc.Format(
             $"{localCount} fichier{(localCount > 1 ? "s" : "")} · libérable{(localCount > 1 ? "s" : "")}",
             $"{localCount} file{(localCount > 1 ? "s" : "")} · can be freed");
 
         TxtCloudCardLabel.Text = Loc.T("En ligne", "Online-only");
         TxtCloudCardBytes.Text = ByteFormatter.Format(Store.OneDriveCloudOnlyBytes);
-        TxtCloudCardSub.Text = Loc.T(
+        TxtCloudCardSub.Text = Loc.Format(
             $"{cloudCount} fichier{(cloudCount > 1 ? "s" : "")} · 0 o sur PC",
             $"{cloudCount} file{(cloudCount > 1 ? "s" : "")} · 0 B on PC");
 
         TxtPinnedCardLabel.Text = Loc.T("Épinglés", "Pinned");
         TxtPinnedCardBytes.Text = ByteFormatter.Format(Store.OneDrivePinnedBytes);
-        TxtPinnedCardSub.Text = Loc.T(
+        TxtPinnedCardSub.Text = Loc.Format(
             $"{pinnedCount} fichier{(pinnedCount > 1 ? "s" : "")} · hors ligne",
             $"{pinnedCount} file{(pinnedCount > 1 ? "s" : "")} · kept offline");
 

@@ -15,11 +15,11 @@ internal static class FolderAndTrashTests
                 && !string.IsNullOrWhiteSpace(e.ExplanationFr)
                 && !string.IsNullOrWhiteSpace(e.ExplanationEn)));
         var updaterEntry = catalog.Single(e => e.Key == "electron-updaters");
-        Loc.IsEn = true;
+        Loc.SetLanguage("en");
         check("English language displays English app updater text", updaterEntry.DisplayName == "Downloaded app updates"
             && updaterEntry.Explanation.Contains("updates", StringComparison.OrdinalIgnoreCase));
         check("English byte units follow UI language", ByteFormatter.Format(1_500_000) == "1.5 MB");
-        Loc.IsEn = false;
+        Loc.SetLanguage("fr");
         check("French language is restored without a rescan", updaterEntry.DisplayName == "Mises à jour d'applications téléchargées");
         check("French byte units follow UI language", ByteFormatter.Format(1_500_000) == "1,5 Mo");
 

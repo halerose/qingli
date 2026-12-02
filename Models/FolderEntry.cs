@@ -12,7 +12,7 @@ public sealed record EverythingElseFolder(string Id, string Name, string FullPat
     public string? ActionHintEn { get; init; }
     public bool IsDirectory { get; init; } = true;
     public bool IsEstimate { get; init; } = true;
-    public string DisplayName => Loc.T(Name, NameEn ?? Name);
+    public string DisplayName => NameEn is { } english ? Loc.T(Name, english) : Name;
     public string ActionAdvice => Loc.T(ActionHint, ActionHintEn ?? ActionHint);
     public string SizeText => (IsEstimate ? "≈ " : "") + ByteFormatter.Format(Bytes);
     public string LocationText => string.IsNullOrEmpty(FullPath) ? Loc.T(Description, DescriptionEn ?? Description) : FullPath;

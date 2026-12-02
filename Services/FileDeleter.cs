@@ -8,25 +8,27 @@ namespace PurgeWin.Services;
 /// protected-root and reparse-point checks right before moving to Recycle Bin.
 public static class FileDeleter
 {
-    public static Task<CleanOutcome> CleanAsync(IEnumerable<CacheItem> items, IProgress<string>? progress = null, PathScope? scope = null) =>
-        Task.Run(() => CleanCaches(items.ToList(), progress, scope));
+    public static Task<CleanOutcome> CleanAsync(IEnumerable<CacheItem> items, IProgress<string>? progress = null,
+        PathScope? scope = null, CleanProgress? run = null) =>
+        Task.Run(() => CleanCaches(items.ToList(), progress, scope, run));
 
     public static Task<CleanOutcome> CleanPathsAsync(IEnumerable<(string Title, string Path)> targets, IProgress<string>? progress = null,
         PathScope? scope = null, IReadOnlyDictionary<string, string>? duplicateKeepers = null,
-        IReadOnlySet<string>? gitWorktrees = null) =>
-        Task.Run(() => CleanDirectPaths(targets.ToList(), progress, scope, duplicateKeepers, gitWorktrees));
+        IReadOnlySet<string>? gitWorktrees = null, CleanProgress? run = null) =>
+        Task.Run(() => CleanDirectPaths(targets.ToList(), progress, scope, duplicateKeepers, gitWorktrees, run));
 
-    private static CleanOutcome CleanCaches(List<CacheItem> items, IProgress<string>? progress, PathScope? scope)
+    private static CleanOutcome CleanCaches(List<CacheItem> items, IProgress<string>? progress, PathScope? scope, CleanProgress? run)
     {
         var moved = new List<string>();
         var failures = new List<CleanFailure>();
         long freed = 0;
 
-        foreach (var item in items)
+        foreach (var item in run?.Track(items, i => i.Title) ?? items)
         {
             progress?.Report(item.Title);
             foreach (var target in Targets(item))
             {
+                run?.BeginCacheTarget();
                 if (scope?.CanDelete(target.FullName) == false)
                 {
                     failures.Add(new(target.FullName, Loc.T("Hors du disque sélectionné ou chemin exclu", "Outside selected disk or excluded")));
@@ -40,20 +42,20 @@ public static class FileDeleter
                         failures.Add(new CleanFailure(target.FullName, DeletionSafetyPolicy.Describe(decision)));
                     continue;
                 }
-                MoveOne(target, ref freed, moved, failures);
+                MoveOne(target, ref freed, moved, failures, run);
             }
         }
         return new CleanOutcome(freed, moved.Count, moved, failures);
     }
 
     private static CleanOutcome CleanDirectPaths(List<(string Title, string Path)> targets, IProgress<string>? progress,
-        PathScope? scope, IReadOnlyDictionary<string, string>? duplicateKeepers, IReadOnlySet<string>? gitWorktrees)
+        PathScope? scope, IReadOnlyDictionary<string, string>? duplicateKeepers, IReadOnlySet<string>? gitWorktrees, CleanProgress? run)
     {
         var moved = new List<string>();
         var failures = new List<CleanFailure>();
         long freed = 0;
 
-        foreach (var (title, rawPath) in targets)
+        foreach (var (title, rawPath) in run?.Track(targets, t => t.Title) ?? targets)
         {
             progress?.Report(title);
             string full;
@@ -94,16 +96,18 @@ public static class FileDeleter
             }
 
             FileSystemInfo info = Directory.Exists(full) ? new DirectoryInfo(full) : new FileInfo(full);
-            MoveOne(info, ref freed, moved, failures);
+            MoveOne(info, ref freed, moved, failures, run);
         }
         return new CleanOutcome(freed, moved.Count, moved, failures);
     }
 
-    private static void MoveOne(FileSystemInfo target, ref long freed, List<string> moved, List<CleanFailure> failures)
+    private static void MoveOne(FileSystemInfo target, ref long freed, List<string> moved, List<CleanFailure> failures, CleanProgress? run)
     {
         try
         {
+            if (target is DirectoryInfo) run?.SetStage(CleanStage.Measuring);
             var size = FolderSizing.MeasureEntry(target);
+            run?.SetStage(CleanStage.Recycling);
             var error = RecycleBin.MoveToRecycleBin(target.FullName);
             if (error is null)
             {

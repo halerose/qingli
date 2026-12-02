@@ -46,7 +46,7 @@ public sealed partial class OptimizationView : UserControl
         RunMaintenanceBtn.Content = Store.IsCleaning
             ? (!string.IsNullOrWhiteSpace(Store.CleaningLabel) ? Store.CleaningLabel : Loc.T("Maintenance en cours…", "Running maintenance…"))
             : selTasks > 0
-                ? Loc.T($"Exécuter la maintenance ({selTasks})", $"Run maintenance ({selTasks})")
+                ? Loc.Format($"Exécuter la maintenance ({selTasks})", $"Run maintenance ({selTasks})")
                 : Loc.T("Exécuter la maintenance", "Run maintenance");
         RunMaintenanceBtn.IsEnabled = !Store.IsCleaning && !Store.IsScanning && selTasks > 0;
 

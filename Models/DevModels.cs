@@ -17,7 +17,7 @@ public sealed partial class DevItem : ObservableObject
     public required string Id { get; init; }
     private string _titleFr = "";
     private string _explanationFr = "";
-    public required string Title { get => Loc.T(_titleFr, TitleEn ?? _titleFr); init => _titleFr = value; }
+    public required string Title { get => TitleEn is { } english ? Loc.T(_titleFr, english) : _titleFr; init => _titleFr = value; }
     public string? TitleEn { get; init; }
     public required string Subtitle { get; init; }
     public required string Explanation { get => Loc.T(_explanationFr, ExplanationEn ?? _explanationFr); init => _explanationFr = value; }

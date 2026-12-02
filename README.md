@@ -63,7 +63,7 @@ Every item displays a plain-language explanation of what it is and what happens 
 | **App Uninstaller with Icons** | Native high-res app icon extraction (83+ branded apps catalogue + Windows Registry + Start Menu shims), Grid (`[ ⊞ ]`) and List (`[ ≡ ]`) view switcher, dynamic sorting (`Largest`, `Smallest`, `Name A-Z`), and a review sheet that launches the registered Windows uninstaller. |
 | **Background System Tray** | Minimizes smoothly to the Windows taskbar system notification tray (`Shell_NotifyIconW`) for quick access and background cleanup monitoring. |
 | **Cloud & Reparse-Point Safe** | Never traverses NTFS junctions/symlinks during sizing and detects OneDrive cloud-only files (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`) with one-click local cache eviction (`attrib +U -P`). |
-| **Privacy & Bilingual** | Local cleanup and no telemetry; optional update checks contact GitHub. Instant **English / Français** switching and adaptive **Dark / Light / System** themes. |
+| **Privacy & Language** | Local cleanup and no telemetry; optional update checks contact GitHub. Choose **English / Français / 简体中文** in Settings. Adaptive **Dark / Light / System** themes. |
 
 ---
 

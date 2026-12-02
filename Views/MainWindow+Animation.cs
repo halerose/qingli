@@ -35,7 +35,7 @@ public sealed partial class MainWindow
             LogoCleaningRing.Visibility = Visibility.Visible;
             LogoCleaningRing.IsActive = true;
             BrandCleanSparkle.Visibility = Visibility.Visible;
-            TxtBrandCleaningStatus.Visibility = Visibility.Visible;
+            TxtBrandCleaningStatus.Visibility = store.ActiveClean is null ? Visibility.Visible : Visibility.Collapsed;
             TxtBrandCleaningStatus.Text = string.IsNullOrWhiteSpace(store.CleaningLabel)
                 ? Loc.T("Nettoyage...", "Cleaning...")
                 : store.CleaningLabel;

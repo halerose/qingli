@@ -53,9 +53,9 @@ public sealed partial class UninstallerView : UserControl
         {
             CleanSelectedBtn.Content = Store.SelectedUninstallCount > 0
                 ? Store.UninstallSubTab == UninstallerSubTab.InstalledApps
-                    ? Loc.T($"Désinstaller et nettoyer ({Store.SelectedUninstallCount}) · {ByteFormatter.Format(Store.SelectedUninstallBytes)}",
+                    ? Loc.Format($"Désinstaller et nettoyer ({Store.SelectedUninstallCount}) · {ByteFormatter.Format(Store.SelectedUninstallBytes)}",
                             $"Uninstall & clean ({Store.SelectedUninstallCount}) · {ByteFormatter.Format(Store.SelectedUninstallBytes)}")
-                    : Loc.T($"Nettoyer ({ByteFormatter.Format(Store.SelectedUninstallBytes)})", $"Clean ({ByteFormatter.Format(Store.SelectedUninstallBytes)})")
+                    : Loc.Format($"Nettoyer ({ByteFormatter.Format(Store.SelectedUninstallBytes)})", $"Clean ({ByteFormatter.Format(Store.SelectedUninstallBytes)})")
                 : Store.UninstallSubTab == UninstallerSubTab.InstalledApps
                     ? Loc.T("Désinstaller la sélection", "Uninstall Selected")
                     : Loc.T("Nettoyer la sélection", "Clean Selected");

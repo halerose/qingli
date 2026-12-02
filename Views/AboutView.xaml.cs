@@ -68,7 +68,7 @@ public sealed partial class AboutView : UserControl
 
     private void SyncTexts()
     {
-        TxtVersion.Text = Loc.T($"Version {UpdateService.CurrentVersion} pour Windows", $"Version {UpdateService.CurrentVersion} for Windows");
+        TxtVersion.Text = Loc.Format($"Version {UpdateService.CurrentVersion} pour Windows", $"Version {UpdateService.CurrentVersion} for Windows");
         TxtTagline.Text = Loc.T("Libérez votre PC. En toute sécurité.", "Declutter your PC. Safely.");
         TxtCard1Title.Text = Loc.T("Corbeille par défaut", "Recycle Bin by Default");
         TxtCard1Body.Text = Loc.T(

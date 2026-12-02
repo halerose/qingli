@@ -15,11 +15,11 @@ public sealed partial class PurgeStore
         ?? Settings.SelectedDrive.TrimEnd('\\');
     public string ScopeStatus => !HasActiveDrives ? Loc.T("Disque indisponible. Reconnectez-le puis actualisez.", "Drive unavailable. Reconnect it and refresh.")
         : IsCleaning ? Loc.T("Nettoyage en cours — le disque reste verrouillé.", "Cleaning — drive selection is locked.")
-        : IsScanning ? Loc.T($"Analyse de {ScopeTitle} · {LocalizedScanLabel}…", $"Scanning {ScopeTitle} · {LocalizedScanLabel}…")
+        : IsScanning ? Loc.Format($"Analyse de {ScopeTitle} · {LocalizedScanLabel}…", $"Scanning {ScopeTitle} · {LocalizedScanLabel}…")
         : new[] { CachePhase, DevPhase, LargePhase, OneDrivePhase, UninstallPhase, EverythingElsePhase }.Contains(ScanPhase.Failed)
             ? Loc.T("Certaines analyses ont échoué. Actualisez pour réessayer.", "Some scans failed. Refresh to try again.")
         : !string.IsNullOrEmpty(ScanError) ? ScanError
-        : Loc.T($"{LastScanText} · Toutes les vues suivent ce choix.", $"{LastScanText} · All views follow this selection.");
+        : Loc.Format($"{LastScanText} · Toutes les vues suivent ce choix.", $"{LastScanText} · All views follow this selection.");
     private string LocalizedScanLabel => CachePhase == ScanPhase.Scanning ? Loc.T("Caches d'apps", "App caches")
         : DevPhase == ScanPhase.Scanning ? Loc.T("Outils de dev", "Dev tools")
         : LargePhase == ScanPhase.Scanning ? Loc.T("Fichiers volumineux", "Large files")

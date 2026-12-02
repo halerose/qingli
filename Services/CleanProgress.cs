@@ -1,0 +1,39 @@
+namespace PurgeWin.Services;
+
+public enum CleanStage { Preparing, WaitingForApps, Cleaning, Measuring, Recycling, EmptyingBin, Refreshing }
+
+public readonly record struct CleanProgressSnapshot(CleanStage Stage, string Title, int Processed, int Total, int CacheTarget = 0);
+
+// One writer (the sequential cleanup) and one reader (the window's display timer).
+public sealed class CleanProgress(int total)
+{
+    private readonly object _gate = new();
+    private CleanProgressSnapshot _current = new(CleanStage.Preparing, "", 0, total);
+
+    public CleanProgressSnapshot Snapshot
+    {
+        get { lock (_gate) return _current; }
+    }
+
+    public void SetStage(CleanStage stage)
+    {
+        lock (_gate) _current = _current with { Stage = stage };
+    }
+
+    internal void BeginCacheTarget()
+    {
+        lock (_gate) _current = _current with { Stage = CleanStage.Cleaning, CacheTarget = _current.CacheTarget + 1 };
+    }
+
+    // Resuming the iterator settles even an item skipped by 'continue'. An
+    // exception exits the iterator without claiming the interrupted item.
+    internal IEnumerable<T> Track<T>(IEnumerable<T> items, Func<T, string> title)
+    {
+        foreach (var item in items)
+        {
+            lock (_gate) _current = _current with { Stage = CleanStage.Cleaning, Title = title(item), CacheTarget = 0 };
+            yield return item;
+            lock (_gate) _current = _current with { Processed = _current.Processed + 1 };
+        }
+    }
+}

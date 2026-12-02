@@ -10,7 +10,29 @@ public sealed partial class PurgeStore
 {
     [ObservableProperty] private CleanOutcome? _lastCleanOutcome;
     [ObservableProperty] private bool _showCelebration;
+    [ObservableProperty] public partial CleanProgress? ActiveClean { get; internal set; }
     private bool CanClean => !IsScanning && !IsCleaning && HasActiveDrives;
+
+    public async Task<bool> WaitForCleaningAppsAsync(IEnumerable<RunningAppDetector.RunningAppInfo> apps)
+    {
+        if (!CanClean) return false;
+        var run = new CleanProgress(0);
+        run.SetStage(CleanStage.WaitingForApps);
+        ActiveClean = run;
+        IsCleaning = true;
+        NotifyScope();
+        try
+        {
+            await RunningAppDetector.CloseGracefullyAsync(apps);
+            return true;
+        }
+        finally
+        {
+            ActiveClean = null;
+            IsCleaning = false;
+            NotifyScope();
+        }
+    }
 
     public Task<CleanOutcome?> CleanSelectedAsync() => RunCleanAsync(CacheItems.Where(i => i.IsSelected).ToList(), [], "manual");
 
@@ -57,26 +79,28 @@ public sealed partial class PurgeStore
         var context = _scopeSession.Current;
         var selectedLargePaths = LargeFileItems.Where(i => i.IsSelected)
             .Select(i => i.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var run = new CleanProgress(caches.Count + paths.Count);
+        ActiveClean = run;
         IsCleaning = true;
         NotifyScope();
-        var progress = new Progress<string>(name => CleaningLabel = Loc.T($"Nettoyage de {name}…", $"Cleaning {name}…"));
         CleanOutcome outcome;
         try
         {
-            var cached = caches.Count == 0 ? new CleanOutcome(0, 0, [], []) : await FileDeleter.CleanAsync(caches, progress, scope);
+            var cached = caches.Count == 0 ? new CleanOutcome(0, 0, [], []) : await FileDeleter.CleanAsync(caches, scope: scope, run: run);
             var direct = paths.Count == 0 ? new CleanOutcome(0, 0, [], [])
-                : await FileDeleter.CleanPathsAsync(paths, progress, scope, duplicateKeepers, gitWorktrees);
+                : await FileDeleter.CleanPathsAsync(paths, scope: scope, duplicateKeepers: duplicateKeepers, gitWorktrees: gitWorktrees, run: run);
             outcome = new(cached.FreedBytes + direct.FreedBytes, cached.MovedCount + direct.MovedCount,
                 cached.MovedPaths.Concat(direct.MovedPaths).ToList(), cached.Failures.Concat(direct.Failures).ToList());
             if (Settings.EmptyRecycleBinAfterCleaning && outcome.MovedCount > 0)
             {
                 outcome = outcome with { RecycleBinEmptyRequested = true };
-                CleaningLabel = Loc.T("Vidage automatique de la Corbeille…", "Emptying Recycle Bin automatically…");
+                run.SetStage(CleanStage.EmptyingBin);
                 var emptied = await RecycleBin.EmptyAsync(scope.Roots);
                 if (emptied.Failures.Count > 0)
                 {
                     SetTrashActionMessage("Le nettoyage est terminé, mais la Corbeille n'a pas pu être entièrement vidée.",
-                        "Cleaning finished, but the Recycle Bin could not be emptied completely.");
+                        "Cleaning finished, but the Recycle Bin could not be emptied completely.",
+                        "清理已完成，但回收站未能完全清空。");
                     outcome = outcome with { Failures = outcome.Failures.Concat(emptied.Failures.Select(f => new CleanFailure(Loc.T("Corbeille", "Recycle Bin"), f))).ToList() };
                 }
                 else outcome = outcome with { RecycleBinEmptied = true };
@@ -90,7 +114,27 @@ public sealed partial class PurgeStore
                 && !movedPaths.Contains(i.FullPath) && (File.Exists(i.FullPath) || Directory.Exists(i.FullPath))))
                 item.IsSelected = true;
         }
+        catch
+        {
+            ActiveClean = null;
+            throw;
+        }
         finally { IsCleaning = false; CleaningLabel = ""; NotifyScope(); }
+        try
+        {
+            run.SetStage(CleanStage.Refreshing);
+            await RefreshAfterCleanAsync(context, caches, paths, outcome);
+            return outcome;
+        }
+        finally
+        {
+            if (ReferenceEquals(ActiveClean, run)) ActiveClean = null;
+        }
+    }
+
+    private async Task RefreshAfterCleanAsync(ScanContext context, List<CacheItem> caches,
+        List<(string Title, string Path)> paths, CleanOutcome outcome)
+    {
         if (_scopeSession.IsCurrent(context))
         {
             if (caches.Count > 0) await ScanAppCachesAsync();
@@ -123,7 +167,6 @@ public sealed partial class PurgeStore
             SaveScopeSnapshot();
             SaveScanCache();
         }
-        return outcome;
     }
 
     public bool LaunchAppUninstaller(InstalledAppItem app)

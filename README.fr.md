@@ -63,7 +63,7 @@ Chaque élément est documenté en langage clair pour expliquer son rôle et l'e
 | **Désinstallateur avec icônes natives** | Extraction d'icônes haute résolution (catalogue de 83+ applications de marque + Registre Windows + raccourcis Démarrer), bascule Grille (`[ ⊞ ]`) et Liste (`[ ≡ ]`), tri dynamique (`Plus volumineux`, `Moins volumineux`, `Nom A-Z`), et dialogue lançant le désinstalleur enregistré sous Windows. |
 | **Exécution en arrière-plan (Zone de notification)** | Se réduit proprement dans la zone de notification système Windows (`Shell_NotifyIconW`) pour un accès rapide et une surveillance discrète. |
 | **Respect de OneDrive & des liens NTFS** | Ne traverse jamais les jonctions ou liens symboliques NTFS et permet de libérer l'espace local des fichiers OneDrive (`attrib +U -P`) tout en les conservant dans le cloud. |
-| **Confidentialité & bilingue** | Nettoyage local sans télémétrie ; vérification facultative des mises à jour sur GitHub. Bascule instantanée **Français / English** et thèmes **Clair / Sombre / Système**. |
+| **Confidentialité et langues** | Nettoyage local sans télémétrie ; vérification facultative des mises à jour sur GitHub. Choix **Français / English / 简体中文** dans les réglages et thèmes **Clair / Sombre / Système**. |
 
 ---
 

@@ -37,15 +37,15 @@ public sealed partial class DevToolsView : UserControl
         CleanSelectedBtn.IsBusy = Store.IsCleaning;
         if (Store.IsCleaning)
         {
-            CleanSelectedBtn.Content = Loc.T("Nettoyage en cours...", "Cleaning...");
+            CleanSelectedBtn.Content = Loc.T("Nettoyage en cours", "Cleaning", "正在清理");
         }
         else
         {
             CleanSelectedBtn.Content = Store.SelectedDevCount > 0
-                ? Loc.T($"Nettoyer ({ByteFormatter.Format(Store.SelectedDevBytes)})", $"Clean ({ByteFormatter.Format(Store.SelectedDevBytes)})")
+                ? Loc.Format($"Nettoyer ({ByteFormatter.Format(Store.SelectedDevBytes)})", $"Clean ({ByteFormatter.Format(Store.SelectedDevBytes)})")
                 : Loc.T("Nettoyer la sélection", "Clean Selected");
         }
-        CleanSelectedBtn.IsEnabled = Store.SelectedDevCount > 0 && !Store.IsScanning;
+        CleanSelectedBtn.IsEnabled = Store.SelectedDevCount > 0 && !Store.IsScanning && !Store.IsCleaning;
 
         FilterAllBtn.Content = Loc.T("Tout", "All");
         FilterGlobalBtn.Content = Loc.T("Caches globaux", "Global Caches");

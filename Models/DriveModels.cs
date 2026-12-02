@@ -30,7 +30,7 @@ public sealed partial class DriveVolumeItem : ObservableObject
             : $"{Name.TrimEnd('\\')} ({VolumeLabel})";
 
     public string CapacitySummary =>
-        Loc.T(
+        Loc.Format(
             $"{ByteFormatter.Format(FreeBytes)} libres sur {ByteFormatter.Format(TotalBytes)}",
             $"{ByteFormatter.Format(FreeBytes)} free of {ByteFormatter.Format(TotalBytes)}");
 }

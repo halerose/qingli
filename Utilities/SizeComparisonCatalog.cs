@@ -1,9 +1,7 @@
-﻿using System.Globalization;
-
 namespace PurgeWin.Utilities;
 
 /// Purge for Windows:
-/// translates byte counts into relatable comparisons in FR and EN.
+/// Translates byte counts into relatable comparisons.
 public static class SizeComparisonCatalog
 {
     private const long Mb = 1024L * 1024;
@@ -61,22 +59,24 @@ public static class SizeComparisonCatalog
         var pick = bestFits[StableIndex(bytes, bestFits.Count)];
 
         var count = Math.Max(1, (int)Math.Floor(pick.Mult));
-        var countText = count.ToString("N0", Loc.IsEn ? CultureInfo.GetCultureInfo("en-US") : CultureInfo.GetCultureInfo("fr-FR"));
+        var countText = count.ToString("N0", Loc.FormattingCulture);
         var a = pick.Anchor;
+        string one = Loc.IsChinese ? Loc.T(a.OneFr, a.OneEn) : a.OneEn;
+        string many = Loc.IsChinese ? Loc.T(a.ManyFr, a.ManyEn) : a.ManyEn;
         string label;
         if (!a.IsTimesOver)
         {
             label = count == 1
-                ? Loc.T($"De la place pour {a.OneFr}", $"Room for {a.OneEn}")
-                : Loc.T($"De la place pour {countText} {a.ManyFr}", $"Room for {countText} {a.ManyEn}");
+                ? Loc.Format($"De la place pour {a.OneFr}", $"Room for {one}")
+                : Loc.Format($"De la place pour {countText} {a.ManyFr}", $"Room for {countText} {many}");
         }
         else
         {
             label = count == 1
-                ? Loc.T($"De la place pour {a.OneFr}", $"Room for {a.OneEn}")
+                ? Loc.Format($"De la place pour {a.OneFr}", $"Room for {one}")
                 : count == 2
-                    ? Loc.T($"De la place pour {a.ManyFr}, deux fois", $"Room for {a.ManyEn}, twice over")
-                    : Loc.T($"De la place pour {a.ManyFr}, {countText} fois", $"Room for {a.ManyEn}, {countText} times over");
+                    ? Loc.Format($"De la place pour {a.ManyFr}, deux fois", $"Room for {many}, twice over")
+                    : Loc.Format($"De la place pour {a.ManyFr}, {countText} fois", $"Room for {many}, {countText} times over");
         }
         return (a.Glyph, label);
     }

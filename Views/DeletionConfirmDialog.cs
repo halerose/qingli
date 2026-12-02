@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Text;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Models;
@@ -41,7 +41,7 @@ public static class DeletionConfirmDialog
             var appStack = new StackPanel { Spacing = 6 };
             appStack.Children.Add(new TextBlock
             {
-                Text = Loc.T(
+                Text = Loc.Format(
                     $"Applications en cours d'exécution : {names}",
                     $"Running applications detected: {names}"),
                 FontSize = 12,
@@ -77,7 +77,7 @@ public static class DeletionConfirmDialog
             };
             warnBorder.Child = new TextBlock
             {
-                Text = Loc.T(
+                Text = Loc.Format(
                     $"⚠ {checkCount} élément{(checkCount > 1 ? "s" : "")} marqué{(checkCount > 1 ? "s" : "")} « À vérifier » : assurez-vous de ne plus en avoir besoin.",
                     $"⚠ {checkCount} item{(checkCount > 1 ? "s" : "")} marked 'Check first': make sure you won't miss {(checkCount > 1 ? "them" : "it")}."),
                 FontSize = 12,
@@ -144,11 +144,11 @@ public static class DeletionConfirmDialog
         {
             XamlRoot = xamlRoot,
             RequestedTheme = ThemeBrushes.IsDarkTheme() ? ElementTheme.Dark : ElementTheme.Light,
-            Title = Loc.T(
+            Title = Loc.Format(
                 $"Envoyer {candidates.Count} élément{(candidates.Count > 1 ? "s" : "")} ({ByteFormatter.Format(totalBytes)}) à la Corbeille ?",
                 $"Move {candidates.Count} item{(candidates.Count > 1 ? "s" : "")} ({ByteFormatter.Format(totalBytes)}) to Recycle Bin?"),
             Content = rootPanel,
-            PrimaryButtonText = Loc.T(
+            PrimaryButtonText = Loc.Format(
                 $"Envoyer à la Corbeille ({ByteFormatter.Format(totalBytes)})",
                 $"Move to Recycle Bin ({ByteFormatter.Format(totalBytes)})"),
             CloseButtonText = Loc.T("Annuler", "Cancel"),
@@ -169,7 +169,7 @@ public static class DeletionConfirmDialog
             bool permanent = empty.IsChecked == true;
             dlg.DefaultButton = permanent ? ContentDialogButton.Close : ContentDialogButton.Primary;
             dlg.PrimaryButtonText = permanent ? Loc.T("Nettoyer et vider la Corbeille", "Clean and empty Recycle Bin")
-                : Loc.T($"Envoyer à la Corbeille ({ByteFormatter.Format(totalBytes)})", $"Move to Recycle Bin ({ByteFormatter.Format(totalBytes)})");
+                : Loc.Format($"Envoyer à la Corbeille ({ByteFormatter.Format(totalBytes)})", $"Move to Recycle Bin ({ByteFormatter.Format(totalBytes)})");
             dlg.Title = permanent ? Loc.T("Nettoyer et vider la Corbeille ?", "Clean and empty Recycle Bin?") : initialTitle;
             if (rootPanel.Children[0] is TextBlock summary) summary.Text = permanent
                 ? Loc.T("Le nettoyage sera suivi d'un vidage définitif de toute la Corbeille du périmètre.", "Cleaning will be followed by permanently emptying the entire Recycle Bin in this scope.")
@@ -180,7 +180,7 @@ public static class DeletionConfirmDialog
         if (result != ContentDialogResult.Primary) return false;
         store.SetAutoEmptyRecycleBin(empty.IsChecked == true);
         if (closeRunningCheck?.IsChecked == true && runningApps.Count > 0)
-            await RunningAppDetector.CloseGracefullyAsync(runningApps);
+            return await store.WaitForCleaningAppsAsync(runningApps);
         return true;
     }
 }

@@ -41,15 +41,15 @@ public sealed partial class LargeFilesView : UserControl
         CleanSelectedBtn.IsBusy = Store.IsCleaning;
         if (Store.IsCleaning)
         {
-            CleanSelectedBtn.Content = Loc.T("Suppression en cours...", "Deleting...");
+            CleanSelectedBtn.Content = Loc.T("Nettoyage en cours", "Cleaning", "正在清理");
         }
         else
         {
             CleanSelectedBtn.Content = Store.SelectedLargeCount > 0
-                ? Loc.T($"Corbeille ({ByteFormatter.Format(Store.SelectedLargeBytes)})", $"Move to Trash ({ByteFormatter.Format(Store.SelectedLargeBytes)})")
+                ? Loc.Format($"Corbeille ({ByteFormatter.Format(Store.SelectedLargeBytes)})", $"Move to Trash ({ByteFormatter.Format(Store.SelectedLargeBytes)})")
                 : Loc.T("Envoyer à la Corbeille", "Move to Recycle Bin");
         }
-        CleanSelectedBtn.IsEnabled = Store.SelectedLargeCount > 0 && !Store.IsScanning;
+        CleanSelectedBtn.IsEnabled = Store.SelectedLargeCount > 0 && !Store.IsScanning && !Store.IsCleaning;
 
         ChipAll.Content = Loc.T("Tout", "All");
         ChipVideo.Content = Loc.T("Vidéos", "Videos");

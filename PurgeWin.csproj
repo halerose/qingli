@@ -37,6 +37,7 @@
     <Compile Remove="Tests\**\*.cs" />
     <Compile Include="Tests\UpdatePreview.cs" Condition="'$(UpdatePreview)' == 'true'" />
     <Compile Include="Tests\ScopeIntegrationProbe.cs" Condition="'$(UxTest)' == 'true'" />
+    <Compile Include="Tests\CleanProgressProbe.cs" Condition="'$(UxTest)' == 'true'" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.*" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.*" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.*" />
@@ -46,6 +47,7 @@
   <ItemGroup>
     <Content Include="Assets\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Resources\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Utilities\Strings.zh-Hans.json" WithCulture="false" LogicalName="PurgeWin.Utilities.Strings.zh-Hans.json" />
   </ItemGroup>
 
   <!-- Unpackaged WinUI views are indexed in this generated PRI. The SDK's

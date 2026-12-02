@@ -62,7 +62,7 @@ public sealed partial class PurgeStore
             for (int i = 0; i < apps.Count; i++)
             {
                 var app = apps[i];
-                CleaningLabel = Loc.T(
+                CleaningLabel = Loc.Format(
                     $"Désinstallation de {app.DisplayName} ({i + 1}/{apps.Count})…",
                     $"Uninstalling {app.DisplayName} ({i + 1}/{apps.Count})…");
 
@@ -126,7 +126,7 @@ public sealed partial class PurgeStore
                     "Nettoyage automatique des caches et données résiduelles…",
                     "Automatically cleaning caches and leftover data…");
                 var progress = new Progress<string>(name =>
-                    CleaningLabel = Loc.T($"Nettoyage de {name}…", $"Cleaning {name}…"));
+                    CleaningLabel = Loc.Format($"Nettoyage de {name}…", $"Cleaning {name}…"));
 
                 var sharedWithInstalled = InstalledApps
                     .Where(other => !uninstalledKeys.Contains(other.Key))

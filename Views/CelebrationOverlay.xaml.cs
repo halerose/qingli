@@ -44,7 +44,7 @@ public sealed partial class CelebrationOverlay : UserControl
             var freed = outcome.FreedBytes;
             TxtFreedBytes.Text = ByteFormatter.Format(freed);
             var count = outcome.MovedCount;
-            TxtItemCount.Text = Loc.T(
+            TxtItemCount.Text = Loc.Format(
                 $"{count} élément{(count > 1 ? "s" : "")} nettoyé{(count > 1 ? "s" : "")}",
                 $"{count} item{(count > 1 ? "s" : "")} cleaned");
             if (count == 0 && outcome.Failures.Count > 0)
@@ -59,7 +59,7 @@ public sealed partial class CelebrationOverlay : UserControl
                 if (string.IsNullOrEmpty(firstName)) firstName = first.Path;
                 var skipCount = outcome.Failures.Count;
                 SkippedBanner.Visibility = Visibility.Visible;
-                TxtSkippedSummary.Text = Loc.T(
+                TxtSkippedSummary.Text = Loc.Format(
                     $"{skipCount} élément{(skipCount > 1 ? "s" : "")} non nettoyé{(skipCount > 1 ? "s" : "")} ({firstName} : {first.Reason})",
                     $"{skipCount} item{(skipCount > 1 ? "s" : "")} skipped ({firstName}: {first.Reason})");
             }

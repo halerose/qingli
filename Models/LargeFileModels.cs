@@ -1,4 +1,4 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using PurgeWin.Theme;
@@ -31,7 +31,7 @@ public sealed partial class LargeFileItem : ObservableObject
     private string _folderFr = "";
     private string? _specialLabelFr;
     private string? _specialExplanationFr;
-    public required string Name { get => Loc.T(_nameFr, NameEn ?? _nameFr); init => _nameFr = value; }
+    public required string Name { get => NameEn is { } english ? Loc.T(_nameFr, english) : _nameFr; init => _nameFr = value; }
     public string NameFr => _nameFr;
     public string? NameEn { get; init; }
     public required string FolderDisplay { get => Loc.T(_folderFr, FolderDisplayEn ?? _folderFr); init => _folderFr = value; }
@@ -77,7 +77,7 @@ public sealed partial class LargeFileItem : ObservableObject
             if (IsDuplicate)
                 return IsDuplicateKeeper
                     ? Loc.T("Doublon · À garder", "Duplicate · Keep")
-                    : Loc.T($"Doublon ({DuplicateGroupCount} copies)", $"Duplicate ({DuplicateGroupCount} copies)");
+                    : Loc.Format($"Doublon ({DuplicateGroupCount} copies)", $"Duplicate ({DuplicateGroupCount} copies)");
             if (IsOneDriveSynced) return Loc.T("Synchronisé OneDrive", "Synced in OneDrive");
             if (!string.IsNullOrEmpty(SpecialLabel)) return SpecialLabel!;
             return CategoryDisplay(Category);

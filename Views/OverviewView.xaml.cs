@@ -37,11 +37,12 @@ public sealed partial class OverviewView : UserControl
             : Loc.T("Tout analyser", "Scan Everything");
         BtnScanAll.IsEnabled = !Store.IsCleaning && !Store.IsScanning && Store.HasActiveDrives;
 
+        long safeBytes = Store.SafeBytes;
         BtnCleanSafe.IsBusy = Store.IsCleaning;
         if (Store.IsCleaning)
         {
-            BtnCleanSafe.Content = Loc.T("Nettoyage en cours...", "Cleaning...");
-            CleaningBanner.Visibility = Visibility.Visible;
+            BtnCleanSafe.Content = Loc.T("Nettoyage en cours", "Cleaning", "正在清理");
+            CleaningBanner.Visibility = Store.ActiveClean is null ? Visibility.Visible : Visibility.Collapsed;
             TxtCleaningBannerTitle.Text = Loc.T("Nettoyage en cours...", "Cleaning in progress...");
             TxtCleaningBannerSub.Text = string.IsNullOrWhiteSpace(Store.CleaningLabel)
                 ? Loc.T("Suppression sécurisée vers la Corbeille...", "Safe removal to Recycle Bin...")
@@ -50,13 +51,17 @@ public sealed partial class OverviewView : UserControl
         else
         {
             CleaningBanner.Visibility = Visibility.Collapsed;
-            BtnCleanSafe.Content = Store.SafeBytes > 0
-                ? Loc.T($"Nettoyer ce qui est sûr ({ByteFormatter.Format(Store.SafeBytes)})", $"Clean Safe Items ({ByteFormatter.Format(Store.SafeBytes)})")
-                : Loc.T("Nettoyer les éléments sûrs", "Clean Safe Items");
+            string size = ByteFormatter.Format(safeBytes);
+            bool showEstimate = safeBytes > 0 || (Store.CachePhase == ScanPhase.Done && Store.DevPhase == ScanPhase.Done);
+            BtnCleanSafe.Content = (Store.AutoEmptyRecycleBin, showEstimate) switch
+            {
+                (true, true) => Loc.Format($"Nettoyer + vider la Corbeille ({size})", $"Clean + empty Recycle Bin ({size})"),
+                (true, false) => Loc.T("Nettoyer + vider la Corbeille", "Clean + empty Recycle Bin"),
+                (false, true) => Loc.Format($"Nettoyer ce qui est sûr ({size})", $"Clean Safe Items ({size})"),
+                _ => Loc.T("Nettoyer les éléments sûrs", "Clean Safe Items")
+            };
         }
-        BtnCleanSafe.IsEnabled = Store.SafeBytes > 0 && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
-        if (!Store.IsCleaning && Store.AutoEmptyRecycleBin)
-            BtnCleanSafe.Content = Loc.T("Nettoyer + vider la Corbeille", "Clean + empty Recycle Bin");
+        BtnCleanSafe.IsEnabled = safeBytes > 0 && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
 
         TxtCachesTitle.Text = Loc.T("Caches d'applications", "App Caches");
         TxtDevTitle.Text = Loc.T("Outils de développement", "Dev Tools");
@@ -69,14 +74,14 @@ public sealed partial class OverviewView : UserControl
             "Parcourir, rechercher et comparer les dossiers du périmètre",
             "Browse, search and compare folders in this scope");
 
-        TxtDiskUsed.Text = Loc.T($"{ByteFormatter.Format(Store.DiskUsed)} utilisés", $"{ByteFormatter.Format(Store.DiskUsed)} used");
-        TxtDiskTotal.Text = Loc.T($"sur {ByteFormatter.Format(Store.DiskTotal)}", $"of {ByteFormatter.Format(Store.DiskTotal)}");
-        TxtDiskFree.Text = Loc.T($"{ByteFormatter.Format(Store.DiskFree)} libres", $"{ByteFormatter.Format(Store.DiskFree)} free");
+        TxtDiskUsed.Text = Loc.Format($"{ByteFormatter.Format(Store.DiskUsed)} utilisés", $"{ByteFormatter.Format(Store.DiskUsed)} used");
+        TxtDiskTotal.Text = Loc.Format($"sur {ByteFormatter.Format(Store.DiskTotal)}", $"of {ByteFormatter.Format(Store.DiskTotal)}");
+        TxtDiskFree.Text = Loc.Format($"{ByteFormatter.Format(Store.DiskFree)} libres", $"{ByteFormatter.Format(Store.DiskFree)} free");
         if (Store.DiskTotal >= 0)
         {
-            TxtDiskUsed.Text = Loc.T($"{ByteFormatter.Format(Store.DiskUsed)} utilisés", $"{ByteFormatter.Format(Store.DiskUsed)} used");
-            TxtDiskTotal.Text = Loc.T($"sur {ByteFormatter.Format(Store.DiskTotal)}", $"of {ByteFormatter.Format(Store.DiskTotal)}");
-            TxtDiskFree.Text = Loc.T($"{ByteFormatter.Format(Store.DiskFree)} libres", $"{ByteFormatter.Format(Store.DiskFree)} free");
+            TxtDiskUsed.Text = Loc.Format($"{ByteFormatter.Format(Store.DiskUsed)} utilisés", $"{ByteFormatter.Format(Store.DiskUsed)} used");
+            TxtDiskTotal.Text = Loc.Format($"sur {ByteFormatter.Format(Store.DiskTotal)}", $"of {ByteFormatter.Format(Store.DiskTotal)}");
+            TxtDiskFree.Text = Loc.Format($"{ByteFormatter.Format(Store.DiskFree)} libres", $"{ByteFormatter.Format(Store.DiskFree)} free");
 
             double total = Math.Max(1.0, Store.DiskTotal);
             // Scans overlap (e.g. developer caches also appear in app data).
@@ -124,7 +129,7 @@ public sealed partial class OverviewView : UserControl
 
         TxtOptSubtitle.Text = Store.OptimizationSubtitle;
         TxtOptBadge.Text = Store.StartupItems.Count > 0
-            ? Loc.T($"{Store.EnabledStartupCount} actives", $"{Store.EnabledStartupCount} active")
+            ? Loc.Format($"{Store.EnabledStartupCount} actives", $"{Store.EnabledStartupCount} active")
             : Loc.T("Maintenance", "Maintenance");
     }
 
@@ -146,7 +151,7 @@ public sealed partial class OverviewView : UserControl
                 Title = Loc.T("Applications ouvertes détectées", "Running applications detected"),
                 Content = new TextBlock
                 {
-                    Text = Loc.T(
+                    Text = Loc.Format(
                         $"{names} sont en cours d'exécution. Les fermer proprement permet de nettoyer la totalité de leur cache sans fichier verrouillé.",
                         $"{names} are currently running. Closing them gracefully allows Purge to clean 100% of their cache without locked files."),
                     TextWrapping = TextWrapping.Wrap,
@@ -159,8 +164,7 @@ public sealed partial class OverviewView : UserControl
             };
             var res = await dlg.ShowAsync();
             if (res == ContentDialogResult.None) return;
-            if (res == ContentDialogResult.Primary)
-                await Services.RunningAppDetector.CloseGracefullyAsync(running);
+            if (res == ContentDialogResult.Primary && !await Store.WaitForCleaningAppsAsync(running)) return;
         }
         await Store.CleanSafeItemsAsync();
     }

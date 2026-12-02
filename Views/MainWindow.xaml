@@ -275,6 +275,8 @@
 
       <c:DriveScopeBar Grid.Row="2"/>
       <Grid Grid.Row="3" x:Name="DetailHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+      <c:CleanProgressFlyout Grid.Row="3" x:Name="CleanupProgress" Margin="24,0,24,20"
+                             MaxWidth="520" HorizontalAlignment="Stretch" VerticalAlignment="Bottom"/>
       <v:OnboardingOverlay Grid.RowSpan="4" x:Name="OnboardingControl" Visibility="Collapsed"/>
       <v:CelebrationOverlay Grid.RowSpan="4" x:Name="CelebrationControl" Visibility="Collapsed"/>
     </Grid>

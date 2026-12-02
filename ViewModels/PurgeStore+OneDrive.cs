@@ -34,13 +34,13 @@ public sealed partial class PurgeStore
 
     public string OneDriveSubtitle => OneDriveItems.Count == 0
         ? EmptyScanText(OneDrivePhase)
-        : Loc.T(
+        : Loc.Format(
             $"{OneDriveItems.Count} fichiers · {ByteFormatter.Format(OneDriveLocalBytes)} sur ce PC · {ByteFormatter.Format(OneDriveCloudOnlyBytes)} en ligne",
             $"{OneDriveItems.Count} files · {ByteFormatter.Format(OneDriveLocalBytes)} on this PC · {ByteFormatter.Format(OneDriveCloudOnlyBytes)} online-only");
 
     public string SelectedOneDriveSummaryText => SelectedOneDriveCount == 0
         ? Loc.T("Aucun élément sélectionné", "No items selected")
-        : Loc.T(
+        : Loc.Format(
             $"{SelectedOneDriveCount} sélectionné{(SelectedOneDriveCount > 1 ? "s" : "")} ({ByteFormatter.Format(SelectedOneDriveBytes)})",
             $"{SelectedOneDriveCount} selected ({ByteFormatter.Format(SelectedOneDriveBytes)})");
 

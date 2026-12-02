@@ -27,7 +27,7 @@ public sealed partial class SettingsView : UserControl
         var settings = PurgeStore.Shared.Settings;
         var history = PurgeStore.Shared.History;
 
-        CmbLang.SelectedIndex = Loc.IsEn ? 1 : 0;
+        CmbLang.SelectedValue = Loc.CurrentLanguage;
         TglStartup.IsOn = SystemIntegration.IsLaunchAtStartupEnabled();
         CmbSchedule.SelectedIndex = settings.ScheduledFrequency switch
         {
@@ -122,9 +122,11 @@ public sealed partial class SettingsView : UserControl
         TxtThemeLight.Text = Loc.T("Clair", "Light");
         TxtThemeDark.Text = Loc.T("Sombre", "Dark");
         TxtLangTitle.Text = Loc.T("Langue de l'interface", "Interface Language");
-        TxtLangSub.Text = Loc.T("Basculer instantanément entre le français et l'anglais", "Switch immediately between French and English");
-        LangFrItem.Content = Loc.T("Français", "French");
-        LangEnItem.Content = Loc.T("Anglais", "English");
+        TxtLangSub.Text = Loc.T("Choisissez la langue de l'interface.", "Choose the interface language.", "选择界面语言。");
+        bool wasLoading = _loading;
+        _loading = true;
+        CmbLang.SelectedValue = Loc.CurrentLanguage;
+        _loading = wasLoading;
 
         TxtSecAutomation.Text = Loc.T("Automatisation & Projets", "Automation & Projects");
         TxtStartupTitle.Text = Loc.T("Lancer au démarrage de Windows", "Launch at Windows Startup");
@@ -195,8 +197,8 @@ public sealed partial class SettingsView : UserControl
 
     private void CmbLang_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading || CmbLang is null) return;
-        PurgeStore.Shared.SetLanguage(CmbLang.SelectedIndex == 1 ? "en" : "fr");
+        if (_loading || CmbLang?.SelectedItem is not ComboBoxItem { Tag: string language }) return;
+        PurgeStore.Shared.SetLanguage(language);
     }
 
     private async void OnStartupToggled(object sender, RoutedEventArgs e)

@@ -27,7 +27,7 @@ public sealed partial class MainWindow
     {
         var store = PurgeStore.Shared;
         var context = store.CurrentScanContext;
-        var dialog = TrashDialog(Loc.T($"Vider la Corbeille · {store.ScopeTitle} ?", $"Empty Recycle Bin · {store.ScopeTitle}?"),
+        var dialog = TrashDialog(Loc.Format($"Vider la Corbeille · {store.ScopeTitle} ?", $"Empty Recycle Bin · {store.ScopeTitle}?"),
             Loc.T("Les éléments de ce périmètre seront supprimés définitivement, y compris ceux déjà présents avant le dernier nettoyage.",
                 "Items in this scope will be permanently deleted, including those present before the last cleanup."),
             Loc.T("Vider définitivement", "Permanently empty"));
@@ -39,7 +39,7 @@ public sealed partial class MainWindow
     {
         var store = PurgeStore.Shared;
         var context = store.CurrentScanContext;
-        var dialog = TrashDialog(Loc.T($"Restaurer · {store.ScopeTitle} ?", $"Restore · {store.ScopeTitle}?"),
+        var dialog = TrashDialog(Loc.Format($"Restaurer · {store.ScopeTitle} ?", $"Restore · {store.ScopeTitle}?"),
             Loc.T("Windows remettra les éléments de ce périmètre à leur emplacement d'origine. Les conflits éventuels seront à confirmer dans Windows.",
                 "Windows will return items in this scope to their original locations. Confirm any file conflicts in Windows."),
             Loc.T("Restaurer ce périmètre", "Restore this scope"));

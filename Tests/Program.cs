@@ -1,4 +1,5 @@
 using PurgeWin.Services;
+using PurgeWin.Utilities;
 
 if (args.Contains("--restore-fixture") || args.Contains("--restore-zero-fixture"))
 {
@@ -48,6 +49,36 @@ void Check(string name, bool result)
     Console.WriteLine($"{(result ? "PASS" : "FAIL")}: {name}");
     if (!result) failed++;
 }
+var cleanRun = new CleanProgress(5);
+var positions = new List<int>();
+foreach (var batch in new[] { new[] { "Cache A", "Cache B" }, new[] { "Path", "Path", "Path" } })
+{
+    foreach (var title in cleanRun.Track(batch, name => name))
+    {
+        var state = cleanRun.Snapshot;
+        Check("Current clean item and fixed total", state.Title == title && state.Total == 5);
+        positions.Add(state.Processed);
+    }
+}
+Check("Cleanup counts across cache and path batches", positions.SequenceEqual(new[] { 0, 1, 2, 3, 4 }) && cleanRun.Snapshot.Processed == 5);
+var interrupted = new CleanProgress(1);
+foreach (var _ in interrupted.Track(new[] { "Interrupted" }, name => name)) break;
+Check("Interrupted item is not counted as finished", interrupted.Snapshot.Processed == 0);
+Loc.SetLanguage("zh-CN");
+Check("Simplified Chinese language tags normalize to zh", Loc.CurrentLanguage == "zh");
+Check("Simplified Chinese translates UI strings", Loc.T("Vue d'ensemble", "Overview") == "总览");
+string sampleFileSize = "4 GB";
+Check("Simplified Chinese formats scan counts", Loc.Format("3 fichiers", $"{3} files · {sampleFileSize} total") == "3 个文件 · 共 4 GB");
+Check("Simplified Chinese preserves English fallback", Loc.T("Inconnu", "A string missing from the catalog") == "A string missing from the catalog");
+Check("Simplified Chinese uses standard byte units", ByteFormatter.Format(1_500_000) == "1.5 MB");
+var folderWithInterfaceName = new PurgeWin.Models.EverythingElseFolder("sample", "Settings", @"C:\Settings",
+    "", "", PurgeWin.Models.EverythingElseBucket.YourFiles, 0);
+Check("Chinese interface preserves actual folder names", folderWithInterfaceName.DisplayName == "Settings");
+Loc.SetLanguage("fr");
+Check("French retains the original translation", Loc.T("Vue d'ensemble", "Overview") == "Vue d'ensemble");
+Loc.SetLanguage("en");
+Check("English retains the original translation", Loc.T("Vue d'ensemble", "Overview") == "Overview");
+Loc.SetLanguage("fr");
 Check("Version comes from the running assembly", UpdateService.CurrentVersion == "1.0.3");
 Check("Three and four part versions are equal", UpdateService.CompareVersions("1.0.3", "1.0.3.0") == 0);
 Check("Same version is never an update", UpdateService.CompareVersions("1.0.3", "1.0.3") == 0);

@@ -34,7 +34,7 @@ public static class UninstallReviewDialog
                 ? Loc.T(
                     "Purge va désinstaller cette application puis nettoyer automatiquement ses caches et dossiers résiduels en une seule opération.",
                     "Purge will uninstall this application and automatically clean its associated caches and leftover folders in a single pass.")
-                : Loc.T(
+                : Loc.Format(
                     $"Purge va désinstaller ces {apps.Count} applications à la suite, puis nettoyer automatiquement tous leurs caches et dossiers résiduels en même temps.",
                     $"Purge will uninstall all {apps.Count} selected applications sequentially, then automatically clean their caches and leftover folders at once."),
             FontSize = 12,
@@ -61,7 +61,7 @@ public static class UninstallReviewDialog
             {
                 titleStack.Children.Add(new TextBlock
                 {
-                    Text = Loc.T(
+                    Text = Loc.Format(
                         $"{app.Leftovers.Count} dossier(s) AppData/cache ({ByteFormatter.Format(app.LeftoverBytes)})",
                         $"{app.Leftovers.Count} AppData/cache folder(s) ({ByteFormatter.Format(app.LeftoverBytes)})"),
                     FontSize = 11,
@@ -102,7 +102,7 @@ public static class UninstallReviewDialog
         {
             IsChecked = true,
             Content = leftoverFolders > 0
-                ? Loc.T(
+                ? Loc.Format(
                     $"Nettoyer aussi les caches et dossiers résiduels ({leftoverFolders} dossier(s) · {ByteFormatter.Format(leftoverBytes)})",
                     $"Also clean associated caches and leftover folders ({leftoverFolders} folder(s) · {ByteFormatter.Format(leftoverBytes)})")
                 : Loc.T(
@@ -123,8 +123,8 @@ public static class UninstallReviewDialog
         panel.Children.Add(silentCheck);
 
         var title = apps.Count == 1
-            ? Loc.T($"Désinstaller {apps[0].DisplayName} ?", $"Uninstall {apps[0].DisplayName}?")
-            : Loc.T($"Désinstaller {apps.Count} applications ({ByteFormatter.Format(totalBytes)}) ?",
+            ? Loc.Format($"Désinstaller {apps[0].DisplayName} ?", $"Uninstall {apps[0].DisplayName}?")
+            : Loc.Format($"Désinstaller {apps.Count} applications ({ByteFormatter.Format(totalBytes)}) ?",
                     $"Uninstall {apps.Count} applications ({ByteFormatter.Format(totalBytes)})?");
 
         var dialog = new ContentDialog
@@ -135,7 +135,7 @@ public static class UninstallReviewDialog
             Content = panel,
             PrimaryButtonText = apps.Count == 1
                 ? Loc.T("Désinstaller et nettoyer", "Uninstall & clean")
-                : Loc.T($"Tout désinstaller ({apps.Count})", $"Uninstall all ({apps.Count})"),
+                : Loc.Format($"Tout désinstaller ({apps.Count})", $"Uninstall all ({apps.Count})"),
             IsPrimaryButtonEnabled = anyCanUninstall || leftoverFolders > 0,
             CloseButtonText = Loc.T("Annuler", "Cancel"),
             DefaultButton = ContentDialogButton.Primary,

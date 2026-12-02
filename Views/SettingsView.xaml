@@ -84,10 +84,11 @@
                 <TextBlock x:Name="TxtLangTitle" Text="Langue de l'interface" Style="{StaticResource RowTitleText}" TextWrapping="Wrap"/>
                 <TextBlock x:Name="TxtLangSub" Text="Basculer instantanément entre le français et l'anglais" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
               </StackPanel>
-              <ComboBox x:Name="CmbLang" Grid.Column="1" SelectionChanged="CmbLang_SelectionChanged"
+              <ComboBox x:Name="CmbLang" Grid.Column="1" SelectedValuePath="Tag" SelectionChanged="CmbLang_SelectionChanged"
                         Height="30" CornerRadius="{StaticResource RadiusMd}" FontSize="13" VerticalAlignment="Center">
-                <ComboBoxItem x:Name="LangFrItem" Content="Français"/>
-                <ComboBoxItem x:Name="LangEnItem" Content="Anglais"/>
+                <ComboBoxItem Tag="fr" Content="Français"/>
+                <ComboBoxItem Tag="en" Content="English"/>
+                <ComboBoxItem Tag="zh" Content="简体中文"/>
               </ComboBox>
             </Grid>
           </StackPanel>

@@ -44,15 +44,15 @@ public sealed partial class AppCachesView : UserControl
         BtnCleanSelected.IsBusy = store.IsCleaning;
         if (store.IsCleaning)
         {
-            BtnCleanSelected.Content = Loc.T("Nettoyage en cours...", "Cleaning...");
+            BtnCleanSelected.Content = Loc.T("Nettoyage en cours", "Cleaning", "正在清理");
         }
         else
         {
             BtnCleanSelected.Content = store.SelectedBytes > 0
-                ? Loc.T($"Nettoyer ({ByteFormatter.Format(store.SelectedBytes)})", $"Clean ({ByteFormatter.Format(store.SelectedBytes)})")
+                ? Loc.Format($"Nettoyer ({ByteFormatter.Format(store.SelectedBytes)})", $"Clean ({ByteFormatter.Format(store.SelectedBytes)})")
                 : Loc.T("Nettoyer la sélection", "Clean Selected");
         }
-        BtnCleanSelected.IsEnabled = store.SelectedCount > 0 && !store.IsScanning;
+        BtnCleanSelected.IsEnabled = store.SelectedCount > 0 && !store.IsScanning && !store.IsCleaning;
 
         ChkSelectAll.Content = Loc.T("Tout sélectionner", "Select All");
         SortLargestItem.Content = Loc.T("Plus volumineux", "Largest");

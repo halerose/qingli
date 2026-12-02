@@ -65,22 +65,22 @@ public sealed partial class PurgeStore
 
     public string CacheSubtitle => CacheItems.Count == 0
         ? EmptyScanText(CachePhase)
-        : Loc.T($"{CacheItems.Count} éléments · {ByteFormatter.Format(CacheBytes)} récupérables",
+        : Loc.Format($"{CacheItems.Count} éléments · {ByteFormatter.Format(CacheBytes)} récupérables",
                 $"{CacheItems.Count} items · {ByteFormatter.Format(CacheBytes)} reclaimable");
 
     public string DevSubtitle => DevItems.Count == 0
         ? EmptyScanText(DevPhase)
-        : Loc.T($"{DevItems.Count} éléments · {ByteFormatter.Format(DevBytes)} récupérables",
+        : Loc.Format($"{DevItems.Count} éléments · {ByteFormatter.Format(DevBytes)} récupérables",
                 $"{DevItems.Count} items · {ByteFormatter.Format(DevBytes)} reclaimable");
 
     public string LargeSubtitle => LargeFileItems.Count == 0
         ? EmptyScanText(LargePhase)
-        : Loc.T($"{LargeFileItems.Count} fichiers · {ByteFormatter.Format(LargeFileBytes)} au total",
+        : Loc.Format($"{LargeFileItems.Count} fichiers · {ByteFormatter.Format(LargeFileBytes)} au total",
                 $"{LargeFileItems.Count} files · {ByteFormatter.Format(LargeFileBytes)} total");
 
     public string UninstallSubtitle => (InstalledApps.Count + OrphanLeftovers.Count + CliTools.Count) == 0
         ? EmptyScanText(UninstallPhase)
-        : Loc.T($"{InstalledApps.Count} apps · {OrphanLeftovers.Count} restes possibles · {CliTools.Count} outils CLI",
+        : Loc.Format($"{InstalledApps.Count} apps · {OrphanLeftovers.Count} restes possibles · {CliTools.Count} outils CLI",
                 $"{InstalledApps.Count} apps · {OrphanLeftovers.Count} possible leftovers · {CliTools.Count} CLI tools");
 
     private static string EmptyScanText(ScanPhase phase) => phase switch
@@ -98,7 +98,7 @@ public sealed partial class PurgeStore
 
     private static string FormatSelected(int count, long bytes) => count == 0
         ? Loc.T("Aucun élément sélectionné", "No items selected")
-        : Loc.T($"{count} sélectionné{(count > 1 ? "s" : "")} ({ByteFormatter.Format(bytes)})",
+        : Loc.Format($"{count} sélectionné{(count > 1 ? "s" : "")} ({ByteFormatter.Format(bytes)})",
                 $"{count} selected ({ByteFormatter.Format(bytes)})");
 
     public void SetFilter(SafetyFilter filter) { CurrentFilter = filter; ApplyFilter(); }

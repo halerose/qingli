@@ -43,6 +43,7 @@ public sealed partial class MainWindow : Window
 
         ThemeBrushes.ApplyAppearance(store.Settings.Appearance, this);
         InitLogoAnimation();
+        CleanupProgress.SetProgress(store.ActiveClean);
         SyncSidebarTexts();
         UpdateActiveTabUI();
         UpdateTrashSummary();
@@ -50,6 +51,11 @@ public sealed partial class MainWindow : Window
         InitializeUpdateDetection();
 
 #if PURGE_UX_TEST
+        if (Environment.GetCommandLineArgs().Contains("--clean-progress-probe"))
+        {
+            _ = RunCleanProgressProbeAsync();
+            return;
+        }
         if (Environment.GetCommandLineArgs().Contains("--scope-probe"))
         {
             _ = ScopeIntegrationProbe.RunAsync(this);
@@ -148,12 +154,13 @@ public sealed partial class MainWindow : Window
 
     private void SyncSidebarTexts()
     {
-        TxtLangBadge.Text = Loc.IsEn ? "EN" : "FR";
+        TxtLangBadge.Text = Loc.CurrentLanguage switch { "zh" => "中文", "fr" => "FR", _ => "EN" };
+        var switchLanguage = Loc.T("Passer en anglais", "Switch to Simplified Chinese", "切换为法语");
         ToolTipService.SetToolTip(BtnThemeToggle, Loc.T("Changer le thème clair ou sombre", "Switch between light and dark themes"));
-        ToolTipService.SetToolTip(BtnLangToggle, Loc.IsEn ? "Switch to French" : "Passer en anglais");
+        ToolTipService.SetToolTip(BtnLangToggle, switchLanguage);
         ToolTipService.SetToolTip(BtnOpenRecycleBin, Loc.T("Gérer la Corbeille Windows", "Manage Windows Recycle Bin"));
         AutomationProperties.SetName(BtnThemeToggle, Loc.T("Changer de thème", "Change theme"));
-        AutomationProperties.SetName(BtnLangToggle, Loc.IsEn ? "Switch to French" : "Passer en anglais");
+        AutomationProperties.SetName(BtnLangToggle, switchLanguage);
         AutomationProperties.SetName(BtnOpenRecycleBin, Loc.T("Gérer la Corbeille Windows", "Manage Windows Recycle Bin"));
         TxtNavOverview.Text = Loc.T("Vue d'ensemble", "Overview");
         TxtSecClean.Text = Loc.T("Nettoyer", "Clean");
@@ -170,6 +177,7 @@ public sealed partial class MainWindow : Window
         UpdateTrashSummary();
         UpdateBadges();
         UpdateLogoCleaningState();
+        CleanupProgress.RefreshProgress();
         OnThemeUpdated();
     }
 
@@ -181,7 +189,9 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (e.PropertyName is nameof(PurgeStore.SelectedTab) or nameof(PurgeStore.OverviewPage))
+        if (e.PropertyName == nameof(PurgeStore.ActiveClean))
+            CleanupProgress.SetProgress(PurgeStore.Shared.ActiveClean);
+        else if (e.PropertyName is nameof(PurgeStore.SelectedTab) or nameof(PurgeStore.OverviewPage))
             UpdateActiveTabUI();
         else if (e.PropertyName is nameof(PurgeStore.TrashBytes) or nameof(PurgeStore.TrashItemCount))
             UpdateTrashSummary();
@@ -201,8 +211,8 @@ public sealed partial class MainWindow : Window
     {
         var bytes = PurgeStore.Shared.TrashBytes;
         TxtTrashSummary.Text = bytes > 0
-            ? Loc.T($"Corbeille · {ByteFormatter.Format(bytes)}", $"Recycle Bin · {ByteFormatter.Format(bytes)}")
-            : PurgeStore.Shared.TrashItemCount > 0 ? Loc.T($"Corbeille · {PurgeStore.Shared.TrashItemCount} éléments", $"Recycle Bin · {PurgeStore.Shared.TrashItemCount} items")
+            ? Loc.Format($"Corbeille · {ByteFormatter.Format(bytes)}", $"Recycle Bin · {ByteFormatter.Format(bytes)}")
+            : PurgeStore.Shared.TrashItemCount > 0 ? Loc.Format($"Corbeille · {PurgeStore.Shared.TrashItemCount} éléments", $"Recycle Bin · {PurgeStore.Shared.TrashItemCount} items")
             : Loc.T("Corbeille · vide", "Recycle Bin · empty");
     }
 
@@ -216,7 +226,7 @@ public sealed partial class MainWindow : Window
         long uninstTotal = s.InstalledAppBytes + s.LeftoverBytes;
         TxtUninstallBadge.Text = uninstTotal > 0 ? ByteFormatter.Format(uninstTotal) : "";
         TxtOptimizationBadge.Text = s.EnabledStartupCount > 0 ? s.EnabledStartupCount.ToString() : "";
-        _trayIcon?.UpdateTooltip(Loc.T(
+        _trayIcon?.UpdateTooltip(Loc.Format(
             $"Purge · {ByteFormatter.Format(s.DiskFree)} libres",
             $"Purge · {ByteFormatter.Format(s.DiskFree)} free"));
     }
@@ -269,7 +279,7 @@ public sealed partial class MainWindow : Window
     }
 
     private void BtnLangToggle_Click(object sender, RoutedEventArgs e) =>
-        PurgeStore.Shared.SetLanguage(Loc.IsEn ? "fr" : "en");
+        PurgeStore.Shared.SetLanguage(Loc.CurrentLanguage switch { "fr" => "en", "en" => "zh", _ => "fr" });
 
     private void BtnOpenRecycleBin_Click(object sender, RoutedEventArgs e)
     {

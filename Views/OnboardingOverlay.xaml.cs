@@ -82,15 +82,15 @@ public sealed partial class OnboardingOverlay : UserControl
             ComparisonChip.Visibility = Visibility.Collapsed;
         }
 
-        TxtSafeLine.Text = Loc.T(
+        TxtSafeLine.Text = Loc.Format(
             $"{ByteFormatter.Format(safe)} sûrs à nettoyer immédiatement ({Store.SafeCount} éléments)",
             $"{ByteFormatter.Format(safe)} safe to clean right now ({Store.SafeCount} items)");
-        TxtReviewLine.Text = Loc.T(
+        TxtReviewLine.Text = Loc.Format(
             $"Plus {ByteFormatter.Format(Math.Max(0, total - safe))} dans les projets de dev, fichiers volumineux et restes d'apps.",
             $"Plus {ByteFormatter.Format(Math.Max(0, total - safe))} across dev projects, large files, and app leftovers.");
 
         BtnCleanSafeNow.Content = safe > 0
-            ? Loc.T($"Envoyer {ByteFormatter.Format(safe)} à la Corbeille", $"Move {ByteFormatter.Format(safe)} to Recycle Bin")
+            ? Loc.Format($"Envoyer {ByteFormatter.Format(safe)} à la Corbeille", $"Move {ByteFormatter.Format(safe)} to Recycle Bin")
             : Loc.T("Continuer", "Continue");
     }
 

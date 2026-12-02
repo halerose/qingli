@@ -102,7 +102,7 @@ public sealed partial class InstalledAppItem : ObservableObject
                 ? Loc.T("Application installée", "Installed app")
                 : Publisher;
             return Leftovers.Count > 0
-                ? Loc.T(
+                ? Loc.Format(
                     $"{pub} · {Leftovers.Count} dossier{(Leftovers.Count > 1 ? "s" : "")} de données ({ByteFormatter.Format(LeftoverBytes)})",
                     $"{pub} · {Leftovers.Count} data folder{(Leftovers.Count > 1 ? "s" : "")} ({ByteFormatter.Format(LeftoverBytes)})")
                 : pub;
