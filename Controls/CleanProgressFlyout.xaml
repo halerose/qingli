@@ -18,7 +18,8 @@
         <TextBlock x:Name="ProgressCount" Grid.Column="1" VerticalAlignment="Center"
                    Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}"/>
       </Grid>
-      <ProgressBar x:Name="ProgressBar" Minimum="0" HorizontalAlignment="Stretch"/>
+      <ProgressBar x:Name="ProgressBar" Minimum="0" HorizontalAlignment="Stretch"
+                   Foreground="{ThemeResource ActionPrimary}" Background="{ThemeResource BorderStrong}"/>
     </StackPanel>
   </Border>
 </UserControl>

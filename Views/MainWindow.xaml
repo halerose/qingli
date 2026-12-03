@@ -197,6 +197,20 @@
               Background="{ThemeResource FillSecondary}" BorderThickness="0"
               CornerRadius="{StaticResource RadiusLg}"
               ToolTipService.ToolTip="Gérer la Corbeille Windows">
+        <Button.Resources>
+          <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+              <ResourceDictionary x:Key="Light">
+                <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="FillSecondaryHover"/>
+                <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="FillSecondaryPressed"/>
+              </ResourceDictionary>
+              <ResourceDictionary x:Key="Dark">
+                <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="FillSecondaryHover"/>
+                <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="FillSecondaryPressed"/>
+              </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+          </ResourceDictionary>
+        </Button.Resources>
         <Button.Flyout>
           <MenuFlyout x:Name="TrashMenu" Opening="OnTrashMenuOpening">
             <MenuFlyoutItem x:Name="TrashScopeLabel" Text="Corbeille du périmètre" IsEnabled="False"/>

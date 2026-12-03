@@ -9,9 +9,6 @@ namespace PurgeWin.Services;
 public static class StartupManagerService
 {
     private const string RunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string ApprovedRunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-    private const string ApprovedRun32SubKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32";
-    private const string ApprovedFolderSubKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder";
 
     public static bool IsElevated
     {
@@ -33,16 +30,16 @@ public static class StartupManagerService
             bool admin = IsElevated;
 
             ReadRegistryRun(items, RegistryHive.CurrentUser, RegistryView.Default,
-                ApprovedRunSubKey, StartupSourceKind.CurrentUserRun, canToggle: true, token);
+                StartupApproval.RunSubKey, StartupSourceKind.CurrentUserRun, requiresElevation: false, token);
             ReadRegistryRun(items, RegistryHive.LocalMachine, RegistryView.Registry64,
-                ApprovedRunSubKey, StartupSourceKind.LocalMachineRun, canToggle: admin, token);
+                StartupApproval.RunSubKey, StartupSourceKind.LocalMachineRun, requiresElevation: !admin, token);
             ReadRegistryRun(items, RegistryHive.LocalMachine, RegistryView.Registry32,
-                ApprovedRun32SubKey, StartupSourceKind.LocalMachineRun32, canToggle: admin, token);
+                StartupApproval.Run32SubKey, StartupSourceKind.LocalMachineRun32, requiresElevation: !admin, token);
 
             ReadStartupFolder(items, Environment.GetFolderPath(Environment.SpecialFolder.Startup),
-                RegistryHive.CurrentUser, StartupSourceKind.UserStartupFolder, canToggle: true, token);
+                RegistryHive.CurrentUser, StartupSourceKind.UserStartupFolder, requiresElevation: false, token);
             ReadStartupFolder(items, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup),
-                RegistryHive.LocalMachine, StartupSourceKind.CommonStartupFolder, canToggle: admin, token);
+                RegistryHive.LocalMachine, StartupSourceKind.CommonStartupFolder, requiresElevation: !admin, token);
             await PackagedStartupTaskService.ScanAsync(items, token);
 
             return items
@@ -52,53 +49,58 @@ public static class StartupManagerService
                 .ToList();
         }, token);
 
-    public static bool SetStartupEnabled(StartupAppItem item, bool enabled)
+    internal static async Task<StartupChangeResult> SetStartupEnabledAsync(StartupAppItem item, bool enabled)
     {
-        if (!item.CanToggle) return false;
+        if (!item.CanToggle) return StartupChangeResult.Failed;
         if (item.IsPackagedTask)
-        {
-            if (!PackagedStartupTaskService.SetEnabled(item, enabled)) return false;
-            item.IsEnabled = enabled;
-            return true;
-        }
+            return PackagedStartupTaskService.SetEnabled(item, enabled) ? StartupChangeResult.Applied : StartupChangeResult.Failed;
+
         var (hive, view, subKey) = item.SourceKind switch
         {
-            StartupSourceKind.CurrentUserRun => (RegistryHive.CurrentUser, RegistryView.Default, ApprovedRunSubKey),
-            StartupSourceKind.UserStartupFolder => (RegistryHive.CurrentUser, RegistryView.Default, ApprovedFolderSubKey),
-            StartupSourceKind.LocalMachineRun => (RegistryHive.LocalMachine, RegistryView.Registry64, ApprovedRunSubKey),
-            StartupSourceKind.LocalMachineRun32 => (RegistryHive.LocalMachine, RegistryView.Registry64, ApprovedRun32SubKey),
-            StartupSourceKind.CommonStartupFolder => (RegistryHive.LocalMachine, RegistryView.Registry64, ApprovedFolderSubKey),
+            StartupSourceKind.CurrentUserRun => (RegistryHive.CurrentUser, RegistryView.Default, StartupApproval.RunSubKey),
+            StartupSourceKind.UserStartupFolder => (RegistryHive.CurrentUser, RegistryView.Default, StartupApproval.FolderSubKey),
+            StartupSourceKind.LocalMachineRun => (RegistryHive.LocalMachine, RegistryView.Registry64, StartupApproval.RunSubKey),
+            StartupSourceKind.LocalMachineRun32 => (RegistryHive.LocalMachine, RegistryView.Registry64, StartupApproval.Run32SubKey),
+            StartupSourceKind.CommonStartupFolder => (RegistryHive.LocalMachine, RegistryView.Registry64, StartupApproval.FolderSubKey),
             _ => (RegistryHive.CurrentUser, RegistryView.Default, (string?)null),
         };
-        if (subKey is null) return false;
+        if (subKey is null) return StartupChangeResult.Failed;
+        if (hive == RegistryHive.LocalMachine && !IsElevated)
+        {
+            if (!HasCurrentSystemRegistration(item)) return StartupChangeResult.Failed;
+            return await StartupApproval.ApplyElevatedAsync(subKey, item.ValueName, enabled);
+        }
 
         try
         {
             using var baseKey = RegistryKey.OpenBaseKey(hive, view);
             using var approvedKey = baseKey.CreateSubKey(subKey, writable: true);
-            if (approvedKey is null) return false;
+            if (approvedKey is null) return StartupChangeResult.Failed;
+            approvedKey.SetValue(item.ValueName, StartupApproval.CreatePayload(enabled), RegistryValueKind.Binary);
+            return StartupChangeResult.Applied;
+        }
+        catch { return StartupChangeResult.Failed; }
+    }
 
-            var payload = new byte[12];
-            if (enabled)
-            {
-                payload[0] = 0x02;
-            }
-            else
-            {
-                payload[0] = 0x03;
-                var fileTime = BitConverter.GetBytes(DateTime.UtcNow.ToFileTimeUtc());
-                Buffer.BlockCopy(fileTime, 0, payload, 4, 8);
-            }
-            approvedKey.SetValue(item.ValueName, payload, RegistryValueKind.Binary);
-            item.IsEnabled = enabled;
-            return true;
+    private static bool HasCurrentSystemRegistration(StartupAppItem item)
+    {
+        if (item.SourceKind == StartupSourceKind.CommonStartupFolder)
+            return File.Exists(item.Command);
+
+        try
+        {
+            var view = item.SourceKind == StartupSourceKind.LocalMachineRun32 ? RegistryView.Registry32 : RegistryView.Registry64;
+            using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view);
+            using var run = machine.OpenSubKey(RunSubKey);
+            var command = (run?.GetValue(item.ValueName) as string)?.Trim();
+            return string.Equals(command, item.Command, StringComparison.Ordinal);
         }
         catch { return false; }
     }
 
     private static void ReadRegistryRun(
         List<StartupAppItem> list, RegistryHive hive, RegistryView view,
-        string approvedSubKey, StartupSourceKind kind, bool canToggle, CancellationToken token)
+        string approvedSubKey, StartupSourceKind kind, bool requiresElevation, CancellationToken token)
     {
         try
         {
@@ -118,9 +120,7 @@ public static class StartupManagerService
 
                 var exePath = ExtractExecutablePath(cmd);
                 var (friendlyName, publisher) = ReadFileMetadata(exePath, valueName);
-                var iconPath = !string.IsNullOrEmpty(exePath) && File.Exists(exePath)
-                    ? AppIconService.GetAppIconPath($"startup_{kind}_{valueName}", friendlyName, exePath, Path.GetDirectoryName(exePath))
-                    : null;
+                var iconPath = exePath is null ? null : AppIconService.GetStartupIconPath(StartupShortcut.GetTargetPath(exePath) ?? exePath);
                 bool isEnabled = IsStartupApproved(approvedKey, valueName);
 
                 list.Add(new StartupAppItem
@@ -133,7 +133,8 @@ public static class StartupManagerService
                     ExecutablePath = exePath,
                     IconPath = iconPath,
                     SourceKind = kind,
-                    CanToggle = canToggle,
+                    CanToggle = true,
+                    RequiresElevation = requiresElevation,
                     IsEnabled = isEnabled,
                 });
             }
@@ -144,13 +145,13 @@ public static class StartupManagerService
 
     private static void ReadStartupFolder(
         List<StartupAppItem> list, string folder, RegistryHive approvedHive,
-        StartupSourceKind kind, bool canToggle, CancellationToken token)
+        StartupSourceKind kind, bool requiresElevation, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
         try
         {
             using var baseKey = RegistryKey.OpenBaseKey(approvedHive, RegistryView.Registry64);
-            using var approvedKey = baseKey.OpenSubKey(ApprovedFolderSubKey);
+            using var approvedKey = baseKey.OpenSubKey(StartupApproval.FolderSubKey);
 
             foreach (var file in Directory.EnumerateFiles(folder))
             {
@@ -160,7 +161,8 @@ public static class StartupManagerService
 
                 var displayName = Path.GetFileNameWithoutExtension(file);
                 var (_, publisher) = ReadFileMetadata(file, displayName);
-                var iconPath = AppIconService.GetAppIconPath($"startup_{kind}_{fileName}", displayName, file, folder);
+                var targetPath = StartupShortcut.GetTargetPath(file) ?? file;
+                var iconPath = AppIconService.GetStartupIconPath(targetPath);
                 bool isEnabled = IsStartupApproved(approvedKey, fileName);
 
                 list.Add(new StartupAppItem
@@ -170,10 +172,11 @@ public static class StartupManagerService
                     DisplayName = displayName,
                     Publisher = publisher,
                     Command = file,
-                    ExecutablePath = file,
+                    ExecutablePath = targetPath,
                     IconPath = iconPath,
                     SourceKind = kind,
-                    CanToggle = canToggle,
+                    CanToggle = true,
+                    RequiresElevation = requiresElevation,
                     IsEnabled = isEnabled,
                 });
             }

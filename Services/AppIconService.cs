@@ -69,6 +69,16 @@ public static class AppIconService
         return null;
     }
 
+    internal static string? GetStartupIconPath(string? sourcePath)
+    {
+        if (!File.Exists(sourcePath) || Path.GetExtension(sourcePath).ToLowerInvariant() is ".lnk" or ".url" or ".website" or ".appref-ms")
+            return null;
+
+        // Keep executable icons separate from previously cached shortcut icons.
+        var cachePath = Path.Combine(CacheDir, $"{ComputeHash("startup-file:" + sourcePath)}.png");
+        return File.Exists(cachePath) || TryExtractAndSave(sourcePath, cachePath) ? cachePath : null;
+    }
+
     internal static async Task<byte[]?> ReadPackagedIconAsync(Package package, string? applicationId, CancellationToken token)
     {
         var size = new Windows.Foundation.Size(64, 64);

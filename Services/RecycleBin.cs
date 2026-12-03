@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using PurgeWin.Utilities;
 
 namespace PurgeWin.Services;
 
@@ -86,13 +87,16 @@ public static partial class RecycleBin
             aborted = op.fAnyOperationsAborted;
         }
 
-        if (aborted) return "Annulé : l'élément ne pouvait pas aller dans la Corbeille";
+        if (aborted) return Loc.T("Annulé : l'élément ne pouvait pas aller dans la Corbeille",
+            "Canceled: the item could not be moved to the Recycle Bin");
         // Do not claim success just because the original path disappeared:
         // Windows may have completed only part of a failing shell operation.
-        if (result != 0) return $"Impossible de déplacer (code 0x{result:X})";
+        if (result != 0) return Loc.Format($"Impossible de déplacer (code 0x{result:X})",
+            $"Could not move to Recycle Bin (code 0x{result:X})");
         if (File.Exists(path) || Directory.Exists(path))
         {
-            return "Utilisé par une application ouverte : en partie conservé";
+            return Loc.T("Utilisé par une application ouverte : en partie conservé",
+                "In use by an open app: partially kept");
         }
         return null;
     }
