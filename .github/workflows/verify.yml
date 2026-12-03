@@ -3,19 +3,40 @@ name: Verify Purge changes
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   windows-checks:
-    runs-on: windows-latest
+    runs-on: windows-2025
+    timeout-minutes: 20
+
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
 
       - name: Install .NET 10
-        uses: actions/setup-dotnet@v4
+        id: dotnet
+        uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
         with:
           dotnet-version: '10.0.x'
+
+      - name: Select the installed SDK
+        env:
+          CI_DOTNET_SDK: ${{ steps.dotnet.outputs.dotnet-version }}
+        run: |
+          # The runner may include a newer SDK than the one this job installs.
+          if (!(Test-Path -LiteralPath global.json)) {
+            @{ sdk = @{ version = $env:CI_DOTNET_SDK; rollForward = 'disable' } } |
+              ConvertTo-Json | Set-Content -LiteralPath global.json
+          }
+          dotnet --info
 
       - name: Run non-destructive regression tests
         run: dotnet run --project Tests/UpdateTests.csproj -v quiet
@@ -25,3 +46,23 @@ jobs:
 
       - name: Build Windows app
         run: dotnet build PurgeWin.csproj -c Release -r win-x64 -p:Platform=x64 --no-restore
+
+      - name: Publish Windows app
+        run: dotnet publish PurgeWin.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true --no-restore -o artifacts/win-x64
+
+      - name: Verify published files
+        run: |
+          $requiredFiles = @(
+            'Purge.exe'
+            'Purge.dll'
+            'Purge.pri'
+            'Microsoft.UI.Xaml.dll'
+            'Resources/windows-cache-catalog.json'
+          )
+          foreach ($file in $requiredFiles) {
+            $path = Join-Path 'artifacts/win-x64' $file
+            if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "Missing publish file: $path"
+            }
+            Write-Output "Verified $path"
+          }
