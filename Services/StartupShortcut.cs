@@ -12,13 +12,15 @@ internal static class StartupShortcut
 
     public static string? GetTargetPath(string path)
     {
-        if (!Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase)
+            || StartupScanPath.GetLocalPath(path) is not { } localPath)
+            return null;
 
         ShellLink? link = null;
         try
         {
             link = new ShellLink();
-            ((IPersistFile)link).Load(path, ReadOnly);
+            ((IPersistFile)link).Load(localPath, ReadOnly);
             var buffer = new StringBuilder(MaxShellPath);
 
             // Read the stored path without asking the shell to locate a moved target.

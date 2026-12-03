@@ -19,6 +19,7 @@
     <Compile Include="..\Services\GitWorktreeInspector.cs" Link="Services\GitWorktreeInspector.cs" />
     <Compile Include="..\Services\PackagedStartupTasks.cs" Link="Services\PackagedStartupTasks.cs" />
     <Compile Include="..\Services\StartupShortcut.cs" Link="Services\StartupShortcut.cs" />
+    <Compile Include="..\Services\StartupScanPath.cs" Link="Services\StartupScanPath.cs" />
     <Compile Include="..\Services\StartupApproval.cs" Link="Services\StartupApproval.cs" />
     <Compile Include="..\Models\Safety.cs" Link="Models\Safety.cs" />
     <Compile Include="..\Services\FolderExplorer.cs" Link="Services\FolderExplorer.cs" />
