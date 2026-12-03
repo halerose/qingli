@@ -44,7 +44,7 @@
 
 **Purge** est un analyseur d'espace disque, nettoyeur de caches système et nettoyeur d'artefacts de développement natif **WinUI 3** pour **Windows 11 et Windows 10**. Il inspecte tous vos disques locaux (`C:`, `D:`, `E:`, ou l'ensemble des disques combinés) et répartit l'espace récupérable en cinq catégories claires — accompagnées d'une carte proportionnelle (Treemap) de tout le reste de votre PC.
 
-Chaque élément est documenté en langage clair pour expliquer son rôle et l'effet de son nettoyage. **Par défaut, les éléments nettoyés sont envoyés dans la Corbeille de Windows.** Leur déplacement ne libère pas immédiatement d'espace disque ; l'option de vidage définitif exige une activation explicite et concerne aussi les anciens éléments de la Corbeille.
+Chaque élément est documenté en langage clair pour expliquer son rôle et l'effet de son nettoyage. **Par défaut, les éléments nettoyés sont envoyés dans la Corbeille de Windows.** Purge signale les déplacements annulés ou échoués, affiche le code d'erreur Windows lorsqu'il est disponible et indique les éléments partiellement conservés. Le déplacement ne libère pas immédiatement d'espace disque. L'option de vidage définitif exige une activation explicite et concerne aussi les anciens éléments de la Corbeille sur les disques touchés.
 
 ---
 
@@ -84,13 +84,14 @@ Chaque élément est documenté en langage clair pour expliquer son rôle et l'e
 
 ---
 
-## Cinq modules spécialisés + Carte Treemap
+## Modules et carte Treemap
 
 1. **Vue d'ensemble & Treemap Tout le reste** — Barre de stockage 7 segments Okabe-Ito à fort contraste sur tous vos disques, associée à une carte proportionnelle squarifiée (Bruls–Huizing–van Wijk) classant le reste du disque (*Géré par les applications*, *Vos fichiers*, *Non touché par Purge*, *Géré par Windows*).
 2. **Caches d'applications** — Caches de navigateurs (Chrome, Edge, Brave, Opera, Firefox), caches graphiques DirectX / GPU (NVIDIA, AMD, Intel), fichiers temporaires Windows et rapports d'erreur, Discord, Slack, Teams, Figma, Notion, Spotify, Steam, Adobe Media Cache, et programmes d'installation Electron en attente.
 3. **Outils de développement** — Caches de paquets globaux, artefacts de build filtrables par ancienneté (`Tous`, `> 30j`, `> 90j`, `> 180j`), émulateurs Android Studio AVD et dossiers de worktrees d'agents IA avec vérification Git préalable (aucune suppression directe d'un worktree enregistré ou modifié).
 4. **Fichiers volumineux, modèles IA & Doublons** — Analyse multi-threadée (`>= 5 Mo`) avec filtres thématiques (*Vidéos*, *Archives*, *Images disque*, *Machines virtuelles*, *Modèles IA* tels qu'Ollama, LM Studio ou Hugging Face `.gguf`/`.safetensors`, *OneDrive*, et détection des doublons en deux passes avec bouton **Garder un seul exemplaire**).
 5. **Désinstallateur, restes orphelins & outils CLI** — Analyse des logiciels installés avec extraction de leurs icônes réelles, affichage en Grille (`AppTile`) ou Liste (`AppListRow`), tri par taille et nom, détection des dossiers orphelins dans `AppData` et `ProgramData`, inventaire des exécutables CLI (`.cargo\bin`, `go\bin`, `.dotnet\tools`, `scoop\shims`), et dialogue de confirmation déplaçant les données vers la Corbeille.
+6. **Applications au démarrage et maintenance système** — Consultez les entrées de démarrage de l'utilisateur et du système, les raccourcis des dossiers de démarrage et les tâches des applications empaquetées. Activez ou désactivez les entrées prises en charge. Windows demande une autorisation administrateur pour les modifications système lorsque nécessaire. L'analyse ignore les dossiers réseau et affiche une icône générique pour les cibles réseau.
 
 ---
 

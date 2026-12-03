@@ -20,6 +20,8 @@ dans Réglages, la confirmation de nettoyage et le menu Corbeille. Après un net
 ayant déplacé des éléments, elle vide définitivement toute la Corbeille des volumes
 concernés, anciens éléments compris. Le texte et l'historique distinguent ce cas
 d'un déplacement restaurable. Le nettoyage planifié respecte également cette option.
+Le résultat du nettoyage indique les déplacements annulés, échoués ou partiels.
+Les détails des éléments ignorés figurent aussi dans l'historique.
 Le menu Corbeille permet d'ouvrir Windows, demander une restauration du périmètre,
 choisir individuellement dans Windows ou confirmer un vidage définitif.
 

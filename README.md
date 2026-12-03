@@ -44,7 +44,7 @@
 
 **Purge** is a fast, open-source, native **WinUI 3** disk space analyzer, system cache cleaner, and developer artifact cleaner for **Windows 11 and Windows 10**. It inspects all your local drives (`C:`, `D:`, `E:`, or all drives combined) and breaks down candidate files into five categories—paired with an interactive squarified treemap of everything else on your PC.
 
-Every item displays a plain-language explanation of what it is and what happens after you clean it. **Cleaned files are sent to the Windows Recycle Bin by default.** Moving files to the Recycle Bin does not immediately free disk space; optional permanent emptying requires explicit activation and also affects older Recycle Bin contents.
+Every item displays a plain-language explanation of what it is and what happens after you clean it. **Cleaned files are sent to the Windows Recycle Bin by default.** Purge reports canceled or failed moves, shows the Windows error code when available, and marks items that are partially kept. Moving files to the Recycle Bin does not immediately free disk space. Optional permanent emptying requires explicit activation and also affects older Recycle Bin contents on the affected drives.
 
 ---
 
@@ -84,13 +84,14 @@ Every item displays a plain-language explanation of what it is and what happens 
 
 ---
 
-## Five Focused Modules + Squarified Treemap
+## Modules and Squarified Treemap
 
 1. **Overview & Everything Else Treemap** — High-contrast Okabe-Ito 7-segment storage bar across your drives, paired with a read-only Bruls–Huizing–van Wijk squarified treemap that classifies the rest of your disk into *Managed in Apps*, *Your Files*, *Left Alone by Purge*, and *Managed by Windows*.
 2. **App Caches** — Browser caches (Chrome, Edge, Brave, Opera, Firefox), DirectX & GPU shader caches (NVIDIA, AMD, Intel), Windows Temp & WER reports, Discord, Slack, Teams, Figma, Notion, Spotify, Steam, Adobe Media Cache, and staged Electron updaters.
 3. **Dev Tools** — Global toolchain caches, stale project build artifacts filterable by age (`All`, `> 30d`, `> 90d`, `> 180d`), Android Studio AVDs, and AI agent worktree folders (`.claude/worktrees`, `.cursor/worktrees`, `.codex/worktrees`) with Git registration and dirty-status protection.
 4. **Large Files, AI Models & Duplicates** — Multi-threaded scanner (`>= 5 MB`) with category filters (*Videos*, *Archives*, *Disk Images*, *Virtual Machines*, *AI Models* like Ollama/LM Studio/Hugging Face `.gguf`/`.safetensors`, *OneDrive*, and two-stage partial+SHA-256 *Duplicates* with **Keep One of Each**).
 5. **Uninstaller, Orphaned Leftovers & CLI Tools** — Inspects installed desktop apps with native icon extraction, offers Grid (`AppTile`) and List (`AppListRow`) view switching, dynamic sorting, detects orphaned `%APPDATA%` / `%LOCALAPPDATA%` folders, lists standalone CLI binaries in `.cargo\bin`, `go\bin`, `.dotnet\tools`, and `scoop\shims`, and features an interactive safety review sheet sending leftovers to the Recycle Bin.
+6. **Startup Apps & System Maintenance** — Inspect user and system startup entries, Startup-folder shortcuts, and packaged startup tasks. Toggle supported entries in place. Windows requests administrator permission for system-wide changes when needed. Startup scans skip network folders and use a generic icon for network targets.
 
 ---
 

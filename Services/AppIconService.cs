@@ -71,12 +71,14 @@ public static class AppIconService
 
     internal static string? GetStartupIconPath(string? sourcePath)
     {
-        if (!File.Exists(sourcePath) || Path.GetExtension(sourcePath).ToLowerInvariant() is ".lnk" or ".url" or ".website" or ".appref-ms")
+        if (StartupScanPath.GetLocalPath(sourcePath) is not { } localPath
+            || Path.GetExtension(localPath).ToLowerInvariant() is ".lnk" or ".url" or ".website" or ".appref-ms"
+            || !File.Exists(localPath))
             return null;
 
         // Keep executable icons separate from previously cached shortcut icons.
-        var cachePath = Path.Combine(CacheDir, $"{ComputeHash("startup-file:" + sourcePath)}.png");
-        return File.Exists(cachePath) || TryExtractAndSave(sourcePath, cachePath) ? cachePath : null;
+        var cachePath = Path.Combine(CacheDir, $"{ComputeHash("startup-file:" + localPath)}.png");
+        return File.Exists(cachePath) || TryExtractAndSave(localPath, cachePath) ? cachePath : null;
     }
 
     internal static async Task<byte[]?> ReadPackagedIconAsync(Package package, string? applicationId, CancellationToken token)

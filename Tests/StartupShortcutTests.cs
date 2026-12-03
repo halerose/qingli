@@ -6,6 +6,7 @@ internal static class StartupShortcutTests
 {
     public static void Run(Action<string, bool> check)
     {
+        CheckLocalInspection(check);
         var folder = Directory.CreateTempSubdirectory("Purge-startup-shortcut-");
         try
         {
@@ -17,6 +18,8 @@ internal static class StartupShortcutTests
             check("Startup shortcut displays the program path without arguments",
                 StringComparer.OrdinalIgnoreCase.Equals(StartupShortcut.GetTargetPath(shortcutPath), targetPath));
             check("Regular startup files need no shortcut lookup", StartupShortcut.GetTargetPath(targetPath) is null);
+            check("Local Unicode application paths can be inspected",
+                StartupScanPath.GetLocalPath(targetPath) == targetPath);
 
             File.Delete(targetPath);
             check("Startup shortcut can still show the stored path of a missing program",
@@ -29,6 +32,30 @@ internal static class StartupShortcutTests
         {
             folder.Delete(recursive: true);
         }
+    }
+
+    private static void CheckLocalInspection(Action<string, bool> check)
+    {
+        var networkPath = @"\\fixture.invalid\share\App.exe";
+        check("UNC and device paths are rejected before any filesystem check",
+            new[] { networkPath, @"\\?\UNC\fixture.invalid\share\App.exe", "//fixture.invalid/share/App.exe", @"\\.\C:\App.exe" }
+                .All(path => StartupScanPath.GetLocalPath(path,
+                    _ => throw new Exception("Drive classification should not run"),
+                    _ => throw new Exception("Filesystem check should not run")) is null));
+
+        check("Mapped network drives are rejected before checking their files",
+            StartupScanPath.GetLocalPath(@"Z:\App.exe", _ => DriveType.Network,
+                _ => throw new Exception("Filesystem check should not run")) is null);
+
+        var inspected = new List<string>();
+        check("Startup inspection stops before entering a redirected directory",
+            StartupScanPath.GetLocalPath(@"C:\Apps\Redirected\Child\App.exe", _ => DriveType.Fixed,
+                path =>
+                {
+                    inspected.Add(path);
+                    return path == @"C:\Apps\Redirected";
+                }) is null
+            && inspected.SequenceEqual([@"C:\Apps", @"C:\Apps\Redirected"]));
     }
 
     private static void CreateShortcut(string shortcutPath, string targetPath)

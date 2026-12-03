@@ -85,7 +85,7 @@ public static class StartupManagerService
     private static bool HasCurrentSystemRegistration(StartupAppItem item)
     {
         if (item.SourceKind == StartupSourceKind.CommonStartupFolder)
-            return File.Exists(item.Command);
+            return StartupScanPath.GetLocalPath(item.Command) is { } localPath && File.Exists(localPath);
 
         try
         {
@@ -147,13 +147,13 @@ public static class StartupManagerService
         List<StartupAppItem> list, string folder, RegistryHive approvedHive,
         StartupSourceKind kind, bool requiresElevation, CancellationToken token)
     {
-        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
+        if (StartupScanPath.GetLocalPath(folder) is not { } localFolder || !Directory.Exists(localFolder)) return;
         try
         {
             using var baseKey = RegistryKey.OpenBaseKey(approvedHive, RegistryView.Registry64);
             using var approvedKey = baseKey.OpenSubKey(StartupApproval.FolderSubKey);
 
-            foreach (var file in Directory.EnumerateFiles(folder))
+            foreach (var file in Directory.EnumerateFiles(localFolder))
             {
                 token.ThrowIfCancellationRequested();
                 var fileName = Path.GetFileName(file);
@@ -213,11 +213,11 @@ public static class StartupManagerService
 
     private static (string Name, string Publisher) ReadFileMetadata(string? exePath, string fallbackName)
     {
-        if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+        if (StartupScanPath.GetLocalPath(exePath) is not { } localPath || !File.Exists(localPath))
             return (fallbackName, "");
         try
         {
-            var info = FileVersionInfo.GetVersionInfo(exePath);
+            var info = FileVersionInfo.GetVersionInfo(localPath);
             var desc = !string.IsNullOrWhiteSpace(info.FileDescription) ? info.FileDescription.Trim()
                 : !string.IsNullOrWhiteSpace(info.ProductName) ? info.ProductName.Trim()
                 : fallbackName;
