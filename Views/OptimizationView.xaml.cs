@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using PurgeWin.Controls;
 using PurgeWin.Models;
+using PurgeWin.Services;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
@@ -13,6 +14,7 @@ public sealed partial class OptimizationView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
     private bool _syncingStartupToggle;
+    private bool _startupChangeFailed;
 
     public OptimizationView()
     {
@@ -40,7 +42,7 @@ public sealed partial class OptimizationView : UserControl
         ScanBtn.Content = Store.OptimizationPhase == ScanPhase.Scanning
             ? Loc.T("Analyse en cours…", "Scanning…")
             : Loc.T("Actualiser", "Refresh");
-        ScanBtn.IsEnabled = !Store.IsCleaning && !Store.IsScanning;
+        ScanBtn.IsEnabled = !Store.IsCleaning && !Store.IsScanning && !Store.IsChangingStartup;
 
         int selTasks = Store.SelectedMaintenanceCount;
         RunMaintenanceBtn.IsBusy = Store.IsCleaning;
@@ -60,15 +62,18 @@ public sealed partial class OptimizationView : UserControl
         SearchBox.Visibility = isStartup ? Visibility.Visible : Visibility.Collapsed;
         SearchBox.PlaceholderText = Loc.T("Rechercher une application…", "Search startup apps…");
 
-        ToolbarHint.Text = isStartup
-            ? Loc.T(
-                "Gérez les applications qui s’exécutent à l’ouverture de session Windows.",
-                "Manage apps that run when you sign in to Windows.")
-            : Loc.T(
-                "Actions sûres et réversibles pour accélérer Windows et rafraîchir les caches système.",
+        if (!isStartup)
+            ToolbarHint.Text = Loc.T("Actions sûres et réversibles pour accélérer Windows et rafraîchir les caches système.",
                 "Safe, non-destructive tasks to speed up Windows and refresh system caches.");
+        else if (_startupChangeFailed)
+            ToolbarHint.Text = Loc.T("Impossible de modifier ce démarrage. Actualisez la liste ou utilisez les paramètres de Windows.",
+                "Could not change this startup setting. Refresh the list or use Windows Settings.");
+        else
+            ToolbarHint.Text = Loc.T("Gérez les applications qui s’exécutent à l’ouverture de session Windows.",
+                "Manage apps that run when you sign in to Windows.");
 
         StartupListView.Visibility = isStartup && Store.FilteredStartupItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        StartupListView.IsHitTestVisible = !Store.IsChangingStartup && Store.OptimizationPhase != ScanPhase.Scanning;
         MaintenanceListView.Visibility = !isStartup ? Visibility.Visible : Visibility.Collapsed;
         EmptyState.Visibility = isStartup && Store.FilteredStartupItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyTitle.Text = Store.OptimizationPhase == ScanPhase.Scanning
@@ -79,7 +84,11 @@ public sealed partial class OptimizationView : UserControl
             "No matching startup apps found.");
     }
 
-    private void OnScanClick(object sender, RoutedEventArgs e) => _ = Store.ScanOptimizationAsync();
+    private void OnScanClick(object sender, RoutedEventArgs e)
+    {
+        _startupChangeFailed = false;
+        _ = Store.ScanOptimizationAsync();
+    }
 
     private async void OnRunSelectedMaintenanceClick(object sender, RoutedEventArgs e)
     {
@@ -134,19 +143,16 @@ public sealed partial class OptimizationView : UserControl
         if (_syncingStartupToggle || sender is not ToggleSwitch { IsLoaded: true, IsEnabled: true, DataContext: StartupAppItem item } toggle
             || item.IsEnabled == toggle.IsOn)
             return;
-        if (Store.ToggleStartupApp(item, toggle.IsOn)) return;
-
+        _startupChangeFailed = false;
+        var enabled = toggle.IsOn;
         SyncStartupToggle(toggle);
-        if (item.IsPackagedTask && item.CanToggle && XamlRoot is { } root)
-        {
-            await new ContentDialog
-            {
-                XamlRoot = root,
-                Content = Loc.T("Impossible de modifier ce démarrage. Actualisez la liste ou utilisez les paramètres de Windows.",
-                    "Could not change this startup setting. Refresh the list or use Windows Settings."),
-                CloseButtonText = "OK",
-            }.ShowAsync();
-        }
+        var result = await Store.ToggleStartupAppAsync(item, enabled);
+        SyncStartupToggle(toggle);
+        if (StartupListView.ContainerFromItem(item) is ListViewItem { ContentTemplateRoot: FrameworkElement row }
+            && row.FindName("StartupToggle") is ToggleSwitch current && !ReferenceEquals(current, toggle))
+            SyncStartupToggle(current);
+        _startupChangeFailed = result == StartupChangeResult.Failed;
+        SyncUi();
     }
 
     private async void OnOpenStartupSettingsClick(object sender, RoutedEventArgs e)

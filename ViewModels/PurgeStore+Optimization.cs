@@ -16,6 +16,7 @@ public sealed partial class PurgeStore
     [ObservableProperty] public partial ScanPhase OptimizationPhase { get; set; }
     [ObservableProperty] public partial OptimizationSubTab OptimizationSubTab { get; set; } = OptimizationSubTab.StartupApps;
     [ObservableProperty] public partial string StartupSearchQuery { get; set; } = "";
+    [ObservableProperty] public partial bool IsChangingStartup { get; private set; }
 
     public int EnabledStartupCount => StartupItems.Count(i => i.HasKnownState && i.IsEnabled);
     public int DisabledStartupCount => StartupItems.Count(i => i.HasKnownState && !i.IsEnabled);
@@ -27,7 +28,7 @@ public sealed partial class PurgeStore
             $"{EnabledStartupCount} active{(EnabledStartupCount > 1 ? "s" : "")} au démarrage · {DisabledStartupCount} désactivée{(DisabledStartupCount > 1 ? "s" : "")} · {MaintenanceTasks.Count} outils système",
             $"{EnabledStartupCount} enabled at login · {DisabledStartupCount} disabled · {MaintenanceTasks.Count} system tasks");
 
-    public Task ScanOptimizationAsync() => RunScanAsync(
+    public Task ScanOptimizationAsync() => IsChangingStartup ? Task.CompletedTask : RunScanAsync(
         Loc.T("Optimisation & démarrage", "Optimization & startup"),
         p => OptimizationPhase = p,
         c => StartupManagerService.ScanAsync(c.Token),
@@ -48,6 +49,7 @@ public sealed partial class PurgeStore
                 i.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 i.Publisher.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 i.Command.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                i.ExecutablePath?.Contains(q, StringComparison.OrdinalIgnoreCase) == true ||
                 (i.IsPackagedTask &&
                     (i.PackageFamilyName?.Contains(q, StringComparison.OrdinalIgnoreCase) == true ||
                      i.ValueName.Contains(q, StringComparison.OrdinalIgnoreCase))));
@@ -57,12 +59,22 @@ public sealed partial class PurgeStore
         NotifyOptimizationChanged();
     }
 
-    public bool ToggleStartupApp(StartupAppItem item, bool enabled)
+    internal async Task<StartupChangeResult> ToggleStartupAppAsync(StartupAppItem item, bool enabled)
     {
-        if (item.IsEnabled == enabled) return true;
-        var ok = StartupManagerService.SetStartupEnabled(item, enabled);
-        NotifyOptimizationChanged();
-        return ok;
+        if (item.IsEnabled == enabled) return StartupChangeResult.Applied;
+        if (IsChangingStartup || OptimizationPhase == ScanPhase.Scanning) return StartupChangeResult.Cancelled;
+
+        IsChangingStartup = true;
+        try
+        {
+            var result = await StartupManagerService.SetStartupEnabledAsync(item, enabled);
+            if (result == StartupChangeResult.Applied) item.IsEnabled = enabled;
+            return result;
+        }
+        finally
+        {
+            IsChangingStartup = false;
+        }
     }
 
     public async Task RunSingleMaintenanceAsync(MaintenanceTaskItem task)

@@ -105,5 +105,19 @@ internal static class FolderAndTrashTests
         check("No roots can never empty all disks", RecycleBin.EmptyCore([], _ => 100, _ => throw new Exception()).Requested == 0);
         check("Empty bins are skipped", RecycleBin.EmptyCore([@"E:\"], _ => 0, _ => throw new Exception()).Requested == 0);
         check("Native empty failures are reported", RecycleBin.EmptyCore([@"E:\"], _ => 100, _ => unchecked((int)0x80070005)).Failures.Count == 1);
+
+        var missingPath = Path.Combine(Path.GetTempPath(), $"PurgeMissing_{Guid.NewGuid():N}");
+        var frenchError = RecycleBin.MoveToRecycleBin(missingPath);
+        Loc.SetLanguage("en");
+        var englishError = RecycleBin.MoveToRecycleBin(missingPath);
+        Loc.SetLanguage("zh-CN");
+        var chineseError = RecycleBin.MoveToRecycleBin(missingPath);
+        Loc.SetLanguage("fr");
+        var code = frenchError?.Split("0x", 2).Last().TrimEnd(')');
+        check("Recycle Bin move failure follows the UI language and preserves the native error code",
+            code is { Length: > 0 } && code.All(Uri.IsHexDigit)
+            && frenchError == $"Impossible de déplacer (code 0x{code})"
+            && englishError == $"Could not move to Recycle Bin (code 0x{code})"
+            && chineseError == $"无法移入回收站（错误码 0x{code}）");
     }
 }

@@ -33,6 +33,7 @@ public sealed partial class StartupAppItem : ObservableObject
     public string? PackageFamilyName { get; init; }
     public required StartupSourceKind SourceKind { get; init; }
     public required bool CanToggle { get; init; }
+    public bool RequiresElevation { get; init; }
     public bool HasKnownState { get; init; } = true;
 
     [ObservableProperty] public partial bool IsEnabled { get; set; }
@@ -68,6 +69,9 @@ public sealed partial class StartupAppItem : ObservableObject
     public Visibility IconVisibility => HasIcon ? Visibility.Visible : Visibility.Collapsed;
     public Visibility FallbackIconVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;
     public bool IsPackagedTask => SourceKind == StartupSourceKind.PackagedTask;
+    public string? RevealPath => SourceKind is StartupSourceKind.UserStartupFolder or StartupSourceKind.CommonStartupFolder
+        ? Command
+        : ExecutablePath;
     public Visibility RevealVisibility => IsPackagedTask ? Visibility.Collapsed : Visibility.Visible;
     public Visibility ToggleActionsVisibility => !IsPackagedTask || CanToggle ? Visibility.Visible : Visibility.Collapsed;
     public Visibility PackagedActionVisibility => IsPackagedTask && !CanToggle ? Visibility.Visible : Visibility.Collapsed;
@@ -102,11 +106,11 @@ public sealed partial class StartupAppItem : ObservableObject
         }
     }
 
-    public string ToggleTooltip => CanToggle
-        ? Loc.T("Activer ou désactiver au démarrage de Windows (réversible, rien n'est supprimé)",
-                "Enable or disable at Windows login (reversible; nothing is deleted)")
-        : Loc.T("Entrée système globale : relancez Purge en administrateur pour la modifier",
-                "System-wide entry: run Purge as administrator to change this toggle");
+    public string ToggleTooltip => RequiresElevation
+        ? Loc.T("Windows demandera une autorisation administrateur pour cette modification",
+                "Windows will request administrator permission for this change")
+        : Loc.T("Activer ou désactiver au démarrage de Windows (réversible, rien n'est supprimé)",
+                "Enable or disable at Windows login (reversible; nothing is deleted)");
 
     partial void OnIsEnabledChanged(bool value)
     {

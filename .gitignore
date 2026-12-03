@@ -36,3 +36,6 @@ $RECYCLE.BIN/
 
 # winc
 .winc/
+
+#docs
+tasks/
