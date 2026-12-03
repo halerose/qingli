@@ -10,8 +10,12 @@ internal static class StartupShortcutTests
         {
             var targetPath = Path.Combine(folder.FullName, "示例 App.exe");
             File.WriteAllText(targetPath, "fixture");
+            var fixturePath = Path.Combine(folder.FullName, "fixture.lnk");
+            CreateShortcut(fixturePath, targetPath);
+
+            // Exercise an uppercase extension independently of the shortcut writer.
             var shortcutPath = Path.Combine(folder.FullName, "Startup App.LNK");
-            CreateShortcut(shortcutPath, targetPath);
+            File.Move(fixturePath, shortcutPath);
 
             check("Startup shortcut displays the program path without arguments",
                 StringComparer.OrdinalIgnoreCase.Equals(StartupShortcut.GetTargetPath(shortcutPath), targetPath));
