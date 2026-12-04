@@ -1,10 +1,10 @@
 namespace PurgeWin.Services;
 
-public sealed class UpdateCoordinator(HttpClient http, string folder, string currentVersion, string architecture,
-    Action<string, string, int>? startInstaller = null, bool allowCheck = true)
+internal sealed class UpdateCoordinator(UpdateGitHub github, string folder, string currentVersion, string architecture,
+    Action<string, string, int>? startInstaller = null)
 {
     private readonly SemaphoreSlim _operation = new(1, 1);
-    private readonly UpdateDownloader _downloader = new(http, folder);
+    private readonly UpdateDownloader _downloader = new(github, folder);
     private CancellationTokenSource? _downloadCts;
     private UpdateState _state = new();
     public UpdateState State => Volatile.Read(ref _state);
@@ -16,17 +16,18 @@ public sealed class UpdateCoordinator(HttpClient http, string folder, string cur
         StateChanged?.Invoke(state);
     }
 
-    public async Task CheckAsync()
+    public async Task CheckAsync(bool credentialsChanged = false)
     {
-        if (!allowCheck) return;
-        if (!await _operation.WaitAsync(0)) return;
+        if (credentialsChanged) await _operation.WaitAsync();
+        else if (!await _operation.WaitAsync(0)) return;
         var previous = State;
         try
         {
-            if (previous.Stage is UpdateStage.Ready or UpdateStage.Installing) return;
+            if (previous.Stage == UpdateStage.Installing || (!credentialsChanged && previous.Stage == UpdateStage.Ready)) return;
             Set(new(UpdateStage.Checking));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var json = await http.GetStringAsync(UpdateRelease.Endpoint, timeout.Token);
+            var json = await github.GetLatestReleaseAsync(timeout.Token);
+            if (json == null) { Set(new(UpdateStage.NoRelease)); return; }
             var info = UpdateRelease.Parse(json, currentVersion, architecture);
             if (info == null) { Set(new(UpdateStage.UpToDate)); return; }
             if (info.Asset == null) { Set(new(UpdateStage.Error, info, Error: UpdateError.NoInstaller)); return; }
@@ -61,6 +62,10 @@ public sealed class UpdateCoordinator(HttpClient http, string folder, string cur
             Set(new(UpdateStage.Ready, info, info.Asset.Size, info.Asset.Size, path));
         }
         catch (OperationCanceledException) { Set(new(UpdateStage.Available, info)); }
+        catch (UpdateException e) when (e.Error is UpdateError.TokenRequired or UpdateError.AccessDenied or UpdateError.CredentialStore)
+        {
+            Set(new(UpdateStage.Error, Error: e.Error));
+        }
         catch (UpdateException e) { Set(new(UpdateStage.Error, info, Error: e.Error)); }
         catch (Exception) { Set(new(UpdateStage.Error, info, Error: UpdateError.Download)); }
         finally { _downloadCts = null; _operation.Release(); }

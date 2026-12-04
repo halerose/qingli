@@ -160,9 +160,9 @@
               </ComboBox>
             </Grid>
 
-            <Border x:Name="AutoUpdateSeparator" Height="1" Background="{ThemeResource BorderSubtle}"/>
+            <Border Height="1" Background="{ThemeResource BorderSubtle}"/>
 
-            <Grid x:Name="AutoUpdateRow" ColumnSpacing="16">
+            <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>

@@ -16,41 +16,69 @@ internal sealed class UpdateScenarios
     public bool Slow;
     public string Version = "1.0.4";
     public bool PreRelease;
+    public bool Draft;
     public bool MissingAsset;
+    public bool LatestRequestVerified;
+    public bool AssetRequestVerified;
+    public bool RedirectRequestVerified;
+    public string? AccessToken = "fixture-token";
+    public HttpStatusCode LatestStatus = HttpStatusCode.OK;
+    public HttpStatusCode AccessStatus = HttpStatusCode.OK;
+    public Uri? AssetRedirect;
+    public HttpStatusCode CdnStatus = HttpStatusCode.OK;
     public string? LastDirectory;
     public TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public string Release(string architecture = "x64", string? digest = null, string? url = null) => JsonSerializer.Serialize(new
+    public string Release(string architecture = "x64", string? digest = null, long id = 123) => JsonSerializer.Serialize(new
     {
         tag_name = "v" + Version,
         name = "Purge " + Version,
         body = "Update fixture",
         prerelease = PreRelease,
-        draft = false,
+        draft = Draft,
         assets = MissingAsset ? [] : new[] { new {
             name = $"Purge-{Version}-win-{architecture}-Setup.exe",
+            id,
             size = Payload.Length,
-            browser_download_url = url ?? $"https://github.com/stvekoulo/purge/releases/download/v{Version}/Purge-{Version}-win-{architecture}-Setup.exe",
             digest = "sha256:" + (digest ?? Digest)
         } }
     });
 
-    public UpdateCoordinator Create(Action<string, string, int>? start = null, string current = "1.0.3",
-        bool allowCheck = true)
+    public UpdateCoordinator Create(Action<string, string, int>? start = null, string current = "1.0.3")
     {
         var http = new HttpClient(new Handler(async (request, token) =>
         {
             if (Offline) throw new HttpRequestException("Offline fixture");
-            if (request.RequestUri!.Host == "api.github.com")
-                return new(HttpStatusCode.OK) { Content = new StringContent(Release(), Encoding.UTF8, "application/json") };
+            if (request.RequestUri!.AbsolutePath.EndsWith("/releases/latest", StringComparison.Ordinal))
+            {
+                LatestRequestVerified = request.RequestUri.AbsoluteUri == "https://api.github.com/repos/halerose/qingli/releases/latest"
+                    && request.Headers.Authorization?.ToString() == "Bearer fixture-token"
+                    && request.Headers.Accept.SingleOrDefault()?.MediaType == "application/vnd.github+json";
+                return new(LatestStatus) { Content = new StringContent(Release(), Encoding.UTF8, "application/json") };
+            }
+            if (request.RequestUri.AbsolutePath == "/repos/halerose/qingli/releases")
+                return new(AccessStatus);
+            if (request.RequestUri.Host == "api.github.com")
+            {
+                AssetRequestVerified = request.RequestUri.AbsoluteUri == "https://api.github.com/repos/halerose/qingli/releases/assets/123"
+                    && request.Headers.Authorization?.ToString() == "Bearer fixture-token"
+                    && request.Headers.Accept.SingleOrDefault()?.MediaType == "application/octet-stream";
+                if (AssetRedirect != null)
+                    return new(HttpStatusCode.Found) { Headers = { Location = AssetRedirect } };
+            }
+            else
+            {
+                RedirectRequestVerified = request.RequestUri == AssetRedirect && request.Headers.Authorization == null;
+                if (CdnStatus != HttpStatusCode.OK) return new(CdnStatus);
+            }
             Interlocked.Increment(ref Downloads);
             await Task.Yield();
             return new(HttpStatusCode.OK) { Content = Slow
                 ? new StreamContent(new SlowStream(Payload, Started))
                 : new ByteArrayContent(Corrupt ? new byte[Payload.Length] : Payload) };
         }));
-        return new(http, Folder, current, "x64",
-            start ?? ((path, dir, pid) => { Launches++; LastDirectory = dir; }), allowCheck);
+        return new(new UpdateGitHub(http, () => AccessToken), Folder, current, "x64",
+            start ?? ((path, dir, pid) => { Launches++; LastDirectory = dir; }));
     }
 
     public void Cleanup()

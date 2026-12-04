@@ -41,6 +41,9 @@ jobs:
       - name: Run non-destructive regression tests
         run: dotnet run --project Tests/UpdateTests.csproj -v quiet
 
+      - name: Verify Windows Credential Manager with a disposable credential
+        run: dotnet run --project Tests/UpdateTests.csproj --no-build -- --credential-store-probe
+
       - name: Restore Windows app dependencies
         run: dotnet restore PurgeWin.csproj -r win-x64 -p:Platform=x64
 

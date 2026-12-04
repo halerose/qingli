@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 
 namespace PurgeWin.Services;
 
-public sealed class UpdateDownloader(HttpClient http, string folder)
+internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
 {
     public async Task<bool> IsVerifiedAsync(string path, UpdateAsset asset, CancellationToken token)
     {
@@ -18,7 +18,7 @@ public sealed class UpdateDownloader(HttpClient http, string folder)
     public async Task<string> DownloadAsync(UpdateAsset asset, Action<long> progress,
         Action verifying, CancellationToken token)
     {
-        if (!UpdateRelease.IsTrustedUrl(asset.Url) || Path.GetFileName(asset.Name) != asset.Name)
+        if (asset.Id <= 0 || Path.GetFileName(asset.Name) != asset.Name)
             throw new UpdateException(UpdateError.Integrity);
         Directory.CreateDirectory(folder);
         var path = GetPath(asset);
@@ -26,8 +26,7 @@ public sealed class UpdateDownloader(HttpClient http, string folder)
         var partial = path + ".partial-" + Guid.NewGuid().ToString("N");
         try
         {
-            using var response = await http.GetAsync(asset.Url, HttpCompletionOption.ResponseHeadersRead, token);
-            response.EnsureSuccessStatusCode();
+            using var response = await github.OpenAssetAsync(asset.Id, token);
             if (response.Content.Headers.ContentLength is { } length && length != asset.Size)
                 throw new UpdateException(UpdateError.Integrity);
             await using (var input = await response.Content.ReadAsStreamAsync(token))

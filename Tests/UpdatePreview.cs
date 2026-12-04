@@ -9,7 +9,10 @@ namespace PurgeWin.Services;
 internal static class UpdatePreview
 {
     private static readonly byte[] Payload = new byte[8 * 1024 * 1024];
-    public static UpdateCoordinator Create() => new(new HttpClient(new Handler()),
+    private static readonly Version CurrentVersion = UpdateRelease.ParseVersion(UpdateService.CurrentVersion);
+    private static readonly string PreviewVersion = new Version(CurrentVersion.Major, CurrentVersion.Minor, CurrentVersion.Build + 1).ToString(3);
+
+    public static UpdateCoordinator Create() => new(new UpdateGitHub(new HttpClient(new Handler()), () => "preview"),
         Path.Combine(AppContext.BaseDirectory, "preview-download"), UpdateService.CurrentVersion,
         "x64", (_, _, _) => throw new InvalidOperationException("Preview cannot install software."));
 
@@ -17,15 +20,14 @@ internal static class UpdatePreview
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            if (request.RequestUri!.Host == "api.github.com")
+            if (request.RequestUri!.AbsoluteUri == UpdateRelease.Endpoint)
             {
                 var release = JsonSerializer.Serialize(new
                 {
-                    tag_name = "v1.0.5", prerelease = false, draft = false,
+                    tag_name = "v" + PreviewVersion, prerelease = false, draft = false,
                     assets = new[] { new {
-                        name = "Purge-1.0.5-win-x64-Setup.exe", size = Payload.Length,
-                        digest = "sha256:" + Convert.ToHexString(SHA256.HashData(Payload)),
-                        browser_download_url = "https://github.com/stvekoulo/purge/releases/download/v1.0.5/Purge-1.0.5-win-x64-Setup.exe"
+                        id = 1, name = $"Purge-{PreviewVersion}-win-x64-Setup.exe", size = Payload.Length,
+                        digest = "sha256:" + Convert.ToHexString(SHA256.HashData(Payload))
                     } }
                 });
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(release) });

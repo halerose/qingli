@@ -98,7 +98,9 @@ Chaque élément est documenté en langage clair pour expliquer son rôle et l'e
 
 ### Option 1 — Installateurs Windows (`Setup.exe`)
 
-Connectez-vous à GitHub avec un compte autorisé à accéder aux [versions de ce dépôt](https://github.com/halerose/qingli/releases). Ouvrez la dernière version et choisissez, sous **Assets**, l'installateur adapté à votre appareil. Les mises à jour de cette édition se téléchargent manuellement.
+Connectez-vous à GitHub avec un compte autorisé à accéder aux [versions de ce dépôt](https://github.com/halerose/qingli/releases). Ouvrez la dernière version et choisissez, sous **Assets**, l'installateur adapté à votre appareil.
+
+Pour configurer les mises à jour intégrées, ouvrez **À propos → Accès à GitHub** et enregistrez un jeton GitHub à granularité fine limité à `halerose/qingli`, avec l’autorisation **Contents** en lecture seule. Par défaut, l’application vérifie la dernière version stable du dépôt au démarrage. Vous choisissez quand télécharger puis redémarrer pour l’installer.
 
 | Architecture | Nom de l'installateur | Systèmes cibles |
 | :--- | :--- | :--- |

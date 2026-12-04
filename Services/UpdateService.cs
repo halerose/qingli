@@ -5,18 +5,19 @@ namespace PurgeWin.Services;
 
 public static class UpdateService
 {
-    // The private release uses manual downloads. The update UI is kept for test previews.
-    public static bool IsInAppUpdateEnabled { get; } =
-#if PURGE_UPDATE_PREVIEW
-        true;
-#else
-        false;
-#endif
-
     public static string CurrentVersion { get; } =
         GetCurrentVersion();
 
-    public static UpdateCoordinator Shared { get; } = CreateCoordinator();
+    internal static UpdateCredentials Credentials { get; } = new("PurgeWin/halerose/qingli/updates");
+    private static readonly UpdateGitHub GitHub = new(CreateHttpClient(), Credentials.Load);
+    internal static UpdateCoordinator Shared { get; } = CreateCoordinator();
+
+    internal static async Task SaveTokenAsync(string token)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await GitHub.VerifyAccessAsync(token, timeout.Token);
+        Credentials.Save(token);
+    }
 
     public static int CompareVersions(string left, string right) => UpdateRelease.CompareVersions(left, right);
 
@@ -33,9 +34,8 @@ public static class UpdateService
 #else
         var folder = Path.Combine(AppData.Folder, "Updates");
         PurgeStaleInstallers(folder, CurrentVersion);
-        return new(CreateHttpClient(), folder, CurrentVersion,
-            RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
-            allowCheck: IsInAppUpdateEnabled);
+        return new(GitHub, folder, CurrentVersion,
+            RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant());
 #endif
     }
 
@@ -74,11 +74,13 @@ public static class UpdateService
         return freed;
     }
 
-    private static HttpClient CreateHttpClient()
+    internal static HttpClient CreateHttpClient()
     {
-        var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+        {
+            Timeout = Timeout.InfiniteTimeSpan
+        };
         http.DefaultRequestHeaders.UserAgent.ParseAdd($"PurgeWin/{CurrentVersion}");
-        http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return http;
     }
 }

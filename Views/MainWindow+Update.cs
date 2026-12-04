@@ -11,7 +11,6 @@ public sealed partial class MainWindow
 
     private void InitializeUpdateDetection()
     {
-        if (!UpdateService.IsInAppUpdateEnabled) return;
         UpdateService.Shared.StateChanged += OnUpdateStateChanged;
         Loc.LanguageChanged += RefreshUpdateUI;
         Closed += (_, _) =>

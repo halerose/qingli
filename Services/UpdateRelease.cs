@@ -4,8 +4,13 @@ namespace PurgeWin.Services;
 
 public static class UpdateRelease
 {
-    public const string Endpoint = "https://api.github.com/repos/stvekoulo/purge/releases/latest";
-    private const string DownloadPrefix = "https://github.com/stvekoulo/purge/releases/download/";
+    private const string Repository = "halerose/qingli";
+    private const string Api = "https://api.github.com/repos/" + Repository + "/releases";
+    public const string Endpoint = Api + "/latest";
+    public const string ReleasesPage = "https://github.com/" + Repository + "/releases";
+    internal const string AccessCheckEndpoint = Api + "?per_page=1";
+
+    internal static string AssetEndpoint(long id) => FormattableString.Invariant($"{Api}/assets/{id}");
 
     public static Version ParseVersion(string value)
     {
@@ -34,7 +39,6 @@ public static class UpdateRelease
             foreach (var asset in assets.EnumerateArray())
             {
                 if (asset.GetProperty("name").GetString() != expected) continue;
-                string url = asset.GetProperty("browser_download_url").GetString() ?? "";
                 string digest = asset.TryGetProperty("digest", out var d) ? d.GetString() ?? "" : "";
                 if (string.IsNullOrEmpty(digest))
                 {
@@ -42,16 +46,18 @@ public static class UpdateRelease
                     if (fromBody is not null) digest = "sha256:" + fromBody;
                 }
                 long size = asset.GetProperty("size").GetInt64();
-                if (!IsTrustedUrl(url) || !digest.StartsWith("sha256:", StringComparison.Ordinal)
+                if (!asset.TryGetProperty("id", out var assetId) || assetId.ValueKind != JsonValueKind.Number
+                    || !assetId.TryGetInt64(out long id) || id <= 0
+                    || !digest.StartsWith("sha256:", StringComparison.Ordinal)
                     || digest.Length != 71 || !digest[7..].All(Uri.IsHexDigit)
                     || size <= 0 || size > 512L * 1024 * 1024)
                     throw new UpdateException(UpdateError.Integrity);
-                installer = new(expected, url, size, digest[7..]);
+                installer = new(expected, id, size, digest[7..]);
                 break;
             }
         }
         return new(displayVersion, root.TryGetProperty("name", out var name) ? name.GetString() ?? "" : "",
-            releaseBody, "https://github.com/stvekoulo/purge/releases", installer);
+            releaseBody, ReleasesPage, installer);
     }
 
     private static string? TryExtractSha256FromBody(string body, string assetName)
@@ -66,10 +72,4 @@ public static class UpdateRelease
         }
         return null;
     }
-
-    public static bool IsTrustedUrl(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri)
-        && uri.Scheme == "https" && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo)
-        && url.StartsWith(DownloadPrefix, StringComparison.Ordinal)
-        && uri.AbsolutePath.StartsWith("/stvekoulo/purge/releases/download/", StringComparison.Ordinal)
-        && uri.AbsolutePath.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase);
 }

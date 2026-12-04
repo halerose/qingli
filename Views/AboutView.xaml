@@ -23,14 +23,7 @@
       </StackPanel>
 
       <!-- Update Card -->
-      <Border x:Name="ManualUpdateCard" Style="{StaticResource Card}" Padding="20,16">
-        <StackPanel Spacing="6">
-          <TextBlock x:Name="TxtManualUpdate" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
-          <HyperlinkButton x:Name="LinkReleases" NavigateUri="https://github.com/halerose/qingli/releases"
-                           HorizontalAlignment="Left"/>
-        </StackPanel>
-      </Border>
-      <Border x:Name="InAppUpdateCard" Style="{StaticResource Card}" Padding="20,16" Visibility="Collapsed">
+      <Border Style="{StaticResource Card}" Padding="20,16">
         <Grid RowSpacing="12">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -62,6 +55,8 @@
                            Role="Primary" Size="Compact" Visibility="Collapsed" Click="BtnDownloadUpdate_Click"/>
             <Button x:Name="BtnCancelUpdate" Content="Annuler" Click="BtnCancelUpdate_Click" Visibility="Collapsed"
                     Background="Transparent" BorderThickness="0" FontSize="12" HorizontalAlignment="Left"/>
+            <c:PurgeButton x:Name="BtnGitHubAccess" Role="Secondary" Size="Compact" Click="BtnGitHubAccess_Click"/>
+            <HyperlinkButton x:Name="LinkReleases" HorizontalAlignment="Left"/>
           </StackPanel>
         </Grid>
       </Border>
