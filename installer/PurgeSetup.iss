@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.14"
+  #define MyAppVersion "1.0.15"
 #endif
 #ifndef MyArch
   #define MyArch "x64"
@@ -15,8 +15,8 @@ AppVersion={#MyAppVersion}
 AppVerName=Purge {#MyAppVersion} ({#MyArch})
 AppPublisher=Steven Koulo
 AppPublisherURL=https://github.com/stvekoulo/purge
-AppSupportURL=https://github.com/stvekoulo/purge/issues
-AppUpdatesURL=https://github.com/stvekoulo/purge/releases
+AppSupportURL=https://github.com/halerose/qingli
+AppUpdatesURL=https://github.com/halerose/qingli/releases
 DefaultDirName={autopf}\Purge
 DefaultGroupName=Purge
 DisableProgramGroupPage=yes

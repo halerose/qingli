@@ -35,7 +35,8 @@ internal sealed class UpdateScenarios
         } }
     });
 
-    public UpdateCoordinator Create(Action<string, string, int>? start = null, string current = "1.0.3")
+    public UpdateCoordinator Create(Action<string, string, int>? start = null, string current = "1.0.3",
+        bool allowCheck = true)
     {
         var http = new HttpClient(new Handler(async (request, token) =>
         {
@@ -48,7 +49,8 @@ internal sealed class UpdateScenarios
                 ? new StreamContent(new SlowStream(Payload, Started))
                 : new ByteArrayContent(Corrupt ? new byte[Payload.Length] : Payload) };
         }));
-        return new(http, Folder, current, "x64", start ?? ((path, dir, pid) => { Launches++; LastDirectory = dir; }));
+        return new(http, Folder, current, "x64",
+            start ?? ((path, dir, pid) => { Launches++; LastDirectory = dir; }), allowCheck);
     }
 
     public void Cleanup()

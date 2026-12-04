@@ -3,11 +3,10 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="./README.fr.md">Français</a> · <a href="https://github.com/stvekoulo/purge/releases/latest"><strong>⬇ Download Latest Release</strong></a>
+  <strong>English</strong> · <a href="./README.fr.md">Français</a> · <a href="https://github.com/halerose/qingli/releases"><strong>⬇ Download from GitHub Releases</strong></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/stvekoulo/purge/releases/latest"><img src="https://img.shields.io/github/v/release/stvekoulo/purge?style=flat-square&label=Download&color=8A6CF6" alt="Download Latest Release"></a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64%20%26%20ARM64)-6B4DE6?style=flat-square" alt="Platform: Windows 10/11">
   <img src="https://img.shields.io/badge/UI-WinUI%203%20%C2%B7%20.NET%2010-2E2D2B?style=flat-square" alt="UI: WinUI 3 .NET 10">
   <img src="https://img.shields.io/badge/Safety-Recycle%20Bin%20First-1F7A35?style=flat-square" alt="Safety: Recycle Bin First">
@@ -44,7 +43,7 @@
 
 **Purge** is a fast, open-source, native **WinUI 3** disk space analyzer, system cache cleaner, and developer artifact cleaner for **Windows 11 and Windows 10**. It inspects all your local drives (`C:`, `D:`, `E:`, or all drives combined) and breaks down candidate files into five categories—paired with an interactive squarified treemap of everything else on your PC.
 
-Every item displays a plain-language explanation of what it is and what happens after you clean it. **Cleaned files are sent to the Windows Recycle Bin by default.** Purge reports canceled or failed moves, shows the Windows error code when available, and marks items that are partially kept. Moving files to the Recycle Bin does not immediately free disk space. Optional permanent emptying requires explicit activation and also affects older Recycle Bin contents on the affected drives.
+Every item displays a plain-language explanation of what it is and what happens after you clean it. **Cleaned files are sent to the Windows Recycle Bin by default.** The cleanup result counts skipped items, including canceled or failed moves and partially kept items. It shows the first reason with the Windows error code when available. Moving files to the Recycle Bin does not immediately free disk space. Optional permanent emptying requires explicit activation and also affects older Recycle Bin contents on the affected drives.
 
 ---
 
@@ -63,7 +62,7 @@ Every item displays a plain-language explanation of what it is and what happens 
 | **App Uninstaller with Icons** | Native high-res app icon extraction (83+ branded apps catalogue + Windows Registry + Start Menu shims), Grid (`[ ⊞ ]`) and List (`[ ≡ ]`) view switcher, dynamic sorting (`Largest`, `Smallest`, `Name A-Z`), and a review sheet that launches the registered Windows uninstaller. |
 | **Background System Tray** | Minimizes smoothly to the Windows taskbar system notification tray (`Shell_NotifyIconW`) for quick access and background cleanup monitoring. |
 | **Cloud & Reparse-Point Safe** | Never traverses NTFS junctions/symlinks during sizing and detects OneDrive cloud-only files (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`) with one-click local cache eviction (`attrib +U -P`). |
-| **Privacy & Language** | Local cleanup and no telemetry; optional update checks contact GitHub. Choose **English / Français / 简体中文** in Settings. Adaptive **Dark / Light / System** themes. |
+| **Privacy & Language** | Local cleanup and no telemetry. Choose **English / Français / 简体中文** in Settings. Adaptive **Dark / Light / System** themes. |
 
 ---
 
@@ -91,21 +90,23 @@ Every item displays a plain-language explanation of what it is and what happens 
 3. **Dev Tools** — Global toolchain caches, stale project build artifacts filterable by age (`All`, `> 30d`, `> 90d`, `> 180d`), Android Studio AVDs, and AI agent worktree folders (`.claude/worktrees`, `.cursor/worktrees`, `.codex/worktrees`) with Git registration and dirty-status protection.
 4. **Large Files, AI Models & Duplicates** — Multi-threaded scanner (`>= 5 MB`) with category filters (*Videos*, *Archives*, *Disk Images*, *Virtual Machines*, *AI Models* like Ollama/LM Studio/Hugging Face `.gguf`/`.safetensors`, *OneDrive*, and two-stage partial+SHA-256 *Duplicates* with **Keep One of Each**).
 5. **Uninstaller, Orphaned Leftovers & CLI Tools** — Inspects installed desktop apps with native icon extraction, offers Grid (`AppTile`) and List (`AppListRow`) view switching, dynamic sorting, detects orphaned `%APPDATA%` / `%LOCALAPPDATA%` folders, lists standalone CLI binaries in `.cargo\bin`, `go\bin`, `.dotnet\tools`, and `scoop\shims`, and features an interactive safety review sheet sending leftovers to the Recycle Bin.
-6. **Startup Apps & System Maintenance** — Inspect user and system startup entries, Startup-folder shortcuts, and packaged startup tasks. Toggle supported entries in place. Windows requests administrator permission for system-wide changes when needed. Startup scans skip network folders and use a generic icon for network targets.
+6. **Startup Apps & System Maintenance** — Inspect user and system startup entries, Startup-folder shortcuts, and packaged startup tasks. Toggle supported entries in place. Windows requests administrator permission for system-wide changes when needed. The scan skips Startup folders on UNC paths or mapped network drives. Registry entries that point to network targets stay listed with a generic icon, and the scanner skips reading those targets.
 
 ---
 
 ## Download or Build from Source
 
-### Option 1 — Official Windows Installers (`Setup.exe`)
+### Option 1 — Windows Installers (`Setup.exe`)
 
-| Architecture | Installer (`.exe`) | Target Systems |
+Sign in to GitHub with an account that has access to [this repository's Releases](https://github.com/halerose/qingli/releases). Open the latest release and choose the installer for your device under **Assets**. Updates for this edition are downloaded manually.
+
+| Architecture | Installer filename | Target Systems |
 | :--- | :--- | :--- |
-| **x64 (64-bit)** | [Latest x64 installer](https://github.com/stvekoulo/purge/releases/latest) | Standard Intel & AMD 64-bit Windows 10/11 PCs |
-| **ARM64** | [Latest ARM64 installer](https://github.com/stvekoulo/purge/releases/latest) | Snapdragon X Elite / Plus, Surface Pro, Windows on ARM |
-| **x86 (32-bit)** | [Latest x86 installer](https://github.com/stvekoulo/purge/releases/latest) | Legacy 32-bit Windows 10 systems & VMs |
+| **x64 (64-bit)** | `Purge-<version>-win-x64-Setup.exe` | Standard Intel & AMD 64-bit Windows 10/11 PCs |
+| **ARM64** | `Purge-<version>-win-arm64-Setup.exe` | Snapdragon X Elite / Plus, Surface Pro, Windows on ARM |
+| **x86 (32-bit)** | `Purge-<version>-win-x86-Setup.exe` | Legacy 32-bit Windows 10 systems & VMs |
 
-Run the installer (`Purge-Setup-*.exe`) for your architecture to install Purge into the Start Menu, optional Desktop shortcut, and Windows Installed Apps.
+To upgrade an existing Purge installation, close the app and run the installer for the same architecture and installation scope (current user or all users). Setup reuses the existing installation directory. Settings and cleanup history stay in `%LOCALAPPDATA%\Purge`.
 
 ### Option 2 — Build from Source
 
@@ -114,8 +115,8 @@ Run the installer (`Purge-Setup-*.exe`) for your architecture to install Purge i
 
 ```powershell
 # Clone the repository
-git clone https://github.com/stvekoulo/purge.git
-cd purge
+git clone https://github.com/halerose/qingli.git
+cd qingli
 
 # Restore dependencies and build (x64)
 dotnet build PurgeWin.csproj -p:Platform=x64

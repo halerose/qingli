@@ -50,6 +50,10 @@ void Check(string name, bool result)
     if (!result) failed++;
 }
 var cleanRun = new CleanProgress(5);
+var manualUpdater = new UpdateScenarios().Create(allowCheck: false);
+await manualUpdater.CheckAsync();
+Check("Manual-only updater stays idle when asked to check", manualUpdater.State.Stage == UpdateStage.Idle);
+Check("Private builds disable in-app updates", !UpdateService.IsInAppUpdateEnabled);
 var positions = new List<int>();
 foreach (var batch in new[] { new[] { "Cache A", "Cache B" }, new[] { "Path", "Path", "Path" } })
 {
