@@ -25,6 +25,7 @@ internal sealed class UpdateScenarios
     public HttpStatusCode LatestStatus = HttpStatusCode.OK;
     public HttpStatusCode AccessStatus = HttpStatusCode.OK;
     public Uri? AssetRedirect;
+    public HttpStatusCode CdnStatus = HttpStatusCode.OK;
     public string? LastDirectory;
     public TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -66,7 +67,10 @@ internal sealed class UpdateScenarios
                     return new(HttpStatusCode.Found) { Headers = { Location = AssetRedirect } };
             }
             else
+            {
                 RedirectRequestVerified = request.RequestUri == AssetRedirect && request.Headers.Authorization == null;
+                if (CdnStatus != HttpStatusCode.OK) return new(CdnStatus);
+            }
             Interlocked.Increment(ref Downloads);
             await Task.Yield();
             return new(HttpStatusCode.OK) { Content = Slow

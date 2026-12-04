@@ -1,3 +1,4 @@
+using System.Net;
 using PurgeWin.Services;
 using PurgeWin.Utilities;
 
@@ -195,6 +196,14 @@ try
     Check("Untrusted asset redirect is rejected before following it",
         updater.State.Error == UpdateError.Integrity && privateFixture.Downloads == 0);
     privateFixture.AssetRedirect = new Uri("https://release-assets.githubusercontent.com/download");
+    foreach (var status in new[] { HttpStatusCode.Forbidden, HttpStatusCode.NotFound })
+    {
+        privateFixture.CdnStatus = status;
+        await updater.DownloadAsync();
+        Check($"CDN response {status} leaves the update available to retry",
+            updater.State.Error == UpdateError.Download && updater.State.HasUpdate && updater.State.InstallerPath == null);
+    }
+    privateFixture.CdnStatus = HttpStatusCode.OK;
     await updater.DownloadAsync();
     Check("Private download follows signed asset URL without forwarding the token",
         updater.State.Stage == UpdateStage.Ready && privateFixture.AssetRequestVerified && privateFixture.RedirectRequestVerified);
@@ -208,6 +217,7 @@ try
     Check("Reauthorization reuses the verified installer", updater.State.Stage == UpdateStage.Ready && privateFixture.Downloads == 1);
 }
 finally { privateFixture.Cleanup(); }
+Check("Production update HTTP client leaves redirects for the updater to validate", await UpdateTransportTests.ReportsRedirectAsync());
 
 var cancelFixture = new UpdateScenarios { Slow = true };
 try

@@ -15,40 +15,37 @@ internal sealed class UpdateGitHub(HttpClient http, Func<string?> getToken)
             await VerifyAccessAsync(accessToken, token);
             return null;
         }
-        EnsureAccess(response);
+        EnsureApiSuccess(response);
         return await response.Content.ReadAsStringAsync(token);
     }
 
     internal async Task VerifyAccessAsync(string accessToken, CancellationToken token)
     {
         using var response = await GetAsync(UpdateRelease.AccessCheckEndpoint, accessToken, "application/vnd.github+json", token);
-        EnsureAccess(response);
+        EnsureApiSuccess(response);
     }
 
     internal async Task<HttpResponseMessage> OpenAssetAsync(long id, CancellationToken token)
     {
         var response = await GetAsync(UpdateRelease.AssetEndpoint(id), RequireToken(), "application/octet-stream", token);
-        if (response.StatusCode == HttpStatusCode.Found)
+        if (response.IsSuccessStatusCode) return response;
+
+        Uri? location;
+        using (response)
         {
-            using var redirect = response;
-            var location = redirect.Headers.Location;
-            if (location is not { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0 }
-                || location.Host is not ("release-assets.githubusercontent.com" or "objects.githubusercontent.com"
-                    or "github-releases.githubusercontent.com"))
-                throw new UpdateException(UpdateError.Integrity);
-            // Follow GitHub's signed asset URL with a fresh, unauthenticated request.
-            response = await http.GetAsync(location, HttpCompletionOption.ResponseHeadersRead, token);
+            if (response.StatusCode != HttpStatusCode.Found) EnsureApiSuccess(response);
+            location = response.Headers.Location;
         }
-        try
-        {
-            EnsureAccess(response);
-            return response;
-        }
-        catch
-        {
-            response.Dispose();
-            throw;
-        }
+        if (location is not { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0 }
+            || location.Host is not ("release-assets.githubusercontent.com" or "objects.githubusercontent.com"
+                or "github-releases.githubusercontent.com"))
+            throw new UpdateException(UpdateError.Integrity);
+
+        // Follow GitHub's signed asset URL with a fresh, unauthenticated request.
+        var download = await http.GetAsync(location, HttpCompletionOption.ResponseHeadersRead, token);
+        if (download.IsSuccessStatusCode) return download;
+        download.Dispose();
+        throw new UpdateException(UpdateError.Download);
     }
 
     private string RequireToken() => getToken() is { Length: > 0 } value
@@ -63,7 +60,7 @@ internal sealed class UpdateGitHub(HttpClient http, Func<string?> getToken)
         return await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
     }
 
-    private static void EnsureAccess(HttpResponseMessage response)
+    private static void EnsureApiSuccess(HttpResponseMessage response)
     {
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.NotFound
             || (response.StatusCode == HttpStatusCode.Forbidden && response.Headers.RetryAfter == null

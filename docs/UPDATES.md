@@ -8,9 +8,11 @@ comme dernière version. Joignez les installateurs compilés par le workflow
 les métadonnées de la release.
 
 Le dépôt étant privé, l’utilisateur configure l’accès dans **À propos → Accès
-à GitHub**. Le jeton doit avoir l’autorisation **Contents** en lecture sur
-`halerose/qingli`. Purge vérifie cet accès avant d’enregistrer le jeton dans
-le gestionnaire d’identifiants Windows. Le bouton **Supprimer le jeton** dans ce
+à GitHub**. Lors de la création du jeton à granularité fine sur GitHub, limitez-le
+au dépôt `halerose/qingli` et accordez uniquement l’autorisation **Contents** en
+lecture. Purge vérifie que le jeton peut lire les versions avant de l’enregistrer
+dans le gestionnaire d’identifiants Windows. GitHub applique la portée et les
+autorisations choisies. Le bouton **Supprimer le jeton** dans ce
 même dialogue retire l’accès enregistré. Les installations dont la mise à
 jour intégrée est désactivée doivent recevoir une première mise à niveau
 manuelle.
