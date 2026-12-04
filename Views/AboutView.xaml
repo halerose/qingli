@@ -23,7 +23,14 @@
       </StackPanel>
 
       <!-- Update Card -->
-      <Border Style="{StaticResource Card}" Padding="20,16">
+      <Border x:Name="ManualUpdateCard" Style="{StaticResource Card}" Padding="20,16">
+        <StackPanel Spacing="6">
+          <TextBlock x:Name="TxtManualUpdate" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
+          <HyperlinkButton x:Name="LinkReleases" NavigateUri="https://github.com/halerose/qingli/releases"
+                           HorizontalAlignment="Left"/>
+        </StackPanel>
+      </Border>
+      <Border x:Name="InAppUpdateCard" Style="{StaticResource Card}" Padding="20,16" Visibility="Collapsed">
         <Grid RowSpacing="12">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>

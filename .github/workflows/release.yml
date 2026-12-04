@@ -1,7 +1,15 @@
-name: Build & Release Windows Installers (x64, ARM64, x86)
+name: Build Windows installers
 
 on:
   workflow_dispatch:
+    inputs:
+      verify_upgrade:
+        description: Verify in-place upgrade from upstream Purge 1.0.14 (x64)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -16,16 +24,39 @@ jobs:
           - arch: x86
             rid: win-x86
 
-    runs-on: windows-latest
+    runs-on: windows-2025
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
 
       - name: Setup .NET 10
-        uses: actions/setup-dotnet@v4
+        id: dotnet
+        uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3ced7 # v5.2.0
         with:
           dotnet-version: '10.0.x'
+
+      - name: Select the installed SDK
+        env:
+          CI_DOTNET_SDK: ${{ steps.dotnet.outputs.dotnet-version }}
+        run: |
+          if (!(Test-Path -LiteralPath global.json)) {
+            @{ sdk = @{ version = $env:CI_DOTNET_SDK; rollForward = 'disable' } } |
+              ConvertTo-Json | Set-Content -LiteralPath global.json
+          }
+          dotnet --info
+
+      - name: Read the project version
+        run: |
+          $version = ([xml](Get-Content -Raw PurgeWin.csproj)).Project.PropertyGroup.Version | Select-Object -First 1
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid project version: $version" }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag does not match the project version ($version)."
+          }
+          "PURGE_VERSION=$version" >> $env:GITHUB_ENV
 
       - name: Restore dependencies (${{ matrix.rid }})
         run: dotnet restore PurgeWin.csproj -r ${{ matrix.rid }} -p:Platform=${{ matrix.arch }}
@@ -39,42 +70,46 @@ jobs:
         run: |
           dotnet publish PurgeWin.csproj -c Release -r ${{ matrix.rid }} -p:Platform=${{ matrix.arch }} --self-contained true --no-restore -o "artifacts\${{ matrix.rid }}"
           if ($LASTEXITCODE -ne 0) { throw "Publish failed" }
-          $buildDir = "bin\${{ matrix.arch }}\Release\net10.0-windows10.0.19041.0\${{ matrix.rid }}"
-          Copy-Item "$buildDir\Purge.pri" "artifacts\${{ matrix.rid }}\Purge.pri" -Force -ErrorAction Stop
           foreach ($file in @("Purge.exe", "Purge.dll", "Purge.pri", "Microsoft.UI.Xaml.dll", "Resources\windows-cache-catalog.json")) {
             if (!(Test-Path -LiteralPath "artifacts\${{ matrix.rid }}\$file")) { throw "Missing publish file: $file" }
           }
-
-      - name: Test published startup on the runner architecture
-        if: matrix.arch == 'x64'
-        shell: pwsh
-        run: |
-          $version = ([xml](Get-Content PurgeWin.csproj)).Project.PropertyGroup.Version | Select-Object -First 1
-          .\scripts\Test-Startup.ps1 -Executable "artifacts\${{ matrix.rid }}\Purge.exe" -ExpectedVersion "$version.0"
+          $exeVersion = (Get-Item -LiteralPath "artifacts\${{ matrix.rid }}\Purge.exe").VersionInfo.FileVersion
+          if ($exeVersion -ne "$env:PURGE_VERSION.0") { throw "Unexpected executable version: $exeVersion" }
 
       - name: Build Inno Setup Installer (Purge-Setup-win-${{ matrix.arch }}.exe)
         shell: pwsh
         run: |
           $archLower = "${{ matrix.arch }}".ToLower()
           $outDir = (Resolve-Path "artifacts\${{ matrix.rid }}").Path
-          $version = ([xml](Get-Content PurgeWin.csproj)).Project.PropertyGroup.Version | Select-Object -First 1
-          iscc "installer\PurgeSetup.iss" "/DMyAppVersion=$version" "/DMyArch=$archLower" "/DSourceDir=$outDir"
+          $version = $env:PURGE_VERSION
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (!$iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DMyAppVersion=$version" "/DMyArch=$archLower" "/DSourceDir=$outDir" "installer\PurgeSetup.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
           $setupPath = "dist\Purge-$version-win-$archLower-Setup.exe"
           if (!(Test-Path -LiteralPath $setupPath)) { throw "Installer was not created: $setupPath" }
           Write-Output "SETUP_PATH=$setupPath" >> $env:GITHUB_ENV
 
+      - name: Fetch and verify the upstream x64 upgrade fixture
+        if: matrix.arch == 'x64' && inputs.verify_upgrade
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'Purge-1.0.14-win-x64-Setup.exe'
+          Invoke-WebRequest 'https://github.com/stvekoulo/purge/releases/download/v1.0.14/Purge-1.0.14-win-x64-Setup.exe' -OutFile $fixture
+          if ((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'fc9f2a4798195acc1f137b4fdd901312f3e165191f7fad22bc3ae6f0559a48c1') {
+            throw 'The upstream installer does not match the pinned SHA-256.'
+          }
+          "PURGE_PREVIOUS_SETUP=$fixture" >> $env:GITHUB_ENV
+
+      - name: Test the installed x64 app
+        if: matrix.arch == 'x64'
+        run: |
+          $testParameters = @{ Installer = $env:SETUP_PATH; ExpectedVersion = $env:PURGE_VERSION }
+          if ($env:PURGE_PREVIOUS_SETUP) { $testParameters.PreviousInstaller = $env:PURGE_PREVIOUS_SETUP }
+          .\scripts\Test-Installer.ps1 @testParameters
+
       - name: Upload Installer Artifact (${{ matrix.arch }})
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: Purge-Setup-win-${{ matrix.arch }}
           path: ${{ env.SETUP_PATH }}
           if-no-files-found: error
-
-      - name: Attach Installer to GitHub Release on Tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: ${{ env.SETUP_PATH }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

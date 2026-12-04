@@ -3,11 +3,10 @@
 </p>
 
 <p align="center">
-  <a href="./README.md">English</a> · <strong>Français</strong> · <a href="https://github.com/stvekoulo/purge/releases/latest"><strong>⬇ Télécharger la dernière version</strong></a>
+  <a href="./README.md">English</a> · <strong>Français</strong> · <a href="https://github.com/halerose/qingli/releases"><strong>⬇ Télécharger depuis GitHub Releases</strong></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/stvekoulo/purge/releases/latest"><img src="https://img.shields.io/github/v/release/stvekoulo/purge?style=flat-square&label=T%C3%A9l%C3%A9charger&color=8A6CF6" alt="Télécharger la dernière version"></a>
   <img src="https://img.shields.io/badge/Plateforme-Windows%2010%20%2F%2011%20(x64%20%26%20ARM64)-6B4DE6?style=flat-square" alt="Plateforme : Windows 10/11">
   <img src="https://img.shields.io/badge/Interface-WinUI%203%20%C2%B7%20.NET%2010-2E2D2B?style=flat-square" alt="Interface : WinUI 3 .NET 10">
   <img src="https://img.shields.io/badge/S%C3%A9curit%C3%A9-Corbeille%20par%20d%C3%A9faut-1F7A35?style=flat-square" alt="Sécurité : Corbeille par défaut">
@@ -44,7 +43,7 @@
 
 **Purge** est un analyseur d'espace disque, nettoyeur de caches système et nettoyeur d'artefacts de développement natif **WinUI 3** pour **Windows 11 et Windows 10**. Il inspecte tous vos disques locaux (`C:`, `D:`, `E:`, ou l'ensemble des disques combinés) et répartit l'espace récupérable en cinq catégories claires — accompagnées d'une carte proportionnelle (Treemap) de tout le reste de votre PC.
 
-Chaque élément est documenté en langage clair pour expliquer son rôle et l'effet de son nettoyage. **Par défaut, les éléments nettoyés sont envoyés dans la Corbeille de Windows.** Purge signale les déplacements annulés ou échoués, affiche le code d'erreur Windows lorsqu'il est disponible et indique les éléments partiellement conservés. Le déplacement ne libère pas immédiatement d'espace disque. L'option de vidage définitif exige une activation explicite et concerne aussi les anciens éléments de la Corbeille sur les disques touchés.
+Chaque élément est documenté en langage clair pour expliquer son rôle et l'effet de son nettoyage. **Par défaut, les éléments nettoyés sont envoyés dans la Corbeille de Windows.** Le résultat compte les éléments ignorés, notamment les déplacements annulés ou échoués et les éléments partiellement conservés. Il affiche le premier motif et le code d'erreur Windows lorsqu'il est disponible. Le déplacement ne libère pas immédiatement d'espace disque. L'option de vidage définitif exige une activation explicite et concerne aussi les anciens éléments de la Corbeille sur les disques touchés.
 
 ---
 
@@ -63,7 +62,7 @@ Chaque élément est documenté en langage clair pour expliquer son rôle et l'e
 | **Désinstallateur avec icônes natives** | Extraction d'icônes haute résolution (catalogue de 83+ applications de marque + Registre Windows + raccourcis Démarrer), bascule Grille (`[ ⊞ ]`) et Liste (`[ ≡ ]`), tri dynamique (`Plus volumineux`, `Moins volumineux`, `Nom A-Z`), et dialogue lançant le désinstalleur enregistré sous Windows. |
 | **Exécution en arrière-plan (Zone de notification)** | Se réduit proprement dans la zone de notification système Windows (`Shell_NotifyIconW`) pour un accès rapide et une surveillance discrète. |
 | **Respect de OneDrive & des liens NTFS** | Ne traverse jamais les jonctions ou liens symboliques NTFS et permet de libérer l'espace local des fichiers OneDrive (`attrib +U -P`) tout en les conservant dans le cloud. |
-| **Confidentialité et langues** | Nettoyage local sans télémétrie ; vérification facultative des mises à jour sur GitHub. Choix **Français / English / 简体中文** dans les réglages et thèmes **Clair / Sombre / Système**. |
+| **Confidentialité et langues** | Nettoyage local sans télémétrie. Choix **Français / English / 简体中文** dans les réglages et thèmes **Clair / Sombre / Système**. |
 
 ---
 
@@ -91,21 +90,23 @@ Chaque élément est documenté en langage clair pour expliquer son rôle et l'e
 3. **Outils de développement** — Caches de paquets globaux, artefacts de build filtrables par ancienneté (`Tous`, `> 30j`, `> 90j`, `> 180j`), émulateurs Android Studio AVD et dossiers de worktrees d'agents IA avec vérification Git préalable (aucune suppression directe d'un worktree enregistré ou modifié).
 4. **Fichiers volumineux, modèles IA & Doublons** — Analyse multi-threadée (`>= 5 Mo`) avec filtres thématiques (*Vidéos*, *Archives*, *Images disque*, *Machines virtuelles*, *Modèles IA* tels qu'Ollama, LM Studio ou Hugging Face `.gguf`/`.safetensors`, *OneDrive*, et détection des doublons en deux passes avec bouton **Garder un seul exemplaire**).
 5. **Désinstallateur, restes orphelins & outils CLI** — Analyse des logiciels installés avec extraction de leurs icônes réelles, affichage en Grille (`AppTile`) ou Liste (`AppListRow`), tri par taille et nom, détection des dossiers orphelins dans `AppData` et `ProgramData`, inventaire des exécutables CLI (`.cargo\bin`, `go\bin`, `.dotnet\tools`, `scoop\shims`), et dialogue de confirmation déplaçant les données vers la Corbeille.
-6. **Applications au démarrage et maintenance système** — Consultez les entrées de démarrage de l'utilisateur et du système, les raccourcis des dossiers de démarrage et les tâches des applications empaquetées. Activez ou désactivez les entrées prises en charge. Windows demande une autorisation administrateur pour les modifications système lorsque nécessaire. L'analyse ignore les dossiers réseau et affiche une icône générique pour les cibles réseau.
+6. **Applications au démarrage et maintenance système** — Consultez les entrées de démarrage de l'utilisateur et du système, les raccourcis des dossiers de démarrage et les tâches des applications empaquetées. Activez ou désactivez les entrées prises en charge. Windows demande une autorisation administrateur pour les modifications système lorsque nécessaire. L'analyse ignore les dossiers de démarrage situés sur un chemin UNC ou un lecteur réseau mappé. Les entrées du registre pointant vers le réseau restent visibles avec une icône générique et leurs cibles sont ignorées par l'analyse.
 
 ---
 
 ## Télécharger ou compiler depuis les sources
 
-### Option 1 — Installateurs officiels Windows (`Setup.exe`)
+### Option 1 — Installateurs Windows (`Setup.exe`)
 
-| Architecture | Installateur (`.exe`) | Systèmes cibles |
+Connectez-vous à GitHub avec un compte autorisé à accéder aux [versions de ce dépôt](https://github.com/halerose/qingli/releases). Ouvrez la dernière version et choisissez, sous **Assets**, l'installateur adapté à votre appareil. Les mises à jour de cette édition se téléchargent manuellement.
+
+| Architecture | Nom de l'installateur | Systèmes cibles |
 | :--- | :--- | :--- |
-| **x64 (64 bits)** | [Dernier installateur x64](https://github.com/stvekoulo/purge/releases/latest) | PC Windows 10/11 Intel & AMD 64 bits |
-| **ARM64** | [Dernier installateur ARM64](https://github.com/stvekoulo/purge/releases/latest) | Snapdragon X Elite / Plus, Surface Pro, Windows on ARM |
-| **x86 (32 bits)** | [Dernier installateur x86](https://github.com/stvekoulo/purge/releases/latest) | Systèmes et machines virtuelles Windows 32 bits |
+| **x64 (64 bits)** | `Purge-<version>-win-x64-Setup.exe` | PC Windows 10/11 Intel et AMD 64 bits |
+| **ARM64** | `Purge-<version>-win-arm64-Setup.exe` | Snapdragon X Elite / Plus, Surface Pro, Windows on ARM |
+| **x86 (32 bits)** | `Purge-<version>-win-x86-Setup.exe` | Systèmes et machines virtuelles Windows 32 bits |
 
-Lancez l'installateur (`Purge-Setup-*.exe`) correspondant à votre architecture pour installer Purge avec raccourci Menu Démarrer, icône Bureau et désinstalleur Windows intégré.
+Pour mettre à jour une installation existante, fermez Purge et utilisez la même architecture et le même mode d'installation (utilisateur actuel ou tous les utilisateurs). L'installateur réutilise le dossier existant. Les réglages et l'historique restent dans `%LOCALAPPDATA%\Purge`.
 
 ### Option 2 — Compiler depuis les sources
 
@@ -114,8 +115,8 @@ Lancez l'installateur (`Purge-Setup-*.exe`) correspondant à votre architecture 
 
 ```powershell
 # Cloner le dépôt
-git clone https://github.com/stvekoulo/purge.git
-cd purge
+git clone https://github.com/halerose/qingli.git
+cd qingli
 
 # Compiler le projet (x64)
 dotnet build PurgeWin.csproj -p:Platform=x64

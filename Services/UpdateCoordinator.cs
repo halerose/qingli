@@ -1,7 +1,7 @@
 namespace PurgeWin.Services;
 
 public sealed class UpdateCoordinator(HttpClient http, string folder, string currentVersion, string architecture,
-    Action<string, string, int>? startInstaller = null)
+    Action<string, string, int>? startInstaller = null, bool allowCheck = true)
 {
     private readonly SemaphoreSlim _operation = new(1, 1);
     private readonly UpdateDownloader _downloader = new(http, folder);
@@ -18,6 +18,7 @@ public sealed class UpdateCoordinator(HttpClient http, string folder, string cur
 
     public async Task CheckAsync()
     {
+        if (!allowCheck) return;
         if (!await _operation.WaitAsync(0)) return;
         var previous = State;
         try

@@ -5,6 +5,14 @@ namespace PurgeWin.Services;
 
 public static class UpdateService
 {
+    // The private release uses manual downloads. The update UI is kept for test previews.
+    public static bool IsInAppUpdateEnabled { get; } =
+#if PURGE_UPDATE_PREVIEW
+        true;
+#else
+        false;
+#endif
+
     public static string CurrentVersion { get; } =
         GetCurrentVersion();
 
@@ -26,7 +34,8 @@ public static class UpdateService
         var folder = Path.Combine(AppData.Folder, "Updates");
         PurgeStaleInstallers(folder, CurrentVersion);
         return new(CreateHttpClient(), folder, CurrentVersion,
-            RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant());
+            RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+            allowCheck: IsInAppUpdateEnabled);
 #endif
     }
 

@@ -12,18 +12,29 @@ public sealed partial class AboutView : UserControl
     public AboutView()
     {
         InitializeComponent();
+        if (UpdateService.IsInAppUpdateEnabled)
+        {
+            ManualUpdateCard.Visibility = Visibility.Collapsed;
+            InAppUpdateCard.Visibility = Visibility.Visible;
+        }
         Loaded += (_, _) =>
         {
-            UpdateService.Shared.StateChanged += OnUpdateChanged;
             Loc.LanguageChanged += SyncTexts;
-            PurgeStore.Shared.PropertyChanged += OnStoreChanged;
+            if (UpdateService.IsInAppUpdateEnabled)
+            {
+                UpdateService.Shared.StateChanged += OnUpdateChanged;
+                PurgeStore.Shared.PropertyChanged += OnStoreChanged;
+            }
             SyncTexts();
         };
         Unloaded += (_, _) =>
         {
-            UpdateService.Shared.StateChanged -= OnUpdateChanged;
             Loc.LanguageChanged -= SyncTexts;
-            PurgeStore.Shared.PropertyChanged -= OnStoreChanged;
+            if (UpdateService.IsInAppUpdateEnabled)
+            {
+                UpdateService.Shared.StateChanged -= OnUpdateChanged;
+                PurgeStore.Shared.PropertyChanged -= OnStoreChanged;
+            }
         };
     }
 
@@ -69,6 +80,9 @@ public sealed partial class AboutView : UserControl
     private void SyncTexts()
     {
         TxtVersion.Text = Loc.Format($"Version {UpdateService.CurrentVersion} pour Windows", $"Version {UpdateService.CurrentVersion} for Windows");
+        TxtManualUpdate.Text = Loc.T("Téléchargez les mises à jour manuellement depuis le dépôt GitHub privé.",
+            "Download updates manually from the private GitHub repository.", "请从 GitHub 私有仓库手动下载更新。");
+        LinkReleases.Content = Loc.T("Ouvrir les versions GitHub", "Open GitHub Releases", "打开 GitHub 发行页");
         TxtTagline.Text = Loc.T("Libérez votre PC. En toute sécurité.", "Declutter your PC. Safely.");
         TxtCard1Title.Text = Loc.T("Corbeille par défaut", "Recycle Bin by Default");
         TxtCard1Body.Text = Loc.T(
@@ -80,8 +94,8 @@ public sealed partial class AboutView : UserControl
             "Only folders and caches listed in the catalog are eligible for safe cleaning.");
         TxtCard3Title.Text = Loc.T("Multi-disques & confidentialité", "Multiple drives & privacy");
         TxtCard3Body.Text = Loc.T(
-            "L'analyse de vos disques reste locale. Seules la recherche et le téléchargement des mises à jour utilisent Internet. Aucune télémétrie n'est envoyée.",
-            "Disk analysis stays local. Only update checks and downloads use the Internet. No telemetry is sent.");
-        RefreshUpdate();
+            "L'analyse de vos disques reste locale. Aucune télémétrie n'est envoyée.",
+            "Disk analysis stays local. No telemetry is sent.", "磁盘扫描在本地进行，应用不会发送遥测数据。");
+        if (UpdateService.IsInAppUpdateEnabled) RefreshUpdate();
     }
 }

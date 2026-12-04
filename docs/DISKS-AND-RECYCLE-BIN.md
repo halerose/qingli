@@ -1,4 +1,4 @@
-# Disques, exploration et Corbeille — 1.0.5
+# Disques, exploration et Corbeille
 
 Le sélecteur global « Tous les disques / disque précis » s'applique aux analyses,
 compteurs, résultats, actions de nettoyage et à la Corbeille. Le choix est conservé.
@@ -20,8 +20,10 @@ dans Réglages, la confirmation de nettoyage et le menu Corbeille. Après un net
 ayant déplacé des éléments, elle vide définitivement toute la Corbeille des volumes
 concernés, anciens éléments compris. Le texte et l'historique distinguent ce cas
 d'un déplacement restaurable. Le nettoyage planifié respecte également cette option.
-Le résultat du nettoyage indique les déplacements annulés, échoués ou partiels.
-Les détails des éléments ignorés figurent aussi dans l'historique.
+Le résultat du nettoyage indique le nombre d'éléments ignorés et le premier
+motif, notamment en cas de déplacement annulé, échoué ou partiel.
+Les chemins et motifs sont enregistrés localement, jusqu'à 50 par nettoyage.
+La liste Historique dans Réglages affiche un résumé de chaque nettoyage.
 Le menu Corbeille permet d'ouvrir Windows, demander une restauration du périmètre,
 choisir individuellement dans Windows ou confirmer un vidage définitif.
 
@@ -29,7 +31,7 @@ Les versions de l'exécutable et de l'assembly sont dérivées de la version du 
 les anciennes valeurs explicites 1.0.4.0 ont été supprimées. Le contrôle de démarrage
 des scripts local et CI vérifie aussi la version attendue avant lancement.
 
-## Validation locale du 9 novembre 2026
+## Validation locale de la version 1.0.5 (9 novembre 2026)
 
 - 65 tests automatiques réussis : mise à jour, chemins, exclusions, annulation,
   exploration, collections et simulation du vidage limité aux volumes sélectionnés.
