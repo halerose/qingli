@@ -98,7 +98,9 @@ Every item displays a plain-language explanation of what it is and what happens 
 
 ### Option 1 — Windows Installers (`Setup.exe`)
 
-Sign in to GitHub with an account that has access to [this repository's Releases](https://github.com/halerose/qingli/releases). Open the latest release and choose the installer for your device under **Assets**. Updates for this edition are downloaded manually.
+Sign in to GitHub with an account that has access to [this repository's Releases](https://github.com/halerose/qingli/releases). Open the latest release and choose the installer for your device under **Assets**.
+
+For in-app updates, open **About → GitHub access** and save a fine-grained GitHub token restricted to `halerose/qingli` with **Contents: Read-only**. The app checks the repository's latest stable release at startup by default. You choose when to download and restart to install.
 
 | Architecture | Installer filename | Target Systems |
 | :--- | :--- | :--- |

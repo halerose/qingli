@@ -21,20 +21,36 @@ if (args.Contains("--restore-fixture") || args.Contains("--restore-zero-fixture"
 
 if (args.Contains("--live-download"))
 {
-    var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-    http.DefaultRequestHeaders.UserAgent.ParseAdd("Purge-Update-Validation/1.0");
-    var live = new UpdateCoordinator(http, Path.GetFullPath(args[1]), "0.0.0", "x64",
+    using var http = UpdateService.CreateHttpClient();
+    var github = new UpdateGitHub(http, () => Environment.GetEnvironmentVariable("PURGE_UPDATE_TEST_TOKEN"));
+    var live = new UpdateCoordinator(github, Path.GetFullPath(args[1]), "0.0.0", "x64",
         (_, _, _) => throw new InvalidOperationException("Live validation never installs software."));
     await live.CheckAsync();
-    Console.WriteLine($"Public release check: {live.State.Stage} ({live.State.Info?.LatestVersion})");
+    Console.WriteLine($"Qingli release check: {live.State.Stage} ({live.State.Info?.LatestVersion ?? live.State.Error?.ToString()})");
     await live.DownloadAsync();
-    Console.WriteLine($"Download and SHA-256 validation: {live.State.Stage}, {live.State.DownloadedBytes} bytes");
+    Console.WriteLine($"Download and SHA-256 validation: {live.State.Stage}, {live.State.DownloadedBytes} bytes {live.State.Error}");
     return live.State.Stage == UpdateStage.Ready ? 0 : 1;
 }
 
 if (args.Contains("--installer-probe"))
 {
     File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "restarted.txt"), DateTime.UtcNow.ToString("O"));
+    return 0;
+}
+if (args.Contains("--credential-store-probe"))
+{
+    var credentials = new UpdateCredentials("Qingli/verification/" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        if (credentials.Load() != null) throw new Exception("Unexpected credential at the test target.");
+        credentials.Save("fixture-token");
+        if (credentials.Load() != "fixture-token") throw new Exception("Credential retrieval did not match.");
+        credentials.Save("replacement-token");
+        if (credentials.Load() != "replacement-token") throw new Exception("Credential replacement did not persist.");
+    }
+    finally { credentials.Remove(); }
+    if (credentials.Load() != null) throw new Exception("Credential removal did not persist.");
+    Console.WriteLine("PASS: Windows Credential Manager saves, replaces, reads and removes the test credential.");
     return 0;
 }
 if (args.Contains("--wait-for-update"))
@@ -50,10 +66,8 @@ void Check(string name, bool result)
     if (!result) failed++;
 }
 var cleanRun = new CleanProgress(5);
-var manualUpdater = new UpdateScenarios().Create(allowCheck: false);
-await manualUpdater.CheckAsync();
-Check("Manual-only updater stays idle when asked to check", manualUpdater.State.Stage == UpdateStage.Idle);
-Check("Private builds disable in-app updates", !UpdateService.IsInAppUpdateEnabled);
+Check("Latest release comes from the Qingli repository",
+    UpdateRelease.Endpoint == "https://api.github.com/repos/halerose/qingli/releases/latest");
 var positions = new List<int>();
 foreach (var batch in new[] { new[] { "Cache A", "Cache B" }, new[] { "Path", "Path", "Path" } })
 {
@@ -92,12 +106,18 @@ var fixture = new UpdateScenarios();
 Check("Current release is not offered", UpdateRelease.Parse(fixture.Release(), "1.0.4", "x64") == null);
 Check("Older release is not offered", UpdateRelease.Parse(fixture.Release(), "1.1.0", "x64") == null);
 Check("Correct architecture is selected", UpdateRelease.Parse(fixture.Release(), "1.0.3", "x64")?.Asset?.Name.EndsWith("x64-Setup.exe") == true);
+Check("ARM64 and x86 receive their matching installers",
+    new[] { "arm64", "x86" }.All(arch => UpdateRelease.Parse(fixture.Release(arch), "1.0.3", arch)
+        ?.Asset?.Name == $"Purge-1.0.4-win-{arch}-Setup.exe"));
 Check("Missing architecture does not offer another installer", UpdateRelease.Parse(fixture.Release(), "1.0.3", "arm64")?.Asset == null);
 fixture.PreRelease = true;
 Check("Prereleases are not offered", UpdateRelease.Parse(fixture.Release(), "1.0.3", "x64") == null);
 fixture.PreRelease = false;
-try { UpdateRelease.Parse(fixture.Release(url: "https://evil.example/Setup.exe"), "1.0.3", "x64"); Check("Untrusted URLs rejected", false); }
-catch (UpdateException) { Check("Untrusted URLs rejected", true); }
+fixture.Draft = true;
+Check("Drafts are not offered", UpdateRelease.Parse(fixture.Release(), "1.0.3", "x64") == null);
+fixture.Draft = false;
+try { UpdateRelease.Parse(fixture.Release(id: 0), "1.0.3", "x64"); Check("Invalid asset identifiers rejected", false); }
+catch (UpdateException) { Check("Invalid asset identifiers rejected", true); }
 try { UpdateRelease.Parse(fixture.Release(digest: "invalid"), "1.0.3", "x64"); Check("Missing checksum rejected", false); }
 catch (UpdateException) { Check("Missing checksum rejected", true); }
 try { UpdateService.CompareVersions("garbage", "1.0.3"); Check("Invalid version cannot trigger a download", false); }
@@ -112,6 +132,8 @@ try
     Check("New release becomes available", updater.State.Stage == UpdateStage.Available);
     await Task.WhenAll(updater.DownloadAsync(), updater.DownloadAsync(), updater.CheckAsync());
     Check("Concurrent clicks produce one download", fixture.Downloads == 1);
+    Check("Release and binary requests target only the fixed GitHub repository with the correct headers",
+        fixture.LatestRequestVerified && fixture.AssetRequestVerified);
     Check("Download passes through verification to ready", stages.Contains(UpdateStage.Downloading)
         && stages.Contains(UpdateStage.Verifying) && updater.State.Stage == UpdateStage.Ready);
     Check("Ready file has expected bytes", File.ReadAllBytes(updater.State.InstallerPath!).SequenceEqual(fixture.Payload));
@@ -147,6 +169,45 @@ try
     Check("Retry recovers after corruption", corrupt.State.Stage == UpdateStage.Ready);
 }
 finally { fixture.Cleanup(); }
+
+var privateFixture = new UpdateScenarios { AccessToken = null };
+try
+{
+    var updater = privateFixture.Create();
+    await updater.CheckAsync();
+    Check("Missing credentials stop the check before any network request",
+        updater.State.Error == UpdateError.TokenRequired && !privateFixture.LatestRequestVerified);
+    privateFixture.AccessToken = "fixture-token";
+    privateFixture.LatestStatus = System.Net.HttpStatusCode.Unauthorized;
+    await updater.CheckAsync();
+    Check("Expired credentials can be replaced", updater.State.Error == UpdateError.AccessDenied);
+    privateFixture.LatestStatus = System.Net.HttpStatusCode.NotFound;
+    privateFixture.AccessStatus = System.Net.HttpStatusCode.NotFound;
+    await updater.CheckAsync();
+    Check("Private repository authorization failure is not reported as no release", updater.State.Error == UpdateError.AccessDenied);
+    privateFixture.AccessStatus = System.Net.HttpStatusCode.OK;
+    await updater.CheckAsync();
+    Check("An accessible repository can have no official release", updater.State.Stage == UpdateStage.NoRelease);
+    privateFixture.LatestStatus = System.Net.HttpStatusCode.OK;
+    await updater.CheckAsync();
+    privateFixture.AssetRedirect = new Uri("https://untrusted.example/download");
+    await updater.DownloadAsync();
+    Check("Untrusted asset redirect is rejected before following it",
+        updater.State.Error == UpdateError.Integrity && privateFixture.Downloads == 0);
+    privateFixture.AssetRedirect = new Uri("https://release-assets.githubusercontent.com/download");
+    await updater.DownloadAsync();
+    Check("Private download follows signed asset URL without forwarding the token",
+        updater.State.Stage == UpdateStage.Ready && privateFixture.AssetRequestVerified && privateFixture.RedirectRequestVerified);
+    var verifiedPath = updater.State.InstallerPath!;
+    privateFixture.AccessToken = null;
+    await updater.CheckAsync(credentialsChanged: true);
+    Check("Removing authorization clears the ready action while retaining the verified installer",
+        updater.State.Error == UpdateError.TokenRequired && !updater.State.HasUpdate && File.Exists(verifiedPath));
+    privateFixture.AccessToken = "fixture-token";
+    await updater.CheckAsync(credentialsChanged: true);
+    Check("Reauthorization reuses the verified installer", updater.State.Stage == UpdateStage.Ready && privateFixture.Downloads == 1);
+}
+finally { privateFixture.Cleanup(); }
 
 var cancelFixture = new UpdateScenarios { Slow = true };
 try
@@ -234,7 +295,7 @@ try
 finally { if (Directory.Exists(tmpUpd)) Directory.Delete(tmpUpd, true); }
 var fallbackDigestHex = new string('a', 64);
 var bodyFallbackJson = $$"""
-{"tag_name":"v1.0.9","draft":false,"prerelease":false,"name":"v1.0.9","body":"{{fallbackDigestHex}}  Purge-1.0.9-win-x64-Setup.exe","assets":[{"name":"Purge-1.0.9-win-x64-Setup.exe","browser_download_url":"https://github.com/stvekoulo/purge/releases/download/v1.0.9/Purge-1.0.9-win-x64-Setup.exe","size":1024}]}
+{"tag_name":"v1.0.9","draft":false,"prerelease":false,"name":"v1.0.9","body":"{{fallbackDigestHex}}  Purge-1.0.9-win-x64-Setup.exe","assets":[{"id":123,"name":"Purge-1.0.9-win-x64-Setup.exe","size":1024}]}
 """;
 Check("Release parser falls back to verified SHA-256 in release body when API digest is omitted",
     UpdateRelease.Parse(bodyFallbackJson, "1.0.3", "x64")?.Asset?.Sha256 == fallbackDigestHex);

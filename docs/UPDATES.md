@@ -1,4 +1,19 @@
-# Mises à jour intégrées — 1.0.4
+# Mises à jour intégrées
+
+Purge suit la dernière version stable indiquée par GitHub Releases pour
+`halerose/qingli`. Publiez la version en tant que release stable et marquez-la
+comme dernière version. Joignez les installateurs compilés par le workflow
+`release.yml` en conservant leurs noms, par exemple
+`Purge-1.0.16-win-x64-Setup.exe`. GitHub fournit leur empreinte SHA-256 dans
+les métadonnées de la release.
+
+Le dépôt étant privé, l’utilisateur configure l’accès dans **À propos → Accès
+à GitHub**. Le jeton doit avoir l’autorisation **Contents** en lecture sur
+`halerose/qingli`. Purge vérifie cet accès avant d’enregistrer le jeton dans
+le gestionnaire d’identifiants Windows. Le bouton **Supprimer le jeton** dans ce
+même dialogue retire l’accès enregistré. Les installations dont la mise à
+jour intégrée est désactivée doivent recevoir une première mise à niveau
+manuelle.
 
 La version utilisée par la détection et la page « À propos » provient désormais
 du binaire. Les formes `1.0.3` et `1.0.3.0` sont équivalentes ; une version
@@ -43,9 +58,5 @@ dotnet run --project Tests/UpdateTests.csproj
 ```
 
 Le paramètre MSBuild `UpdatePreview=true` inclut une simulation réservée aux
-contrôles visuels : une fausse 1.0.5 et un téléchargement inerte. Elle ne peut
+contrôles visuels, avec une version fictive plus récente et un téléchargement inerte. Elle ne peut
 jamais installer de logiciel et n'est pas incluse dans la publication normale.
-
-Le nouvel installateur local doit être installé une première fois pour
-remplacer la 1.0.3 : celle-ci ne contient pas encore ce parcours intégré.
-Aucune release publique n'a été créée dans cette tâche.

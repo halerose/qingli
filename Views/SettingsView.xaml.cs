@@ -16,11 +16,6 @@ public sealed partial class SettingsView : UserControl
     public SettingsView()
     {
         InitializeComponent();
-        if (!UpdateService.IsInAppUpdateEnabled)
-        {
-            AutoUpdateRow.Visibility = Visibility.Collapsed;
-            AutoUpdateSeparator.Visibility = Visibility.Collapsed;
-        }
         Loc.LanguageChanged += SyncTexts;
         ThemeBrushes.ThemeChanged += UpdateThemeCardBorders;
         Loaded += (_, _) => LoadSettings();
