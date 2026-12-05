@@ -3,11 +3,13 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Media.Animation;
 using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
+using Windows.UI.ViewManagement;
 
 namespace PurgeWin.Views;
 
@@ -24,12 +26,25 @@ public sealed partial class EverythingElseView : UserControl
     private long _revision = -1;
     private bool _syncing, _busy, _loadFailed, _hasResults;
     private int _bucket;
+    private readonly Storyboard _mapEntrance = new();
+    private readonly UISettings _motionSettings = new();
+#if PURGE_UX_TEST
+    internal bool? MapAnimationsOverride { get; set; }
+    internal int MapEntranceCount { get; private set; }
+    internal bool MapEntranceIsPlaying => _mapEntrance.GetCurrentState() == ClockState.Active;
+    private bool MapAnimationsEnabled => MapAnimationsOverride ?? _motionSettings.AnimationsEnabled;
+#else
+    private bool MapAnimationsEnabled => _motionSettings.AnimationsEnabled;
+#endif
 
     public EverythingElseView()
     {
         InitializeComponent();
+        InitializeMapEntrance();
         Loaded += (_, _) =>
         {
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+                _motionSettings.AnimationsEnabledChanged += OnAnimationsEnabledChanged;
             Store.PropertyChanged += OnStoreChanged;
             Store.EverythingElseFolders.CollectionChanged += OnRootChanged;
             Loc.LanguageChanged += SyncTexts;
@@ -38,12 +53,21 @@ public sealed partial class EverythingElseView : UserControl
         };
         Unloaded += (_, _) =>
         {
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+                _motionSettings.AnimationsEnabledChanged -= OnAnimationsEnabledChanged;
             Store.PropertyChanged -= OnStoreChanged;
             Store.EverythingElseFolders.CollectionChanged -= OnRootChanged;
             Loc.LanguageChanged -= SyncTexts;
             ThemeBrushes.ThemeChanged -= RenderTreemap;
             _load?.Cancel();
+            _mapEntrance.Stop();
         };
+    }
+
+    private void OnAnimationsEnabledChanged(UISettings sender, object args)
+    {
+        if (!sender.AnimationsEnabled)
+            DispatcherQueue.TryEnqueue(() => { if (!_motionSettings.AnimationsEnabled) _mapEntrance.Stop(); });
     }
 
     private void OnStoreChanged(object? sender, PropertyChangedEventArgs e)
@@ -61,6 +85,7 @@ public sealed partial class EverythingElseView : UserControl
     private void ResetScope()
     {
         _revision = Store.ScopeRevision;
+        _mapEntrance.Stop();
         _load?.Cancel(); _offsets.Clear(); _path = null; _selected = null; _rootEntries = null;
         _bucket = 0; FolderSearch.Text = "";
         if (Store.EverythingElsePhase == ScanPhase.Done || Store.EverythingElseFolders.Count > 0)
@@ -77,6 +102,9 @@ public sealed partial class EverythingElseView : UserControl
     {
         var context = Store.CurrentScanContext;
         if (path != null && !context.Scope.Allows(path)) return;
+        bool enteringFolder = path != null && !restoreOffset
+            && !string.Equals(path, _path, StringComparison.OrdinalIgnoreCase);
+        _mapEntrance.Stop();
         if (!string.Equals(path, _path, StringComparison.OrdinalIgnoreCase))
             _offsets[_path ?? ""] = ExplorerScroll.VerticalOffset;
         var offset = restoreOffset ? _offsets.GetValueOrDefault(path ?? "") : 0;
@@ -94,6 +122,7 @@ public sealed partial class EverythingElseView : UserControl
                 : await FolderExplorer.ReadAsync(path, context.Scope, load.Token);
             if (load.IsCancellationRequested || !ReferenceEquals(context, Store.CurrentScanContext)) return;
             SetEntries(entries);
+            if (enteringFolder) PlayMapEntrance();
             // Recalculate the newly restored list before clamping its scroll offset.
             ExplorerScroll.UpdateLayout();
             ExplorerScroll.ChangeView(null, offset, null, true);

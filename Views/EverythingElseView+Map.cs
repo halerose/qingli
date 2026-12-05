@@ -1,8 +1,8 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Media.Animation;
 using PurgeWin.Models;
-using PurgeWin.Theme;
 using Windows.Foundation;
 
 namespace PurgeWin.Views;
@@ -75,41 +75,20 @@ public sealed partial class EverythingElseView
 
     private Button CreateMapButton(EverythingElseFolder entry, Rect frame)
     {
-        string fill = entry.Bucket switch
-        {
-            EverythingElseBucket.ManagedInApps => "ManagedInApps",
-            EverythingElseBucket.YourFiles => "YourFiles",
-            EverythingElseBucket.LeftAlone => "LeftAlone",
-            EverythingElseBucket.ManagedByWindows => "ManagedByWindows",
-            _ => "ChartEverythingElse"
-        };
-        var background = ThemeBrushes.Get(this, fill);
-        var foreground = ThemeBrushes.Get(this,
-            entry.Bucket == EverythingElseBucket.ManagedByWindows ? "ManagedByWindowsLabel" : "BucketLabel");
         double shortSide = Math.Min(frame.Width, frame.Height);
         bool showLabels = frame.Width >= 55 && frame.Height >= 60;
-        var button = new Button
-        {
-            Width = frame.Width,
-            Height = frame.Height,
-            MinWidth = 0,
-            MinHeight = 0,
-            Padding = new(showLabels ? 4 : 0),
-            CornerRadius = new(Math.Min(8, shortSide / 3)),
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            UseSystemFocusVisuals = true,
-            Background = background,
-            BorderBrush = ThemeBrushes.Get(this, "BorderSubtle"),
-            BorderThickness = new(shortSide < 12 ? 0 : 1),
-            Tag = entry
-        };
-        button.Resources["ButtonBackgroundPointerOver"] = background;
-        var color = background.Color;
-        button.Resources["ButtonBackgroundPressed"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-            Windows.UI.Color.FromArgb(color.A, (byte)(color.R * 0.88), (byte)(color.G * 0.88), (byte)(color.B * 0.88)));
-        button.Resources["ButtonBorderBrushPointerOver"] = foreground;
-        button.Resources["ButtonBorderBrushPressed"] = foreground;
+        var button = (Button)((DataTemplate)Resources["MapTileTemplate"]).LoadContent();
+        button.Width = frame.Width;
+        button.Height = frame.Height;
+        button.MinWidth = 0;
+        button.MinHeight = 0;
+        button.Padding = new(showLabels ? 4 : 0);
+        button.CornerRadius = new(Math.Min(8, shortSide / 3));
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.VerticalContentAlignment = VerticalAlignment.Center;
+        button.UseSystemFocusVisuals = true;
+        button.BorderThickness = new(shortSide < 12 ? 0 : 1);
+        button.Tag = entry;
         string label = entry.NameAndSize;
         AutomationProperties.SetName(button, label);
         ToolTipService.SetToolTip(button, new ToolTip
@@ -124,8 +103,7 @@ public sealed partial class EverythingElseView
                 Glyph = entry.IsDirectory ? "\uE8B7" : "\uE8A5",
                 FontFamily = new("Segoe Fluent Icons, Segoe MDL2 Assets"),
                 FontSize = showLabels ? Math.Clamp(shortSide * 0.28, 15, 66) : Math.Min(shortSide * 0.57, 20),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Foreground = foreground
+                HorizontalAlignment = HorizontalAlignment.Center
             };
             var content = new StackPanel { Spacing = 2, IsHitTestVisible = false };
             content.Children.Add(icon);
@@ -134,12 +112,12 @@ public sealed partial class EverythingElseView
                 content.Children.Add(new TextBlock
                 {
                     Text = entry.DisplayName, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
-                    FontSize = shortSide >= 125 ? 14 : 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = foreground
+                    FontSize = shortSide >= 125 ? 14 : 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
                 });
                 content.Children.Add(new TextBlock
                 {
                     Text = entry.SizeText, TextAlignment = TextAlignment.Center,
-                    FontSize = shortSide >= 125 ? 13 : 11, Foreground = foreground
+                    FontSize = shortSide >= 125 ? 13 : 11
                 });
             }
             button.Content = content;
@@ -147,6 +125,38 @@ public sealed partial class EverythingElseView
 
         button.Click += OnMapButtonClick;
         return button;
+    }
+
+    private void InitializeMapEntrance()
+    {
+        AddMapEntranceAnimation(TreemapCanvas, "Opacity", 0.7, 1);
+        AddMapEntranceAnimation(MapEntranceScale, "ScaleX", 0.97, 1);
+        AddMapEntranceAnimation(MapEntranceScale, "ScaleY", 0.97, 1);
+    }
+
+    private void AddMapEntranceAnimation(DependencyObject target, string property, double from, double to)
+    {
+        var animation = new DoubleAnimation
+        {
+            From = from, To = to, Duration = TimeSpan.FromMilliseconds(180),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        Storyboard.SetTarget(animation, target);
+        Storyboard.SetTargetProperty(animation, property);
+        _mapEntrance.Children.Add(animation);
+    }
+
+    private void PlayMapEntrance()
+    {
+        _mapEntrance.Stop();
+        if (MapAnimationsEnabled && TreemapCanvas.Children.Count > 0)
+        {
+            _mapEntrance.Begin();
+#if PURGE_UX_TEST
+            MapEntranceCount++;
+#endif
+        }
     }
 
     private async void OnMapButtonClick(object sender, RoutedEventArgs e)

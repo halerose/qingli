@@ -94,6 +94,28 @@ public sealed partial class MainWindow
             var big = FindTile(documents)!;
             var tiny = FindTile(small)!;
             var photos = FindTile("照片与视频")!;
+            results["All categories use the same map tile background"] =
+                canvas.Children.OfType<Button>().Select(t => ((SolidColorBrush)t.Background).Color).Distinct().Count() == 1;
+            results["Dark map uses the Purge fill and readable foreground"] =
+                ((SolidColorBrush)big.Background).Color == ThemeBrushes.Get(view, "FillSecondary").Color
+                && Contrast((SolidColorBrush)big.Background, (SolidColorBrush)big.Foreground) >= 4.5;
+            var contrastResources = (ResourceDictionary)view.Resources.ThemeDictionaries["HighContrast"];
+            results["Contrast theme leaves tile colors and states to native buttons"] =
+                ((Style)contrastResources["MapTileStyle"]).Setters.Count == 0 && big.UseSystemFocusVisuals;
+            ThemeBrushes.ApplyAppearance("light", this);
+            await Task.Delay(100);
+            big = FindTile(documents)!;
+            results["Light map uses one Purge fill and readable foreground"] =
+                canvas.Children.OfType<Button>().Select(t => ((SolidColorBrush)t.Background).Color).Distinct().Count() == 1
+                && ((SolidColorBrush)big.Background).Color == ThemeBrushes.Get("FillSecondary", false).Color
+                && Contrast((SolidColorBrush)big.Background, (SolidColorBrush)big.Foreground) >= 4.5;
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-root-light-zh.png"));
+            ThemeBrushes.ApplyAppearance("dark", this);
+            await Task.Delay(100);
+            big = FindTile(documents)!;
+            tiny = FindTile(small)!;
+            photos = FindTile("照片与视频")!;
+            results["Initial display and theme changes do not play an entrance"] = view.MapEntranceCount == 0;
             double BackStartX = BackX();
             results["入口标签和唯一返回控件"] = TxtNavOverview.Text == "总览" && mapLabel.Text == "浏览磁盘空间"
                 && Text("PageTitle") == "浏览磁盘空间" && BackLabel() == "返回总览"
@@ -122,6 +144,9 @@ public sealed partial class MainWindow
                 && list.ItemsSource is EverythingElseFolder[] other
                 && other.Select(e => (e.Name, e.SizeText)).SequenceEqual(new[] { (hiddenTile, "1 B"), (empty, "0 KB") });
             await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-01-root-zh.png"));
+            results["Native pointer-over state is available"] = VisualStateManager.GoToState(big, "PointerOver", false);
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-hover-zh.png"), 30);
+            VisualStateManager.GoToState(big, "Normal", false);
 
             Loc.SetLanguage("en");
             results["English coverage and navigation labels"] = BackLabel() == "Back to overview"
@@ -144,10 +169,20 @@ public sealed partial class MainWindow
             results["Search can show an empty map"] = canvas.Children.Count == 0 && outside.Visibility == Visibility.Collapsed;
             search.Text = "";
             await WaitForAsync(() => FindTile(documents) != null);
+            results["Filtering and search do not play an entrance"] = view.MapEntranceCount == 0;
+            AppWindow.Resize(new(980, 880));
+            await Task.Delay(150);
+            AppWindow.Resize(new(1040, 910));
+            await Task.Delay(150);
+            results["Window resizing does not play an entrance"] = view.MapEntranceCount == 0;
 
             stage = "first folder";
+            view.MapAnimationsOverride = true;
             Click(FindTile(documents)!, AutomationProperties.GetName(FindTile(documents)!));
             await WaitForAsync(() => FindTile(projects) != null);
+            results["Entering a folder starts one short entrance when animations are enabled"] =
+                view.MapEntranceCount == 1 && view.MapEntranceIsPlaying;
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-entrance-zh.png"), 0);
             results["一击打开示例资料，返回在同一位置"] = CurrentCrumb() == documents && BackLabel() == "返回上一级"
                 && BackX() == BackStartX && back.IsEnabled && coverage.Visibility == Visibility.Collapsed;
             Loc.SetLanguage("en");
@@ -156,14 +191,24 @@ public sealed partial class MainWindow
             results["French parent label"] = BackLabel() == "Dossier parent";
             Loc.SetLanguage("zh");
             await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-02-folder-zh.png"));
+            int beforeRefresh = view.MapEntranceCount;
+            await view.RefreshCurrentFolderAsync();
+            results["Refreshing a folder does not play an entrance"] = view.MapEntranceCount == beforeRefresh
+                && FindTile(projects) != null;
 
             stage = "nested folder";
             var projectTile = FindTile(projects)!;
             results["Native folder button can receive keyboard focus"] = projectTile.IsTabStop
                 && projectTile.Focus(FocusState.Keyboard) && projectTile.FocusState == FocusState.Keyboard;
             await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-keyboard-focus-zh.png"));
+            view.MapAnimationsOverride = false;
+            int beforeDisabled = view.MapEntranceCount;
             Click(projectTile, AutomationProperties.GetName(projectTile));
             await WaitForAsync(() => FindTile("样例.txt") != null);
+            results["Disabled animations show the final map immediately"] = view.MapEntranceCount == beforeDisabled
+                && !view.MapEntranceIsPlaying && canvas.Opacity == 1
+                && ((ScaleTransform)canvas.RenderTransform).ScaleX == 1
+                && ((ScaleTransform)canvas.RenderTransform).ScaleY == 1;
             results["Focused button activation opens the nested folder"] = CurrentCrumb() == projects
                 && FindTile("样例.txt")!.Tag is EverythingElseFolder { IsDirectory: false }
                 && BackLabel() == "返回上一级" && BackX() == BackStartX;
@@ -181,7 +226,36 @@ public sealed partial class MainWindow
             await WaitForAsync(() => FindTile(documents) != null);
             results["第二次返回上一级回到地图根页"] = CurrentCrumb() == store.ScopeTitle && BackLabel() == "返回总览"
                 && back.IsEnabled && BackX() == BackStartX && coverage.Visibility == Visibility.Visible;
+            results["Returning to parent folders does not play the entrance"] = view.MapEntranceCount == beforeDisabled;
             await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-05-back-root-zh.png"));
+
+            stage = "rapid navigation";
+            view.MapAnimationsOverride = true;
+            int beforeRapid = view.MapEntranceCount;
+            Click(FindTile(documents)!, AutomationProperties.GetName(FindTile(documents)!));
+            await WaitForAsync(() => FindTile(projects) != null);
+            bool firstPlaying = view.MapEntranceIsPlaying;
+            Click(FindTile(projects)!, AutomationProperties.GetName(FindTile(projects)!));
+            await WaitForAsync(() => FindTile("样例.txt") != null);
+            results["Rapid folder clicks remain interactive and replace the previous entrance"] = firstPlaying
+                && view.MapEntranceCount == beforeRapid + 2 && view.MapEntranceIsPlaying;
+            Click(back, BackLabel());
+            await WaitForAsync(() => FindTile(projects) != null);
+            Click(back, BackLabel());
+            await WaitForAsync(() => FindTile(documents) != null);
+            results["Back cancels an in-flight entrance"] = !view.MapEntranceIsPlaying
+                && view.MapEntranceCount == beforeRapid + 2;
+
+            view.MapAnimationsOverride = null;
+            bool systemAnimations = new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
+            int beforeSystem = view.MapEntranceCount;
+            Click(FindTile(documents)!, AutomationProperties.GetName(FindTile(documents)!));
+            await WaitForAsync(() => FindTile(projects) != null);
+            results["Folder entrance follows the current Windows animation setting"] =
+                view.MapEntranceCount == beforeSystem + (systemAnimations ? 1 : 0);
+            await File.WriteAllTextAsync(Path.Combine(dataRoot, "motion-setting.txt"), $"Windows AnimationsEnabled={systemAnimations}");
+            Click(back, BackLabel());
+            await WaitForAsync(() => FindTile(documents) != null);
 
             stage = "overview return";
             Click(back, BackLabel());
@@ -229,9 +303,10 @@ public sealed partial class MainWindow
 
         void Click(Button button, string label)
         {
-            clicks.Add($"{label} · visible={button.Visibility == Visibility.Visible} · enabled={button.IsEnabled} · focus={button.FocusState}");
-            if (button.Visibility != Visibility.Visible || !button.IsEnabled
-                || FrameworkElementAutomationPeer.CreatePeerForElement(button)?.GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoke)
+            var peer = FrameworkElementAutomationPeer.CreatePeerForElement(button);
+            clicks.Add($"{label} · visible={button.Visibility == Visibility.Visible} · offscreen={peer?.IsOffscreen()} · enabled={button.IsEnabled} · focus={button.FocusState}");
+            if (button.Visibility != Visibility.Visible || peer?.IsOffscreen() != false || !button.IsEnabled
+                || peer?.GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoke)
                 throw new InvalidOperationException("Button is unavailable.");
             invoke.Invoke();
         }
@@ -264,9 +339,24 @@ public sealed partial class MainWindow
         await File.WriteAllTextAsync(Path.Combine(dataRoot, "disk-map-host-summary.json"), JsonSerializer.Serialize(summary));
     }
 
-    private static async Task SaveDiskMapImageAsync(UIElement view, string path)
+    private static double Contrast(SolidColorBrush background, SolidColorBrush foreground)
     {
-        await Task.Delay(160);
+        static double Luminance(Windows.UI.Color color)
+        {
+            static double Channel(byte value)
+            {
+                double channel = value / 255.0;
+                return channel <= 0.04045 ? channel / 12.92 : Math.Pow((channel + 0.055) / 1.055, 2.4);
+            }
+            return 0.2126 * Channel(color.R) + 0.7152 * Channel(color.G) + 0.0722 * Channel(color.B);
+        }
+        double a = Luminance(background.Color), b = Luminance(foreground.Color);
+        return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+    }
+
+    private static async Task SaveDiskMapImageAsync(UIElement view, string path, int delay = 160)
+    {
+        if (delay > 0) await Task.Delay(delay);
         var bitmap = new RenderTargetBitmap();
         await bitmap.RenderAsync(view);
         var pixels = await bitmap.GetPixelsAsync();
