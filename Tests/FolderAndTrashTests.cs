@@ -41,9 +41,10 @@ internal static class FolderAndTrashTests
             var files = await FolderExplorer.ReadAsync(Path.Combine(root, "Visible"), scope, default);
             check("Folder navigation exposes exact file sizes", files.Single().Bytes == 100 && !files.Single().IsDirectory && !files.Single().IsEstimate);
             check("Explorer cannot leave selected scope", (await FolderExplorer.ReadAsync(Path.GetPathRoot(root)!, scope, default)).Count == 0);
-            var map = await EverythingElseScanner.MeasureAsync(1000, 9999999, 0, [root], excluded: scope.Excluded);
-            check("Map leaves unmeasured space unattributed", map.Any(i => i.Bucket == EverythingElseBucket.Unmeasured && i.FullPath == ""));
-            check("Map never fabricates Windows or runtime sizes", map.All(i => i.Id is not ("win:os" or "win:programfiles")));
+            var map = await EverythingElseScanner.MeasureAsync(scope);
+            check("Map input only includes entries returned by the scoped scan",
+                map.Count == 2 && map.All(i => i.IsDirectory && i.FullPath.Length > 0)
+                && map.Sum(i => i.Bytes) == 100 && map.All(i => i.Bucket == EverythingElseBucket.YourFiles));
             using var cancel = new CancellationTokenSource(); cancel.Cancel();
             try { await FolderExplorer.ReadAsync(root, scope, cancel.Token); check("Explorer honours cancellation", false); }
             catch (OperationCanceledException) { check("Explorer honours cancellation", true); }

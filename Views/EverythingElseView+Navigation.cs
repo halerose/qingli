@@ -19,16 +19,56 @@ public sealed partial class EverythingElseView
         _visible = query.OrderByDescending(i => i.Bytes).ToList();
         if (_selected != null && !_visible.Any(i => i.Id == _selected.Id)) _selected = _visible.FirstOrDefault();
 
-        if (Bucket1Size != null) Bucket1Size.Text = ByteFormatter.Format(_entries.Where(i => i.Bucket == EverythingElseBucket.ManagedInApps).Sum(i => i.Bytes));
-        if (Bucket2Size != null) Bucket2Size.Text = ByteFormatter.Format(_entries.Where(i => i.Bucket == EverythingElseBucket.YourFiles).Sum(i => i.Bytes));
-        if (Bucket3Size != null) Bucket3Size.Text = ByteFormatter.Format(_entries.Where(i => i.Bucket == EverythingElseBucket.LeftAlone).Sum(i => i.Bytes));
-        if (Bucket4Size != null) Bucket4Size.Text = ByteFormatter.Format(_entries.Where(i => i.Bucket == EverythingElseBucket.ManagedByWindows).Sum(i => i.Bytes));
+        if (Bucket1Size != null) Bucket1Size.Text = FormatBucketSize(EverythingElseBucket.ManagedInApps);
+        if (Bucket2Size != null) Bucket2Size.Text = FormatBucketSize(EverythingElseBucket.YourFiles);
+        if (Bucket3Size != null) Bucket3Size.Text = FormatBucketSize(EverythingElseBucket.LeftAlone);
+        if (Bucket4Size != null) Bucket4Size.Text = FormatBucketSize(EverythingElseBucket.ManagedByWindows);
 
         _syncing = true;
         if (BucketPicker != null) BucketPicker.SelectedIndex = _bucket;
         _syncing = false;
+        UpdateCoverage();
+        if (MapCard != null && MapEmpty != null)
+        {
+            bool hasTiles = _visible.Any(i => i.Bytes > 0);
+            MapCard.Visibility = hasTiles ? Visibility.Visible : Visibility.Collapsed;
+            MapEmpty.Visibility = _hasResults && !hasTiles ? Visibility.Visible : Visibility.Collapsed;
+        }
         UpdateInspector();
         RenderTreemap();
+    }
+
+    private string FormatBucketSize(EverythingElseBucket bucket)
+    {
+        var entries = _entries.Where(i => i.Bucket == bucket);
+        return (entries.Any(i => i.IsEstimate) ? "≈ " : "") + ByteFormatter.Format(entries.Sum(i => i.Bytes));
+    }
+
+    private void UpdateCoverage()
+    {
+        if (RootCoverage == null) return;
+        bool showCoverage = _path == null && _hasResults && Store.DiskTotal > 0;
+        RootCoverage.Visibility = showCoverage ? Visibility.Visible : Visibility.Collapsed;
+        if (!showCoverage) return;
+
+        long used = Store.DiskUsed;
+        long found = _entries.Sum(i => i.Bytes);
+        string usedText = ByteFormatter.Format(used);
+        string freeText = ByteFormatter.Format(Store.DiskFree);
+        string totalText = ByteFormatter.Format(Store.DiskTotal);
+        string foundText = ByteFormatter.Format(found);
+        VolumeUsage.Text = Loc.Format(
+            $"{usedText} utilisés · {freeText} disponibles · {totalText} au total",
+            $"{usedText} used · {freeText} available · {totalText} total");
+        if (found < used)
+        {
+            string difference = ByteFormatter.Format(used - found);
+            ScanCoverage.Text = Loc.Format(
+                $"{foundText} trouvés par l’analyse · ≈ {difference} utilisés sans détail",
+                $"Scan found {foundText} · ≈ {difference} of used space without detail");
+        }
+        else
+            ScanCoverage.Text = Loc.Format($"{foundText} trouvés par l’analyse", $"Scan found {foundText}");
     }
 
     private void BuildBreadcrumbs()

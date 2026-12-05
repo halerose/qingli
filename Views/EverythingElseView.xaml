@@ -73,6 +73,11 @@
           </StackPanel>
         </Button>
       </Grid>
+      <StackPanel x:Name="RootCoverage" Spacing="3" Visibility="Collapsed">
+        <TextBlock x:Name="VolumeUsage" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
+        <TextBlock x:Name="ScanCoverage" Style="{StaticResource CalloutText}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock x:Name="CoverageNote" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
+      </StackPanel>
       <Grid ColumnSpacing="10">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <TextBox x:Name="FolderSearch" PlaceholderText="Rechercher un dossier ou un chemin" TextChanged="OnSearchChanged"/>
@@ -81,6 +86,8 @@
       <Border x:Name="MapCard" Style="{StaticResource PurgeCard}" Padding="8" PointerWheelChanged="OnTreemapPointerWheelChanged">
         <Canvas x:Name="TreemapCanvas" Height="380" SizeChanged="OnCanvasSizeChanged" PointerWheelChanged="OnTreemapPointerWheelChanged"/>
       </Border>
+      <TextBlock x:Name="MapEmpty" Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}"
+                 TextWrapping="Wrap" Visibility="Collapsed"/>
       <Border x:Name="Inspector" Style="{StaticResource PurgeCard}" Padding="14">
         <StackPanel Spacing="6">
           <Grid>
