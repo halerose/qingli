@@ -10,16 +10,32 @@ public static class ByteFormatter
     {
         var units = Loc.IsFrench ? UnitsFr : UnitsEn;
         if (bytes <= 0) return Loc.IsFrench ? "0 Ko" : "0 KB";
-        double value = bytes;
-        var unit = 0;
-        while (value >= 1000 && unit < units.Length - 1)
-        {
-            value /= 1000;
-            unit++;
-        }
+        var (unit, divisor) = SelectUnit(bytes);
         if (unit == 0) return $"{bytes} {units[0]}";
+        double value = (double)bytes / divisor;
         var format = value >= 100 || unit == 1 ? "0" : "0.0";
         return $"{value.ToString(format, Loc.FormattingCulture)} {units[unit]}";
+    }
+
+    public static string FormatRoundedUp(long bytes)
+    {
+        if (bytes <= 0) return Format(0);
+        var (unit, divisor) = SelectUnit(bytes);
+        var units = Loc.IsFrench ? UnitsFr : UnitsEn;
+        long value = 1 + (bytes - 1) / divisor;
+        return $"{value.ToString("0", Loc.FormattingCulture)} {units[unit]}";
+    }
+
+    private static (int Unit, long Divisor) SelectUnit(long bytes)
+    {
+        int unit = 0;
+        long divisor = 1;
+        while (unit < UnitsEn.Length - 1 && bytes / divisor >= 1000)
+        {
+            divisor *= 1000;
+            unit++;
+        }
+        return (unit, divisor);
     }
 
     public static string Percent(long part, long total)

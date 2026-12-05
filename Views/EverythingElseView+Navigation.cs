@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Models;
 using PurgeWin.Services;
@@ -38,11 +39,8 @@ public sealed partial class EverythingElseView
         RenderTreemap();
     }
 
-    private string FormatBucketSize(EverythingElseBucket bucket)
-    {
-        var entries = _entries.Where(i => i.Bucket == bucket);
-        return (entries.Any(i => i.IsEstimate) ? "≈ " : "") + ByteFormatter.Format(entries.Sum(i => i.Bytes));
-    }
+    private string FormatBucketSize(EverythingElseBucket bucket) =>
+        ByteFormatter.FormatRoundedUp(_entries.Where(i => i.Bucket == bucket).Sum(i => i.Bytes));
 
     private void UpdateCoverage()
     {
@@ -53,19 +51,19 @@ public sealed partial class EverythingElseView
 
         long used = Store.DiskUsed;
         long found = _entries.Sum(i => i.Bytes);
-        string usedText = ByteFormatter.Format(used);
-        string freeText = ByteFormatter.Format(Store.DiskFree);
-        string totalText = ByteFormatter.Format(Store.DiskTotal);
-        string foundText = ByteFormatter.Format(found);
+        string usedText = ByteFormatter.FormatRoundedUp(used);
+        string freeText = ByteFormatter.FormatRoundedUp(Store.DiskFree);
+        string totalText = ByteFormatter.FormatRoundedUp(Store.DiskTotal);
+        string foundText = ByteFormatter.FormatRoundedUp(found);
         VolumeUsage.Text = Loc.Format(
             $"{usedText} utilisés · {freeText} disponibles · {totalText} au total",
             $"{usedText} used · {freeText} available · {totalText} total");
         if (found < used)
         {
-            string difference = ByteFormatter.Format(used - found);
+            string difference = ByteFormatter.FormatRoundedUp(used - found);
             ScanCoverage.Text = Loc.Format(
-                $"{foundText} trouvés par l’analyse · ≈ {difference} utilisés sans détail",
-                $"Scan found {foundText} · ≈ {difference} of used space without detail");
+                $"{foundText} trouvés par l’analyse · environ {difference} utilisés sans détail",
+                $"Scan found {foundText} · about {difference} of used space without detail");
         }
         else
             ScanCoverage.Text = Loc.Format($"{foundText} trouvés par l’analyse", $"Scan found {foundText}");
@@ -74,12 +72,15 @@ public sealed partial class EverythingElseView
     private void BuildBreadcrumbs()
     {
         if (Breadcrumbs == null) return;
+        BackLabel.Text = _path == null ? Loc.T("Retour à la vue d’ensemble", "Back to overview")
+            : Loc.T("Dossier parent", "Up one level");
+        AutomationProperties.SetName(BackBtn, BackLabel.Text);
         Breadcrumbs.Children.Clear();
         AddCrumb(Store.ScopeTitle, null);
         if (_path != null)
         {
             var root = Path.GetPathRoot(_path)!;
-            AddCrumb(root.TrimEnd('\\'), root);
+            if (Store.IsAllDrives) AddCrumb(root.TrimEnd('\\'), root);
             var current = root;
             foreach (var part in _path[root.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
             {
@@ -87,14 +88,24 @@ public sealed partial class EverythingElseView
                 AddCrumb(part, current);
             }
         }
-        if (ParentBtn != null) ParentBtn.IsEnabled = _path != null || _history.Count > 0;
     }
 
     private void AddCrumb(string label, string? path)
     {
+        if (Breadcrumbs.Children.Count > 0)
+            Breadcrumbs.Children.Add(new FontIcon { Glyph = "\uE76C", FontSize = 8, Foreground = ThemeBrushes.Get(this, "TextSecondary") });
+        if (string.Equals(_path, path, StringComparison.OrdinalIgnoreCase))
+        {
+            var current = new TextBlock { Text = label, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Margin = new(8, 4, 8, 4), VerticalAlignment = VerticalAlignment.Center };
+            ToolTipService.SetToolTip(current, path ?? label);
+            Breadcrumbs.Children.Add(current);
+            return;
+        }
         var button = new Button { Content = label, Padding = new(8, 4, 8, 4), FontSize = 12, CornerRadius = new(6) };
-        button.Click += async (_, _) => await NavigateAsync(path);
-        Breadcrumbs?.Children.Add(button);
+        ToolTipService.SetToolTip(button, path ?? label);
+        button.Click += async (_, _) => await NavigateAsync(path, restoreOffset: true);
+        Breadcrumbs.Children.Add(button);
     }
 
     private void UpdateInspector()
@@ -102,7 +113,8 @@ public sealed partial class EverythingElseView
         if (SelectedNameText == null) return;
         SelectedNameText.Text = _selected?.DisplayName ?? Loc.T("Sélectionnez un élément", "Select an item");
         SelectedSizeText.Text = _selected?.SizeText ?? "";
-        SelectedDescText.Text = _selected?.LocationText ?? Loc.T("Cliquez sur une tuile pour voir les détails ou double-cliquez pour explorer.", "Click a tile to see details or double-click to explore.");
+        SelectedDescText.Text = _selected?.LocationText ?? Loc.T("Ouvrez un dossier ou sélectionnez un fichier pour voir ses détails.",
+            "Open a folder or select a file for its details.");
         SelectedAdviceText.Text = _selected?.ActionAdvice ?? "";
         if (ExploreBtn != null) ExploreBtn.IsEnabled = _selected is { IsDirectory: true, FullPath.Length: > 0 };
         if (RevealBtn != null) RevealBtn.IsEnabled = !string.IsNullOrEmpty(_selected?.FullPath);

@@ -2,6 +2,7 @@
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
@@ -23,23 +24,42 @@ public sealed partial class MainWindow
         const long total = 274_878_951_424;
         const long used = 251_317_000_000;
         const long found = 6_317_000_000;
+        const string documents = "示例资料";
+        const string projects = "项目文档";
+        const string small = "小块示例的完整文件夹名";
+        const string hiddenTile = "极小文件夹的完整名称";
+        const string empty = "空文件夹示例";
         var results = new Dictionary<string, bool>();
+        var clicks = new List<string>();
+        string dataRoot = AppData.Folder;
+        string stage = "fixture";
         try
         {
-            await Task.Delay(300);
             var store = PurgeStore.Shared;
-            var dataRoot = AppData.Folder;
-            var fixture = Directory.CreateDirectory(Path.Combine(dataRoot, "disk-map-" + Guid.NewGuid().ToString("N")));
-            await File.WriteAllTextAsync(Path.Combine(fixture.FullName, "sample.txt"), "fixture");
+            string root = store.ActiveDriveRoots.Single();
+            if (!File.Exists(Path.Combine(root, ".purge-disk-map-fixture")))
+                throw new InvalidOperationException("A dedicated test drive is required.");
+
+            string projectsPath = Directory.CreateDirectory(Path.Combine(root, documents, projects)).FullName;
+            using (var file = File.Create(Path.Combine(projectsPath, "样例.txt"))) file.SetLength(4_200_000);
+            foreach (var name in new[] { "照片与视频", "系统示例", small, hiddenTile, empty })
+                Directory.CreateDirectory(Path.Combine(root, name));
+
             ThemeBrushes.ApplyAppearance("dark", this);
-            AppWindow.Resize(new(1040, 870));
+            AppWindow.Resize(new(1040, 910));
             Loc.SetLanguage("zh");
             store.DiskTotal = total;
             store.DiskFree = total - used;
-            store.EverythingElseFolders.Add(Folder("Installed apps", EverythingElseBucket.ManagedInApps, 4_200_000_000, estimate: true));
-            store.EverythingElseFolders.Add(Folder("Personal files", EverythingElseBucket.YourFiles, 1_400_000_000));
-            store.EverythingElseFolders.Add(Folder("Windows", EverythingElseBucket.ManagedByWindows, 717_000_000, estimate: true));
-            InvokeButton(NavOverview);
+            store.EverythingElseFolders.Add(Folder(documents, EverythingElseBucket.ManagedInApps, 4_200_000_000, partial: true));
+            store.EverythingElseFolders.Add(Folder("照片与视频", EverythingElseBucket.YourFiles, 1_400_000_000));
+            store.EverythingElseFolders.Add(Folder("系统示例", EverythingElseBucket.ManagedByWindows, 616_999_999, partial: true));
+            store.EverythingElseFolders.Add(Folder(small, EverythingElseBucket.ManagedByWindows, 100_000_000));
+            store.EverythingElseFolders.Add(Folder(hiddenTile, EverythingElseBucket.ManagedByWindows, 1));
+            store.EverythingElseFolders.Add(Folder(empty, EverythingElseBucket.YourFiles, 0));
+
+            stage = "overview entry";
+            await Task.Delay(200);
+            Click(NavOverview, TxtNavOverview.Text);
             await Task.Delay(150);
             var overview = DetailHost.Children.OfType<OverviewView>().Single();
             var mapLabel = (TextBlock)overview.FindName("TxtEverythingTitle");
@@ -48,9 +68,9 @@ public sealed partial class MainWindow
                 mapEntry = VisualTreeHelper.GetParent(mapEntry) ?? throw new InvalidOperationException("Missing map entry.");
             var mapButton = (Button)mapEntry;
             mapButton.StartBringIntoView();
-            await Task.Delay(250);
-            InvokeButton(mapButton);
-            await Task.Delay(350);
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-00-overview.png"));
+            Click(mapButton, mapLabel.Text);
+            await WaitForAsync(() => DetailHost.Children.OfType<EverythingElseView>().Any());
 
             var view = DetailHost.Children.OfType<EverythingElseView>().Single();
             T Control<T>(string name) where T : FrameworkElement => (T)view.FindName(name);
@@ -59,97 +79,194 @@ public sealed partial class MainWindow
             var coverage = Control<StackPanel>("RootCoverage");
             var categories = Control<ComboBox>("BucketPicker");
             var search = Control<TextBox>("FolderSearch");
+            var back = Control<Button>("BackBtn");
+            var crumbs = Control<StackPanel>("Breadcrumbs");
+            var outside = Control<Expander>("UnmappedEntries");
+            var list = Control<ListView>("UnmappedList");
+            Button? FindTile(string name) => canvas.Children.OfType<Button>()
+                .FirstOrDefault(t => t.Tag is EverythingElseFolder entry && entry.Name == name);
+            string CurrentCrumb() => ((TextBlock)crumbs.Children.Last()).Text;
+            string BackLabel() => Text("BackLabel");
+            double BackX() => back.TransformToVisual(view).TransformPoint(new Windows.Foundation.Point()).X;
 
-            results["入口实测　总览 → 浏览磁盘空间"] = TxtNavOverview.Text == "总览"
-                && mapLabel.Text == "浏览磁盘空间" && Text("PageTitle") == "浏览磁盘空间";
-            results["Used and available are separate from scan detail"] = store.DiskUsed == used
-                && store.DiskUsed + store.DiskFree == store.DiskTotal
+            stage = "root tiles";
+            await WaitForAsync(() => FindTile(documents) != null);
+            var big = FindTile(documents)!;
+            var tiny = FindTile(small)!;
+            var photos = FindTile("照片与视频")!;
+            double BackStartX = BackX();
+            results["入口标签和唯一返回控件"] = TxtNavOverview.Text == "总览" && mapLabel.Text == "浏览磁盘空间"
+                && Text("PageTitle") == "浏览磁盘空间" && BackLabel() == "返回总览"
+                && back.IsEnabled && back.Visibility == Visibility.Visible && view.FindName("ParentBtn") == null
+                && crumbs.Children.Count == 1;
+            results["Summary and categories round up without changing the raw difference"] = store.DiskUsed == used
                 && store.EverythingElseFolders.Sum(e => e.Bytes) == found && used - found == 245_000_000_000
-                && Text("VolumeUsage") == "已用 251 GB · 可用 23.6 GB · 总容量 275 GB"
-                && Text("ScanCoverage") == "已扫描到 6.3 GB · 约 245 GB 已用空间缺少明细";
-            results["Category totals retain partial size indicators"] = Text("Bucket1Size") == "≈ 4.2 GB"
-                && Text("Bucket2Size") == "1.4 GB" && Text("Bucket3Size") == "0 KB" && Text("Bucket4Size") == "≈ 717 MB";
-            var tiles = canvas.Children.OfType<Border>().ToArray();
-            results["Only the three entries occupy the map and each tile fits a label"] = tiles.Length == 3
-                && tiles.All(t => t.Tag is EverythingElseFolder && t.Width > 80 && t.Height > 58)
-                && tiles.Sum(t => t.Width * t.Height) > canvas.ActualWidth * canvas.ActualHeight * 0.9
-                && coverage.Visibility == Visibility.Visible && categories.Items.Count == 5;
-            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "disk-map-zh.png"));
+                && Text("VolumeUsage") == "已用 252 GB · 可用 24 GB · 总容量 275 GB"
+                && Text("ScanCoverage") == "已扫描到 7 GB · 约 245 GB 已用空间缺少明细"
+                && Text("Bucket1Size") == "5 GB" && Text("Bucket2Size") == "2 GB" && Text("Bucket3Size") == "0 KB"
+                && Text("Bucket4Size") == "717 MB" && !Text("FolderStatus").Contains('≈');
+            results["Large tile shows one Windows folder icon, its name and rounded size"] =
+                big.Content is StackPanel { Children.Count: 3 } content
+                && content.Children[0] is FontIcon { Glyph: "\uE8B7" }
+                && content.Children[1] is TextBlock { Text: documents }
+                && content.Children[2] is TextBlock { Text: "5 GB" };
+            results["Tile areas use raw byte proportions"] = Math.Abs(
+                (big.Width + 3) * (big.Height + 3) / ((photos.Width + 3) * (photos.Height + 3)) - 3) < 0.001;
+            string tinyLabel = small + " · 100 MB";
+            results["Small tile suppresses labels and keeps the full name and size accessible"] =
+                (tiny.Content == null || tiny.Content is StackPanel { Children.Count: 1 })
+                && AutomationProperties.GetName(tiny) == tinyLabel
+                && ToolTipService.GetToolTip(tiny) is ToolTip { Content: TextBlock tip } && tip.Text == tinyLabel;
+            results["Subpixel and zero folders keep their names and sizes in the expandable list"] =
+                outside.Visibility == Visibility.Visible && Equals(outside.Header, "地图外的项目")
+                && list.ItemsSource is EverythingElseFolder[] other
+                && other.Select(e => (e.Name, e.SizeText)).SequenceEqual(new[] { (hiddenTile, "1 B"), (empty, "0 KB") });
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-01-root-zh.png"));
 
             Loc.SetLanguage("en");
-            results["English coverage wording"] = Text("ScanCoverage") == "Scan found 6.3 GB · ≈ 245 GB of used space without detail";
-            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "disk-map-en.png"));
+            results["English coverage and navigation labels"] = BackLabel() == "Back to overview"
+                && Text("ScanCoverage") == "Scan found 7 GB · about 245 GB of used space without detail"
+                && Equals(outside.Header, "Items outside the map");
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-root-en.png"));
             Loc.SetLanguage("fr");
-            results["French coverage wording and units"] = Text("ScanCoverage") == "6,3 Go trouvés par l’analyse · ≈ 245 Go utilisés sans détail";
-            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "disk-map-fr.png"));
-            Loc.SetLanguage("en");
+            results["French coverage and navigation labels"] = BackLabel() == "Retour à la vue d’ensemble"
+                && Text("ScanCoverage") == "7 Go trouvés par l’analyse · environ 245 Go utilisés sans détail"
+                && Equals(outside.Header, "Éléments hors carte");
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-root-fr.png"));
+            Loc.SetLanguage("zh");
 
             categories.SelectedIndex = 2;
-            results["Category filter leaves the disk coverage summary intact"] = canvas.Children.Count == 1
-                && ((Border)canvas.Children[0]).Tag is EverythingElseFolder { Bucket: EverythingElseBucket.YourFiles }
-                && Text("ScanCoverage").Contains("245 GB");
+            results["Category filter keeps the volume summary"] = canvas.Children.Count == 1
+                && FindTile("照片与视频") != null && Text("ScanCoverage").Contains("245 GB");
             categories.SelectedIndex = 0;
-
-            store.DiskFree = total - 1_000_000_000;
-            Loc.SetLanguage("fr");
-            results["Logical sizes above used space never show a negative difference"] = Text("ScanCoverage") == "6,3 Go trouvés par l’analyse";
-            store.DiskFree = total - used;
-            Loc.SetLanguage("en");
-            store.EverythingElseFolders[0] = store.EverythingElseFolders[0] with { Id = fixture.FullName, FullPath = fixture.FullName };
-            search.Text = "Installed apps";
-            await Task.Delay(100);
-            InvokeButton(Control<Button>("ExploreBtn"));
-            await Task.Delay(300);
-            results["Folder drilldown lists the real child and hides the volume summary"] = coverage.Visibility == Visibility.Collapsed
-                && canvas.Children.Count == 1
-                && ((Border)canvas.Children[0]).Tag is EverythingElseFolder { Name: "sample.txt", IsEstimate: false };
             search.Text = "no matching fixture";
-            await Task.Delay(100);
-            results["Search can show an empty map without a synthetic tile"] = canvas.Children.Count == 0
-                && Control<TextBlock>("MapEmpty").Visibility == Visibility.Visible;
+            await WaitForAsync(() => Control<TextBlock>("MapEmpty").Visibility == Visibility.Visible);
+            results["Search can show an empty map"] = canvas.Children.Count == 0 && outside.Visibility == Visibility.Collapsed;
+            search.Text = "";
+            await WaitForAsync(() => FindTile(documents) != null);
+
+            stage = "first folder";
+            Click(FindTile(documents)!, AutomationProperties.GetName(FindTile(documents)!));
+            await WaitForAsync(() => FindTile(projects) != null);
+            results["一击打开示例资料，返回在同一位置"] = CurrentCrumb() == documents && BackLabel() == "返回上一级"
+                && BackX() == BackStartX && back.IsEnabled && coverage.Visibility == Visibility.Collapsed;
+            Loc.SetLanguage("en");
+            results["English parent label"] = BackLabel() == "Up one level";
+            Loc.SetLanguage("fr");
+            results["French parent label"] = BackLabel() == "Dossier parent";
+            Loc.SetLanguage("zh");
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-02-folder-zh.png"));
+
+            stage = "nested folder";
+            var projectTile = FindTile(projects)!;
+            results["Native folder button can receive keyboard focus"] = projectTile.IsTabStop
+                && projectTile.Focus(FocusState.Keyboard) && projectTile.FocusState == FocusState.Keyboard;
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-keyboard-focus-zh.png"));
+            Click(projectTile, AutomationProperties.GetName(projectTile));
+            await WaitForAsync(() => FindTile("样例.txt") != null);
+            results["Focused button activation opens the nested folder"] = CurrentCrumb() == projects
+                && FindTile("样例.txt")!.Tag is EverythingElseFolder { IsDirectory: false }
+                && BackLabel() == "返回上一级" && BackX() == BackStartX;
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-03-nested-zh.png"));
+
+            stage = "back from nested to parent";
+            Click(back, BackLabel());
+            await WaitForAsync(() => FindTile(projects) != null);
+            results["第一次返回上一级只回到示例资料"] = CurrentCrumb() == documents && BackLabel() == "返回上一级"
+                && back.IsEnabled && BackX() == BackStartX;
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-04-back-one-zh.png"));
+
+            stage = "back to map root";
+            Click(back, BackLabel());
+            await WaitForAsync(() => FindTile(documents) != null);
+            results["第二次返回上一级回到地图根页"] = CurrentCrumb() == store.ScopeTitle && BackLabel() == "返回总览"
+                && back.IsEnabled && BackX() == BackStartX && coverage.Visibility == Visibility.Visible;
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-05-back-root-zh.png"));
+
+            stage = "overview return";
+            Click(back, BackLabel());
+            await WaitForAsync(() => DetailHost.Children.OfType<OverviewView>().Any());
+            results["返回总览回到带浏览入口的总览"] = TxtNavOverview.Text == "总览" && mapLabel.Text == "浏览磁盘空间";
+            mapButton.StartBringIntoView();
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-06-back-overview-zh.png"));
+
+            stage = "small tile and list";
+            Click(mapButton, mapLabel.Text);
+            await WaitForAsync(() => FindTile(small) != null);
+            outside.IsExpanded = true;
+            outside.StartBringIntoView();
+            await WaitForAsync(() => list.ContainerFromIndex(1) is ListViewItem);
+            results["Fallback rows expose full names and sizes to accessibility"] =
+                list.ContainerFromIndex(0) is ListViewItem first && list.ContainerFromIndex(1) is ListViewItem second
+                && AutomationProperties.GetName(first) == hiddenTile + " · 1 B"
+                && AutomationProperties.GetName(second) == empty + " · 0 KB";
+            var scroll = Control<ScrollViewer>("ExplorerScroll");
+            scroll.UpdateLayout();
+            scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-07-small-list-zh.png"));
+            scroll.ChangeView(null, 0, null, true);
+            var smallTile = FindTile(small)!;
+            Click(smallTile, AutomationProperties.GetName(smallTile));
+            await WaitForAsync(() => CurrentCrumb() == small && Control<TextBlock>("MapEmpty").Visibility == Visibility.Visible);
+            results["A single activation also opens the small tile"] = BackLabel() == "返回上一级" && back.IsEnabled;
 
             if (Environment.GetCommandLineArgs().Contains("--disk-map-host-summary"))
-            {
-                var drive = new DriveInfo("C");
-                long diskTotal = drive.TotalSize, available = drive.AvailableFreeSpace, volumeFree = drive.TotalFreeSpace;
-                var entries = await EverythingElseScanner.MeasureAsync(new PathScope([drive.RootDirectory.FullName], store.Settings.ExcludedPaths));
-                long detailed = entries.Sum(e => e.Bytes);
-                var summary = new
-                {
-                    diskTotal, available, volumeFree, Used = Math.Max(0, diskTotal - available),
-                    Detailed = detailed, Difference = Math.Max(0, diskTotal - available - detailed),
-                    Entries = entries.Count, PartialEntries = entries.Count(e => e.IsEstimate),
-                    PartialBytes = entries.Where(e => e.IsEstimate).Sum(e => e.Bytes),
-                    Categories = entries.GroupBy(e => e.Bucket).ToDictionary(g => g.Key.ToString(), g => g.Sum(e => e.Bytes))
-                };
-                await File.WriteAllTextAsync(Path.Combine(dataRoot, "disk-map-host-summary.json"), JsonSerializer.Serialize(summary));
-            }
+                await SaveHostSummaryAsync(dataRoot, store.Settings.ExcludedPaths);
 
-            EverythingElseFolder Folder(string name, EverythingElseBucket bucket, long bytes, bool estimate = false)
+            EverythingElseFolder Folder(string name, EverythingElseBucket bucket, long bytes, bool partial = false)
             {
-                string path = Path.Combine(@"C:\Disk Map Fixture", name);
-                return new(path, name, path, "", "", bucket, bytes) { IsEstimate = estimate };
+                string path = Path.Combine(root, name);
+                return new(path, name, path, "", "", bucket, bytes) { IsEstimate = partial };
             }
         }
-        catch (Exception ex) { results["Probe failure: " + ex.GetType().Name] = false; }
+        catch (Exception ex) { results[$"Probe failure during {stage} ({ex.GetType().Name})"] = false; }
 
-        await File.WriteAllLinesAsync(Path.Combine(AppData.Folder, "disk-map-probe.txt"),
+        await File.WriteAllLinesAsync(Path.Combine(dataRoot, "disk-map-probe.txt"),
             results.Select(r => (r.Value ? "PASS " : "FAIL ") + r.Key));
+        await File.WriteAllLinesAsync(Path.Combine(dataRoot, "disk-map-clicks.txt"), clicks);
         Environment.ExitCode = results.Values.All(passed => passed) ? 0 : 1;
         Close();
+
+        void Click(Button button, string label)
+        {
+            clicks.Add($"{label} · visible={button.Visibility == Visibility.Visible} · enabled={button.IsEnabled} · focus={button.FocusState}");
+            if (button.Visibility != Visibility.Visible || !button.IsEnabled
+                || FrameworkElementAutomationPeer.CreatePeerForElement(button)?.GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoke)
+                throw new InvalidOperationException("Button is unavailable.");
+            invoke.Invoke();
+        }
     }
 
-    private static void InvokeButton(Button button)
+    private static async Task WaitForAsync(Func<bool> ready)
     {
-        if (button.Visibility != Visibility.Visible || !button.IsEnabled
-            || FrameworkElementAutomationPeer.CreatePeerForElement(button)?.GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoke)
-            throw new InvalidOperationException("Button is unavailable.");
-        invoke.Invoke();
+        for (int i = 0; i < 80; i++)
+        {
+            if (ready()) return;
+            await Task.Delay(50);
+        }
+        throw new TimeoutException();
+    }
+
+    private static async Task SaveHostSummaryAsync(string dataRoot, IReadOnlyList<string> excluded)
+    {
+        var drive = new DriveInfo("C");
+        long diskTotal = drive.TotalSize, available = drive.AvailableFreeSpace, volumeFree = drive.TotalFreeSpace;
+        var entries = await EverythingElseScanner.MeasureAsync(new PathScope([drive.RootDirectory.FullName], excluded));
+        long detailed = entries.Sum(e => e.Bytes);
+        var summary = new
+        {
+            diskTotal, available, volumeFree, Used = Math.Max(0, diskTotal - available),
+            Detailed = detailed, Difference = Math.Max(0, diskTotal - available - detailed),
+            Entries = entries.Count, PartialEntries = entries.Count(e => e.IsEstimate),
+            PartialBytes = entries.Where(e => e.IsEstimate).Sum(e => e.Bytes),
+            Categories = entries.GroupBy(e => e.Bucket).ToDictionary(g => g.Key.ToString(), g => g.Sum(e => e.Bytes))
+        };
+        await File.WriteAllTextAsync(Path.Combine(dataRoot, "disk-map-host-summary.json"), JsonSerializer.Serialize(summary));
     }
 
     private static async Task SaveDiskMapImageAsync(UIElement view, string path)
     {
-        await Task.Delay(100);
+        await Task.Delay(160);
         var bitmap = new RenderTargetBitmap();
         await bitmap.RenderAsync(view);
         var pixels = await bitmap.GetPixelsAsync();

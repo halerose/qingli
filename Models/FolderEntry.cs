@@ -14,6 +14,7 @@ public sealed record EverythingElseFolder(string Id, string Name, string FullPat
     public bool IsEstimate { get; init; } = true;
     public string DisplayName => NameEn is { } english ? Loc.T(Name, english) : Name;
     public string ActionAdvice => Loc.T(ActionHint, ActionHintEn ?? ActionHint);
-    public string SizeText => (IsEstimate ? "≈ " : "") + ByteFormatter.Format(Bytes);
+    public string SizeText => ByteFormatter.FormatRoundedUp(Bytes);
+    public string NameAndSize => DisplayName + " · " + SizeText;
     public string LocationText => string.IsNullOrEmpty(FullPath) ? Loc.T(Description, DescriptionEn ?? Description) : FullPath;
 }

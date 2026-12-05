@@ -12,9 +12,13 @@ les petites tuiles, une recherche locale, un tri, des catégories, des boutons
 d'entrée dans les dossiers, un fil de navigation et un retour à la position précédente.
 Elle reste en lecture seule. À la racine, le récapitulatif affiche la capacité du
 périmètre, l'espace disponible et l'espace utilisé indiqué par Windows. La carte
-et les catégories représentent les tailles de fichiers relevées par l'analyse
-rapide. « ≈ » signale une mesure partielle ou un écart estimé. La différence
-positive entre espace utilisé et tailles relevées figure au-dessus de la carte.
+et les catégories représentent les tailles de fichiers relevées par l’analyse
+rapide. Les valeurs affichées sont arrondies au supérieur dans leur unité.
+La différence positive entre espace utilisé et tailles relevées figure au-dessus
+de la carte. La taille des tuiles et le tri utilisent les tailles en octets.
+Un clic ou une activation au clavier ouvre le dossier. L’infobulle indique le
+nom complet et la taille, y compris sur les petites tuiles. Les éléments sans
+tuile sont accessibles dans la liste sous la carte.
 Les limites de profondeur, de temps et de nombre d'entrées, les éléments ignorés
 et la comptabilisation du système de fichiers peuvent contribuer à cet écart.
 
@@ -66,24 +70,17 @@ le paquet final est construit avec `UxTest=false` et `UpdatePreview=false`.
 
 ## Reproduire la carte avec une couverture partielle
 
-Dans PowerShell, depuis la racine du projet, utiliser un profil de test dédié.
-La sonde emploie trois entrées fictives pour obtenir 6,317 Go relevés et un écart
-estimé de 245 Go. Elle vérifie les catégories, les trois langues, le filtrage,
-la recherche et l'ouverture d'un dossier dans la fenêtre WinUI.
+Dans PowerShell, depuis la racine du projet, la sonde ouvre une fenêtre WinUI
+isolée avec un lecteur de test temporaire. Elle vérifie les tuiles, les arrondis,
+le focus clavier, le filtrage, la recherche et le retour dossier par dossier.
+Les données fictives totalisent 6,317 Go relevés pour un écart estimé de 245 Go.
 
 ```powershell
 dotnet run --project Tests/UpdateTests.csproj -v quiet
-dotnet build PurgeWin.csproj -c DiskMapProbe -r win-x64 -p:Platform=x64 -p:UxTest=true
-$env:PURGE_TEST_DATA_ROOT = Join-Path $PWD 'artifacts/disk-map/probe-profile'
-New-Item -ItemType Directory -Path $env:PURGE_TEST_DATA_ROOT -Force | Out-Null
-@{ SelectedDrive = 'C:\'; Language = 'zh'; Appearance = 'dark' } | ConvertTo-Json |
-    Set-Content -Encoding UTF8 (Join-Path $env:PURGE_TEST_DATA_ROOT 'settings.json')
-$probe = Get-ChildItem bin/x64/DiskMapProbe -Recurse -Filter Purge.exe | Select-Object -First 1
-Start-Process -FilePath $probe.FullName -ArgumentList '--selftest', '--disk-map-probe' -WindowStyle Hidden -Wait
-Get-Content (Join-Path $env:PURGE_TEST_DATA_ROOT 'disk-map-probe.txt')
+.\scripts\Test-DiskMap.ps1
 ```
 
-Le rapport et les captures `disk-map-zh.png`, `disk-map-en.png` et
-`disk-map-fr.png` sont écrits dans ce profil. L'option
-`--disk-map-host-summary` ajoute les totaux d'une analyse rapide en lecture
-seule du volume C: dans `disk-map-host-summary.json`.
+Les captures, le rapport de la sonde et le relevé des clics se trouvent dans
+`artifacts/disk-map-layout/probe-profile`. L’option `-HostSummary` ajoute les
+totaux d’une analyse rapide en lecture seule du volume C: dans
+`disk-map-host-summary.json`.

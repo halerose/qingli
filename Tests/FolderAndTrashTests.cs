@@ -19,9 +19,18 @@ internal static class FolderAndTrashTests
         check("English language displays English app updater text", updaterEntry.DisplayName == "Downloaded app updates"
             && updaterEntry.Explanation.Contains("updates", StringComparison.OrdinalIgnoreCase));
         check("English byte units follow UI language", ByteFormatter.Format(1_500_000) == "1.5 MB");
+        check("Disk map sizes round up within their selected unit",
+            ByteFormatter.FormatRoundedUp(4_200_000_000) == "5 GB"
+            && ByteFormatter.FormatRoundedUp(1_000_000_001) == "2 GB"
+            && ByteFormatter.FormatRoundedUp(999_999_999) == "1000 MB"
+            && ByteFormatter.FormatRoundedUp(0) == "0 KB");
+        check("Disk map rounding preserves integer byte precision at large sizes",
+            ByteFormatter.FormatRoundedUp(9_000_000_000_000_000_001) == "9000001 TB");
         Loc.SetLanguage("fr");
         check("French language is restored without a rescan", updaterEntry.DisplayName == "Mises à jour d'applications téléchargées");
         check("French byte units follow UI language", ByteFormatter.Format(1_500_000) == "1,5 Mo");
+        check("Disk map uses localized units", ByteFormatter.FormatRoundedUp(1_500_000) == "2 Mo"
+            && ByteFormatter.FormatRoundedUp(0) == "0 Ko");
 
         var root = Path.Combine(AppContext.BaseDirectory, "fixtures", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root, "Visible"));

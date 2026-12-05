@@ -16,9 +16,10 @@ public sealed partial class EverythingElseView : UserControl
     private PurgeStore Store => PurgeStore.Shared;
     private List<EverythingElseFolder> _entries = [];
     private List<EverythingElseFolder> _visible = [];
+    private List<EverythingElseFolder>? _rootEntries;
     private EverythingElseFolder? _selected;
     private string? _path;
-    private readonly Stack<(string? Path, double Offset)> _history = new();
+    private readonly Dictionary<string, double> _offsets = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _load;
     private long _revision = -1;
     private bool _syncing, _busy, _loadFailed, _hasResults;
@@ -52,13 +53,15 @@ public sealed partial class EverythingElseView : UserControl
     }
     private void OnRootChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (_path == null && !_busy && _revision == Store.ScopeRevision) SetEntries(Store.EverythingElseFolders);
+        if (_revision != Store.ScopeRevision) return;
+        if (_path == null && !_busy) SetEntries(Store.EverythingElseFolders);
+        else _rootEntries = Store.EverythingElseFolders.ToList();
     }
 
     private void ResetScope()
     {
         _revision = Store.ScopeRevision;
-        _load?.Cancel(); _history.Clear(); _path = null; _selected = null;
+        _load?.Cancel(); _offsets.Clear(); _path = null; _selected = null; _rootEntries = null;
         _bucket = 0; FolderSearch.Text = "";
         if (Store.EverythingElsePhase == ScanPhase.Done || Store.EverythingElseFolders.Count > 0)
         {
@@ -66,15 +69,17 @@ public sealed partial class EverythingElseView : UserControl
             SetEntries(Store.EverythingElseFolders);
             UpdateBusy();
         }
-        else _ = NavigateAsync(null, false);
+        else _ = NavigateAsync(null);
         BuildBreadcrumbs();
     }
 
-    private async Task NavigateAsync(string? path, bool remember = true, double offset = 0)
+    private async Task NavigateAsync(string? path, bool restoreOffset = false, bool refreshRoot = false)
     {
         var context = Store.CurrentScanContext;
         if (path != null && !context.Scope.Allows(path)) return;
-        if (remember) _history.Push((_path, ExplorerScroll.VerticalOffset));
+        if (!string.Equals(path, _path, StringComparison.OrdinalIgnoreCase))
+            _offsets[_path ?? ""] = ExplorerScroll.VerticalOffset;
+        var offset = restoreOffset ? _offsets.GetValueOrDefault(path ?? "") : 0;
         _load?.Cancel(); _load?.Dispose();
         var load = _load = CancellationTokenSource.CreateLinkedTokenSource(context.Token);
         _path = path; _selected = null; _bucket = 0;
@@ -84,7 +89,8 @@ public sealed partial class EverythingElseView : UserControl
         try
         {
             var entries = path == null
-                ? await EverythingElseScanner.MeasureAsync(context.Scope, load.Token)
+                ? (!refreshRoot && _rootEntries is { } cached
+                    ? cached : await EverythingElseScanner.MeasureAsync(context.Scope, load.Token))
                 : await FolderExplorer.ReadAsync(path, context.Scope, load.Token);
             if (load.IsCancellationRequested || !ReferenceEquals(context, Store.CurrentScanContext)) return;
             SetEntries(entries);
@@ -116,6 +122,7 @@ public sealed partial class EverythingElseView : UserControl
         _loadFailed = false;
         _hasResults = true;
         _entries = entries.ToList();
+        if (_path == null) _rootEntries = _entries;
         _selected = _entries.FirstOrDefault(i => i.IsDirectory && i.Bytes > 0) ?? _entries.FirstOrDefault();
         FolderStatus.Text = FolderReadyText();
         RefreshEntries();
@@ -124,7 +131,6 @@ public sealed partial class EverythingElseView : UserControl
     private void SyncTexts()
     {
         _syncing = true;
-        BackBtn.Content = Loc.T("← Vue d'ensemble", "← Overview");
         PageTitle.Text = Loc.T("Explorer l'espace disque", "Explore disk space");
         PageSubtitle.Text = Loc.T("Carte, recherche et navigation dans les dossiers. Aucune suppression ici.",
             "Map, search and folder navigation. Nothing is deleted here.");
@@ -139,13 +145,12 @@ public sealed partial class EverythingElseView : UserControl
         FolderSearch.PlaceholderText = Loc.T("Rechercher un dossier ou un chemin", "Search folders or paths");
         ExploreBtn.Content = Loc.T("Explorer le dossier", "Explore folder");
         RevealBtn.Content = Loc.T("Afficher dans Windows", "Show in Windows");
-        AutomationProperties.SetName(ParentBtn, Loc.T("Revenir au dossier précédent", "Go to parent folder"));
-        ToolTipService.SetToolTip(ParentBtn, Loc.T("Dossier parent", "Parent folder"));
+        UnmappedEntries.Header = Loc.T("Éléments hors carte", "Items outside the map");
         AutomationProperties.SetName(BucketPicker, Loc.T("Catégorie de dossiers", "Folder category"));
         AutomationProperties.SetName(CopyPathBtn, Loc.T("Copier le chemin", "Copy path"));
         CoverageNote.Text = Loc.T(
-            "L’analyse additionne la taille des fichiers trouvés. Ses limites, les fichiers protégés ou exclus et les métadonnées du disque peuvent contribuer à l’écart.",
-            "The scan adds up file sizes. Scan limits, protected or excluded items, and disk metadata can contribute to the difference.");
+            "L’écart peut inclure des fichiers ignorés et des métadonnées du disque.",
+            "The difference can include skipped files and disk metadata.");
         MapEmpty.Text = Loc.T("Aucun élément de taille positive à afficher sur la carte.", "No items with a size to show on the map.");
         if (_loadFailed)
             FolderStatus.Text = Loc.T("Dossier inaccessible. Revenez en arrière ou actualisez.", "Folder unavailable. Go back or refresh.");
@@ -159,8 +164,8 @@ public sealed partial class EverythingElseView : UserControl
     }
 
     private string FolderReadyText() =>
-        Loc.T("Lecture seule · ≈ indique une taille partielle. Explorez un dossier pour affiner.",
-            "Read only · ≈ marks a partial size. Explore a folder for more detail.")
+        Loc.T("Lecture seule · L’analyse peut être partielle. Les tailles affichées sont arrondies au supérieur.",
+            "Read only · Scans can be partial. Displayed sizes are rounded up.")
         + (_path != null && _entries.Count >= 2000 ? Loc.T(" · 2 000 premiers éléments.", " · First 2,000 items.") : "");
 
     private void UpdateBusy()
@@ -171,16 +176,24 @@ public sealed partial class EverythingElseView : UserControl
             "Reading folders… You can still scroll or go back.");
     }
 
-    private void OnBackClick(object sender, RoutedEventArgs e) => Store.OverviewPage = OverviewSubPage.Summary;
+    private async void OnBackClick(object sender, RoutedEventArgs e)
+    {
+        if (_path == null)
+        {
+            Store.OverviewPage = OverviewSubPage.Summary;
+            return;
+        }
+
+        string? parent = Path.GetDirectoryName(_path);
+        var roots = Store.CurrentScanContext.Scope.Roots;
+        if (roots.Count == 1 && string.Equals(roots[0], parent, StringComparison.OrdinalIgnoreCase))
+            parent = null;
+        await NavigateAsync(parent, restoreOffset: true);
+    }
     private async void OnRefreshClick(object sender, RoutedEventArgs e) => await RefreshCurrentFolderAsync();
     public Task RefreshCurrentFolderAsync()
     {
         if (_path == null) Store.RefreshDisk();
-        return NavigateAsync(_path, false);
-    }
-    private async void OnParentClick(object sender, RoutedEventArgs e)
-    {
-        if (_history.TryPop(out var previous)) await NavigateAsync(previous.Path, false, previous.Offset);
-        else if (_path != null) await NavigateAsync(null, false);
+        return NavigateAsync(_path, refreshRoot: true);
     }
 }
