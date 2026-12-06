@@ -1,0 +1,16 @@
+// A local test double. It never contacts a timestamp server or uses a certificate.
+string scenario = Environment.GetEnvironmentVariable("QINGLI_FAKE_SIGN_SCENARIO") ?? "";
+string log = Environment.GetEnvironmentVariable("QINGLI_FAKE_SIGN_LOG") ?? "";
+if (args.Length == 0 || log.Length == 0) return 9;
+
+File.AppendAllText(log, string.Join('\t', args) + Environment.NewLine);
+string file = args[^1];
+if (args[0] == "sign")
+{
+    // Alter the staged file even when signing fails so preservation is meaningful.
+    File.WriteAllBytes(file, new byte[] { 0x53, 0x49, 0x47, 0x4E, 0x00, 0xFF });
+    return scenario == "sign-failure" ? 1 : scenario == "sign-warning" ? 2 : 0;
+}
+if (args[0] == "verify")
+    return scenario == "verify-failure" ? 1 : scenario == "verify-warning" ? 2 : 0;
+return 9;
