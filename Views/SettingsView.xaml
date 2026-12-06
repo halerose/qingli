@@ -30,6 +30,9 @@
         <Border Style="{StaticResource Card}" Padding="16,14">
           <StackPanel Spacing="14">
             <Grid ColumnSpacing="10">
+              <Grid.Resources>
+                <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
+              </Grid.Resources>
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>

@@ -13,51 +13,37 @@ function CloseHandle(Handle: THandle): Boolean;
 
 function InitializeSetup(): Boolean;
 var
-  ResultCode: Integer;
+  ParentId, ErrorCode: Integer;
+  Parent: THandle;
 begin
   Result := True;
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Purge.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(400);
-end;
+  if not IsPurgeUpdate then
+    exit;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  ParentId: Integer;
-  Parent: THandle;
-  ResultCode: Integer;
-begin
-  Result := '';
-  if IsPurgeUpdate then
+  // Wait before Inno checks AppMutex. The running app starts Setup and then
+  // exits itself after the user selects the update; never terminate it here.
+  ParentId := StrToIntDef(ExpandConstant('{param:PURGEPID|0}'), 0);
+  Result := False;
+  if ParentId > 0 then
   begin
-    ParentId := StrToIntDef(ExpandConstant('{param:PURGEPID|0}'), 0);
-    if ParentId > 0 then
+    Parent := OpenProcess($00100000, False, ParentId); // SYNCHRONIZE only
+    if Parent <> 0 then
     begin
-      Parent := OpenProcess($00100000, False, ParentId);
-      if Parent <> 0 then
-      begin
-        try
-          if WaitForSingleObject(Parent, 30000) <> 0 then
-            Result := 'Fermez Purge puis réessayez. / Close Purge and try again.';
-        finally
-          CloseHandle(Parent);
-        end;
+      try
+        Result := WaitForSingleObject(Parent, 30000) = 0; // WAIT_OBJECT_0
+      finally
+        CloseHandle(Parent);
       end;
+    end
+    else
+    begin
+      ErrorCode := DLLGetLastError;
+      // ERROR_INVALID_PARAMETER means the process no longer exists. Access
+      // denied and all other errors must stop installation, not bypass it.
+      Result := ErrorCode = 87;
+      if not Result then Log('Cannot wait for update process. Windows error ' + IntToStr(ErrorCode));
     end;
   end;
-
-  // Terminate any running Purge.exe process (e.g. background system tray icon)
-  // so that locked binaries (clrjit.dll, Purge.dll, etc.) are freed before file replacement.
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Purge.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(500);
-end;
-
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-var
-  ResultCode: Integer;
-begin
-  if CurUninstallStep = usUninstall then
-  begin
-    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Purge.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(500);
-  end;
+  if not Result then
+    SuppressibleMsgBox(CustomMessage('UpdateWaitFailed'), mbError, MB_OK, IDOK);
 end;
