@@ -577,5 +577,6 @@
   "Baseline saved on {0}. Scan again later to compare.": "已于 {0} 保存基线。稍后再次扫描即可比较。",
   "No growth found.": "未发现增长。",
   "Folders with the most growth.": "增长最多的目录。",
-  "Folders compared: {0} · {1} → {2}": "已比较 {0} 个目录 · {1} → {2}"
+  "Folders compared: {0} · {1} → {2}": "已比较 {0} 个目录 · {1} → {2}",
+  "Folders compared: {0} · scanned {1} · reference times may differ": "已比较 {0} 个目录 · 扫描时间 {1} · 各目录的基线时间可能不同"
 }

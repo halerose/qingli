@@ -15,6 +15,9 @@ public sealed partial class OverviewView
     private DiskGrowthResult? _growthResult;
     private GrowthNotice _growthNotice;
     private long _growthScopeRevision;
+#if PURGE_UX_TEST
+    internal Func<CancellationToken, Task<DiskGrowthResult>>? GrowthScanOverride { get; set; }
+#endif
 
     private async void OnScanDiskGrowth(object sender, RoutedEventArgs e)
     {
@@ -22,11 +25,17 @@ public sealed partial class OverviewView
         var context = Store.CurrentScanContext;
         using var scan = new CancellationTokenSource();
         _growthScan = scan;
+        _growthResult = null;
         _growthNotice = GrowthNotice.None;
         RefreshDiskGrowth();
         try
         {
+#if PURGE_UX_TEST
+            var result = GrowthScanOverride is { } testScan ? await testScan(scan.Token)
+                : await _diskGrowth.ScanAsync(context.Key, context.Scope, scan.Token);
+#else
             var result = await _diskGrowth.ScanAsync(context.Key, context.Scope, scan.Token);
+#endif
             if (ReferenceEquals(context, Store.CurrentScanContext)) _growthResult = result;
         }
         catch (OperationCanceledException)
@@ -166,11 +175,15 @@ public sealed partial class OverviewView
 
     private static string GrowthComparisonMessage(DiskGrowthResult result, string scanned)
     {
-        string before = GrowthTime(result.PreviousAt!.Value);
         int compared = result.ComparedCount;
         string heading = result.Growth.Count == 0
             ? Loc.T("Aucune croissance relevée.", "No growth found.")
             : Loc.T("Dossiers ayant le plus grandi.", "Folders with the most growth.");
+        if (result.PreviousAt is not { } previous)
+            return heading + " " + Loc.Format(
+                $"Dossiers comparés : {compared} · analysés le {scanned} · les dates de référence peuvent différer",
+                $"Folders compared: {compared} · scanned {scanned} · reference times may differ");
+        string before = GrowthTime(previous);
         return heading + " " + Loc.Format(
             $"Dossiers comparés : {compared} · {before} → {scanned}",
             $"Folders compared: {compared} · {before} → {scanned}");

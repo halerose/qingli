@@ -26,7 +26,8 @@ internal sealed class DiskGrowth(Func<string> dataFolder, Func<string, string>? 
     private readonly Func<string, string> _volumeId = volumeId ?? GetVolumeId;
 
     // Null means the directory existed but could not be measured completely.
-    private sealed record Snapshot(DateTimeOffset ScannedAt, string[] Excluded, Dictionary<string, long?> Folders, string? Root = null);
+    private sealed record Snapshot(DateTimeOffset ScannedAt, string[] Excluded, Dictionary<string, long?> Folders,
+        string? Root = null, Dictionary<string, DateTimeOffset>? FolderTimes = null);
 
     public Task<DiskGrowthResult> ScanAsync(string root, PathScope scope, CancellationToken token) =>
         Task.Run(() => Scan(root, scope, token), token);
@@ -74,7 +75,12 @@ internal sealed class DiskGrowth(Func<string> dataFolder, Func<string, string>? 
 
         var result = Compare(previous, current, skipped);
         if (scopeChanged && previous is null) result = result with { Status = DiskGrowthStatus.ScopeChanged };
-        if (result.Status != DiskGrowthStatus.NoComparableFolders) Save(path, current, token);
+        if (result.Status != DiskGrowthStatus.NoComparableFolders)
+        {
+            if (previous is not null && SameScope(previous, root, exclusions))
+                current = PreserveUnmeasured(previous, current);
+            Save(path, current, token);
+        }
         return result;
     }
 
@@ -145,7 +151,11 @@ internal sealed class DiskGrowth(Func<string> dataFolder, Func<string, string>? 
             return new(DiskGrowthStatus.ScopeChanged, current.ScannedAt, null, 0, skipped, []);
 
         var before = new Dictionary<string, long?>(previous.Folders, PathComparer);
+        var previousTimes = previous.FolderTimes is null ? new Dictionary<string, DateTimeOffset>(PathComparer)
+            : new Dictionary<string, DateTimeOffset>(previous.FolderTimes, PathComparer);
         var growth = new List<FolderGrowth>();
+        DateTimeOffset? commonTime = null;
+        bool mixedTimes = false;
         int compared = 0;
         foreach (var (name, bytes) in current.Folders)
         {
@@ -153,13 +163,32 @@ internal sealed class DiskGrowth(Func<string> dataFolder, Func<string, string>? 
             // Root enumeration completed, so a directory absent from the previous listing starts at zero.
             long? oldBytes = before.GetValueOrDefault(name, 0);
             if (oldBytes is null) { skipped++; continue; }
+            var measuredAt = previousTimes.GetValueOrDefault(name, previous.ScannedAt);
+            if (commonTime is null) commonTime = measuredAt;
+            else if (commonTime != measuredAt) mixedTimes = true;
             compared++;
             if (bytes.Value > oldBytes.Value) growth.Add(new(name, bytes.Value - oldBytes.Value));
         }
         var top = growth.OrderByDescending(item => item.DeltaBytes).ThenBy(item => item.Name, PathComparer)
             .Take(ResultLimit).ToArray();
         var status = compared > 0 ? DiskGrowthStatus.Compared : DiskGrowthStatus.NoComparableFolders;
-        return new(status, current.ScannedAt, previous.ScannedAt, compared, skipped, top);
+        return new(status, current.ScannedAt, mixedTimes ? null : commonTime ?? previous.ScannedAt, compared, skipped, top);
+    }
+
+    private static Snapshot PreserveUnmeasured(Snapshot previous, Snapshot current)
+    {
+        var before = new Dictionary<string, long?>(previous.Folders, PathComparer);
+        var previousTimes = previous.FolderTimes is null ? new Dictionary<string, DateTimeOffset>(PathComparer)
+            : new Dictionary<string, DateTimeOffset>(previous.FolderTimes, PathComparer);
+        var folders = new Dictionary<string, long?>(current.Folders, PathComparer);
+        var carriedTimes = new Dictionary<string, DateTimeOffset>(PathComparer);
+        foreach (var (name, bytes) in current.Folders)
+        {
+            if (bytes is not null || !before.TryGetValue(name, out var oldBytes) || oldBytes is null) continue;
+            folders[name] = oldBytes;
+            carriedTimes[name] = previousTimes.GetValueOrDefault(name, previous.ScannedAt);
+        }
+        return current with { Folders = folders, FolderTimes = carriedTimes.Count == 0 ? null : carriedTimes };
     }
 
     private static bool SameScope(Snapshot snapshot, string root, string[] exclusions) =>

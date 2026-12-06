@@ -62,6 +62,38 @@ public sealed partial class MainWindow
             Click(NavOverview, TxtNavOverview.Text);
             await Task.Delay(150);
             var overview = DetailHost.Children.OfType<OverviewView>().Single();
+            var growthButton = (Button)overview.FindName("BtnDiskGrowth");
+            var cancelGrowth = (Button)overview.FindName("BtnCancelDiskGrowth");
+            var growthRows = (StackPanel)overview.FindName("DiskGrowthRows");
+            var growthStatus = (TextBlock)overview.FindName("DiskGrowthStatusText");
+            growthButton.StartBringIntoView();
+            await Task.Delay(150);
+            var sampleGrowth = new DiskGrowthResult(DiskGrowthStatus.Compared, DateTimeOffset.Now,
+                DateTimeOffset.Now.AddDays(-1), 1, 0, [new FolderGrowth("示例资料", 1234)]);
+            overview.GrowthScanOverride = _ => Task.FromResult(sampleGrowth);
+            Click(growthButton, "扫描目录");
+            await WaitForAsync(() => growthRows.Visibility == Visibility.Visible && growthRows.Children.Count == 1);
+            overview.GrowthScanOverride = _ => Task.FromResult(sampleGrowth with { PreviousAt = null });
+            Click(growthButton, "扫描目录");
+            results["Mixed reference times are explained in Simplified Chinese"] =
+                growthStatus.Text.Contains("各目录的基线时间可能不同");
+            overview.GrowthScanOverride = async token => { await Task.Delay(10000, token); return sampleGrowth; };
+            Click(growthButton, "扫描目录");
+            cancelGrowth.StartBringIntoView();
+            await Task.Delay(150);
+            Click(cancelGrowth, "取消");
+            await WaitForAsync(() => growthStatus.Text.Contains("扫描已取消"));
+            results["Cancellation after growth hides the previous growth rows"] =
+                growthRows.Visibility == Visibility.Collapsed && growthRows.Children.Count == 0;
+            overview.GrowthScanOverride = _ => Task.FromResult(sampleGrowth);
+            Click(growthButton, "扫描目录");
+            await WaitForAsync(() => growthRows.Visibility == Visibility.Visible && growthRows.Children.Count == 1);
+            overview.GrowthScanOverride = _ => Task.FromException<DiskGrowthResult>(new IOException("Fixture failure"));
+            Click(growthButton, "扫描目录");
+            await WaitForAsync(() => growthStatus.Text.Contains("扫描或保存失败"));
+            results["Failure after growth hides the previous growth rows"] =
+                growthRows.Visibility == Visibility.Collapsed && growthRows.Children.Count == 0;
+            overview.GrowthScanOverride = null;
             var mapLabel = (TextBlock)overview.FindName("TxtEverythingTitle");
             DependencyObject mapEntry = mapLabel;
             while (mapEntry is not Button)

@@ -122,6 +122,51 @@ internal static class DiskGrowthTests
             check("A later comparable scan uses the baseline from before the uncomparable scan",
                 next.Status == DiskGrowthStatus.Compared && next.Growth.SequenceEqual([new FolderGrowth("Old", 3)]));
 
+            var intermittentRoot = Directory.CreateDirectory(Path.Combine(temp, "Intermittent")).FullName;
+            var intermittentData = Path.Combine(temp, "IntermittentData");
+            var intermittentScope = new PathScope([intermittentRoot]);
+            var intermittent = new DiskGrowth(() => intermittentData, _ => "intermittent-volume", folderEntryLimit: 2);
+            var folderA = Directory.CreateDirectory(Path.Combine(intermittentRoot, "A")).FullName;
+            var folderB = Directory.CreateDirectory(Path.Combine(intermittentRoot, "B")).FullName;
+            File.WriteAllBytes(Path.Combine(folderA, "data.bin"), new byte[10]);
+            File.WriteAllBytes(Path.Combine(folderB, "data.bin"), new byte[10]);
+            var initialIntermittent = await intermittent.ScanAsync(intermittentRoot, intermittentScope, default);
+            var intermittentFile = Directory.GetFiles(intermittentData, "*.json").Single();
+            var oldFormat = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(intermittentFile))!.AsObject();
+            oldFormat.Remove("FolderTimes");
+            File.WriteAllText(intermittentFile, oldFormat.ToJsonString());
+            await Task.Delay(30);
+            File.WriteAllBytes(Path.Combine(folderA, "extra1.bin"), [1]);
+            File.WriteAllBytes(Path.Combine(folderA, "extra2.bin"), [1]);
+            File.WriteAllBytes(Path.Combine(folderB, "data.bin"), new byte[13]);
+            var partialIntermittent = await intermittent.ScanAsync(intermittentRoot, intermittentScope, default);
+            check("A skipped folder does not prevent another folder from being compared",
+                partialIntermittent.Status == DiskGrowthStatus.Compared && partialIntermittent.SkippedCount == 1
+                && partialIntermittent.Growth.SequenceEqual([new FolderGrowth("B", 3)]));
+            File.WriteAllBytes(Path.Combine(folderB, "data.bin"), new byte[14]);
+            var skippedAgain = await intermittent.ScanAsync(intermittentRoot, intermittentScope, default);
+            check("Repeatedly skipped folders retain their original valid baseline",
+                skippedAgain.Status == DiskGrowthStatus.Compared && skippedAgain.SkippedCount == 1
+                && skippedAgain.Growth.SequenceEqual([new FolderGrowth("B", 1)]));
+            File.Delete(Path.Combine(folderA, "extra1.bin"));
+            File.Delete(Path.Combine(folderA, "extra2.bin"));
+            File.WriteAllBytes(Path.Combine(folderA, "data.bin"), new byte[17]);
+            File.WriteAllBytes(Path.Combine(folderB, "data.bin"), new byte[15]);
+            var resumed = await new DiskGrowth(() => intermittentData, _ => "intermittent-volume", folderEntryLimit: 2)
+                .ScanAsync(intermittentRoot, intermittentScope, default);
+            check("A recovered folder uses its last valid bytes while B uses its newer baseline",
+                resumed.Status == DiskGrowthStatus.Compared
+                && resumed.Growth.SequenceEqual([new FolderGrowth("A", 7), new FolderGrowth("B", 1)]));
+            check("Mixed reference times are not presented as one common comparison period",
+                resumed.PreviousAt is null && initialIntermittent.ScannedAt != partialIntermittent.ScannedAt);
+            Directory.Delete(folderA, true);
+            await intermittent.ScanAsync(intermittentRoot, intermittentScope, default);
+            Directory.CreateDirectory(folderA);
+            File.WriteAllBytes(Path.Combine(folderA, "data.bin"), new byte[20]);
+            var recreated = await intermittent.ScanAsync(intermittentRoot, intermittentScope, default);
+            check("A directory confirmed removed starts from zero if recreated",
+                recreated.Growth.SequenceEqual([new FolderGrowth("A", 20)]));
+
             var crowded = Directory.CreateDirectory(Path.Combine(temp, "Crowded")).FullName;
             var crowdedData = Path.Combine(temp, "CrowdedData");
             var crowdedScope = new PathScope([crowded]);
