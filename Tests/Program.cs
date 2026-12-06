@@ -54,9 +54,12 @@ if (args.Contains("--credential-store-probe"))
     Console.WriteLine("PASS: Windows Credential Manager saves, replaces, reads and removes the test credential.");
     return 0;
 }
-if (args.Contains("--wait-for-update"))
+if (args.Contains("--wait-for-update") || args.Contains("--wait-for-update-timeout"))
 {
-    await Task.Delay(5000);
+    using var mutex = new Mutex(true, @"Local\PurgeUpdateHandoffTest_Mutex");
+    using var ready = EventWaitHandle.OpenExisting(@"Local\PurgeUpdateHandoffTest_Ready");
+    ready.Set();
+    await Task.Delay(args.Contains("--wait-for-update-timeout") ? 60000 : 5000);
     return 0;
 }
 

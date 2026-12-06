@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>signtool</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <!-- Keep the fixture source out of the main app's default **/*.cs glob. -->
+  <ItemGroup>
+    <Compile Include="Program.cs.txt" />
+  </ItemGroup>
+</Project>

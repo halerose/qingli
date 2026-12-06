@@ -13,6 +13,10 @@ DisableDirPage=yes
 DisableReadyPage=yes
 DisableFinishedPage=yes
 Compression=none
+AppMutex=Local\PurgeUpdateHandoffTest_Mutex
+
+[CustomMessages]
+UpdateWaitFailed=Could not wait for the update process. Close it and try again.
 
 [Files]
 Source: "bin\Debug\net10.0-windows\UpdateTests.*"; DestDir: "{app}"; Flags: ignoreversion

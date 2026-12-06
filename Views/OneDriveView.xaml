@@ -33,6 +33,9 @@
         <!-- Interactive Filter Cards + Proportional Storage Bar -->
         <StackPanel Grid.Row="1" Padding="28,0,28,14" Spacing="10">
             <Grid ColumnSpacing="10">
+                <Grid.Resources>
+                    <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
+                </Grid.Resources>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>

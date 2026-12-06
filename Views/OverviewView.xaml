@@ -59,7 +59,11 @@
             <TextBlock x:Name="TxtDrivesLabel" Text="Disques :" Style="{StaticResource MetadataText}" FontWeight="SemiBold" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
           </StackPanel>
           <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled">
-            <StackPanel x:Name="DrivePillsPanel" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"/>
+            <StackPanel x:Name="DrivePillsPanel" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <StackPanel.Resources>
+                <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
+              </StackPanel.Resources>
+            </StackPanel>
           </ScrollViewer>
         </Grid>
       </Border>

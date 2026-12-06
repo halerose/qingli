@@ -44,6 +44,22 @@ jobs:
       - name: Verify Windows Credential Manager with a disposable credential
         run: dotnet run --project Tests/UpdateTests.csproj --no-build -- --credential-store-probe
 
+      - name: Verify installer update handoff
+        shell: pwsh
+        run: |
+          # windows-2025 includes Inno Setup; it is not guaranteed to be on PATH.
+          $compiler = Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+          $iscc = if ($compiler) { $compiler.Source } else { Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
+          if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) { throw "Inno Setup compiler not found: $iscc" }
+          Write-Output "Using Inno Setup compiler: $iscc"
+          & $iscc 'Tests/UpdateHandoff.Test.iss'
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup fixture compilation failed: $LASTEXITCODE" }
+          .\scripts\Test-UpdateHandoff.ps1
+
+      - name: Verify installer signing protection
+        shell: pwsh
+        run: .\scripts\Test-SignInstaller.ps1
+
       - name: Restore Windows app dependencies
         run: dotnet restore PurgeWin.csproj -r win-x64 -p:Platform=x64
 

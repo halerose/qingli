@@ -45,6 +45,12 @@ ArchitecturesInstallIn64BitMode=arm64
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
+Name: "chinesesimplified"; MessagesFile: "Languages\ChineseSimplified.isl"
+
+[CustomMessages]
+english.UpdateWaitFailed=Purge could not be closed safely. Close Purge and run the installer again.
+french.UpdateWaitFailed=Purge n'a pas pu se fermer en toute sécurité. Fermez Purge puis relancez le programme d'installation.
+chinesesimplified.UpdateWaitFailed=无法安全等待 Purge 退出。请关闭 Purge，然后重新运行安装程序。
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
