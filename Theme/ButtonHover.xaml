@@ -1,0 +1,15 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Light">
+      <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="FillSecondaryHover"/>
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="Dark">
+      <!-- Also distinct from FillSecondary and SurfaceRaised selected states. -->
+      <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#3A3937"/>
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="HighContrast">
+      <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="SystemColorHighlightTextColorBrush"/>
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>

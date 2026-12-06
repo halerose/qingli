@@ -15,6 +15,9 @@
 
     <!-- Sidebar Column -->
     <Grid Grid.Column="0" Background="{ThemeResource SurfaceCard}">
+      <Grid.Resources>
+        <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
+      </Grid.Resources>
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="*"/>

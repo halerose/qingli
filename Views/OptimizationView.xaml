@@ -112,6 +112,9 @@
 
             <!-- 2. System Maintenance Tasks -->
             <ListView x:Name="MaintenanceListView" SelectionMode="None" Padding="28,14,28,24" Visibility="Collapsed">
+                <ListView.Resources>
+                    <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
+                </ListView.Resources>
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
                         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>

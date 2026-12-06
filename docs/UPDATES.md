@@ -7,6 +7,84 @@ comme dernière version. Joignez les installateurs compilés par le workflow
 `Purge-1.0.16-win-x64-Setup.exe`. GitHub fournit leur empreinte SHA-256 dans
 les métadonnées de la release.
 
+L’installateur propose l’anglais, le français et le chinois simplifié. La
+[traduction chinoise d’Inno Setup 6.7.4](https://github.com/jrsoftware/issrc/blob/c2913c993858a781fcb455bac8b8949c1c366cb8/Files/Languages/Unofficial/ChineseSimplified.isl)
+est incluse dans `installer/Languages` avec sa licence.
+
+### Préparer les fichiers signés
+
+Sur un poste Windows de signature, utilisez une exécution **réussie** de
+`Build Windows installers`, le certificat de signature dans le magasin personnel,
+Git et `gh` authentifié. Le numéro ci-dessous est l'identifiant de cette
+exécution, pas celui du workflow. Travaillez dans un nouveau dossier vide :
+
+```powershell
+$runId = '<identifiant-de-l-execution>'
+$repo = 'halerose/qingli'
+$run = gh run view $runId --repo $repo --json headSha,conclusion,workflowName | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.workflowName -ne 'Build Windows installers') { throw 'Exécution invalide ou incomplète.' }
+git clone "https://github.com/$repo.git" source
+if ($LASTEXITCODE -ne 0) { throw 'Clone impossible.' }
+Set-Location source
+git checkout --detach $run.headSha
+if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $run.headSha) { throw 'Révision source incorrecte.' }
+$version = ([xml](Get-Content -Raw PurgeWin.csproj)).Project.PropertyGroup.Version | Select-Object -First 1
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version incorrecte.' }
+$tagCommit = git rev-parse "refs/tags/v$version^{commit}"
+if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $run.headSha) { throw 'Le tag ne correspond pas à la révision compilée.' }
+$output = Join-Path (Get-Location) 'release-files'
+New-Item -ItemType Directory -Path $output | Out-Null
+foreach ($arch in @('x64', 'ARM64', 'x86')) {
+  $folder = Join-Path $output $arch
+  gh run download $runId --repo $repo --name "Purge-Setup-win-$arch" --dir $folder
+  if ($LASTEXITCODE -ne 0) { throw "Artifact manquant : $arch" }
+  $name = "Purge-$version-win-$($arch.ToLower())-Setup.exe"
+  $files = @(Get-ChildItem -LiteralPath $folder -File)
+  if ($files.Count -ne 1 -or $files[0].Name -ne $name) { throw "Artifact inattendu : $arch" }
+  Move-Item -LiteralPath $files[0].FullName -Destination (Join-Path $output $name)
+}
+
+$thumbprint = '<empreinte-du-certificat>'
+$timestamp = '<URL-RFC3161-approuvee>'
+$signTool = '<chemin-vers-signtool.exe-teste>'
+$installers = @(Get-ChildItem -LiteralPath $output -Filter 'Purge-*-Setup.exe' -File | Sort-Object Name)
+if ($installers.Count -ne 3) { throw 'Trois installateurs sont requis.' }
+foreach ($file in $installers) {
+  .\scripts\Sign-Installer.ps1 -Installer $file.FullName -CertificateThumbprint $thumbprint `
+    -TimestampUrl $timestamp -SignToolPath $signTool
+}
+# Après les trois signatures et leurs vérifications, jamais avant :
+$sums = foreach ($file in $installers) {
+  '{0}  {1}' -f (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $file.Name
+}
+Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Value $sums -Encoding ascii
+
+# Créez une release brouillon pour le tag correspondant, si elle n'existe pas.
+gh release create "v$version" --repo $repo --draft --verify-tag --title "v$version"
+if ($LASTEXITCODE -ne 0) { throw 'Création du brouillon impossible ; vérifiez si la release existe déjà.' }
+gh release upload "v$version" --repo $repo ($installers.FullName) (Join-Path $output 'SHA256SUMS.txt')
+if ($LASTEXITCODE -ne 0) { throw 'Chargement des fichiers impossible.' }
+```
+
+Avant publication, confirmez que le tag `v$version` pointe sur `$run.headSha`,
+téléchargez les quatre fichiers du brouillon dans un dossier vide et comparez
+chaque empreinte de `SHA256SUMS.txt` à `Get-FileHash -Algorithm SHA256` pour le
+fichier nommé. Vérifiez aussi les signatures et horodatages avec le SignTool
+choisi (`signtool verify /pa /tw fichier.exe`, code de sortie 0). Publiez ensuite
+le brouillon comme release stable et dernière version. Les métadonnées digest
+de GitHub et `SHA256SUMS.txt` doivent correspondre aux fichiers **signés**.
+
+Le script ne remplace l'original qu'après signature et vérification réussies ;
+un avertissement SignTool est aussi traité comme un échec. Il ne modifie jamais
+l'URL d'horodatage. Certaines combinaisons de SDK et d'endpoint HTTPS peuvent
+être rejetées avec « Invalid Timestamp URL » : consultez la sortie et le chemin
+de l'outil, puis testez un autre SDK avec `-SignToolPath` ou choisissez
+explicitement un autre endpoint RFC 3161 approuvé par votre autorité. Ne
+remplacez pas silencieusement HTTPS par HTTP. Validez le certificat et le
+service d'horodatage réels avant une publication. Une signature valide permet
+à Windows d’identifier l’éditeur ; SmartScreen peut encore avertir tant que la
+réputation du fichier ou du certificat est insuffisante.
+
 Le dépôt étant privé, l’utilisateur configure l’accès dans **À propos → Accès
 à GitHub**. Lors de la création du jeton à granularité fine sur GitHub, limitez-le
 au dépôt `halerose/qingli` et accordez uniquement l’autorisation **Contents** en
