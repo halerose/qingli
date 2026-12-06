@@ -354,6 +354,17 @@ public sealed partial class MainWindow
                 crumbScroll.HorizontalScrollBarVisibility == ScrollBarVisibility.Hidden
                 && crumbScroll.HorizontalScrollMode == ScrollMode.Enabled
                 && crumbScroll.ComputedHorizontalScrollBarVisibility == Visibility.Collapsed;
+            if (Environment.GetEnvironmentVariable("PURGE_TEST_INTERACTIVE") == "1")
+            {
+                // Keep only the disposable fixture open for a person to exercise real input.
+                await File.WriteAllTextAsync(Path.Combine(dataRoot, "manual-ready.txt"), root);
+                string continueMarker = Path.Combine(root, ".purge-manual-continue");
+                var deadline = DateTime.UtcNow.AddMinutes(3);
+                while (!File.Exists(continueMarker) && DateTime.UtcNow < deadline) await Task.Delay(100);
+                if (!File.Exists(continueMarker)) throw new TimeoutException("Interactive probe was not resumed.");
+                crumbScroll.ChangeView(crumbScroll.ScrollableWidth, null, null, true);
+                await Task.Delay(100);
+            }
             double beforeWheel = crumbScroll.HorizontalOffset;
             double pageBeforeWheel = scroll.VerticalOffset;
             view.ScrollBreadcrumbWheel(120);
