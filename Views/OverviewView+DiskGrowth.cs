@@ -80,8 +80,8 @@ public sealed partial class OverviewView
         }
         DiskGrowthDetails.Visibility = canSelect ? Visibility.Visible : Visibility.Collapsed;
         DiskGrowthDetails.Text = Loc.T(
-            "Purge additionne la taille des fichiers dans les dossiers à la racine. Chaque analyse avec des mesures devient la prochaine référence.",
-            "Purge adds up file sizes in top-level folders. Each scan with measurements becomes the next baseline.");
+            "Purge additionne la taille des fichiers dans les dossiers à la racine. Chaque comparaison réussie devient la prochaine référence pour ce périmètre.",
+            "Purge adds up file sizes in top-level folders. Each successful comparison becomes the next baseline for that scope.");
 
         DiskGrowthRows.Children.Clear();
         var result = _growthResult;
@@ -152,11 +152,11 @@ public sealed partial class OverviewView
                 "Aucun dossier n’a pu être mesuré entièrement. Toute référence enregistrée est conservée.",
                 "No folders could be measured completely. Any saved baseline was kept."),
             DiskGrowthStatus.NoComparableFolders => Loc.T(
-                "Aucun dossier comparable. La dernière analyse sert de nouvelle référence.",
-                "No comparable folders. The latest scan is the new baseline."),
+                "Aucun dossier comparable. La référence enregistrée est conservée.",
+                "No comparable folders. The saved baseline was kept."),
             DiskGrowthStatus.ScopeChanged => Loc.Format(
-                $"Les exclusions ont changé. Nouvelle référence enregistrée le {scanned}.",
-                $"Exclusions changed. A new baseline was saved on {scanned}."),
+                $"Nouvelle référence pour ce périmètre enregistrée le {scanned}.",
+                $"A new baseline for this scope was saved on {scanned}."),
             DiskGrowthStatus.BaselineSaved => Loc.Format(
                 $"Référence enregistrée le {scanned}. Relancez l’analyse plus tard pour comparer.",
                 $"Baseline saved on {scanned}. Scan again later to compare."),

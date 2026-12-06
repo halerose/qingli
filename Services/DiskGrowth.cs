@@ -26,7 +26,7 @@ internal sealed class DiskGrowth(Func<string> dataFolder, Func<string, string>? 
     private readonly Func<string, string> _volumeId = volumeId ?? GetVolumeId;
 
     // Null means the directory existed but could not be measured completely.
-    private sealed record Snapshot(DateTimeOffset ScannedAt, string[] Excluded, Dictionary<string, long?> Folders);
+    private sealed record Snapshot(DateTimeOffset ScannedAt, string[] Excluded, Dictionary<string, long?> Folders, string? Root = null);
 
     public Task<DiskGrowthResult> ScanAsync(string root, PathScope scope, CancellationToken token) =>
         Task.Run(() => Scan(root, scope, token), token);
@@ -50,6 +50,15 @@ internal sealed class DiskGrowth(Func<string> dataFolder, Func<string, string>? 
         string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(volume.ToUpperInvariant())));
         string path = Path.Combine(folder, $"disk-growth-v1-{key}.json");
         var previous = Load(path);
+        bool scopeChanged = previous is not null && !SameScope(previous, root, exclusions);
+        if (scopeChanged)
+        {
+            // Keep the original baseline and give each other root and exclusion set its own file.
+            string scopeKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                JsonSerializer.Serialize(exclusions.Prepend(root).Select(value => value.ToUpperInvariant())))));
+            path = Path.Combine(folder, $"disk-growth-v1-{key}-{scopeKey}.json");
+            previous = Load(path);
+        }
         var scannedAt = DateTimeOffset.Now;
         var measured = Measure(root, scanScope, token);
         if (!PathComparer.Equals(_volumeId(root), volume))
@@ -58,13 +67,14 @@ internal sealed class DiskGrowth(Func<string> dataFolder, Func<string, string>? 
         if (measured is null)
             return new(DiskGrowthStatus.RootLimitReached, scannedAt, null, 0, 0, []);
 
-        var current = new Snapshot(scannedAt, exclusions, measured);
+        var current = new Snapshot(scannedAt, exclusions, measured, root);
         int skipped = current.Folders.Values.Count(bytes => bytes is null);
         if (current.Folders.Count == skipped)
             return new(DiskGrowthStatus.NoMeasuredFolders, current.ScannedAt, null, 0, skipped, []);
 
         var result = Compare(previous, current, skipped);
-        Save(path, current, token);
+        if (scopeChanged && previous is null) result = result with { Status = DiskGrowthStatus.ScopeChanged };
+        if (result.Status != DiskGrowthStatus.NoComparableFolders) Save(path, current, token);
         return result;
     }
 
@@ -131,7 +141,7 @@ internal sealed class DiskGrowth(Func<string> dataFolder, Func<string, string>? 
     {
         if (previous is null)
             return new(DiskGrowthStatus.BaselineSaved, current.ScannedAt, null, 0, skipped, []);
-        if (!previous.Excluded.SequenceEqual(current.Excluded, PathComparer))
+        if (!SameScope(previous, current.Root!, current.Excluded))
             return new(DiskGrowthStatus.ScopeChanged, current.ScannedAt, null, 0, skipped, []);
 
         var before = new Dictionary<string, long?>(previous.Folders, PathComparer);
@@ -151,6 +161,9 @@ internal sealed class DiskGrowth(Func<string> dataFolder, Func<string, string>? 
         var status = compared > 0 ? DiskGrowthStatus.Compared : DiskGrowthStatus.NoComparableFolders;
         return new(status, current.ScannedAt, previous.ScannedAt, compared, skipped, top);
     }
+
+    private static bool SameScope(Snapshot snapshot, string root, string[] exclusions) =>
+        PathComparer.Equals(snapshot.Root, root) && snapshot.Excluded.SequenceEqual(exclusions, PathComparer);
 
     private static Snapshot? Load(string path)
     {

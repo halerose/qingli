@@ -50,6 +50,23 @@ internal static class FolderAndTrashTests
             var files = await FolderExplorer.ReadAsync(Path.Combine(root, "Visible"), scope, default);
             check("Folder navigation exposes exact file sizes", files.Single().Bytes == 100 && !files.Single().IsDirectory && !files.Single().IsEstimate);
             check("Explorer cannot leave selected scope", (await FolderExplorer.ReadAsync(Path.GetPathRoot(root)!, scope, default)).Count == 0);
+            var link = Path.Combine(root, "redirected");
+            var target = Path.Combine(root, "Keep");
+            Directory.CreateDirectory(Path.Combine(target, "child"));
+            await File.WriteAllBytesAsync(Path.Combine(target, "child", "secret.bin"), [1]);
+            var junction = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe", Arguments = $"/c mklink /J \"{link}\" \"{target}\"",
+                CreateNoWindow = true, UseShellExecute = false
+            })!;
+            await junction.WaitForExitAsync();
+            if (junction.ExitCode != 0) throw new InvalidOperationException("Could not create junction fixture.");
+            try
+            {
+                check("Explorer refuses a folder beneath a redirected ancestor",
+                    (await FolderExplorer.ReadAsync(Path.Combine(link, "child"), scope, default)).Count == 0);
+            }
+            finally { Directory.Delete(link); }
             var map = await EverythingElseScanner.MeasureAsync(scope);
             check("Map input only includes entries returned by the scoped scan",
                 map.Count == 2 && map.All(i => i.IsDirectory && i.FullPath.Length > 0)
