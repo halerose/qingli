@@ -250,7 +250,7 @@ public sealed partial class PurgeStore : ObservableObject
         });
 
     public Task ScanEverythingElseAsync() => RunScanAsync(Loc.T("Carte des dossiers", "Folder map"), p => EverythingElsePhase = p,
-        c => EverythingElseScanner.MeasureAsync(DiskUsed, 0, TrashBytes, c.Scope.Roots, c.Token, c.Scope.Excluded),
+        c => EverythingElseScanner.MeasureAsync(c.Scope, c.Token),
         items => Replace(EverythingElseFolders, items));
 
     private static void Replace<T>(ObservableCollection<T> collection, IEnumerable<T> items, Action<T>? attach = null)

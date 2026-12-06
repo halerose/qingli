@@ -1,10 +1,8 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Animation;
 using PurgeWin.Models;
-using PurgeWin.Theme;
 using Windows.Foundation;
 
 namespace PurgeWin.Views;
@@ -45,127 +43,152 @@ public sealed partial class EverythingElseView
         }
     }
 
-    private void OnTreemapPointerWheelChanged(object sender, PointerRoutedEventArgs e)
-    {
-        if (ExplorerScroll == null) return;
-        var delta = e.GetCurrentPoint(ExplorerScroll).Properties.MouseWheelDelta;
-        if (delta != 0)
-        {
-            ExplorerScroll.ChangeView(null, ExplorerScroll.VerticalOffset - delta, null, false);
-            e.Handled = true;
-        }
-    }
-
     private void RenderTreemap()
     {
-        if (TreemapCanvas == null) return;
+        if (TreemapCanvas == null || UnmappedList == null) return;
+
+        string? focusedId = TreemapCanvas.Children.OfType<Button>()
+            .FirstOrDefault(t => t.FocusState == FocusState.Keyboard)?.Tag is EverythingElseFolder focused ? focused.Id : null;
         TreemapCanvas.Children.Clear();
         double width = TreemapCanvas.ActualWidth, height = TreemapCanvas.ActualHeight;
-        if (width < 40 || height < 40 || _visible.Count == 0) return;
         var items = _visible.Where(i => i.Bytes > 0).Take(256).ToArray();
-        var tiles = TreemapLayout.Squarify(items.Select(i => new TreemapItem(i.Id, i.Bytes)).ToArray(), new Rect(0, 0, width, height));
+        var tiles = width >= 40 && height >= 40
+            ? TreemapLayout.Squarify(items.Select(i => new TreemapItem(i.Id, i.Bytes)).ToArray(), new Rect(0, 0, width, height))
+            : [];
         var index = items.ToDictionary(i => i.Id);
         foreach (var tile in tiles)
         {
-            var folder = index[tile.Id];
-            string fill = folder.Bucket switch
+            var entry = index[tile.Id];
+            var button = CreateMapButton(entry, tile.Frame);
+            Canvas.SetLeft(button, tile.Frame.X);
+            Canvas.SetTop(button, tile.Frame.Y);
+            TreemapCanvas.Children.Add(button);
+            if (entry.Id == focusedId) button.Focus(FocusState.Keyboard);
+        }
+
+        var drawn = tiles.Select(t => t.Id).ToHashSet();
+        var outsideMap = _visible.Where(entry => !drawn.Contains(entry.Id)).ToArray();
+        UnmappedList.ItemsSource = outsideMap;
+        UnmappedEntries.Visibility = outsideMap.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (outsideMap.Length == 0) UnmappedEntries.IsExpanded = false;
+    }
+
+    private Button CreateMapButton(EverythingElseFolder entry, Rect frame)
+    {
+        double shortSide = Math.Min(frame.Width, frame.Height);
+        bool showLabels = frame.Width >= 55 && frame.Height >= 60;
+        var button = (Button)((DataTemplate)Resources["MapTileTemplate"]).LoadContent();
+        button.Width = frame.Width;
+        button.Height = frame.Height;
+        button.MinWidth = 0;
+        button.MinHeight = 0;
+        button.Padding = new(showLabels ? 4 : 0);
+        button.CornerRadius = new(Math.Min(8, shortSide / 3));
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.VerticalContentAlignment = VerticalAlignment.Center;
+        button.UseSystemFocusVisuals = true;
+        button.BorderThickness = new(shortSide < 12 ? 0 : 1);
+        button.Tag = entry;
+        string label = entry.NameAndSize;
+        AutomationProperties.SetName(button, label);
+        ToolTipService.SetToolTip(button, new ToolTip
+        {
+            Content = new TextBlock { Text = label, MaxWidth = 360, TextWrapping = TextWrapping.Wrap }
+        });
+
+        if (shortSide >= 20)
+        {
+            var icon = new FontIcon
             {
-                EverythingElseBucket.ManagedInApps => "ManagedInApps",
-                EverythingElseBucket.YourFiles => "YourFiles",
-                EverythingElseBucket.LeftAlone => "LeftAlone",
-                EverythingElseBucket.ManagedByWindows => "ManagedByWindows",
-                _ => "ChartEverythingElse"
+                Glyph = entry.IsDirectory ? "\uE8B7" : "\uE8A5",
+                FontFamily = new("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                FontSize = showLabels ? Math.Clamp(shortSide * 0.28, 15, 66) : Math.Min(shortSide * 0.57, 20),
+                HorizontalAlignment = HorizontalAlignment.Center
             };
-            var text = new StackPanel { Spacing = 3 };
-            string foreground = folder.Bucket == EverythingElseBucket.ManagedByWindows ? "ManagedByWindowsLabel" : "BucketLabel";
-            if (tile.Frame.Width > 80 && tile.Frame.Height > 40)
+            var content = new StackPanel { Spacing = 2, IsHitTestVisible = false };
+            content.Children.Add(icon);
+            if (showLabels)
             {
-                text.Children.Add(new TextBlock
+                content.Children.Add(new TextBlock
                 {
-                    Text = folder.DisplayName,
-                    FontSize = 11,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = ThemeBrushes.Get(foreground)
+                    Text = entry.DisplayName, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+                    FontSize = shortSide >= 125 ? 14 : 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
                 });
-                if (tile.Frame.Height > 58)
-                    text.Children.Add(new TextBlock { Text = folder.SizeText, FontSize = 11, Foreground = ThemeBrushes.Get(foreground) });
+                content.Children.Add(new TextBlock
+                {
+                    Text = entry.SizeText, TextAlignment = TextAlignment.Center,
+                    FontSize = shortSide >= 125 ? 13 : 11
+                });
             }
-            var tileBorder = new Border
-            {
-                Child = text,
-                Width = tile.Frame.Width,
-                Height = tile.Frame.Height,
-                Padding = new(7),
-                CornerRadius = new(6),
-                Background = ThemeBrushes.Get(fill),
-                BorderBrush = ThemeBrushes.Get(_selected?.Id == folder.Id ? "TextPrimary" : "BorderSubtle"),
-                BorderThickness = new(_selected?.Id == folder.Id ? 2 : 1),
-                IsHitTestVisible = true,
-                Tag = folder
-            };
-            AutomationProperties.SetName(tileBorder, folder.DisplayName + " · " + folder.SizeText);
+            button.Content = content;
+        }
 
-            var tip = new ToolTip
-            {
-                Content = new StackPanel
-                {
-                    Spacing = 2,
-                    Children =
-                    {
-                        new TextBlock { Text = folder.DisplayName, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12 },
-                        new TextBlock { Text = folder.SizeText, FontSize = 11, Foreground = ThemeBrushes.Get("TextSecondary") },
-                        new TextBlock { Text = folder.FullPath, FontSize = 10, Foreground = ThemeBrushes.Get("TextTertiary"), TextWrapping = TextWrapping.Wrap, MaxWidth = 260 }
-                    }
-                },
-                Placement = tile.Frame.Y < 80 ? PlacementMode.Bottom : PlacementMode.Top,
-                VerticalOffset = tile.Frame.Y < 80 ? 6 : -6
-            };
-            ToolTipService.SetToolTip(tileBorder, tip);
+        button.Click += OnMapButtonClick;
+        return button;
+    }
 
-            tileBorder.PointerWheelChanged += OnTreemapPointerWheelChanged;
-            tileBorder.PointerEntered += (_, _) =>
-            {
-                ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
-                ShowFolderHover(folder);
-            };
-            tileBorder.PointerExited += (_, _) =>
-            {
-                ProtectedCursor = null;
-                UpdateInspector();
-            };
+    private void InitializeMapEntrance()
+    {
+        AddMapEntranceAnimation(TreemapCanvas, "Opacity", 0.7, 1);
+        AddMapEntranceAnimation(MapEntranceScale, "ScaleX", 0.97, 1);
+        AddMapEntranceAnimation(MapEntranceScale, "ScaleY", 0.97, 1);
+    }
 
-            tileBorder.Tapped += async (_, _) =>
-            {
-                if (_selected?.Id == folder.Id && folder.IsDirectory && !string.IsNullOrEmpty(folder.FullPath))
-                {
-                    await NavigateAsync(folder.FullPath);
-                }
-                else
-                {
-                    _selected = folder;
-                    UpdateInspector();
-                    RenderTreemap();
-                }
-            };
-            tileBorder.DoubleTapped += async (_, _) =>
-            {
-                if (folder.IsDirectory && !string.IsNullOrEmpty(folder.FullPath))
-                    await NavigateAsync(folder.FullPath);
-            };
+    private void AddMapEntranceAnimation(DependencyObject target, string property, double from, double to)
+    {
+        var animation = new DoubleAnimation
+        {
+            From = from, To = to, Duration = TimeSpan.FromMilliseconds(180),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        Storyboard.SetTarget(animation, target);
+        Storyboard.SetTargetProperty(animation, property);
+        _mapEntrance.Children.Add(animation);
+    }
 
-            Canvas.SetLeft(tileBorder, tile.Frame.X);
-            Canvas.SetTop(tileBorder, tile.Frame.Y);
-            TreemapCanvas.Children.Add(tileBorder);
+    private void PlayMapEntrance()
+    {
+        _mapEntrance.Stop();
+        if (MapAnimationsEnabled && TreemapCanvas.Children.Count > 0)
+        {
+            _mapEntrance.Begin();
+#if PURGE_UX_TEST
+            MapEntranceCount++;
+#endif
         }
     }
 
-    private void ShowFolderHover(EverythingElseFolder folder)
+    private async void OnMapButtonClick(object sender, RoutedEventArgs e)
     {
-        if (SelectedNameText == null) return;
-        SelectedNameText.Text = folder.DisplayName;
-        SelectedSizeText.Text = folder.SizeText;
-        SelectedDescText.Text = folder.LocationText;
-        SelectedAdviceText.Text = folder.ActionAdvice;
+        if (sender is Button { Tag: EverythingElseFolder entry } button)
+            await OpenMapEntryAsync(entry, button.FocusState == FocusState.Keyboard);
     }
+
+    private async void OnUnmappedItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is EverythingElseFolder entry)
+            await OpenMapEntryAsync(entry, UnmappedList.FocusState == FocusState.Keyboard);
+    }
+
+    private void OnUnmappedContainerChanged(ListViewBase sender, ContainerContentChangingEventArgs e)
+    {
+        if (!e.InRecycleQueue && e.Item is EverythingElseFolder entry)
+            AutomationProperties.SetName(e.ItemContainer, entry.NameAndSize);
+    }
+
+    private async Task OpenMapEntryAsync(EverythingElseFolder entry, bool keyboard)
+    {
+        if (!entry.IsDirectory)
+        {
+            _selected = entry;
+            UpdateInspector();
+            return;
+        }
+
+        await NavigateAsync(entry.FullPath);
+        if (keyboard && _path == entry.FullPath)
+            (TreemapCanvas.Children.OfType<Button>().FirstOrDefault() ?? BackBtn).Focus(FocusState.Keyboard);
+    }
+
 }

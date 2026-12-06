@@ -16,12 +16,13 @@ public sealed partial class OverviewView : UserControl
         Store.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(PurgeStore.ScopeTitle) or nameof(PurgeStore.IsAllDrives) or nameof(PurgeStore.DriveCatalogVersion) or nameof(PurgeStore.IsCleaning)) RebuildDriveButtons();
+            if (e.PropertyName is nameof(PurgeStore.ScopeRevision) or nameof(PurgeStore.HasActiveDrives) or nameof(PurgeStore.IsCleaning)) RefreshDiskGrowth();
             UpdateUI();
         };
         Store.Drives.CollectionChanged += (_, _) => RebuildDriveButtons();
-        Loc.LanguageChanged += () => { RebuildDriveButtons(); UpdateUI(); };
+        Loc.LanguageChanged += () => { RebuildDriveButtons(); UpdateUI(); RefreshDiskGrowth(); };
         Theme.ThemeBrushes.ThemeChanged += () => { RebuildDriveButtons(); UpdateUI(); };
-        Loaded += (_, _) => { RebuildDriveButtons(); UpdateUI(); };
+        Loaded += (_, _) => { RebuildDriveButtons(); UpdateUI(); RefreshDiskGrowth(); };
     }
 
     private void UpdateUI()

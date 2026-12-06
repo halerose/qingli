@@ -19,9 +19,18 @@ internal static class FolderAndTrashTests
         check("English language displays English app updater text", updaterEntry.DisplayName == "Downloaded app updates"
             && updaterEntry.Explanation.Contains("updates", StringComparison.OrdinalIgnoreCase));
         check("English byte units follow UI language", ByteFormatter.Format(1_500_000) == "1.5 MB");
+        check("Disk map sizes round up within their selected unit",
+            ByteFormatter.FormatRoundedUp(4_200_000_000) == "5 GB"
+            && ByteFormatter.FormatRoundedUp(1_000_000_001) == "2 GB"
+            && ByteFormatter.FormatRoundedUp(999_999_999) == "1000 MB"
+            && ByteFormatter.FormatRoundedUp(0) == "0 KB");
+        check("Disk map rounding preserves integer byte precision at large sizes",
+            ByteFormatter.FormatRoundedUp(9_000_000_000_000_000_001) == "9000001 TB");
         Loc.SetLanguage("fr");
         check("French language is restored without a rescan", updaterEntry.DisplayName == "Mises à jour d'applications téléchargées");
         check("French byte units follow UI language", ByteFormatter.Format(1_500_000) == "1,5 Mo");
+        check("Disk map uses localized units", ByteFormatter.FormatRoundedUp(1_500_000) == "2 Mo"
+            && ByteFormatter.FormatRoundedUp(0) == "0 Ko");
 
         var root = Path.Combine(AppContext.BaseDirectory, "fixtures", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root, "Visible"));
@@ -41,9 +50,27 @@ internal static class FolderAndTrashTests
             var files = await FolderExplorer.ReadAsync(Path.Combine(root, "Visible"), scope, default);
             check("Folder navigation exposes exact file sizes", files.Single().Bytes == 100 && !files.Single().IsDirectory && !files.Single().IsEstimate);
             check("Explorer cannot leave selected scope", (await FolderExplorer.ReadAsync(Path.GetPathRoot(root)!, scope, default)).Count == 0);
-            var map = await EverythingElseScanner.MeasureAsync(1000, 9999999, 0, [root], excluded: scope.Excluded);
-            check("Map leaves unmeasured space unattributed", map.Any(i => i.Bucket == EverythingElseBucket.Unmeasured && i.FullPath == ""));
-            check("Map never fabricates Windows or runtime sizes", map.All(i => i.Id is not ("win:os" or "win:programfiles")));
+            var link = Path.Combine(root, "redirected");
+            var target = Path.Combine(root, "Keep");
+            Directory.CreateDirectory(Path.Combine(target, "child"));
+            await File.WriteAllBytesAsync(Path.Combine(target, "child", "secret.bin"), [1]);
+            var junction = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe", Arguments = $"/c mklink /J \"{link}\" \"{target}\"",
+                CreateNoWindow = true, UseShellExecute = false
+            })!;
+            await junction.WaitForExitAsync();
+            if (junction.ExitCode != 0) throw new InvalidOperationException("Could not create junction fixture.");
+            try
+            {
+                check("Explorer refuses a folder beneath a redirected ancestor",
+                    (await FolderExplorer.ReadAsync(Path.Combine(link, "child"), scope, default)).Count == 0);
+            }
+            finally { Directory.Delete(link); }
+            var map = await EverythingElseScanner.MeasureAsync(scope);
+            check("Map input only includes entries returned by the scoped scan",
+                map.Count == 2 && map.All(i => i.IsDirectory && i.FullPath.Length > 0)
+                && map.Sum(i => i.Bytes) == 100 && map.All(i => i.Bucket == EverythingElseBucket.YourFiles));
             using var cancel = new CancellationTokenSource(); cancel.Cancel();
             try { await FolderExplorer.ReadAsync(root, scope, cancel.Token); check("Explorer honours cancellation", false); }
             catch (OperationCanceledException) { check("Explorer honours cancellation", true); }

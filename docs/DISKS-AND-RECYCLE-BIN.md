@@ -10,10 +10,17 @@ Les exclusions sont également vérifiées avant déplacement vers la Corbeille.
 La vue d'exploration propose un défilement unique, une liste accessible même pour
 les petites tuiles, une recherche locale, un tri, des catégories, des boutons
 d'entrée dans les dossiers, un fil de navigation et un retour à la position précédente.
-Elle reste en lecture seule. Les mesures rapides de dossiers peuvent être partielles :
-« ≈ » indique une estimation ; l'espace non mesuré reste explicitement non détaillé,
-sans être arbitrairement attribué à Windows. Limites : 2 000 enfants par dossier,
-50 lignes supplémentaires par clic, échantillonnage borné pour garder la navigation réactive.
+Elle reste en lecture seule. À la racine, le récapitulatif affiche la capacité du
+périmètre, l'espace disponible et l'espace utilisé indiqué par Windows. La carte
+et les catégories représentent les tailles de fichiers relevées par l’analyse
+rapide. Les valeurs affichées sont arrondies au supérieur dans leur unité.
+La différence positive entre espace utilisé et tailles relevées figure au-dessus
+de la carte. La taille des tuiles et le tri utilisent les tailles en octets.
+Un clic ou une activation au clavier ouvre le dossier. L’infobulle indique le
+nom complet et la taille, y compris sur les petites tuiles. Les éléments sans
+tuile sont accessibles dans la liste sous la carte.
+Les limites de profondeur, de temps et de nombre d'entrées, les éléments ignorés
+et la comptabilisation du système de fichiers peuvent contribuer à cet écart.
 
 « Vider la Corbeille après nettoyage » est désactivé par défaut. L'option figure
 dans Réglages, la confirmation de nettoyage et le menu Corbeille. Après un nettoyage
@@ -60,3 +67,20 @@ Preuves locales ignorées par Git : `artifacts/scope-tests.log`,
 `artifacts/ux-1.0.5/` (captures, binaire, installateur et SHA256SUMS).
 Le profil et les outils de sonde sont activés uniquement avec `-p:UxTest=true` ;
 le paquet final est construit avec `UxTest=false` et `UpdatePreview=false`.
+
+## Reproduire la carte avec une couverture partielle
+
+Dans PowerShell, depuis la racine du projet, la sonde ouvre une fenêtre WinUI
+isolée avec un lecteur de test temporaire. Elle vérifie les tuiles, les arrondis,
+le focus clavier, le filtrage, la recherche et le retour dossier par dossier.
+Les données fictives totalisent 6,317 Go relevés pour un écart estimé de 245 Go.
+
+```powershell
+dotnet run --project Tests/UpdateTests.csproj -v quiet
+.\scripts\Test-DiskMap.ps1
+```
+
+Les captures, le rapport de la sonde et le relevé des clics se trouvent dans
+`artifacts/disk-map-layout/probe-profile`. L’option `-HostSummary` ajoute les
+totaux d’une analyse rapide en lecture seule du volume C: dans
+`disk-map-host-summary.json`.

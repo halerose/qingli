@@ -17,7 +17,8 @@ public static class FolderExplorer
 
     private static List<EverythingElseFolder> Read(string directory, PathScope scope, CancellationToken token)
     {
-        if (!scope.Allows(directory) || PathExpander.IsReparsePoint(directory)) return [];
+        if (!scope.Allows(directory) || PathExpander.HasReparsePointAncestor(directory)
+            || PathExpander.IsReparsePoint(directory)) return [];
         var info = new DirectoryInfo(directory);
         if (!info.Exists) throw new DirectoryNotFoundException(directory);
         var result = new List<EverythingElseFolder>();
