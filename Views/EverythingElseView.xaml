@@ -47,7 +47,7 @@
     <ScrollViewer x:Name="ExplorerScroll" Grid.Row="1" VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Auto"
                   HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Spacing="14" Padding="24,14,24,30">
-      <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled"
+      <ScrollViewer x:Name="BreadcrumbScroll" HorizontalScrollBarVisibility="Hidden" HorizontalScrollMode="Enabled"
                     VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
         <StackPanel x:Name="Breadcrumbs" Orientation="Horizontal" Spacing="5"/>
       </ScrollViewer>

@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Media.Animation;
 using PurgeWin.Models;
@@ -28,18 +29,24 @@ public sealed partial class EverythingElseView : UserControl
     private int _bucket;
     private readonly Storyboard _mapEntrance = new();
     private readonly UISettings _motionSettings = new();
+    private int _breadcrumbNavigationVersion;
 #if PURGE_UX_TEST
     internal bool? MapAnimationsOverride { get; set; }
+    internal bool? BreadcrumbAnimationsOverride { get; set; }
+    private bool BreadcrumbAnimationsEnabled => BreadcrumbAnimationsOverride ?? _motionSettings.AnimationsEnabled;
     internal int MapEntranceCount { get; private set; }
     internal bool MapEntranceIsPlaying => _mapEntrance.GetCurrentState() == ClockState.Active;
     private bool MapAnimationsEnabled => MapAnimationsOverride ?? _motionSettings.AnimationsEnabled;
 #else
     private bool MapAnimationsEnabled => _motionSettings.AnimationsEnabled;
+    private bool BreadcrumbAnimationsEnabled => _motionSettings.AnimationsEnabled;
 #endif
 
     public EverythingElseView()
     {
         InitializeComponent();
+        BreadcrumbScroll.AddHandler(UIElement.PointerWheelChangedEvent,
+            new PointerEventHandler(OnBreadcrumbWheelChanged), true);
         InitializeMapEntrance();
         Loaded += (_, _) =>
         {
@@ -53,6 +60,7 @@ public sealed partial class EverythingElseView : UserControl
         };
         Unloaded += (_, _) =>
         {
+            _breadcrumbNavigationVersion++;
             if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
                 _motionSettings.AnimationsEnabledChanged -= OnAnimationsEnabledChanged;
             Store.PropertyChanged -= OnStoreChanged;
@@ -84,6 +92,7 @@ public sealed partial class EverythingElseView : UserControl
 
     private void ResetScope()
     {
+        _breadcrumbNavigationVersion++;
         _revision = Store.ScopeRevision;
         _mapEntrance.Stop();
         _load?.Cancel(); _offsets.Clear(); _path = null; _selected = null; _rootEntries = null;
@@ -102,6 +111,7 @@ public sealed partial class EverythingElseView : UserControl
     {
         var context = Store.CurrentScanContext;
         if (path != null && !context.Scope.Allows(path)) return;
+        bool pathChanged = !string.Equals(path, _path, StringComparison.OrdinalIgnoreCase);
         bool enteringFolder = path != null && !restoreOffset
             && !string.Equals(path, _path, StringComparison.OrdinalIgnoreCase);
         _mapEntrance.Stop();
@@ -114,6 +124,7 @@ public sealed partial class EverythingElseView : UserControl
         _loadFailed = _hasResults = false;
         _busy = true; _entries = []; FolderSearch.Text = "";
         RefreshEntries(); BuildBreadcrumbs(); UpdateBusy();
+        if (pathChanged) RevealCurrentBreadcrumb();
         try
         {
             var entries = path == null

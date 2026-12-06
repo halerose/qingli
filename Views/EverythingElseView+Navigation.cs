@@ -1,11 +1,13 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
 
 namespace PurgeWin.Views;
 
@@ -107,6 +109,30 @@ public sealed partial class EverythingElseView
         button.Click += async (_, _) => await NavigateAsync(path, restoreOffset: true);
         Breadcrumbs.Children.Add(button);
     }
+
+    private void RevealCurrentBreadcrumb()
+    {
+        int version = ++_breadcrumbNavigationVersion;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (version != _breadcrumbNavigationVersion || !IsLoaded) return;
+            BreadcrumbScroll.UpdateLayout();
+            if (BreadcrumbScroll.ScrollableWidth > 0)
+                BreadcrumbScroll.ChangeView(BreadcrumbScroll.ScrollableWidth, null, null, !BreadcrumbAnimationsEnabled);
+        });
+    }
+
+    private void OnBreadcrumbWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        if ((e.KeyModifiers & VirtualKeyModifiers.Shift) == 0) return;
+        var wheel = e.GetCurrentPoint(BreadcrumbScroll).Properties;
+        if (wheel.IsHorizontalMouseWheel || wheel.MouseWheelDelta == 0 || BreadcrumbScroll.ScrollableWidth <= 0) return;
+        ScrollBreadcrumbWheel(wheel.MouseWheelDelta);
+        e.Handled = true;
+    }
+
+    internal void ScrollBreadcrumbWheel(int delta) =>
+        BreadcrumbScroll.ChangeView(BreadcrumbScroll.HorizontalOffset - delta, null, null, true);
 
     private void UpdateInspector()
     {
