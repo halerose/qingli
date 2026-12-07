@@ -33,9 +33,10 @@ try {
     $launchArguments = @('--selftest', '--disk-map-probe')
     if ($HostSummary) { $launchArguments += '--disk-map-host-summary' }
     $probe = Start-Process -FilePath $exe -ArgumentList $launchArguments -WindowStyle Hidden -PassThru
-    if (!$probe.WaitForExit(45000)) {
+    $timeoutMs = if ($env:PURGE_TEST_INTERACTIVE -eq '1') { 210000 } else { 45000 }
+    if (!$probe.WaitForExit($timeoutMs)) {
         Stop-Process -Id $probe.Id
-        throw 'The disk map probe did not exit within 45 seconds.'
+        throw "The disk map probe did not exit within $timeoutMs milliseconds."
     }
     Get-Content -Encoding UTF8 -LiteralPath (Join-Path $profile 'disk-map-probe.txt')
     Get-Content -Encoding UTF8 -LiteralPath (Join-Path $profile 'disk-map-clicks.txt')

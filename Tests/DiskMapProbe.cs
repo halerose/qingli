@@ -42,6 +42,16 @@ public sealed partial class MainWindow
 
             string projectsPath = Directory.CreateDirectory(Path.Combine(root, documents, projects)).FullName;
             using (var file = File.Create(Path.Combine(projectsPath, "样例.txt"))) file.SetLength(4_200_000);
+            string[] deepNames = ["Controlled_long_folder_alpha_123", "Controlled_long_folder_bravo_456",
+                "Controlled_long_folder_charlie_789", "Controlled_long_folder_delta_012"];
+            string deepPath = projectsPath;
+            foreach (string name in deepNames)
+            {
+                deepPath = Directory.CreateDirectory(Path.Combine(deepPath, name)).FullName;
+                using var marker = File.Create(Path.Combine(deepPath, "fixture-data.bin"));
+                marker.SetLength(1_000_000);
+            }
+            using (var file = File.Create(Path.Combine(deepPath, "last-item.txt"))) file.SetLength(10_000_000);
             foreach (var name in new[] { "照片与视频", "系统示例", small, hiddenTile, empty })
                 Directory.CreateDirectory(Path.Combine(root, name));
 
@@ -316,6 +326,156 @@ public sealed partial class MainWindow
             await WaitForAsync(() => CurrentCrumb() == small && Control<TextBlock>("MapEmpty").Visibility == Visibility.Visible);
             results["A single activation also opens the small tile"] = BackLabel() == "返回上一级" && back.IsEnabled;
 
+            stage = "long breadcrumb at narrow window";
+            Click(back, BackLabel());
+            await WaitForAsync(() => FindTile(documents) != null);
+            AppWindow.Resize(new(860, 560));
+            await Task.Delay(250);
+            Click(FindTile(documents)!, AutomationProperties.GetName(FindTile(documents)!));
+            await WaitForAsync(() => FindTile(projects) != null);
+            Click(FindTile(projects)!, AutomationProperties.GetName(FindTile(projects)!));
+            await WaitForAsync(() => FindTile(deepNames[0]) != null);
+            foreach (string name in deepNames)
+            {
+                Click(FindTile(name)!, AutomationProperties.GetName(FindTile(name)!));
+                await WaitForAsync(() => CurrentCrumb() == name && (name == deepNames[^1]
+                    ? FindTile("last-item.txt") != null : FindTile(deepNames[Array.IndexOf(deepNames, name) + 1]) != null));
+            }
+            await Task.Delay(600);
+            DependencyObject crumbParent = crumbs;
+            while (crumbParent is not ScrollViewer)
+                crumbParent = VisualTreeHelper.GetParent(crumbParent) ?? throw new InvalidOperationException("Missing breadcrumb scroller.");
+            var crumbScroll = (ScrollViewer)crumbParent;
+            var lastCrumb = (FrameworkElement)crumbs.Children.Last();
+            var lastPosition = lastCrumb.TransformToVisual(crumbScroll).TransformPoint(new Windows.Foundation.Point());
+            results["Overflowing deep path automatically reveals its final segment"] = crumbScroll.ScrollableWidth > 0
+                && lastPosition.X >= -1 && lastPosition.X + lastCrumb.ActualWidth <= crumbScroll.ViewportWidth + 1;
+            results["Horizontal scrollbar is hidden while horizontal scrolling stays enabled"] =
+                crumbScroll.HorizontalScrollBarVisibility == ScrollBarVisibility.Hidden
+                && crumbScroll.HorizontalScrollMode == ScrollMode.Enabled
+                && crumbScroll.ComputedHorizontalScrollBarVisibility == Visibility.Collapsed;
+            if (Environment.GetEnvironmentVariable("PURGE_TEST_INTERACTIVE") == "1")
+            {
+                // Keep only the disposable fixture open for a person to exercise real input.
+                await File.WriteAllTextAsync(Path.Combine(dataRoot, "manual-ready.txt"), root);
+                string continueMarker = Path.Combine(root, ".purge-manual-continue");
+                var deadline = DateTime.UtcNow.AddMinutes(3);
+                while (!File.Exists(continueMarker) && DateTime.UtcNow < deadline) await Task.Delay(100);
+                if (!File.Exists(continueMarker)) throw new TimeoutException("Interactive probe was not resumed.");
+                crumbScroll.ChangeView(crumbScroll.ScrollableWidth, null, null, true);
+                await Task.Delay(100);
+            }
+            double beforeWheel = crumbScroll.HorizontalOffset;
+            double pageBeforeWheel = scroll.VerticalOffset;
+            view.ScrollBreadcrumbWheel(120);
+            await Task.Delay(100);
+            double afterWheelLeft = crumbScroll.HorizontalOffset;
+            view.ScrollBreadcrumbWheel(-120);
+            await Task.Delay(100);
+            results["Shift-wheel scroll logic moves in both directions without moving the page"] =
+                afterWheelLeft < beforeWheel - 1 && crumbScroll.HorizontalOffset > afterWheelLeft + 1
+                && scroll.VerticalOffset == pageBeforeWheel;
+            crumbScroll.ChangeView(crumbScroll.ScrollableWidth, null, null, true);
+            await Task.Delay(100);
+            var rootCrumb = crumbs.Children.OfType<Button>().First();
+            bool focusedRoot = rootCrumb.Focus(FocusState.Keyboard);
+            await Task.Delay(200);
+            var rootPeer = FrameworkElementAutomationPeer.CreatePeerForElement(rootCrumb);
+            results["Keyboard focus brings an earlier breadcrumb into view"] = focusedRoot
+                && rootCrumb.FocusState == FocusState.Keyboard && rootPeer?.IsOffscreen() == false
+                && crumbScroll.HorizontalOffset < beforeWheel - 1;
+            crumbScroll.ChangeView(crumbScroll.ScrollableWidth, null, null, true);
+            await Task.Delay(100);
+            results["Narrow page scrolls to the bottom"] = scroll.ScrollableHeight > 0;
+            scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+            await Task.Delay(200);
+            var inspector = Control<Border>("Inspector");
+            var inspectorPosition = inspector.TransformToVisual(scroll).TransformPoint(new Windows.Foundation.Point());
+            results["Bottom inspector is reachable in a narrow window"] =
+                Math.Abs(scroll.VerticalOffset - scroll.ScrollableHeight) < 1
+                && inspectorPosition.Y + inspector.ActualHeight <= scroll.ViewportHeight + 1;
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-deep-bottom-zh.png"));
+            scroll.ChangeView(null, 0, null, true);
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-deep-narrow-zh.png"));
+
+            stage = "breadcrumb navigation and motion";
+            Click(back, BackLabel());
+            await WaitForAsync(() => CurrentCrumb() == deepNames[2] && FindTile(deepNames[3]) != null);
+            await Task.Delay(500);
+            crumbScroll.ChangeView(0, null, null, true);
+            await Task.Delay(100);
+            double manualOffset = crumbScroll.HorizontalOffset;
+            await view.RefreshCurrentFolderAsync();
+            await Task.Delay(150);
+            results["Refresh does not pull a manually browsed breadcrumb back to the end"] =
+                manualOffset < 1 && crumbScroll.HorizontalOffset < 1;
+            var firstCrumb = crumbs.Children.OfType<Button>().First();
+            results["An earlier breadcrumb is keyboard focusable"] = firstCrumb.IsTabStop
+                && firstCrumb.Focus(FocusState.Keyboard) && firstCrumb.FocusState == FocusState.Keyboard;
+
+            var motionOffsets = new List<(long milliseconds, double offset, bool intermediate)>();
+            var motionClock = System.Diagnostics.Stopwatch.StartNew();
+            void RecordMotion(object? sender, ScrollViewerViewChangedEventArgs args) =>
+                motionOffsets.Add((motionClock.ElapsedMilliseconds, crumbScroll.HorizontalOffset, args.IsIntermediate));
+            crumbScroll.ViewChanged += RecordMotion;
+            view.BreadcrumbAnimationsOverride = true;
+            motionClock.Restart();
+            Click(FindTile(deepNames[3])!, AutomationProperties.GetName(FindTile(deepNames[3])!));
+            await WaitForAsync(() => CurrentCrumb() == deepNames[3] && FindTile("last-item.txt") != null);
+            await Task.Delay(650);
+            results["Animated breadcrumb navigation moves horizontally to the end"] =
+                motionOffsets.Any(e => e.intermediate && e.offset > 0 && e.offset < crumbScroll.ScrollableWidth - 1)
+                && Math.Abs(crumbScroll.HorizontalOffset - crumbScroll.ScrollableWidth) < 1;
+            var motionLog = motionOffsets.Select(e => $"enabled ms={e.milliseconds} offset={e.offset:F1} intermediate={e.intermediate}").ToList();
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-deep-animated-zh.png"));
+
+            Click(back, BackLabel());
+            await WaitForAsync(() => CurrentCrumb() == deepNames[2] && FindTile(deepNames[3]) != null);
+            await Task.Delay(500);
+            crumbScroll.ChangeView(0, null, null, true);
+            await Task.Delay(100);
+            motionOffsets.Clear();
+            view.BreadcrumbAnimationsOverride = false;
+            motionClock.Restart();
+            Click(FindTile(deepNames[3])!, AutomationProperties.GetName(FindTile(deepNames[3])!));
+            await WaitForAsync(() => CurrentCrumb() == deepNames[3] && FindTile("last-item.txt") != null);
+            await Task.Delay(150);
+            results["Reduced motion positions the breadcrumb without intermediate animation"] =
+                Math.Abs(crumbScroll.HorizontalOffset - crumbScroll.ScrollableWidth) < 1
+                && !motionOffsets.Any(e => e.intermediate);
+            motionLog.AddRange(motionOffsets.Select(e => $"disabled ms={e.milliseconds} offset={e.offset:F1} intermediate={e.intermediate}"));
+            await File.WriteAllLinesAsync(Path.Combine(dataRoot, "breadcrumb-motion.txt"), motionLog);
+            crumbScroll.ViewChanged -= RecordMotion;
+            view.BreadcrumbAnimationsOverride = null;
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-deep-reduced-motion-zh.png"));
+
+            AppWindow.Resize(new(1040, 720));
+            await Task.Delay(200);
+            AppWindow.Resize(new(860, 560));
+            await Task.Delay(200);
+            crumbScroll.ChangeView(crumbScroll.ScrollableWidth, null, null, true);
+            await Task.Delay(100);
+            lastCrumb = (FrameworkElement)crumbs.Children.Last();
+            lastPosition = lastCrumb.TransformToVisual(crumbScroll).TransformPoint(new Windows.Foundation.Point());
+            results["The final segment remains accessible after resizing"] = lastPosition.X >= -1
+                && lastPosition.X + lastCrumb.ActualWidth <= crumbScroll.ViewportWidth + 1;
+
+            Click(back, BackLabel());
+            Click(back, BackLabel());
+            await WaitForAsync(() => CurrentCrumb() == deepNames[1] && FindTile(deepNames[2]) != null);
+            await Task.Delay(600);
+            lastCrumb = (FrameworkElement)crumbs.Children.Last();
+            lastPosition = lastCrumb.TransformToVisual(crumbScroll).TransformPoint(new Windows.Foundation.Point());
+            results["Rapid returns reveal the final current breadcrumb"] = lastPosition.X >= -1
+                && lastPosition.X + lastCrumb.ActualWidth <= crumbScroll.ViewportWidth + 1;
+
+            crumbScroll.ChangeView(0, null, null, true);
+            await Task.Delay(100);
+            firstCrumb = crumbs.Children.OfType<Button>().First();
+            Click(firstCrumb, firstCrumb.Content.ToString()!);
+            await WaitForAsync(() => CurrentCrumb() == store.ScopeTitle && FindTile(documents) != null);
+            results["An earlier breadcrumb navigates back to the root"] = BackLabel() == "返回总览";
+
             if (Environment.GetCommandLineArgs().Contains("--disk-map-host-summary"))
                 await SaveHostSummaryAsync(dataRoot, store.Settings.ExcludedPaths);
 
@@ -342,6 +502,7 @@ public sealed partial class MainWindow
                 throw new InvalidOperationException("Button is unavailable.");
             invoke.Invoke();
         }
+
     }
 
     private static async Task WaitForAsync(Func<bool> ready)
