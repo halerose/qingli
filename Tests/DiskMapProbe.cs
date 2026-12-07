@@ -413,17 +413,20 @@ public sealed partial class MainWindow
             results["An earlier breadcrumb is keyboard focusable"] = firstCrumb.IsTabStop
                 && firstCrumb.Focus(FocusState.Keyboard) && firstCrumb.FocusState == FocusState.Keyboard;
 
-            var motionOffsets = new List<(double offset, bool intermediate)>();
+            var motionOffsets = new List<(long milliseconds, double offset, bool intermediate)>();
+            var motionClock = System.Diagnostics.Stopwatch.StartNew();
             void RecordMotion(object? sender, ScrollViewerViewChangedEventArgs args) =>
-                motionOffsets.Add((crumbScroll.HorizontalOffset, args.IsIntermediate));
+                motionOffsets.Add((motionClock.ElapsedMilliseconds, crumbScroll.HorizontalOffset, args.IsIntermediate));
             crumbScroll.ViewChanged += RecordMotion;
             view.BreadcrumbAnimationsOverride = true;
+            motionClock.Restart();
             Click(FindTile(deepNames[3])!, AutomationProperties.GetName(FindTile(deepNames[3])!));
             await WaitForAsync(() => CurrentCrumb() == deepNames[3] && FindTile("last-item.txt") != null);
             await Task.Delay(650);
             results["Animated breadcrumb navigation moves horizontally to the end"] =
                 motionOffsets.Any(e => e.intermediate && e.offset > 0 && e.offset < crumbScroll.ScrollableWidth - 1)
                 && Math.Abs(crumbScroll.HorizontalOffset - crumbScroll.ScrollableWidth) < 1;
+            var motionLog = motionOffsets.Select(e => $"enabled ms={e.milliseconds} offset={e.offset:F1} intermediate={e.intermediate}").ToList();
             await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-deep-animated-zh.png"));
 
             Click(back, BackLabel());
@@ -433,12 +436,15 @@ public sealed partial class MainWindow
             await Task.Delay(100);
             motionOffsets.Clear();
             view.BreadcrumbAnimationsOverride = false;
+            motionClock.Restart();
             Click(FindTile(deepNames[3])!, AutomationProperties.GetName(FindTile(deepNames[3])!));
             await WaitForAsync(() => CurrentCrumb() == deepNames[3] && FindTile("last-item.txt") != null);
             await Task.Delay(150);
             results["Reduced motion positions the breadcrumb without intermediate animation"] =
                 Math.Abs(crumbScroll.HorizontalOffset - crumbScroll.ScrollableWidth) < 1
                 && !motionOffsets.Any(e => e.intermediate);
+            motionLog.AddRange(motionOffsets.Select(e => $"disabled ms={e.milliseconds} offset={e.offset:F1} intermediate={e.intermediate}"));
+            await File.WriteAllLinesAsync(Path.Combine(dataRoot, "breadcrumb-motion.txt"), motionLog);
             crumbScroll.ViewChanged -= RecordMotion;
             view.BreadcrumbAnimationsOverride = null;
             await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-deep-reduced-motion-zh.png"));
