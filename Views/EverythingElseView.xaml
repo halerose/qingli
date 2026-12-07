@@ -106,11 +106,36 @@
         <TextBlock x:Name="ScanCoverage" Style="{StaticResource CalloutText}" FontWeight="SemiBold" TextWrapping="Wrap"/>
         <TextBlock x:Name="CoverageNote" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
       </StackPanel>
-      <Grid ColumnSpacing="10">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <TextBox x:Name="FolderSearch" PlaceholderText="Rechercher un dossier ou un chemin" TextChanged="OnSearchChanged"/>
-        <ComboBox x:Name="BucketPicker" Grid.Column="1" MinWidth="160" SelectionChanged="OnBucketChanged" AutomationProperties.Name="Catégorie de dossiers"/>
-      </Grid>
+      <StackPanel Spacing="8">
+        <TextBox x:Name="FolderSearch" PlaceholderText="Rechercher un dossier ou un chemin" TextChanged="OnSearchChanged">
+          <TextBox.Resources>
+            <ResourceDictionary>
+              <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                  <SolidColorBrush x:Key="TextControlBorderBrush" Color="#D5D2CD"/>
+                  <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#D5D2CD"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                  <SolidColorBrush x:Key="TextControlBorderBrush" Color="#3D3B38"/>
+                  <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#3D3B38"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                  <SolidColorBrush x:Key="TextControlBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                  <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="{ThemeResource SystemColorHighlightColor}"/>
+                </ResourceDictionary>
+              </ResourceDictionary.ThemeDictionaries>
+            </ResourceDictionary>
+          </TextBox.Resources>
+        </TextBox>
+        <ComboBox x:Name="BucketPicker" MinWidth="160" HorizontalAlignment="Left" SelectionChanged="OnBucketChanged" AutomationProperties.Name="Catégorie de dossiers"/>
+        <CheckBox x:Name="GroupSmallFilesCheck" Checked="OnGroupingChanged" Unchecked="OnGroupingChanged"/>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <TextBox x:Name="SmallFileThreshold" InputScope="Number" KeyDown="OnThresholdKeyDown"/>
+          <Button x:Name="ApplyThresholdBtn" Grid.Column="1" Click="OnApplyThreshold"/>
+        </Grid>
+        <TextBlock x:Name="ThresholdHelp" TextWrapping="Wrap" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}"/>
+        <TextBlock x:Name="ThresholdError" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{ThemeResource StatusDangerText}"/>
+      </StackPanel>
       <Border x:Name="MapCard" Style="{StaticResource PurgeCard}" Padding="8">
         <Canvas x:Name="TreemapCanvas" Height="380" SizeChanged="OnCanvasSizeChanged" RenderTransformOrigin="0.5,0.5">
           <Canvas.RenderTransform><ScaleTransform x:Name="MapEntranceScale"/></Canvas.RenderTransform>
@@ -131,6 +156,25 @@
           </ListView.ItemTemplate>
         </ListView>
       </Expander>
+      <Border x:Name="GroupDetails" Style="{StaticResource PurgeCard}" Padding="14" Visibility="Collapsed">
+        <StackPanel Spacing="8">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock x:Name="GroupDetailsTitle" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            <Button x:Name="CloseGroupBtn" Grid.Column="1" Click="OnCloseGroup"/>
+          </Grid>
+          <ListView x:Name="GroupMembersList" IsItemClickEnabled="True" SelectionMode="None" ItemClick="OnGroupMemberClick"
+                    ContainerContentChanging="OnUnmappedContainerChanged" MaxHeight="240">
+            <ListView.ItemTemplate>
+              <DataTemplate x:DataType="m:EverythingElseFolder">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                  <TextBlock Text="{x:Bind DisplayName}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind DisplayName}"/>
+                  <TextBlock Grid.Column="1" Text="{x:Bind SizeText}" FontFamily="{StaticResource Numbers}"/>
+                </Grid>
+              </DataTemplate>
+            </ListView.ItemTemplate>
+          </ListView>
+        </StackPanel>
+      </Border>
       <Border x:Name="Inspector" Style="{StaticResource PurgeCard}" Padding="14">
         <StackPanel Spacing="6">
           <Grid>

@@ -94,6 +94,8 @@ public sealed class AppSettings
     public bool AutoCheckUpdates { get; set; } = true;
     public bool EmptyRecycleBinAfterCleaning { get; set; }
     public bool HasCompletedOnboarding { get; set; }
+    public bool GroupSmallFiles { get; set; } = true;
+    public long SmallFileThresholdBytes { get; set; } = SmallFileGrouping.DefaultThreshold;
 }
 
 /// Port of CleanupHistoryEntry.

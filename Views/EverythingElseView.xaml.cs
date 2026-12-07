@@ -45,6 +45,8 @@ public sealed partial class EverythingElseView : UserControl
     public EverythingElseView()
     {
         InitializeComponent();
+        if (Store.Settings.SmallFileThresholdBytes <= 0 || Store.Settings.SmallFileThresholdBytes > SmallFileGrouping.MaximumThreshold)
+            Store.Settings.SmallFileThresholdBytes = SmallFileGrouping.DefaultThreshold;
         BreadcrumbScroll.AddHandler(UIElement.PointerWheelChangedEvent,
             new PointerEventHandler(OnBreadcrumbWheelChanged), true);
         InitializeMapEntrance();
@@ -183,6 +185,17 @@ public sealed partial class EverythingElseView : UserControl
             Bucket3Title.Text, Bucket4Title.Text };
         BucketPicker.SelectedIndex = _bucket;
         FolderSearch.PlaceholderText = Loc.T("Rechercher un dossier ou un chemin", "Search folders or paths");
+        GroupSmallFilesCheck.Content = Loc.T("Regrouper les petits fichiers", "Group small files");
+        GroupSmallFilesCheck.IsChecked = Store.Settings.GroupSmallFiles;
+        SmallFileThreshold.Text = (Store.Settings.SmallFileThresholdBytes / 1_000_000m).ToString(Loc.FormattingCulture);
+        SmallFileThreshold.IsEnabled = ApplyThresholdBtn.IsEnabled = Store.Settings.GroupSmallFiles;
+        ApplyThresholdBtn.Content = Loc.T("Appliquer", "Apply");
+        ThresholdHelp.Text = Loc.T("Seuil en Mo (décimal) : fichiers strictement inférieurs. La vue de tous les disques n'est pas regroupée.",
+            "Threshold in MB (decimal): files strictly smaller. The all-drives view is not grouped.");
+        ThresholdError.Text = Loc.T("Entrez un nombre de 0,000001 à 1 000 000 Mo, précis à l'octet.",
+            "Enter a number from 0.000001 to 1,000,000 MB, precise to one byte.");
+        AutomationProperties.SetName(SmallFileThreshold, Loc.T("Seuil des petits fichiers en Mo", "Small file threshold in MB"));
+        CloseGroupBtn.Content = Loc.T("Fermer la liste", "Close list");
         ExploreBtn.Content = Loc.T("Explorer le dossier", "Explore folder");
         RevealBtn.Content = Loc.T("Afficher dans Windows", "Show in Windows");
         UnmappedEntries.Header = Loc.T("Éléments hors carte", "Items outside the map");

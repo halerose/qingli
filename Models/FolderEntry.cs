@@ -12,7 +12,11 @@ public sealed record EverythingElseFolder(string Id, string Name, string FullPat
     public string? ActionHintEn { get; init; }
     public bool IsDirectory { get; init; } = true;
     public bool IsEstimate { get; init; } = true;
-    public string DisplayName => NameEn is { } english ? Loc.T(Name, english) : Name;
+    public IReadOnlyList<EverythingElseFolder>? SmallFileMembers { get; init; }
+    public bool IsSmallFileGroup => SmallFileMembers != null;
+    public string DisplayName => SmallFileMembers is { } members
+        ? Loc.Format($"Autres fichiers ({members.Count})", $"Other files ({members.Count})")
+        : NameEn is { } english ? Loc.T(Name, english) : Name;
     public string ActionAdvice => Loc.T(ActionHint, ActionHintEn ?? ActionHint);
     public string SizeText => ByteFormatter.FormatRoundedUp(Bytes);
     public string NameAndSize => DisplayName + " · " + SizeText;

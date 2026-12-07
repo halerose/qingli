@@ -1,4 +1,11 @@
 {
+  "Other files ({0})": "其他文件（{0}）",
+  "Group small files": "合并小文件",
+  "Apply": "应用",
+  "Threshold in MB (decimal): files strictly smaller. The all-drives view is not grouped.": "阈值单位为十进制 MB，仅合并严格小于阈值的文件。全部磁盘视图不合并。",
+  "Enter a number from 0.000001 to 1,000,000 MB, precise to one byte.": "请输入 0.000001 至 1,000,000 MB 的数字，精确到字节。",
+  "Small file threshold in MB": "小文件阈值（MB）",
+  "Close list": "关闭列表",
   " · First 2,000 items.": " · 仅显示前 2,000 项。",
   "+ Add Folder": "+ 添加文件夹",
   "> 1 year": "超过 1 年",

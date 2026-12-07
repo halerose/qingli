@@ -42,6 +42,13 @@ public sealed partial class MainWindow
 
             string projectsPath = Directory.CreateDirectory(Path.Combine(root, documents, projects)).FullName;
             using (var file = File.Create(Path.Combine(projectsPath, "样例.txt"))) file.SetLength(4_200_000);
+            string groupingPath = Directory.CreateDirectory(Path.Combine(projectsPath, "归组样本")).FullName;
+            using (var file = File.Create(Path.Combine(groupingPath, "小甲.bin"))) file.SetLength(400_000);
+            using (var file = File.Create(Path.Combine(groupingPath, "小乙.bin"))) file.SetLength(600_000);
+            using (var file = File.Create(Path.Combine(groupingPath, "恰好.bin"))) file.SetLength(1_000_000);
+            string childPath = Directory.CreateDirectory(Path.Combine(groupingPath, "子目录")).FullName;
+            using (var file = File.Create(Path.Combine(childPath, "空文件.bin"))) file.SetLength(0);
+            using (var file = File.Create(Path.Combine(childPath, "大文件.bin"))) file.SetLength(2_000_000);
             string[] deepNames = ["Controlled_long_folder_alpha_123", "Controlled_long_folder_bravo_456",
                 "Controlled_long_folder_charlie_789", "Controlled_long_folder_delta_012"];
             string deepPath = projectsPath;
@@ -133,6 +140,31 @@ public sealed partial class MainWindow
 
             stage = "root tiles";
             await WaitForAsync(() => FindTile(documents) != null);
+            Border? SearchBorder(DependencyObject parent)
+            {
+                for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                {
+                    var child = VisualTreeHelper.GetChild(parent, i);
+                    if (child is Border { Name: "BorderElement" } border) return border;
+                    if (SearchBorder(child) is { } descendant) return descendant;
+                }
+                return null;
+            }
+            search.StartBringIntoView(); await Task.Delay(150);
+            var searchBorder = SearchBorder(search) ?? throw new InvalidOperationException("Search border not found.");
+            results["Dark search normal border uses the page token"] = searchBorder.BorderBrush is SolidColorBrush normalBrush
+                && normalBrush.Color == ThemeBrushes.Get(view, "BorderStrong").Color;
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "search-dark-normal-zh.png"));
+            results["Search pointer-over state exists"] = VisualStateManager.GoToState(search, "PointerOver", false);
+            await Task.Delay(100);
+            results["Dark search hover has no bright edge"] = searchBorder.BorderBrush is SolidColorBrush hoverBrush
+                && hoverBrush.Color == ThemeBrushes.Get(view, "BorderStrong").Color;
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "search-dark-hover-zh.png"));
+            results["Search can receive keyboard focus"] = search.Focus(FocusState.Keyboard);
+            await Task.Delay(100);
+            results["Focused search has a visible focus border"] = searchBorder.BorderThickness.Bottom >= 2;
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "search-dark-focus-zh.png"));
+            back.Focus(FocusState.Programmatic);
             var big = FindTile(documents)!;
             var tiny = FindTile(small)!;
             var photos = FindTile("照片与视频")!;
@@ -146,6 +178,18 @@ public sealed partial class MainWindow
                 ((Style)contrastResources["MapTileStyle"]).Setters.Count == 0 && big.UseSystemFocusVisuals;
             ThemeBrushes.ApplyAppearance("light", this);
             await Task.Delay(100);
+            results["Light search normal border uses the page token"] = searchBorder.BorderBrush is SolidColorBrush lightSearchBrush
+                && lightSearchBrush.Color == ThemeBrushes.Get("BorderStrong", false).Color;
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "search-light-normal-zh.png"));
+            VisualStateManager.GoToState(search, "PointerOver", false);
+            await Task.Delay(100);
+            results["Light search hover has no bright edge"] = searchBorder.BorderBrush is SolidColorBrush lightHoverBrush
+                && lightHoverBrush.Color == ThemeBrushes.Get("BorderStrong", false).Color;
+            results["Light search can show keyboard focus"] = search.Focus(FocusState.Keyboard);
+            await Task.Delay(100);
+            results["Light focused search has a visible focus border"] = searchBorder.BorderThickness.Bottom >= 2;
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "search-light-focus-zh.png"));
+            back.Focus(FocusState.Programmatic);
             big = FindTile(documents)!;
             results["Light map uses one Purge fill and readable foreground"] =
                 canvas.Children.OfType<Button>().Select(t => ((SolidColorBrush)t.Background).Color).Distinct().Count() == 1
@@ -337,6 +381,8 @@ public sealed partial class MainWindow
             await WaitForAsync(() => FindTile(deepNames[0]) != null);
             foreach (string name in deepNames)
             {
+                FindTile(name)!.StartBringIntoView();
+                await Task.Delay(150);
                 Click(FindTile(name)!, AutomationProperties.GetName(FindTile(name)!));
                 await WaitForAsync(() => CurrentCrumb() == name && (name == deepNames[^1]
                     ? FindTile("last-item.txt") != null : FindTile(deepNames[Array.IndexOf(deepNames, name) + 1]) != null));
@@ -472,9 +518,107 @@ public sealed partial class MainWindow
             crumbScroll.ChangeView(0, null, null, true);
             await Task.Delay(100);
             firstCrumb = crumbs.Children.OfType<Button>().First();
+            scroll.ChangeView(null, 0, null, true);
+            await Task.Delay(200);
+            crumbScroll.ChangeView(0, null, null, true);
+            await Task.Delay(200);
             Click(firstCrumb, firstCrumb.Content.ToString()!);
             await WaitForAsync(() => CurrentCrumb() == store.ScopeTitle && FindTile(documents) != null);
             results["An earlier breadcrumb navigates back to the root"] = BackLabel() == "返回总览";
+
+            stage = "small file grouping";
+            AppWindow.Resize(new(1040, 1000));
+            await Task.Delay(200);
+            async Task OpenTile(string name)
+            {
+                var button = FindTile(name) ?? throw new InvalidOperationException("Missing tile: " + name);
+                button.StartBringIntoView();
+                await Task.Delay(150);
+                Click(button, AutomationProperties.GetName(button));
+            }
+            await OpenTile(documents);
+            await WaitForAsync(() => FindTile(projects) != null);
+            await OpenTile(projects);
+            await WaitForAsync(() => FindTile("归组样本") != null);
+            await OpenTile("归组样本");
+            await WaitForAsync(() => canvas.Children.OfType<Button>().Any(b => b.Tag is EverythingElseFolder { IsSmallFileGroup: true }));
+            var group = canvas.Children.OfType<Button>().Single(b => b.Tag is EverythingElseFolder { IsSmallFileGroup: true });
+            var groupEntry = (EverythingElseFolder)group.Tag;
+            var groupCheck = Control<CheckBox>("GroupSmallFilesCheck");
+            var threshold = Control<TextBox>("SmallFileThreshold");
+            var apply = Control<Button>("ApplyThresholdBtn");
+            var members = Control<ListView>("GroupMembersList");
+            var details = Control<Border>("GroupDetails");
+            results["默认 1 MB：两项原始字节合计为 1 MB，恰好阈值单列"] =
+                groupCheck.IsChecked == true && threshold.Text == "1" && groupEntry.NameAndSize == "其他文件（2） · 1 MB"
+                && groupEntry.Bytes == 1_000_000 && FindTile("恰好.bin") != null && FindTile("子目录") != null;
+            results["Legacy settings load the default grouping threshold"] =
+                AppData.Load<AppSettings>("settings.json").SmallFileThresholdBytes == 1_000_000;
+            group.StartBringIntoView();
+            await Task.Delay(150);
+            results["Group tile accepts keyboard focus"] = group.Focus(FocusState.Keyboard) && group.FocusState == FocusState.Keyboard;
+            Click(group, AutomationProperties.GetName(group));
+            await WaitForAsync(() => details.Visibility == Visibility.Visible && members.ContainerFromIndex(0) is ListViewItem);
+            results["Group opens its two direct file members"] = members.Items.Count == 2
+                && members.Items.Cast<EverythingElseFolder>().Select(i => i.Name).Order().SequenceEqual(new[] { "小乙.bin", "小甲.bin" }.Order());
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "group-details-zh.png"));
+            var firstMember = (ListViewItem)members.ContainerFromIndex(0);
+            var memberPeer = FrameworkElementAutomationPeer.CreatePeerForElement(firstMember);
+            if (memberPeer?.GetPattern(PatternInterface.Invoke) is IInvokeProvider memberInvoke) memberInvoke.Invoke();
+            else throw new InvalidOperationException("Group member has no invoke pattern.");
+            results["Member activation shows the existing file inspector"] = Text("SelectedDescText").StartsWith(groupingPath, StringComparison.OrdinalIgnoreCase)
+                && Control<Button>("RevealBtn").IsEnabled;
+            search.Text = "小甲";
+            await WaitForAsync(() => details.Visibility == Visibility.Collapsed);
+            results["Search clears stale members and file actions"] = !Control<Button>("RevealBtn").IsEnabled
+                && canvas.Children.OfType<Button>().Select(b => b.Tag).OfType<EverythingElseFolder>()
+                    .Single(i => i.IsSmallFileGroup).SmallFileMembers!.Count == 1;
+            search.Text = "";
+            categories.SelectedIndex = 1;
+            results["Category filter removes the group and stale actions"] = canvas.Children.Count == 0
+                && !Control<Button>("RevealBtn").IsEnabled && details.Visibility == Visibility.Collapsed;
+            categories.SelectedIndex = 2;
+            results["Matching category rebuilds the current group"] = canvas.Children.OfType<Button>()
+                .Select(b => b.Tag).OfType<EverythingElseFolder>().Single(i => i.IsSmallFileGroup).SmallFileMembers!.Count == 2;
+            categories.SelectedIndex = 0;
+            threshold.Text = "0.5";
+            apply.StartBringIntoView(); await Task.Delay(150); Click(apply, apply.Content.ToString()!);
+            results["Adjusted threshold persists and reuses the current scan"] =
+                store.Settings.SmallFileThresholdBytes == 500_000 && AppData.Load<AppSettings>("settings.json").SmallFileThresholdBytes == 500_000
+                && FindTile("小乙.bin") != null;
+            threshold.Text = "bad"; Click(apply, apply.Content.ToString()!);
+            results["Invalid input keeps the previous threshold"] = Control<TextBlock>("ThresholdError").Visibility == Visibility.Visible
+                && store.Settings.SmallFileThresholdBytes == 500_000;
+            groupCheck.IsChecked = false;
+            results["Disabling persists and restores individual files"] = !AppData.Load<AppSettings>("settings.json").GroupSmallFiles
+                && FindTile("小甲.bin") != null && FindTile("小乙.bin") != null;
+            groupCheck.IsChecked = true;
+            threshold.Text = "1"; Click(apply, apply.Content.ToString()!);
+            await OpenTile("子目录");
+            await WaitForAsync(() => CurrentCrumb() == "子目录" && list.ItemsSource is EverythingElseFolder[] entries
+                && entries.Any(i => i.SmallFileMembers?.Any(m => m.Name == "空文件.bin") == true));
+            results["Child scope keeps zero-byte members in the outside list"] =
+                list.ItemsSource is EverythingElseFolder[] zeroEntries && zeroEntries.Length == 1
+                && zeroEntries[0].SmallFileMembers?.Single().Name == "空文件.bin";
+            AppWindow.Resize(new(860, 560));
+            await Task.Delay(200);
+            outside.IsExpanded = true; outside.StartBringIntoView();
+            await WaitForAsync(() => list.ContainerFromIndex(0) is ListViewItem);
+            results["Zero-byte group is accessible outside the map at narrow width"] = outside.Visibility == Visibility.Visible
+                && AutomationProperties.GetName((ListViewItem)list.ContainerFromIndex(0)) == "其他文件（1） · 0 KB";
+            var zeroRow = (ListViewItem)list.ContainerFromIndex(0);
+            results["Outside group can receive keyboard focus"] = zeroRow.Focus(FocusState.Keyboard);
+            var zeroPeer = FrameworkElementAutomationPeer.CreatePeerForElement(zeroRow);
+            if (zeroPeer?.GetPattern(PatternInterface.Invoke) is IInvokeProvider zeroInvoke) zeroInvoke.Invoke();
+            else throw new InvalidOperationException("Outside group has no invoke pattern.");
+            results["Outside group opens its zero-byte member"] = details.Visibility == Visibility.Visible
+                && members.Items.Count == 1 && ((EverythingElseFolder)members.Items[0]).Name == "空文件.bin";
+            await view.OpenMapEntryForKeyboardProbeAsync((EverythingElseFolder)zeroRow.Content);
+            await Task.Delay(200);
+            results["Keyboard group opening moves focus into its details"] =
+                Control<Button>("CloseGroupBtn").FocusState == FocusState.Keyboard
+                || (members.ContainerFromIndex(0) is ListViewItem focusedMember && focusedMember.FocusState == FocusState.Keyboard);
+            await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "group-narrow-zh.png"));
 
             if (Environment.GetCommandLineArgs().Contains("--disk-map-host-summary"))
                 await SaveHostSummaryAsync(dataRoot, store.Settings.ExcludedPaths);

@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.Theme;
@@ -19,8 +20,11 @@ public sealed partial class EverythingElseView
         var query = _entries.Where(i => _bucket == 0 || (int)i.Bucket == _bucket - 1)
             .Where(i => search.Length == 0 || i.DisplayName.Contains(search, StringComparison.OrdinalIgnoreCase)
                 || i.FullPath.Contains(search, StringComparison.OrdinalIgnoreCase));
-        _visible = query.OrderByDescending(i => i.Bytes).ToList();
-        if (_selected != null && !_visible.Any(i => i.Id == _selected.Id)) _selected = _visible.FirstOrDefault();
+        CloseGroupDetails();
+        var matches = query.OrderByDescending(i => i.Bytes).ToArray();
+        _visible = SmallFileGrouping.Apply(matches, _path != null || !Store.IsAllDrives,
+            Store.Settings.GroupSmallFiles ? Store.Settings.SmallFileThresholdBytes : 0);
+        if (_selected != null && !_visible.Any(i => i.Id == _selected.Id)) _selected = null;
 
         if (Bucket1Size != null) Bucket1Size.Text = FormatBucketSize(EverythingElseBucket.ManagedInApps);
         if (Bucket2Size != null) Bucket2Size.Text = FormatBucketSize(EverythingElseBucket.YourFiles);
@@ -179,4 +183,65 @@ public sealed partial class EverythingElseView
             RefreshEntries();
         }
     }
+
+    private void OnGroupingChanged(object sender, RoutedEventArgs e)
+    {
+        if (_syncing || SmallFileThreshold == null || ApplyThresholdBtn == null) return;
+        bool enabled = GroupSmallFilesCheck.IsChecked == true;
+        Store.Settings.GroupSmallFiles = enabled;
+        SmallFileThreshold.IsEnabled = ApplyThresholdBtn.IsEnabled = enabled;
+        SmallFileThreshold.Text = (Store.Settings.SmallFileThresholdBytes / 1_000_000m).ToString(Loc.FormattingCulture);
+        ThresholdError.Visibility = Visibility.Collapsed;
+        Store.SaveSettings();
+        RefreshEntries();
+    }
+
+    private void OnApplyThreshold(object sender, RoutedEventArgs e) => ApplyThreshold();
+
+    private void OnThresholdKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter) { ApplyThreshold(); e.Handled = true; }
+    }
+
+    private void ApplyThreshold()
+    {
+        if (!decimal.TryParse(SmallFileThreshold.Text, System.Globalization.NumberStyles.AllowDecimalPoint,
+                Loc.FormattingCulture, out var mb)
+            || mb <= 0 || mb > SmallFileGrouping.MaximumThreshold / 1_000_000m
+            || decimal.Truncate(mb * 1_000_000m) != mb * 1_000_000m)
+        {
+            ThresholdError.Visibility = Visibility.Visible;
+            SmallFileThreshold.Focus(FocusState.Programmatic);
+            return;
+        }
+        ThresholdError.Visibility = Visibility.Collapsed;
+        Store.Settings.SmallFileThresholdBytes = (long)(mb * 1_000_000m);
+        Store.SaveSettings();
+        RefreshEntries();
+    }
+
+    private void CloseGroupDetails()
+    {
+        if (GroupDetails == null || GroupMembersList == null) return;
+        if (_selected != null && GroupMembersList.ItemsSource is IReadOnlyList<EverythingElseFolder> members
+            && members.Contains(_selected)) _selected = null;
+        if (GroupDetails.Visibility == Visibility.Visible && IsFocusWithin(GroupDetails, false))
+            FolderSearch.Focus(IsKeyboardFocusWithin(GroupDetails) ? FocusState.Keyboard : FocusState.Programmatic);
+        GroupDetails.Visibility = Visibility.Collapsed;
+        GroupMembersList.ItemsSource = null;
+        UpdateInspector();
+    }
+
+    private bool IsKeyboardFocusWithin(DependencyObject ancestor) => IsFocusWithin(ancestor, true);
+
+    private bool IsFocusWithin(DependencyObject ancestor, bool keyboardOnly)
+    {
+        if (XamlRoot == null || FocusManager.GetFocusedElement(XamlRoot) is not FrameworkElement focus
+            || (keyboardOnly && focus.FocusState != FocusState.Keyboard)) return false;
+        for (DependencyObject? current = focus; current != null; current = VisualTreeHelper.GetParent(current))
+            if (current == ancestor) return true;
+        return false;
+    }
+
+    private void OnCloseGroup(object sender, RoutedEventArgs e) => CloseGroupDetails();
 }

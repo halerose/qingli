@@ -100,7 +100,7 @@ public sealed partial class EverythingElseView
         {
             var icon = new FontIcon
             {
-                Glyph = entry.IsDirectory ? "\uE8B7" : "\uE8A5",
+                Glyph = entry.IsDirectory ? "\uE8B7" : entry.IsSmallFileGroup ? "\uE8C8" : "\uE8A5",
                 FontFamily = new("Segoe Fluent Icons, Segoe MDL2 Assets"),
                 FontSize = showLabels ? Math.Clamp(shortSide * 0.28, 15, 66) : Math.Min(shortSide * 0.57, 20),
                 HorizontalAlignment = HorizontalAlignment.Center
@@ -168,7 +168,7 @@ public sealed partial class EverythingElseView
     private async void OnUnmappedItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is EverythingElseFolder entry)
-            await OpenMapEntryAsync(entry, UnmappedList.FocusState == FocusState.Keyboard);
+            await OpenMapEntryAsync(entry, IsKeyboardFocusWithin(UnmappedList));
     }
 
     private void OnUnmappedContainerChanged(ListViewBase sender, ContainerContentChangingEventArgs e)
@@ -179,6 +179,25 @@ public sealed partial class EverythingElseView
 
     private async Task OpenMapEntryAsync(EverythingElseFolder entry, bool keyboard)
     {
+        if (entry.SmallFileMembers is { } members)
+        {
+            _selected = null;
+            UpdateInspector();
+            GroupDetailsTitle.Text = entry.NameAndSize;
+            GroupMembersList.ItemsSource = members;
+            GroupDetails.Visibility = Visibility.Visible;
+            GroupDetails.StartBringIntoView();
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (GroupDetails.Visibility != Visibility.Visible || !ReferenceEquals(GroupMembersList.ItemsSource, members)) return;
+                GroupMembersList.UpdateLayout();
+                var state = keyboard ? FocusState.Keyboard : FocusState.Programmatic;
+                if (GroupMembersList.ContainerFromIndex(0) is not Control first || !first.Focus(state))
+                    CloseGroupBtn.Focus(state);
+            });
+            return;
+        }
+        CloseGroupDetails();
         if (!entry.IsDirectory)
         {
             _selected = entry;
@@ -190,5 +209,19 @@ public sealed partial class EverythingElseView
         if (keyboard && _path == entry.FullPath)
             (TreemapCanvas.Children.OfType<Button>().FirstOrDefault() ?? BackBtn).Focus(FocusState.Keyboard);
     }
+
+    private void OnGroupMemberClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is EverythingElseFolder entry && GroupMembersList.ItemsSource is IReadOnlyList<EverythingElseFolder> members
+            && members.Contains(entry))
+        {
+            _selected = entry;
+            UpdateInspector();
+        }
+    }
+
+#if PURGE_UX_TEST
+    internal Task OpenMapEntryForKeyboardProbeAsync(EverythingElseFolder entry) => OpenMapEntryAsync(entry, true);
+#endif
 
 }
