@@ -85,7 +85,7 @@ Chaque élément est documenté en langage clair pour expliquer son rôle et l'e
 
 ## Modules et carte Treemap
 
-1. **Vue d'ensemble & Treemap Tout le reste** — Barre de stockage 7 segments Okabe-Ito à fort contraste sur tous vos disques, associée à une carte proportionnelle squarifiée (Bruls–Huizing–van Wijk) classant le reste du disque (*Géré par les applications*, *Vos fichiers*, *Non touché par Purge*, *Géré par Windows*).
+1. **Vue d'ensemble et carte du disque** — Barre de stockage à 7 segments Okabe-Ito à fort contraste sur tous vos disques. Comparez la taille des dossiers entre deux analyses du même disque pour repérer où l'espace occupé a augmenté. **Explorer l'espace disque** ouvre une carte proportionnelle en lecture seule avec les catégories *Géré dans les apps*, *Vos fichiers*, *Profils et données d'apps* et *Géré par Windows*.
 2. **Caches d'applications** — Caches de navigateurs (Chrome, Edge, Brave, Opera, Firefox), caches graphiques DirectX / GPU (NVIDIA, AMD, Intel), fichiers temporaires Windows et rapports d'erreur, Discord, Slack, Teams, Figma, Notion, Spotify, Steam, Adobe Media Cache, et programmes d'installation Electron en attente.
 3. **Outils de développement** — Caches de paquets globaux, artefacts de build filtrables par ancienneté (`Tous`, `> 30j`, `> 90j`, `> 180j`), émulateurs Android Studio AVD et dossiers de worktrees d'agents IA avec vérification Git préalable (aucune suppression directe d'un worktree enregistré ou modifié).
 4. **Fichiers volumineux, modèles IA & Doublons** — Analyse multi-threadée (`>= 5 Mo`) avec filtres thématiques (*Vidéos*, *Archives*, *Images disque*, *Machines virtuelles*, *Modèles IA* tels qu'Ollama, LM Studio ou Hugging Face `.gguf`/`.safetensors`, *OneDrive*, et détection des doublons en deux passes avec bouton **Garder un seul exemplaire**).
@@ -100,7 +100,7 @@ Chaque élément est documenté en langage clair pour expliquer son rôle et l'e
 
 Connectez-vous à GitHub avec un compte autorisé à accéder aux [versions de ce dépôt](https://github.com/halerose/qingli/releases). Ouvrez la dernière version et choisissez, sous **Assets**, l'installateur adapté à votre appareil.
 
-Pour configurer les mises à jour intégrées, ouvrez **À propos → Accès à GitHub** et enregistrez un jeton GitHub à granularité fine limité à `halerose/qingli`, avec l’autorisation **Contents** en lecture seule. Par défaut, l’application vérifie la dernière version stable du dépôt au démarrage. Vous choisissez quand télécharger puis redémarrer pour l’installer.
+Si vous utilisez la version publiée v1.0.15, téléchargez et installez manuellement la première version qui rétablit les mises à jour intégrées dès qu'elle est disponible. Ouvrez ensuite **À propos → Accès à GitHub** et enregistrez un jeton GitHub à granularité fine limité à `halerose/qingli`, avec l’autorisation **Contents** en lecture seule. Une fois l'accès configuré, l’application vérifie par défaut la dernière version stable du dépôt au démarrage. Vous choisissez quand télécharger puis redémarrer pour l’installer.
 
 | Architecture | Nom de l'installateur | Systèmes cibles |
 | :--- | :--- | :--- |
@@ -108,7 +108,7 @@ Pour configurer les mises à jour intégrées, ouvrez **À propos → Accès à 
 | **ARM64** | `Purge-<version>-win-arm64-Setup.exe` | Snapdragon X Elite / Plus, Surface Pro, Windows on ARM |
 | **x86 (32 bits)** | `Purge-<version>-win-x86-Setup.exe` | Systèmes et machines virtuelles Windows 32 bits |
 
-Pour mettre à jour une installation existante, fermez Purge et utilisez la même architecture et le même mode d'installation (utilisateur actuel ou tous les utilisateurs). L'installateur réutilise le dossier existant. Les réglages et l'historique restent dans `%LOCALAPPDATA%\Purge`.
+Pour mettre à jour une installation existante, faites un clic droit sur l'icône Purge dans la zone de notification Windows, puis choisissez **Quitter Purge**. Lancez l'installateur avec la même architecture et le même mode d'installation (utilisateur actuel ou tous les utilisateurs). L'installateur réutilise le dossier existant. Les réglages et l'historique restent dans `%LOCALAPPDATA%\Purge`.
 
 ### Option 2 — Compiler depuis les sources
 

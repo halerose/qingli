@@ -85,7 +85,7 @@ Every item displays a plain-language explanation of what it is and what happens 
 
 ## Modules and Squarified Treemap
 
-1. **Overview & Everything Else Treemap** — High-contrast Okabe-Ito 7-segment storage bar across your drives, paired with a read-only Bruls–Huizing–van Wijk squarified treemap that classifies the rest of your disk into *Managed in Apps*, *Your Files*, *Left Alone by Purge*, and *Managed by Windows*.
+1. **Overview & disk map** — High-contrast Okabe-Ito 7-segment storage bar across your drives. Compare folder sizes between scans of the same drive to see where space usage grew. **Explore disk space** opens a read-only squarified treemap with the categories *Managed in apps*, *Your files*, *App profiles and data*, and *Managed by Windows*.
 2. **App Caches** — Browser caches (Chrome, Edge, Brave, Opera, Firefox), DirectX & GPU shader caches (NVIDIA, AMD, Intel), Windows Temp & WER reports, Discord, Slack, Teams, Figma, Notion, Spotify, Steam, Adobe Media Cache, and staged Electron updaters.
 3. **Dev Tools** — Global toolchain caches, stale project build artifacts filterable by age (`All`, `> 30d`, `> 90d`, `> 180d`), Android Studio AVDs, and AI agent worktree folders (`.claude/worktrees`, `.cursor/worktrees`, `.codex/worktrees`) with Git registration and dirty-status protection.
 4. **Large Files, AI Models & Duplicates** — Multi-threaded scanner (`>= 5 MB`) with category filters (*Videos*, *Archives*, *Disk Images*, *Virtual Machines*, *AI Models* like Ollama/LM Studio/Hugging Face `.gguf`/`.safetensors`, *OneDrive*, and two-stage partial+SHA-256 *Duplicates* with **Keep One of Each**).
@@ -100,7 +100,7 @@ Every item displays a plain-language explanation of what it is and what happens 
 
 Sign in to GitHub with an account that has access to [this repository's Releases](https://github.com/halerose/qingli/releases). Open the latest release and choose the installer for your device under **Assets**.
 
-For in-app updates, open **About → GitHub access** and save a fine-grained GitHub token restricted to `halerose/qingli` with **Contents: Read-only**. The app checks the repository's latest stable release at startup by default. You choose when to download and restart to install.
+If you have the published v1.0.15, manually download and install the first release that restores in-app updates when it becomes available. Then open **About → GitHub access** and save a fine-grained GitHub token restricted to `halerose/qingli` with **Contents: Read-only**. With access configured, the app checks the repository's latest stable release at startup by default. You choose when to download and restart to install.
 
 | Architecture | Installer filename | Target Systems |
 | :--- | :--- | :--- |
@@ -108,7 +108,7 @@ For in-app updates, open **About → GitHub access** and save a fine-grained Git
 | **ARM64** | `Purge-<version>-win-arm64-Setup.exe` | Snapdragon X Elite / Plus, Surface Pro, Windows on ARM |
 | **x86 (32-bit)** | `Purge-<version>-win-x86-Setup.exe` | Legacy 32-bit Windows 10 systems & VMs |
 
-To upgrade an existing Purge installation, close the app and run the installer for the same architecture and installation scope (current user or all users). Setup reuses the existing installation directory. Settings and cleanup history stay in `%LOCALAPPDATA%\Purge`.
+To upgrade an existing installation, right-click the Purge icon in the Windows notification area and select **Quit Purge**. Run the installer for the same architecture and installation scope (current user or all users). Setup reuses the existing installation directory. Settings and cleanup history stay in `%LOCALAPPDATA%\Purge`.
 
 ### Option 2 — Build from Source
 

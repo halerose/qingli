@@ -85,15 +85,19 @@ service d'horodatage réels avant une publication. Une signature valide permet
 à Windows d’identifier l’éditeur ; SmartScreen peut encore avertir tant que la
 réputation du fichier ou du certificat est insuffisante.
 
+La version publiée v1.0.15 se met à niveau manuellement. Téléchargez depuis
+GitHub la première version qui rétablit les mises à jour intégrées dès qu'elle
+est disponible. Faites un clic droit sur l'icône Purge dans la zone de
+notification Windows, puis choisissez **Quitter Purge**. Lancez l'installateur
+avec la même architecture et le même mode d'installation.
+
 Le dépôt étant privé, l’utilisateur configure l’accès dans **À propos → Accès
 à GitHub**. Lors de la création du jeton à granularité fine sur GitHub, limitez-le
 au dépôt `halerose/qingli` et accordez uniquement l’autorisation **Contents** en
 lecture. Purge vérifie que le jeton peut lire les versions avant de l’enregistrer
 dans le gestionnaire d’identifiants Windows. GitHub applique la portée et les
 autorisations choisies. Le bouton **Supprimer le jeton** dans ce
-même dialogue retire l’accès enregistré. Les installations dont la mise à
-jour intégrée est désactivée doivent recevoir une première mise à niveau
-manuelle.
+même dialogue retire l’accès enregistré.
 
 La version utilisée par la détection et la page « À propos » provient désormais
 du binaire. Les formes `1.0.3` et `1.0.3.0` sont équivalentes ; une version
@@ -105,8 +109,9 @@ Le parcours est partagé entre la bannière et la page « À propos » :
 2. Annuler ou réessayer si nécessaire.
 3. Vérifier la taille et l'empreinte SHA-256 fournie par GitHub.
 4. Proposer « Redémarrer pour mettre à jour », au choix de l'utilisateur.
-5. Attendre la fermeture du processus, installer au même emplacement et rouvrir
-   Purge. Le mode d'installation existant, les réglages et l'historique restent
+5. L'installateur attend que Purge se ferme, puis installe au même emplacement
+   et rouvre Purge. Si le délai d'attente est dépassé, l'installation s'arrête.
+   Le mode d'installation existant, les réglages et l'historique restent
    conservés. Le nettoyage en cours bloque l'action de redémarrage.
 
 Un téléchargement vérifié est retrouvé à la prochaine ouverture. Il est
