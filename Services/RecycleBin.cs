@@ -7,6 +7,13 @@ namespace PurgeWin.Services;
 /// Supports x64, ARM64 (natural packing) and x86 (1-byte packing per shellapi.h).
 public static partial class RecycleBin
 {
+    public sealed record MoveResult(int ErrorCode, bool Aborted, bool SourceRemains)
+    {
+        public bool Success => ErrorCode == 0 && !Aborted && !SourceRemains;
+    }
+
+    internal static MoveResult ClassifyMove(int errorCode, bool aborted, bool sourceRemains) =>
+        new(errorCode, aborted, sourceRemains);
     private const uint FO_DELETE = 0x0003;
     private const ushort FOF_SILENT = 0x0004;
     private const ushort FOF_NOCONFIRMATION = 0x0010;
@@ -69,7 +76,9 @@ public static partial class RecycleBin
     private static extern int SHQueryRecycleBin32(string? rootPath, ref SHQUERYRBINFO32 info);
 
     /// Returns null on success, or a short reason.
-    public static string? MoveToRecycleBin(string path)
+    public static string? MoveToRecycleBin(string path) => DescribeMove(MoveToRecycleBinDetailed(path));
+
+    public static MoveResult MoveToRecycleBinDetailed(string path)
     {
         const ushort flags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT;
         int result;
@@ -87,16 +96,22 @@ public static partial class RecycleBin
             aborted = op.fAnyOperationsAborted;
         }
 
-        if (aborted) return Loc.T("Annulé : l'élément ne pouvait pas aller dans la Corbeille",
+        return ClassifyMove(result, aborted, File.Exists(path) || Directory.Exists(path));
+    }
+
+    public static string? DescribeMove(MoveResult move)
+    {
+        if (move.Aborted) return Loc.T("Annulé : l'élément ne pouvait pas aller dans la Corbeille",
             "Canceled: the item could not be moved to the Recycle Bin");
         // Do not claim success just because the original path disappeared:
         // Windows may have completed only part of a failing shell operation.
-        if (result != 0) return Loc.Format($"Impossible de déplacer (code 0x{result:X})",
-            $"Could not move to Recycle Bin (code 0x{result:X})");
-        if (File.Exists(path) || Directory.Exists(path))
+        if (move.ErrorCode != 0) return Loc.Format($"Impossible de déplacer (code 0x{move.ErrorCode:X})",
+            $"Could not move to Recycle Bin (code 0x{move.ErrorCode:X})");
+        if (move.SourceRemains)
         {
-            return Loc.T("Utilisé par une application ouverte : en partie conservé",
-                "In use by an open app: partially kept");
+            return Loc.T("L'élément reste présent ; déplacement peut-être partiel",
+                "The item remains; it may have been partially moved",
+                "目标仍然存在，可能只移入了一部分");
         }
         return null;
     }

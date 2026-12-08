@@ -57,6 +57,15 @@ public sealed record CleanOutcome(
     bool RecycleBinEmptied = false,
     bool RecycleBinEmptyRequested = false,
     int? SkippedCount = null,
-    int? FailedCount = null);
+    int? FailedCount = null,
+    IReadOnlyList<CleanMove>? Moves = null);
 
-public sealed record CleanFailure(string Path, string Reason);
+public sealed record CleanMove(string Path, string? SourceName = null, string? SourceKey = null, bool IsCache = false);
+
+// Optional fields retain compatibility with older history and other cleanup callers.
+public enum CleanFailureKind { Other, Skipped, Inventory, Sharing, MoveError, PartialMove, Emptying }
+
+public sealed record CleanFailure(string Path, string Reason,
+    CleanFailureKind Kind = CleanFailureKind.Other, int? WindowsErrorCode = null,
+    string? SourceName = null, string? SourceKey = null, bool IsCache = false,
+    bool MayBePartial = false);

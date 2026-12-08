@@ -11,6 +11,7 @@
     <Compile Include="..\Services\Update*.cs" Link="Services\%(Filename)%(Extension)" />
     <Compile Include="..\Services\PathScope.cs" Link="Services\PathScope.cs" />
     <Compile Include="..\Services\ScopeSession.cs" Link="Services\ScopeSession.cs" />
+    <Compile Include="..\Services\RunningAppDetector.cs" Link="Services\RunningAppDetector.cs" />
     <Compile Include="..\Services\CleanProgress.cs" Link="Services\CleanProgress.cs" />
     <Compile Include="..\Services\PathExpander.cs" Link="Services\PathExpander.cs" />
     <Compile Include="..\Services\DeletionSafetyPolicy.cs" Link="Services\DeletionSafetyPolicy.cs" />

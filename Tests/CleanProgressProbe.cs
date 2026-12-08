@@ -38,6 +38,8 @@ public sealed partial class MainWindow
             VerifySafeCleanEstimate(store, Check);
             await CleanupProgress.VerifyProgressAsync(store, DetailHost, Check);
             await VerifyEmptyingAsync(store, Check);
+            await VerifyRunningConfirmationAsync(Check);
+            await VerifyMixedResultsAsync(store, Check);
 
             var folder = Directory.CreateTempSubdirectory("Purge-clean-progress-");
             var paths = Enumerable.Range(0, 300).Select(i => Path.Combine(folder.FullName, i + ".txt")).ToArray();
@@ -197,7 +199,7 @@ public sealed partial class MainWindow
                     var outsideCache = new CacheItem { Entry = new() { Mode = "contents" }, Paths = [outside.FullName], Bytes = 0, LastModified = DateTime.Now };
                     var outsidePlan = FileDeleter.CreatePlan([outsideCache], [("Outside", outside.FullName)], allowed);
                     var outsideResult = FileDeleter.ExecutePlan(outsidePlan, allowed, new CleanProgress(0));
-                    Check(outsidePlan.Targets.Count == 1 && outsideResult.Failures.Count == 2
+                    Check(outsidePlan.Targets.Count == 1 && outsideResult.Failures.Count == 2 && outsideResult.SkippedCount == 2
                         && File.Exists(Path.Combine(outside.FullName, "unselected")),
                         "Inventory does not enumerate outside scope and execution refuses it");
                 }
@@ -252,6 +254,140 @@ public sealed partial class MainWindow
             store.DevPhase = devPhase;
             store.SetAutoEmptyRecycleBin(wasAutoEmpty);
             Loc.SetLanguage("zh");
+        }
+    }
+
+    private async Task VerifyRunningConfirmationAsync(Action<bool, string> check)
+    {
+        int closeRequests = 0;
+        bool defaultUnchecked = false;
+        var app = new RunningAppDetector.RunningAppInfo("chrome", "Google Chrome", ["chrome"]);
+        var candidate = new DeletionConfirmDialog.Candidate("Google Chrome", "fixture", 1, SafetyLevel.Safe, "chrome");
+        try
+        {
+            DeletionConfirmDialog.TestFindRunning = _ => [app];
+            DeletionConfirmDialog.TestClose = _ => { closeRequests++; return Task.FromResult(true); };
+            DeletionConfirmDialog.TestShow = dlg =>
+            {
+                var panel = (StackPanel)dlg.Content;
+                var warning = panel.Children.OfType<Border>().Select(b => b.Child).OfType<StackPanel>().First();
+                var box = warning.Children.OfType<CheckBox>().Single();
+                defaultUnchecked = box.IsChecked == false;
+                check(((TextBlock)warning.Children[0]).Text.Contains("可能"), "Association warns only of possible cache use");
+                return Task.FromResult(ContentDialogResult.Primary);
+            };
+            bool continued = await DeletionConfirmDialog.ConfirmAsync(RootGrid.XamlRoot, [candidate]);
+            check(defaultUnchecked && continued && closeRequests == 0, "Default confirmation continues without requesting closure");
+            DeletionConfirmDialog.TestShow = dlg =>
+            {
+                var panel = (StackPanel)dlg.Content;
+                var warning = panel.Children.OfType<Border>().Select(b => b.Child).OfType<StackPanel>().First();
+                warning.Children.OfType<CheckBox>().Single().IsChecked = true;
+                return Task.FromResult(ContentDialogResult.Primary);
+            };
+            bool requested = await DeletionConfirmDialog.ConfirmAsync(RootGrid.XamlRoot, [candidate]);
+            check(requested && closeRequests == 1, "Opt-in requests normal application closure");
+            DeletionConfirmDialog.TestShow = _ => Task.FromResult(ContentDialogResult.None);
+            bool cancelled = await DeletionConfirmDialog.ConfirmAsync(RootGrid.XamlRoot, [candidate]);
+            check(!cancelled && closeRequests == 1, "Cancel does not clean or request closure");
+        }
+        finally
+        {
+            DeletionConfirmDialog.TestFindRunning = null;
+            DeletionConfirmDialog.TestShow = null;
+            DeletionConfirmDialog.TestClose = null;
+        }
+    }
+
+    private async Task VerifyMixedResultsAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var folder = Directory.CreateTempSubdirectory("Purge-task57-");
+        var archive = Directory.CreateTempSubdirectory("Purge-task57-archive-");
+        try
+        {
+            var files = Enumerable.Range(0, 32).Select(i => Path.Combine(folder.FullName, $"fixture-{i:D2}")).ToArray();
+            foreach (var file in files) File.WriteAllText(file, "fixture");
+            var unknown = Path.Combine(archive.FullName, "unknown");
+            File.WriteAllText(unknown, "fixture");
+            var item = new CacheItem { Entry = new() { Key = "chrome", DisplayNameEn = "Cache", Mode = "contents", Paths = [folder.FullName] },
+                Paths = [folder.FullName], Bytes = 0, LastModified = DateTime.Now };
+            var scope = new PathScope([folder.FullName, archive.FullName]);
+            var plan = FileDeleter.CreatePlan([item], [("unknown", unknown)], scope);
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                if (path == unknown || files.Take(23).Contains(path)) return new(0x20, false, true);
+                if (files.Skip(23).Take(8).Contains(path)) return new(0x7C, false, true);
+                File.Move(path, Path.Combine(archive.FullName, "moved"));
+                return new(0, false, false);
+            };
+            var run = new CleanProgress(0);
+            var result = FileDeleter.ExecutePlan(plan, scope, run);
+            check(result.MovedCount == 1 && result.FailedCount == 32 && result.SkippedCount == 0
+                && result.Failures.Count(f => f.WindowsErrorCode == 0x20 && f.SourceName == "Google Chrome") == 23
+                && result.Failures.Count(f => f.WindowsErrorCode == 0x7C && f.Kind == CleanFailureKind.MoveError) == 8
+                && result.Moves?.Single().SourceName == "Google Chrome"
+                && File.Exists(unknown) && File.Exists(Path.Combine(archive.FullName, "moved"))
+                && run.Snapshot.Processed == 33, "Mixed 23 sharing and 8 0x7C failures keep processing remaining targets");
+            store.LastCleanOutcome = result;
+            store.ShowCelebration = true;
+            var summary = (TextBlock)CelebrationControl.FindName("TxtSkippedSummary");
+            check(summary.Text.Contains("Google Chrome") && summary.Text.Contains("23 项") && summary.Text.Contains("8 项")
+                && summary.Text.Contains("0x7C") && summary.Text.Contains("未能确认占用程序")
+                && !summary.Text.Contains("fixture-") && !summary.Text.Contains("Cache"),
+                "Chinese result groups software, sharing, unknown holder and 0x7C without filenames");
+            var detail = (TextBlock)CelebrationControl.FindName("TxtFailureDetails");
+            check(detail.Text.Contains(files[0]) && detail.Text.Contains("0x7C"), "Expandable details preserve paths and codes");
+            await Task.Delay(200);
+            var bitmap = new RenderTargetBitmap();
+            await bitmap.RenderAsync(CelebrationControl);
+            using (var stream = new FileStream(Path.Combine(AppData.Folder, "task57-mixed-results.png"), FileMode.Create))
+            using (var randomAccess = stream.AsRandomAccessStream())
+            {
+                var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, randomAccess);
+                encoder.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                    (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, (await bitmap.GetPixelsAsync()).ToArray());
+                await encoder.FlushAsync();
+            }
+            Loc.SetLanguage("en");
+            check(summary.Text.Contains("23 item") && summary.Text.Contains("0x7C") && summary.Text.Contains("could not be identified"),
+                "English formats structured failures in the current language");
+            Loc.SetLanguage("fr");
+            check(summary.Text.Contains("23 élément") && summary.Text.Contains("0x7C") && summary.Text.Contains("non identifié"),
+                "French formats structured failures in the current language");
+            var oldHistory = System.Text.Json.JsonSerializer.Deserialize<HistoryLog>("{\"Entries\":[{\"Skipped\":[\"old detail\"]}]}");
+            var newHistory = System.Text.Json.JsonSerializer.Deserialize<HistoryLog>(System.Text.Json.JsonSerializer.Serialize(new HistoryLog
+                { Entries = [new HistoryEntry { Failures = result.Failures.ToList() }] }));
+            check(oldHistory?.Entries[0].Skipped.Single() == "old detail" && oldHistory.Entries[0].Failures.Count == 0
+                && newHistory?.Entries[0].Failures.Count(f => f.WindowsErrorCode == 0x7C) == 8,
+                "Old history loads and new history retains structured error codes");
+            var partial = new CleanFailure("folder", "", CleanFailureKind.MoveError, 0x7C,
+                "Google Chrome", "chrome", true, true);
+            check(CleanResultText.Summary([partial]).Contains("partiel"), "A failed folder move can be reported as possibly partial");
+            var unattendedFolder = Directory.CreateDirectory(Path.Combine(folder.FullName, "unattended"));
+            var unattendedBad = Path.Combine(unattendedFolder.FullName, "blocked");
+            var unattendedGood = Path.Combine(unattendedFolder.FullName, "good");
+            File.WriteAllText(unattendedBad, "fixture");
+            File.WriteAllText(unattendedGood, "fixture");
+            var unattendedItem = new CacheItem { Entry = new() { Key = "chrome", Mode = "contents", Paths = [unattendedFolder.FullName] },
+                Paths = [unattendedFolder.FullName], Bytes = 0, LastModified = DateTime.Now };
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                if (path == unattendedBad) return new(0x20, false, true);
+                File.Move(path, Path.Combine(archive.FullName, "unattended-good"));
+                return new(0, false, false);
+            };
+            var unattended = await FileDeleter.CleanAsync([unattendedItem], scope: scope);
+            check(unattended.MovedCount == 1 && unattended.Failures.Single().Kind == CleanFailureKind.Sharing
+                && File.Exists(unattendedBad), "Noninteractive cleanup continues after a sharing failure without closing apps");
+        }
+        finally
+        {
+            FileDeleter.TestMoveDetailed = null;
+            store.ShowCelebration = false;
+            store.LastCleanOutcome = null;
+            Loc.SetLanguage("zh");
+            folder.Delete(true);
+            archive.Delete(true);
         }
     }
 

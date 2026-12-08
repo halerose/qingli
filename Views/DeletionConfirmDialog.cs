@@ -12,6 +12,11 @@ namespace PurgeWin.Views;
 /// Windows Recycle Bin, highlighting any "Check first" (Medium) items at the top.
 public static class DeletionConfirmDialog
 {
+#if PURGE_UX_TEST
+    internal static Func<IEnumerable<string>, List<RunningAppDetector.RunningAppInfo>>? TestFindRunning { get; set; }
+    internal static Func<ContentDialog, Task<ContentDialogResult>>? TestShow { get; set; }
+    internal static Func<IEnumerable<RunningAppDetector.RunningAppInfo>, Task<bool>>? TestClose { get; set; }
+#endif
     public sealed record Candidate(string Title, string Subtitle, long Bytes, SafetyLevel Level, string? CacheKey = null);
 
     public static async Task<bool> ConfirmAsync(XamlRoot? xamlRoot, IReadOnlyList<Candidate> candidates)
@@ -20,7 +25,12 @@ public static class DeletionConfirmDialog
 
         long totalBytes = candidates.Sum(c => c.Bytes);
         int checkCount = candidates.Count(c => c.Level != SafetyLevel.Safe);
-        var runningApps = RunningAppDetector.FindRunning(candidates.Select(c => c.CacheKey).OfType<string>());
+        var keys = candidates.Select(c => c.CacheKey).OfType<string>();
+#if PURGE_UX_TEST
+        var runningApps = TestFindRunning is { } find ? find(keys) : RunningAppDetector.FindRunning(keys);
+#else
+        var runningApps = RunningAppDetector.FindRunning(keys);
+#endif
 
         var rootPanel = new StackPanel { Spacing = 12, MinWidth = 440, MaxWidth = 520 };
 
@@ -41,9 +51,10 @@ public static class DeletionConfirmDialog
             var appStack = new StackPanel { Spacing = 6 };
             appStack.Children.Add(new TextBlock
             {
-                Text = Loc.Format(
-                    $"Applications en cours d'exécution : {names}",
-                    $"Running applications detected: {names}"),
+                Text = Loc.T(
+                    $"Applications associées en cours : {names}. Elles utilisent peut-être ce cache.",
+                    $"Associated applications are running: {names}. They may be using this cache.",
+                    $"关联应用正在运行：{names}。它们可能正在使用这些缓存。"),
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap,
@@ -51,11 +62,12 @@ public static class DeletionConfirmDialog
             });
             closeRunningCheck = new CheckBox
             {
-                IsChecked = true,
+                IsChecked = false,
                 FontSize = 12,
                 Content = Loc.T(
-                    "Fermer proprement ces applications avant le nettoyage (évite les fichiers verrouillés)",
-                    "Close these applications gracefully before cleaning (prevents locked files)"),
+                    "Demander la fermeture normale de ces applications avant le nettoyage",
+                    "Request these applications to close normally before cleaning",
+                    "清理前请求这些应用正常退出"),
             };
             appStack.Children.Add(closeRunningCheck);
             rootPanel.Children.Add(new Border
@@ -176,11 +188,19 @@ public static class DeletionConfirmDialog
                 : Loc.T("Les éléments seront envoyés dans la Corbeille Windows et pourront être restaurés.", "Items will be moved to the Windows Recycle Bin and can be restored.");
         }
         empty.Checked += (_, _) => UpdateAction(); empty.Unchecked += (_, _) => UpdateAction(); UpdateAction();
-        var result = await dlg.ShowAsync();
+        var result =
+#if PURGE_UX_TEST
+            TestShow is { } show ? await show(dlg) :
+#endif
+            await dlg.ShowAsync();
         if (result != ContentDialogResult.Primary) return false;
         store.SetAutoEmptyRecycleBin(empty.IsChecked == true);
         if (closeRunningCheck?.IsChecked == true && runningApps.Count > 0)
+#if PURGE_UX_TEST
+            return TestClose is { } close ? await close(runningApps) : await store.WaitForCleaningAppsAsync(runningApps);
+#else
             return await store.WaitForCleaningAppsAsync(runningApps);
+#endif
         return true;
     }
 }

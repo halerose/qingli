@@ -152,16 +152,17 @@ public sealed partial class OverviewView : UserControl
                 Title = Loc.T("Applications ouvertes détectées", "Running applications detected"),
                 Content = new TextBlock
                 {
-                    Text = Loc.Format(
-                        $"{names} sont en cours d'exécution. Les fermer proprement permet de nettoyer la totalité de leur cache sans fichier verrouillé.",
-                        $"{names} are currently running. Closing them gracefully allows Purge to clean 100% of their cache without locked files."),
+                    Text = Loc.T(
+                        $"{names} sont en cours d’exécution et utilisent peut-être ces caches. Vous pouvez demander leur fermeture normale ou continuer.",
+                        $"{names} are running and may be using these caches. You can request a normal close or continue.",
+                        $"{names} 正在运行，可能正在使用这些缓存。您可以请求正常退出，或继续清理。"),
                     TextWrapping = TextWrapping.Wrap,
                     MaxWidth = 440,
                 },
-                PrimaryButtonText = Loc.T("Fermer et nettoyer", "Close & clean"),
-                SecondaryButtonText = Loc.T("Nettoyer sans fermer", "Clean without closing"),
+                PrimaryButtonText = Loc.T("Demander la fermeture et nettoyer", "Request close & clean", "请求退出并清理"),
+                SecondaryButtonText = Loc.T("Nettoyer sans fermer", "Clean without closing", "不关闭，继续清理"),
                 CloseButtonText = Loc.T("Annuler", "Cancel"),
-                DefaultButton = ContentDialogButton.Primary,
+                DefaultButton = ContentDialogButton.Secondary,
             };
             var res = await dlg.ShowAsync();
             if (res == ContentDialogResult.None) return;

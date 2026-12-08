@@ -62,6 +62,10 @@ public static class AppData
                             entry.Moved.RemoveRange(MaxPathsPerHistoryEntry, entry.Moved.Count - MaxPathsPerHistoryEntry);
                         if (entry.Skipped.Count > MaxPathsPerHistoryEntry)
                             entry.Skipped.RemoveRange(MaxPathsPerHistoryEntry, entry.Skipped.Count - MaxPathsPerHistoryEntry);
+                        if (entry.Failures.Count > MaxPathsPerHistoryEntry)
+                            entry.Failures.RemoveRange(MaxPathsPerHistoryEntry, entry.Failures.Count - MaxPathsPerHistoryEntry);
+                        if (entry.Moves.Count > MaxPathsPerHistoryEntry)
+                            entry.Moves.RemoveRange(MaxPathsPerHistoryEntry, entry.Moves.Count - MaxPathsPerHistoryEntry);
                     }
                 }
                 var path = Path.Combine(Folder, name);
@@ -107,6 +111,8 @@ public sealed class HistoryEntry
     public bool RecycleBinEmptyRequested { get; set; }
     public List<string> Moved { get; set; } = [];
     public List<string> Skipped { get; set; } = [];
+    public List<CleanFailure> Failures { get; set; } = [];
+    public List<CleanMove> Moves { get; set; } = [];
 
     [JsonIgnore]
     public string DateText => Date.ToString(Loc.CurrentLanguage switch

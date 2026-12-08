@@ -89,7 +89,8 @@ public static class SystemIntegration
         var caches = await FileDeleter.CleanAsync(safeItems, scope: scope);
         var dev = await FileDeleter.CleanPathsAsync(devPaths, scope: scope);
         var outcome = new CleanOutcome(caches.FreedBytes + dev.FreedBytes, caches.MovedCount + dev.MovedCount,
-            caches.MovedPaths.Concat(dev.MovedPaths).ToList(), caches.Failures.Concat(dev.Failures).ToList());
+            caches.MovedPaths.Concat(dev.MovedPaths).ToList(), caches.Failures.Concat(dev.Failures).ToList(),
+            Moves: (caches.Moves ?? []).Concat(dev.Moves ?? []).ToList());
         if (settings.EmptyRecycleBinAfterCleaning && outcome.MovedCount > 0)
         {
             var empty = await RecycleBin.EmptyAsync(roots);
@@ -97,7 +98,7 @@ public static class SystemIntegration
             {
                 RecycleBinEmptied = empty.Failures.Count == 0,
                 RecycleBinEmptyRequested = true,
-                Failures = outcome.Failures.Concat(empty.Failures.Select(f => new CleanFailure(Loc.T("Corbeille", "Recycle Bin"), f))).ToList(),
+                Failures = outcome.Failures.Concat(empty.Failures.Select(f => new CleanFailure(Loc.T("Corbeille", "Recycle Bin"), f, CleanFailureKind.Emptying))).ToList(),
             };
         }
         if (outcome.MovedCount > 0 || outcome.Failures.Count > 0)
@@ -111,7 +112,9 @@ public static class SystemIntegration
                 RecycleBinEmptied = outcome.RecycleBinEmptied,
                 RecycleBinEmptyRequested = outcome.RecycleBinEmptyRequested,
                 Moved = outcome.MovedPaths.ToList(),
-                Skipped = outcome.Failures.Select(f => $"{f.Path}: {f.Reason}").ToList(),
+                Skipped = outcome.Failures.Select(CleanResultText.Detail).ToList(),
+                Failures = outcome.Failures.ToList(),
+                Moves = outcome.Moves?.ToList() ?? [],
             });
             AppData.Save("history.json", history);
         }

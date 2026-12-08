@@ -99,7 +99,7 @@ public sealed partial class PurgeStore
                     SetTrashActionMessage("Le nettoyage est terminé, mais la Corbeille n'a pas pu être entièrement vidée.",
                         "Cleaning finished, but the Recycle Bin could not be emptied completely.",
                         "清理已完成，但回收站未能完全清空。");
-                    outcome = outcome with { Failures = outcome.Failures.Concat(emptied.Failures.Select(f => new CleanFailure(Loc.T("Corbeille", "Recycle Bin"), f))).ToList() };
+                    outcome = outcome with { Failures = outcome.Failures.Concat(emptied.Failures.Select(f => new CleanFailure(Loc.T("Corbeille", "Recycle Bin"), f, CleanFailureKind.Emptying))).ToList() };
                 }
                 else outcome = outcome with { RecycleBinEmptied = true };
                 run.SetEmptyingResult(emptied.Failures.Count == 0);
@@ -209,7 +209,8 @@ public sealed partial class PurgeStore
             RecycleBinEmptied = outcome.RecycleBinEmptied,
             RecycleBinEmptyRequested = outcome.RecycleBinEmptyRequested,
             ItemCount = outcome.MovedCount, Moved = outcome.MovedPaths.ToList(),
-            Skipped = outcome.Failures.Select(f => $"{f.Path}: {f.Reason}").ToList() });
+            Skipped = outcome.Failures.Select(CleanResultText.Detail).ToList(),
+            Failures = outcome.Failures.ToList(), Moves = outcome.Moves?.ToList() ?? [] });
         AppData.Save("history.json", History);
         LastCleanOutcome = outcome;
         if (showCelebration && (outcome.FreedBytes > 0 || outcome.MovedCount > 0 || outcome.Failures.Count > 0)) ShowCelebration = true;

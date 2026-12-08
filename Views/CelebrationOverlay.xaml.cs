@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using PurgeWin.Services;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
 
@@ -47,7 +48,7 @@ public sealed partial class CelebrationOverlay : UserControl
             TxtItemCount.Text = Loc.Format(
                 $"{count} élément{(count > 1 ? "s" : "")} nettoyé{(count > 1 ? "s" : "")}",
                 $"{count} item{(count > 1 ? "s" : "")} cleaned");
-            if (count == 0 && outcome.Failures.Count > 0)
+            if (count == 0 && outcome.Failures.Count > 0 && !outcome.RecycleBinEmptyRequested)
             {
                 TxtSubtitle.Text = Loc.T("aucun élément déplacé", "no items moved");
             }
@@ -56,24 +57,13 @@ public sealed partial class CelebrationOverlay : UserControl
                 TxtSubtitle.Text += Loc.T($" · {skipped} ignoré{(skipped > 1 ? "s" : "")} · {failed} échec{(failed > 1 ? "s" : "")}",
                     $" · {skipped} skipped · {failed} failed", $" · 跳过 {skipped} 项 · 失败 {failed} 项");
 
-            if (outcome.Failures.Count > 0)
+            var itemFailures = outcome.Failures.Where(f => f.Kind != Models.CleanFailureKind.Emptying).ToList();
+            if (itemFailures.Count > 0)
             {
-                var first = outcome.Failures[0];
-                var firstName = Path.GetFileName(first.Path.TrimEnd('\\'));
-                if (string.IsNullOrEmpty(firstName)) firstName = first.Path;
-                var skipCount = outcome.Failures.Count;
                 SkippedBanner.Visibility = Visibility.Visible;
-                TxtSkippedSummary.Text = outcome.RecycleBinEmptyRequested && !outcome.RecycleBinEmptied
-                    ? Loc.T($"À vérifier ({firstName} : {first.Reason}) · {skipCount} problème(s)",
-                        $"Needs attention ({firstName}: {first.Reason}) · {skipCount} issue(s)",
-                        $"需要检查（{firstName}：{first.Reason}）· 共 {skipCount} 项")
-                    : outcome.SkippedCount is not null
-                    ? Loc.T($"{skipCount} élément{(skipCount > 1 ? "s" : "")} non déplacé{(skipCount > 1 ? "s" : "")} ({firstName} : {first.Reason})",
-                        $"{skipCount} item{(skipCount == 1 ? "" : "s")} not moved ({firstName}: {first.Reason})",
-                        $"{skipCount} 项未移入（{firstName}：{first.Reason}）")
-                    : Loc.Format(
-                        $"{skipCount} élément{(skipCount > 1 ? "s" : "")} non nettoyé{(skipCount > 1 ? "s" : "")} ({firstName} : {first.Reason})",
-                        $"{skipCount} item{(skipCount > 1 ? "s" : "")} skipped ({firstName}: {first.Reason})");
+                TxtSkippedSummary.Text = CleanResultText.Summary(itemFailures);
+                FailureDetails.Header = Loc.T("Afficher les détails", "Show details", "查看详情");
+                TxtFailureDetails.Text = string.Join("\n", itemFailures.Select(CleanResultText.Detail));
             }
             else
             {

@@ -40,7 +40,14 @@
         </Border>
 
         <Border x:Name="SkippedBanner" Background="{ThemeResource StatusCheckFill}" CornerRadius="{StaticResource RadiusMd}" Padding="14,10" HorizontalAlignment="Stretch" Visibility="Collapsed">
-          <TextBlock x:Name="TxtSkippedSummary" Style="{StaticResource MetadataText}" Foreground="{ThemeResource StatusCheckText}" TextWrapping="Wrap" TextAlignment="Center"/>
+          <ScrollViewer MaxHeight="210" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="6">
+              <TextBlock x:Name="TxtSkippedSummary" Style="{StaticResource MetadataText}" Foreground="{ThemeResource StatusCheckText}" TextWrapping="Wrap"/>
+              <Expander x:Name="FailureDetails">
+                <TextBlock x:Name="TxtFailureDetails" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+              </Expander>
+            </StackPanel>
+          </ScrollViewer>
         </Border>
 
         <TextBlock x:Name="TxtTagline" Style="{StaticResource MetadataText}" HorizontalAlignment="Center"/>

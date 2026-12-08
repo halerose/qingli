@@ -10,6 +10,7 @@ public static class FileDeleter
 {
 #if PURGE_UX_TEST
     internal static Func<string, string?>? TestMove { get; set; }
+    internal static Func<string, RecycleBin.MoveResult>? TestMoveDetailed { get; set; }
 #endif
     public static Task<CleanOutcome> CleanAsync(IEnumerable<CacheItem> items, IProgress<string>? progress = null,
         PathScope? scope = null, CleanProgress? run = null) =>
@@ -23,6 +24,7 @@ public static class FileDeleter
     private static CleanOutcome CleanCaches(List<CacheItem> items, IProgress<string>? progress, PathScope? scope, CleanProgress? run)
     {
         var moved = new List<string>();
+        var moves = new List<CleanMove>();
         var failures = new List<CleanFailure>();
         long freed = 0;
 
@@ -32,25 +34,32 @@ public static class FileDeleter
             foreach (var target in Targets(item))
             {
                 run?.BeginCacheTarget();
-                CleanCacheTarget(item, target, scope, ref freed, moved, failures, run);
+                int start = failures.Count;
+                var result = CleanCacheTarget(item, target, scope, ref freed, moved, failures, run);
+                AnnotateFailures(failures, start, CacheSource(item), item.Entry.Key, true, result);
+                if (result == TargetResult.Moved) moves.Add(new(target.FullName, CacheSource(item), item.Entry.Key, true));
             }
         }
-        return new CleanOutcome(freed, moved.Count, moved, failures);
+        return new CleanOutcome(freed, moved.Count, moved, failures, Moves: moves);
     }
 
     private static CleanOutcome CleanDirectPaths(List<(string Title, string Path)> targets, IProgress<string>? progress,
         PathScope? scope, IReadOnlyDictionary<string, string>? duplicateKeepers, IReadOnlySet<string>? gitWorktrees, CleanProgress? run)
     {
         var moved = new List<string>();
+        var moves = new List<CleanMove>();
         var failures = new List<CleanFailure>();
         long freed = 0;
 
         foreach (var (title, rawPath) in run?.Track(targets, t => t.Title) ?? targets)
         {
             progress?.Report(title);
-            CleanDirectTarget(rawPath, scope, duplicateKeepers, gitWorktrees, ref freed, moved, failures, run);
+            int start = failures.Count;
+            var result = CleanDirectTarget(rawPath, scope, duplicateKeepers, gitWorktrees, ref freed, moved, failures, run);
+            AnnotateFailures(failures, start, SourceForPath(title, rawPath), null, false, result);
+            if (result == TargetResult.Moved) moves.Add(new(moved[^1], SourceForPath(title, rawPath)));
         }
-        return new CleanOutcome(freed, moved.Count, moved, failures);
+        return new CleanOutcome(freed, moved.Count, moved, failures, Moves: moves);
     }
 
     private enum TargetResult { Moved, Skipped, Failed }
@@ -137,17 +146,28 @@ public static class FileDeleter
                 return TargetResult.Skipped;
             }
 #if PURGE_UX_TEST
-            var error = TestMove is { } move ? move(target.FullName) : RecycleBin.MoveToRecycleBin(target.FullName);
+            if (TestMove is { } move && TestMoveDetailed is null)
+            {
+                var legacyError = move(target.FullName);
+                if (legacyError is null) { freed += size; moved.Add(target.FullName); return TargetResult.Moved; }
+                failures.Add(new CleanFailure(target.FullName, legacyError));
+                return TargetResult.Failed;
+            }
+            var moveResult = TestMoveDetailed is { } detailed ? detailed(target.FullName) : RecycleBin.MoveToRecycleBinDetailed(target.FullName);
 #else
-            var error = RecycleBin.MoveToRecycleBin(target.FullName);
+            var moveResult = RecycleBin.MoveToRecycleBinDetailed(target.FullName);
 #endif
-            if (error is null)
+            if (moveResult.Success)
             {
                 freed += size;
                 moved.Add(target.FullName);
                 return TargetResult.Moved;
             }
-            failures.Add(new CleanFailure(target.FullName, error));
+            var kind = moveResult.ErrorCode is 0x20 or 0x21 ? CleanFailureKind.Sharing
+                : moveResult.ErrorCode != 0 ? CleanFailureKind.MoveError : CleanFailureKind.PartialMove;
+            failures.Add(new CleanFailure(target.FullName, RecycleBin.DescribeMove(moveResult) ?? "", kind,
+                moveResult.ErrorCode != 0 ? moveResult.ErrorCode : null,
+                MayBePartial: target is DirectoryInfo || moveResult.Aborted || (moveResult.ErrorCode == 0 && moveResult.SourceRemains)));
             return TargetResult.Failed;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
@@ -164,6 +184,41 @@ public static class FileDeleter
             && !PathExpander.IsReparsePoint(path) && !PathExpander.HasReparsePointAncestor(path)) return true;
         failures.Add(new(path, Loc.T("Élément modifié ou invérifiable depuis l'inventaire", "Item changed or could not be verified since inventory", "盘点后目标已变化或无法核实")));
         return false;
+    }
+
+    private static string? SourceForPath(string title, string path)
+    {
+        try
+        {
+            return string.IsNullOrWhiteSpace(title) || string.Equals(title, Path.GetFileName(path.TrimEnd('\\', '/')), StringComparison.OrdinalIgnoreCase)
+                ? null : title;
+        }
+        catch (ArgumentException) { return null; }
+    }
+
+    private static string? CacheSource(CacheItem item)
+    {
+        var known = RunningAppDetector.DisplayNameFor(item.Entry.Key);
+        if (known is not null) return known;
+        var title = item.Title?.Trim();
+        return string.IsNullOrEmpty(title) || title.Equals("cache", StringComparison.OrdinalIgnoreCase)
+            || title == "缓存" ? null : title;
+    }
+
+    private static void AnnotateFailures(List<CleanFailure> failures, int start, string? source, string? key,
+        bool isCache, TargetResult result)
+    {
+        for (int i = start; i < failures.Count; i++)
+        {
+            var failure = failures[i];
+            failures[i] = failure with
+            {
+                SourceName = string.IsNullOrWhiteSpace(source) ? null : source,
+                SourceKey = string.IsNullOrWhiteSpace(key) ? null : key,
+                IsCache = isCache,
+                Kind = failure.Kind == CleanFailureKind.Other && result == TargetResult.Skipped ? CleanFailureKind.Skipped : failure.Kind,
+            };
+        }
     }
 
     internal sealed record PlannedTarget(string Title, string Path, CacheItem? Cache, FileSystemInfo? Info,
@@ -186,17 +241,20 @@ public static class FileDeleter
                 // Never enumerate a location outside the selected scope or through a link.
                 if (!scope.Allows(path))
                 {
-                    failures.Add(new(path, Loc.T("Hors du disque sélectionné ou chemin exclu", "Outside selected disk or excluded")));
+                    failures.Add(new(path, Loc.T("Hors du disque sélectionné ou chemin exclu", "Outside selected disk or excluded"),
+                        CleanFailureKind.Skipped, SourceName: CacheSource(item), SourceKey: item.Entry.Key, IsCache: true));
                     continue;
                 }
                 if (Directory.Exists(path) && (PathExpander.IsReparsePoint(path) || PathExpander.HasReparsePointAncestor(path)))
                 {
-                    failures.Add(new(path, DeletionSafetyPolicy.Describe(DeletionDecision.ReparsePoint)));
+                    failures.Add(new(path, DeletionSafetyPolicy.Describe(DeletionDecision.ReparsePoint),
+                        CleanFailureKind.Skipped, SourceName: CacheSource(item), SourceKey: item.Entry.Key, IsCache: true));
                     continue;
                 }
                 foreach (var target in Targets(item, path, (failedPath, error) =>
                 {
-                    failures.Add(new(failedPath, error.Message));
+                    failures.Add(new(failedPath, error.Message, CleanFailureKind.Inventory,
+                        SourceName: CacheSource(item), SourceKey: item.Entry.Key, IsCache: true));
                 }))
                 {
                     token.ThrowIfCancellationRequested();
@@ -228,9 +286,12 @@ public static class FileDeleter
         CancellationToken token = default)
     {
         var moved = new List<string>();
+        var moves = new List<CleanMove>();
         var failures = plan.Failures.ToList();
         long freed = 0;
-        int skipped = 0, failed = 0;
+        // Scope and link exclusions found during inventory are skipped selections too;
+        // inventory errors themselves remain a separate category.
+        int skipped = plan.Failures.Count(f => f.Kind == CleanFailureKind.Skipped), failed = 0;
         run.SetTotal(plan.Targets.Count);
         foreach (var target in run.Track(plan.Targets, t => t.Title))
         {
@@ -241,19 +302,26 @@ public static class FileDeleter
             }
             try
             {
+                int failureStart = failures.Count;
                 var result = target.Cache is not null && target.Info is not null
                     ? CleanCacheTarget(target.Cache, target.Info, scope, ref freed, moved, failures, run, target.Identity, true, token)
                     : CleanDirectTarget(target.Path, scope, duplicateKeepers, gitWorktrees, ref freed, moved, failures, run, target.Identity, true, token);
+                AnnotateFailures(failures, failureStart, target.Cache is not null ? CacheSource(target.Cache) : SourceForPath(target.Title, target.Path),
+                    target.Cache?.Entry.Key, target.Cache is not null, result);
+                if (result == TargetResult.Moved) moves.Add(new(moved[^1],
+                    target.Cache is not null ? CacheSource(target.Cache) : SourceForPath(target.Title, target.Path),
+                    target.Cache?.Entry.Key, target.Cache is not null));
                 if (result == TargetResult.Skipped) skipped++;
                 else if (result == TargetResult.Failed) failed++;
             }
             catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException or AccessViolationException))
             {
-                failures.Add(new(target.Path, ex.Message));
+                failures.Add(new(target.Path, ex.Message, SourceName: target.Cache is not null ? CacheSource(target.Cache) : SourceForPath(target.Title, target.Path),
+                    SourceKey: target.Cache?.Entry.Key, IsCache: target.Cache is not null));
                 failed++;
             }
         }
-        return new(freed, moved.Count, moved, failures, SkippedCount: skipped, FailedCount: failed);
+        return new(freed, moved.Count, moved, failures, SkippedCount: skipped, FailedCount: failed, Moves: moves);
     }
 
     private static IEnumerable<FileSystemInfo> Targets(CacheItem item) =>

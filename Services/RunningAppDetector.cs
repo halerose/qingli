@@ -2,9 +2,8 @@ using System.Diagnostics;
 
 namespace PurgeWin.Services;
 
-/// <summary>Detects running user-session applications that hold open locks on
-/// selected cache folders, and offers graceful WM_CLOSE shutdown before cleaning
-/// (never force-killing unsaved user work).</summary>
+/// <summary>Detects associated applications in the current session; this does not prove a lock.
+/// An optional graceful WM_CLOSE request never force-kills user work.</summary>
 public static class RunningAppDetector
 {
     private static readonly Dictionary<string, (string AppName, string[] Processes)> AppMap = new(StringComparer.OrdinalIgnoreCase)
@@ -46,24 +45,36 @@ public static class RunningAppDetector
         if (requested.Count == 0) return [];
 
         int mySession;
-        try { mySession = Process.GetCurrentProcess().SessionId; }
+        try { using var current = Process.GetCurrentProcess(); mySession = current.SessionId; }
         catch { return []; }
 
-        HashSet<string> activeProcessNames;
         try
         {
-            activeProcessNames = Process.GetProcesses()
-                .Where(p =>
-                {
-                    try { return p.SessionId == mySession; }
-                    catch { return false; }
-                    finally { p.Dispose(); }
-                })
-                .Select(p => p.ProcessName)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var names = CollectProcessNames(Process.GetProcesses(), mySession,
+                p => p.SessionId, p => p.ProcessName, p => p.Dispose());
+            return MatchRunning(requested, names);
         }
         catch { return []; }
+    }
 
+    internal static HashSet<string> CollectProcessNames<T>(IEnumerable<T> processes, int session,
+        Func<T, int> sessionOf, Func<T, string> nameOf, Action<T> dispose)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var process in processes)
+        {
+            try
+            {
+                if (sessionOf(process) == session) names.Add(nameOf(process));
+            }
+            catch { /* A process can exit or become unreadable independently. */ }
+            finally { try { dispose(process); } catch { /* Continue with other processes. */ } }
+        }
+        return names;
+    }
+
+    internal static List<RunningAppInfo> MatchRunning(IEnumerable<string> requested, HashSet<string> activeProcessNames)
+    {
         var found = new List<RunningAppInfo>();
         foreach (var key in requested)
         {
@@ -74,6 +85,8 @@ public static class RunningAppDetector
         return found.DistinctBy(r => r.AppName, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    public static string? DisplayNameFor(string key) => AppMap.TryGetValue(key, out var app) ? app.AppName : null;
+
     public static async Task CloseGracefullyAsync(IEnumerable<RunningAppInfo> runningApps)
     {
         var procNames = runningApps.SelectMany(a => a.ProcessNames).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -82,7 +95,7 @@ public static class RunningAppDetector
         await Task.Run(async () =>
         {
             int mySession;
-            try { mySession = Process.GetCurrentProcess().SessionId; }
+            try { using var current = Process.GetCurrentProcess(); mySession = current.SessionId; }
             catch { return; }
 
             var tracked = new List<Process>();

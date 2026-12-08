@@ -134,6 +134,13 @@ internal static class FolderAndTrashTests
         check("Native empty failures are reported", RecycleBin.EmptyCore([@"E:\"], _ => 100, _ => unchecked((int)0x80070005)).Failures.Count == 1);
 
         var missingPath = Path.Combine(Path.GetTempPath(), $"PurgeMissing_{Guid.NewGuid():N}");
+        var sharing = RecycleBin.ClassifyMove(0x20, false, true);
+        var other = RecycleBin.ClassifyMove(0x7C, false, true);
+        check("Sharing and 0x7C errors stay distinct and preserve native codes",
+            sharing.ErrorCode == 0x20 && other.ErrorCode == 0x7C && !sharing.Success && !other.Success);
+        check("Only an explicit complete move succeeds",
+            RecycleBin.ClassifyMove(0, false, false).Success && !RecycleBin.ClassifyMove(0, false, true).Success
+            && !RecycleBin.ClassifyMove(0, true, false).Success && !RecycleBin.ClassifyMove(0x7C, false, false).Success);
         var frenchError = RecycleBin.MoveToRecycleBin(missingPath);
         Loc.SetLanguage("en");
         var englishError = RecycleBin.MoveToRecycleBin(missingPath);

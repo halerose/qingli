@@ -69,6 +69,7 @@ void Check(string name, bool result)
     Console.WriteLine($"{(result ? "PASS" : "FAIL")}: {name}");
     if (!result) failed++;
 }
+RunningAppTests.Run(Check);
 var cleanRun = new CleanProgress(5);
 Check("Latest release comes from the Qingli repository",
     UpdateRelease.Endpoint == "https://api.github.com/repos/halerose/qingli/releases/latest");
