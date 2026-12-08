@@ -1,7 +1,9 @@
 #if PURGE_UX_TEST
+using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.Utilities;
@@ -20,6 +22,7 @@ public sealed partial class MainWindow
         {
             await Task.Delay(300);
             Loc.SetLanguage("zh");
+            for (int i = 0; i < 50 && VisualTreeHelper.GetParent(BtnOpenRecycleBin) is null; i++) await Task.Delay(100);
             var sidebar = (Grid)VisualTreeHelper.GetParent(BtnOpenRecycleBin);
             var navigation = sidebar.Children.OfType<ScrollViewer>().Single();
             var origin = new Windows.Foundation.Point();
@@ -34,6 +37,7 @@ public sealed partial class MainWindow
             Check(CleanupProgress.Visibility == Visibility.Collapsed, "Cleanup card stays hidden while idle");
             VerifySafeCleanEstimate(store, Check);
             await CleanupProgress.VerifyProgressAsync(store, DetailHost, Check);
+            await VerifyEmptyingAsync(store, Check);
 
             var folder = Directory.CreateTempSubdirectory("Purge-clean-progress-");
             var paths = Enumerable.Range(0, 300).Select(i => Path.Combine(folder.FullName, i + ".txt")).ToArray();
@@ -250,6 +254,93 @@ public sealed partial class MainWindow
             Loc.SetLanguage("zh");
         }
     }
+
+    private async Task VerifyEmptyingAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var folder = Directory.CreateTempSubdirectory("Purge-empty-probe-");
+        bool autoEmpty = store.AutoEmptyRecycleBin;
+        try
+        {
+            store.SetAutoEmptyRecycleBin(true);
+            FileDeleter.TestMove = path => { File.Delete(path); return null; };
+            async Task<CleanOutcome?> CleanFixture(string name)
+            {
+                string path = Path.Combine(folder.FullName, name);
+                File.WriteAllText(path, "fixture");
+                return await store.CleanFixtureAsync(path);
+            }
+
+            RecycleBin.TestEmptyAsync = _ => Task.FromResult(new TrashActionResult(1, []));
+            var quick = await CleanFixture("quick");
+            var subtitle = (TextBlock)CelebrationControl.FindName("TxtSubtitle");
+            check(quick is { RecycleBinEmptyRequested: true, RecycleBinEmptied: true }
+                && store.ShowCelebration && subtitle.Text.Contains("回收站已彻底清空"), "Fast automatic empty leaves the actual success in the result");
+            store.DismissCelebration();
+
+            var pending = new TaskCompletionSource<TrashActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            RecycleBin.TestEmptyAsync = _ => pending.Task;
+            var slow = CleanFixture("slow");
+            for (int i = 0; i < 100 && store.ActiveClean?.Snapshot.Stage != CleanStage.EmptyingBin; i++) await Task.Delay(20);
+            await Task.Delay(400);
+            check(!slow.IsCompleted && CleanupProgress.IsEmptyingVisible(), "Long automatic empty stays visible without invented progress");
+            pending.SetResult(new TrashActionResult(1, []));
+            var slowResult = await slow;
+            check(slowResult?.RecycleBinEmptied == true, "Long automatic empty returns the real success");
+            store.DismissCelebration();
+
+            RecycleBin.TestEmptyAsync = _ => Task.FromResult(new TrashActionResult(0, ["fixture failure"]));
+            var failed = await CleanFixture("failure");
+            check(failed is { RecycleBinEmptyRequested: true, RecycleBinEmptied: false }
+                && failed.Failures.Any(f => f.Reason == "fixture failure")
+                && subtitle.Text.Contains("请查看回收站结果"), "Automatic empty failure remains a failure in the result");
+            store.DismissCelebration();
+
+            FileDeleter.TestMove = _ => "fixture refusal";
+            RecycleBin.TestEmptyAsync = _ => throw new InvalidOperationException("Empty must not run without a move");
+            var noMove = await CleanFixture("no-move");
+            check(noMove is { MovedCount: 0, RecycleBinEmptyRequested: false, RecycleBinEmptied: false }
+                && noMove.Failures.Count > 0 && !subtitle.Text.Contains("回收站已彻底清空"),
+                "Failed cleanup does not pretend the Recycle Bin was emptied");
+            store.DismissCelebration();
+            FileDeleter.TestMove = path => { File.Delete(path); return null; };
+
+            var directPending = new TaskCompletionSource<TrashActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            RecycleBin.TestEmptyAsync = _ => directPending.Task;
+            var direct = store.ActOnTrashAsync(false);
+            await Task.Delay(400);
+            check(!direct.IsCompleted && CleanupProgress.IsEmptyingVisible(), "Standalone empty uses the same visible busy state");
+            directPending.SetResult(new TrashActionResult(0, []));
+            await direct;
+            check(store.TrashActionMessage == "此范围的回收站内没有可清空的项目。" && store.ActiveClean is null,
+                "Standalone empty preserves the no-items result and clears progress");
+
+            RecycleBin.TestEmptyAsync = _ => Task.FromResult(new TrashActionResult(1, []));
+            var directSuccess = await store.ActOnTrashAsync(false);
+            check(directSuccess?.Requested == 1 && store.TrashActionMessage == "此范围的回收站已清空。",
+                "Fast standalone success reports the actual result");
+
+            RecycleBin.TestEmptyAsync = _ => Task.FromResult(new TrashActionResult(0, ["fixture failure"]));
+            var directFailure = await store.ActOnTrashAsync(false);
+            check(directFailure?.Failures.Count == 1 && store.TrashActionMessage.Contains("部分完成"), "Standalone failure remains visible");
+        }
+        finally
+        {
+            FileDeleter.TestMove = null;
+            RecycleBin.TestEmptyAsync = null;
+            store.SetAutoEmptyRecycleBin(autoEmpty);
+            store.DismissCelebration();
+            foreach (var file in folder.GetFiles()) file.Delete();
+            folder.Delete();
+        }
+    }
+}
+}
+
+namespace PurgeWin.ViewModels
+{
+public sealed partial class PurgeStore
+{
+    internal Task<CleanOutcome?> CleanFixtureAsync(string path) => RunCleanAsync([], [("Fixture", path)], "manual");
 }
 }
 
@@ -257,6 +348,9 @@ namespace PurgeWin.Controls
 {
 public sealed partial class CleanProgressFlyout
 {
+    internal bool IsEmptyingVisible() => Visibility == Visibility.Visible && ProgressHint.Text == "正在清空回收站"
+        && EmptyIndicator.Visibility == Visibility.Visible && ProgressCount.Visibility == Visibility.Collapsed;
+
     internal async Task VerifyProgressAsync(PurgeStore store, FrameworkElement page, Action<bool, string> check)
     {
         double pageHeight = page.ActualHeight;
@@ -319,6 +413,47 @@ public sealed partial class CleanProgressFlyout
             RefreshProgress();
             check(ProgressBar.IsIndeterminate && ProgressCount.Visibility == Visibility.Collapsed, phase.ToString());
         }
+        run.SetStage(CleanStage.EmptyingBin);
+        check(IsEmptyingVisible(), "Emptying stage updates immediately without waiting for the sampling timer");
+        MotionOverride = true;
+        check(IsEmptyingVisible() && EmptySpinner.IsActive && EmptySpinner.Visibility == Visibility.Visible,
+            "Motion enabled keeps the emptying indicator active");
+        MotionOverride = false;
+        check(IsEmptyingVisible() && !EmptySpinner.IsActive && EmptyIcon.Visibility == Visibility.Visible,
+            "Motion disabled leaves a visible static emptying status");
+        foreach (var theme in new[] { ElementTheme.Light, ElementTheme.Dark })
+        {
+            RequestedTheme = theme;
+            MotionOverride = true;
+            await Task.Delay(250);
+            var background = ((SolidColorBrush)ProgressCard.Background).Color;
+            var text = ((SolidColorBrush)ProgressHint.Foreground).Color;
+            var icon = ((SolidColorBrush)EmptyIcon.Foreground).Color;
+            var ring = ((SolidColorBrush)EmptySpinner.Foreground).Color;
+            check(Contrast(text, background) >= 4.5 && Contrast(icon, background) >= 3 && Contrast(ring, background) >= 3,
+                $"{theme} emptying text, icon and ring contrast against the card");
+            string firstFrame = Path.Combine(AppData.Folder, $"emptying-{theme}.png");
+            string secondFrame = Path.Combine(AppData.Folder, $"emptying-{theme}-next.png");
+            await CaptureCardAsync(firstFrame);
+            await Task.Delay(350);
+            await CaptureCardAsync(secondFrame);
+            if (_motionSettings.AnimationsEnabled)
+                check(!File.ReadAllBytes(firstFrame).SequenceEqual(File.ReadAllBytes(secondFrame)),
+                    $"{theme} emptying indicator visibly changes while the operation is pending");
+        }
+        MotionOverride = false;
+        RequestedTheme = ElementTheme.Default;
+        Loc.SetLanguage("en"); RefreshProgress();
+        check(ProgressHint.Text == "Emptying Recycle Bin", "Emptying hint is localized in English");
+        Loc.SetLanguage("fr"); RefreshProgress();
+        check(ProgressHint.Text == "Vidage de la Corbeille", "Emptying hint is localized in French");
+        Loc.SetLanguage("zh"); RefreshProgress();
+        run.SetEmptyingResult(true);
+        check(ProgressHint.Text == "回收站已清空 · 正在刷新结果", "Fast success is retained during refresh");
+        run.SetStage(CleanStage.EmptyingBin);
+        run.SetEmptyingResult(false);
+        check(ProgressHint.Text == "回收站未能完全清空 · 正在刷新结果", "Emptying failure is retained during refresh");
+        MotionOverride = null;
         store.ActiveClean = null;
         await Task.Delay(100);
         check(Visibility == Visibility.Collapsed && !_refreshTimer.IsEnabled, "Progress cleared");
@@ -327,6 +462,33 @@ public sealed partial class CleanProgressFlyout
         await Task.Delay(450);
         check(entrances == 2 * expectedAnimations, "A separate cleanup can enter again");
         store.ActiveClean = null;
+    }
+
+    private static double Contrast(Windows.UI.Color a, Windows.UI.Color b)
+    {
+        static double Luminance(Windows.UI.Color c)
+        {
+            static double Linear(byte value)
+            {
+                double channel = value / 255.0;
+                return channel <= 0.04045 ? channel / 12.92 : Math.Pow((channel + 0.055) / 1.055, 2.4);
+            }
+            return 0.2126 * Linear(c.R) + 0.7152 * Linear(c.G) + 0.0722 * Linear(c.B);
+        }
+        double x = Luminance(a), y = Luminance(b);
+        return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+    }
+
+    private async Task CaptureCardAsync(string path)
+    {
+        var bitmap = new RenderTargetBitmap();
+        await bitmap.RenderAsync(ProgressCard);
+        using var stream = new FileStream(path, FileMode.Create, FileAccess.Write);
+        using var randomAccess = stream.AsRandomAccessStream();
+        var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, randomAccess);
+        encoder.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+            (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, (await bitmap.GetPixelsAsync()).ToArray());
+        await encoder.FlushAsync();
     }
 }
 }

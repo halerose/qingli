@@ -102,6 +102,7 @@ public sealed partial class PurgeStore
                     outcome = outcome with { Failures = outcome.Failures.Concat(emptied.Failures.Select(f => new CleanFailure(Loc.T("Corbeille", "Recycle Bin"), f))).ToList() };
                 }
                 else outcome = outcome with { RecycleBinEmptied = true };
+                run.SetEmptyingResult(emptied.Failures.Count == 0);
                 RefreshDisk();
             }
             run.SetStage(CleanStage.Refreshing);

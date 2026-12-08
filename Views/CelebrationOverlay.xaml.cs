@@ -63,7 +63,11 @@ public sealed partial class CelebrationOverlay : UserControl
                 if (string.IsNullOrEmpty(firstName)) firstName = first.Path;
                 var skipCount = outcome.Failures.Count;
                 SkippedBanner.Visibility = Visibility.Visible;
-                TxtSkippedSummary.Text = outcome.SkippedCount is not null
+                TxtSkippedSummary.Text = outcome.RecycleBinEmptyRequested && !outcome.RecycleBinEmptied
+                    ? Loc.T($"À vérifier ({firstName} : {first.Reason}) · {skipCount} problème(s)",
+                        $"Needs attention ({firstName}: {first.Reason}) · {skipCount} issue(s)",
+                        $"需要检查（{firstName}：{first.Reason}）· 共 {skipCount} 项")
+                    : outcome.SkippedCount is not null
                     ? Loc.T($"{skipCount} élément{(skipCount > 1 ? "s" : "")} non déplacé{(skipCount > 1 ? "s" : "")} ({firstName} : {first.Reason})",
                         $"{skipCount} item{(skipCount == 1 ? "" : "s")} not moved ({firstName}: {first.Reason})",
                         $"{skipCount} 项未移入（{firstName}：{first.Reason}）")

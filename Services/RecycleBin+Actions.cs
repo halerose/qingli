@@ -9,7 +9,14 @@ public static partial class RecycleBin
     [DllImport("shell32.dll", EntryPoint = "SHEmptyRecycleBinW", CharSet = CharSet.Unicode)]
     private static extern int SHEmptyRecycleBin(IntPtr owner, string rootPath, uint flags);
 
-    public static Task<TrashActionResult> EmptyAsync(IReadOnlyList<string> roots) => Task.Run(() =>
+ #if PURGE_UX_TEST
+    internal static Func<IReadOnlyList<string>, Task<TrashActionResult>>? TestEmptyAsync { get; set; }
+ #endif
+    public static Task<TrashActionResult> EmptyAsync(IReadOnlyList<string> roots) =>
+#if PURGE_UX_TEST
+        TestEmptyAsync is { } test ? test(roots) :
+#endif
+        Task.Run(() =>
         EmptyCore(roots, Count, root => SHEmptyRecycleBin(IntPtr.Zero, root, 1 | 2 | 4)));
 
     internal static TrashActionResult EmptyCore(IEnumerable<string> roots, Func<string, long> size, Func<string, int> empty)
