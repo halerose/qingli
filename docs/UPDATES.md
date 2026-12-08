@@ -87,8 +87,9 @@ réputation du fichier ou du certificat est insuffisante.
 
 La version publiée v1.0.15 se met à niveau manuellement. Téléchargez depuis
 GitHub la première version qui rétablit les mises à jour intégrées dès qu'elle
-est disponible. Quittez Purge depuis la zone de notification Windows, puis
-lancez l'installateur avec la même architecture et le même mode d'installation.
+est disponible. Faites un clic droit sur l'icône Purge dans la zone de
+notification Windows, puis choisissez **Quitter Purge**. Lancez l'installateur
+avec la même architecture et le même mode d'installation.
 
 Le dépôt étant privé, l’utilisateur configure l’accès dans **À propos → Accès
 à GitHub**. Lors de la création du jeton à granularité fine sur GitHub, limitez-le

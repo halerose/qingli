@@ -108,7 +108,7 @@ Si vous utilisez la version publiée v1.0.15, téléchargez et installez manuell
 | **ARM64** | `Purge-<version>-win-arm64-Setup.exe` | Snapdragon X Elite / Plus, Surface Pro, Windows on ARM |
 | **x86 (32 bits)** | `Purge-<version>-win-x86-Setup.exe` | Systèmes et machines virtuelles Windows 32 bits |
 
-Pour mettre à jour une installation existante, quittez Purge depuis la zone de notification Windows et utilisez la même architecture et le même mode d'installation (utilisateur actuel ou tous les utilisateurs). L'installateur réutilise le dossier existant. Les réglages et l'historique restent dans `%LOCALAPPDATA%\Purge`.
+Pour mettre à jour une installation existante, faites un clic droit sur l'icône Purge dans la zone de notification Windows, puis choisissez **Quitter Purge**. Lancez l'installateur avec la même architecture et le même mode d'installation (utilisateur actuel ou tous les utilisateurs). L'installateur réutilise le dossier existant. Les réglages et l'historique restent dans `%LOCALAPPDATA%\Purge`.
 
 ### Option 2 — Compiler depuis les sources
 

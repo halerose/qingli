@@ -108,7 +108,7 @@ If you have the published v1.0.15, manually download and install the first relea
 | **ARM64** | `Purge-<version>-win-arm64-Setup.exe` | Snapdragon X Elite / Plus, Surface Pro, Windows on ARM |
 | **x86 (32-bit)** | `Purge-<version>-win-x86-Setup.exe` | Legacy 32-bit Windows 10 systems & VMs |
 
-To upgrade an existing Purge installation, quit Purge from the Windows notification area and run the installer for the same architecture and installation scope (current user or all users). Setup reuses the existing installation directory. Settings and cleanup history stay in `%LOCALAPPDATA%\Purge`.
+To upgrade an existing installation, right-click the Purge icon in the Windows notification area and select **Quit Purge**. Run the installer for the same architecture and installation scope (current user or all users). Setup reuses the existing installation directory. Settings and cleanup history stay in `%LOCALAPPDATA%\Purge`.
 
 ### Option 2 — Build from Source
 
