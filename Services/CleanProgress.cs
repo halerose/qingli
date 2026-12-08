@@ -10,6 +10,13 @@ public sealed class CleanProgress(int total)
     private readonly object _gate = new();
     private CleanProgressSnapshot _current = new(CleanStage.Preparing, "", 0, total);
 
+#if PURGE_UX_TEST
+    internal Action<CleanProgressSnapshot>? Observer { get; set; }
+    private void Observe() => Observer?.Invoke(Snapshot);
+#else
+    private void Observe() { }
+#endif
+
     public CleanProgressSnapshot Snapshot
     {
         get { lock (_gate) return _current; }
@@ -18,6 +25,13 @@ public sealed class CleanProgress(int total)
     public void SetStage(CleanStage stage)
     {
         lock (_gate) _current = _current with { Stage = stage };
+        Observe();
+    }
+
+    internal void SetTotal(int total)
+    {
+        lock (_gate) _current = _current with { Total = total, Stage = CleanStage.Cleaning };
+        Observe();
     }
 
     internal void BeginCacheTarget()
@@ -32,8 +46,10 @@ public sealed class CleanProgress(int total)
         foreach (var item in items)
         {
             lock (_gate) _current = _current with { Stage = CleanStage.Cleaning, Title = title(item), CacheTarget = 0 };
+            Observe();
             yield return item;
             lock (_gate) _current = _current with { Processed = _current.Processed + 1 };
+            Observe();
         }
     }
 }

@@ -35,23 +35,169 @@ public sealed partial class MainWindow
             VerifySafeCleanEstimate(store, Check);
             await CleanupProgress.VerifyProgressAsync(store, DetailHost, Check);
 
-            // A scope with no allowed roots makes every fixture ineligible for moving.
-            var scope = new PathScope([]);
             var folder = Directory.CreateTempSubdirectory("Purge-clean-progress-");
             var paths = Enumerable.Range(0, 300).Select(i => Path.Combine(folder.FullName, i + ".txt")).ToArray();
             try
             {
                 foreach (var path in paths) File.WriteAllText(path, "fixture");
-                var cache = new CacheItem { Entry = new() { DisplayNameEn = "Fixture", Mode = "contents" },
+                // Inventory the allowed parent, but never move any excluded child.
+                var scope = new PathScope([folder.FullName], paths);
+                var cache = new CacheItem { Entry = new() { DisplayNameEn = "Fixture", Mode = "contents", Paths = [folder.FullName] },
                     Paths = [folder.FullName], Bytes = 0, LastModified = DateTime.Now };
-                var batch = new CleanProgress(3);
-                var cached = await FileDeleter.CleanAsync([cache], scope: scope, run: batch);
-                Check(batch.Snapshot is { Processed: 1, CacheTarget: 300 } && cached.MovedCount == 0
-                    && cached.Failures.Count == 300, "Single cache rule containing 300 excluded targets");
-                var direct = await FileDeleter.CleanPathsAsync([("Missing", Path.Combine(folder.FullName, "missing")),
-                    ("Invalid", "\0")], scope: scope, run: batch);
-                Check(batch.Snapshot is { Total: 3, Processed: 3 } && direct.MovedCount == 0 && direct.Failures.Count == 1,
-                    "Mixed batches count missing and failed paths once");
+                var selected = new List<(string Title, string Path)> { ("Missing", Path.Combine(folder.FullName, "missing")), ("Invalid", "\0") };
+                for (int repeat = 0; repeat < 2; repeat++)
+                {
+                    var batch = new CleanProgress(0);
+                    var snapshots = new List<CleanProgressSnapshot>();
+                    batch.Observer = snapshots.Add;
+                    Check(batch.Snapshot is { Stage: CleanStage.Preparing, Total: 0 }, "Inventory starts without a percentage");
+                    var plan = await FileDeleter.PlanAsync([cache], selected, scope);
+                    Check(batch.Snapshot.Stage == CleanStage.Preparing && plan.Targets.Count == 302,
+                        "Inventory fixes the expanded target total before processing");
+                    var result = await FileDeleter.ExecutePlanAsync(plan, scope, batch);
+                    var settled = snapshots.Where(s => s.Total == 302).Select(s => s.Processed).Distinct().ToArray();
+                    Check(settled.SequenceEqual(Enumerable.Range(0, 303)), "Cache targets advance individually and monotonically, run " + repeat);
+                    Check(batch.Snapshot is { Total: 302, Processed: 302 } && result.MovedCount == 0 && result.Failures.Count == 301
+                        && result.SkippedCount == 301 && result.FailedCount == 1,
+                        "Mixed skipped and failed targets settle once without claiming moves");
+                }
+
+                var allowed = new PathScope([folder.FullName]);
+                var replaced = paths[0];
+                var vanished = paths[1];
+                var backup = Path.Combine(folder.FullName, "original-backup");
+                var newcomer = Path.Combine(folder.FullName, "new-after-inventory");
+                var appeared = Path.Combine(folder.FullName, "missing-at-inventory");
+                var changing = FileDeleter.CreatePlan([cache], [("Replaced", replaced), ("Vanished", vanished), ("Appeared", appeared)], allowed);
+                Check(changing.Targets.Count == 303 && changing.Targets.Take(302).All(t => t.Identity is not null)
+                    && changing.Targets.Last().Identity is null,
+                    "Inventory captures file identities for cache and direct targets");
+                File.Move(replaced, backup);
+                File.WriteAllText(replaced, "replacement");
+                File.Delete(vanished);
+                File.WriteAllText(newcomer, "new");
+                File.WriteAllText(appeared, "appeared");
+                // Exclude every original path for this execution except the replacement.
+                var guarded = new PathScope([folder.FullName], paths.Skip(2));
+                var changedRun = new CleanProgress(0);
+                var changedResult = FileDeleter.ExecutePlan(changing, guarded, changedRun);
+                Check(changedResult.MovedCount == 0 && File.Exists(replaced) && File.Exists(backup) && File.Exists(newcomer) && File.Exists(appeared)
+                    && changedRun.Snapshot is { Processed: 303, Total: 303 }
+                    && changedResult.Failures.Any(f => f.Path == replaced && f.Reason.Contains("盘点后"))
+                    && changedResult.Failures.Any(f => f.Path == appeared && f.Reason.Contains("盘点后")),
+                    "Replaced, vanished and newly appeared files cannot expand deletion");
+                File.Delete(backup);
+                File.Delete(newcomer);
+                File.Delete(appeared);
+
+                var emptyPlan = FileDeleter.CreatePlan([], [], allowed);
+                var emptyRun = new CleanProgress(0);
+                var emptyResult = FileDeleter.ExecutePlan(emptyPlan, allowed, emptyRun);
+                Check(emptyRun.Snapshot is { Total: 0, Processed: 0 } && emptyResult.MovedCount == 0,
+                    "Zero targets finish without a fabricated percentage");
+
+                var batchFolder = Directory.CreateDirectory(Path.Combine(folder.FullName, "eligible-batch"));
+                var archive = Directory.CreateDirectory(Path.Combine(folder.FullName, "fixture-archive"));
+                var successful = Path.Combine(batchFolder.FullName, "success");
+                var failed = Path.Combine(batchFolder.FullName, "failure");
+                var missing = Path.Combine(batchFolder.FullName, "missing");
+                foreach (var path in new[] { successful, failed, missing }) File.WriteAllText(path, "fixture");
+                var eligibleCache = new CacheItem { Entry = new() { Mode = "contents", Paths = [batchFolder.FullName] },
+                    Paths = [batchFolder.FullName], Bytes = 0, LastModified = DateTime.Now };
+                var eligiblePlan = FileDeleter.CreatePlan([eligibleCache], [], allowed);
+                File.Delete(missing);
+                var eligibleRun = new CleanProgress(0);
+                var eligibleSnapshots = new List<CleanProgressSnapshot>();
+                eligibleRun.Observer = eligibleSnapshots.Add;
+                try
+                {
+                    // Replace only the Shell boundary in this isolated probe; all checks are real.
+                    FileDeleter.TestMove = path =>
+                    {
+                        if (path == failed) throw new InvalidOperationException("fixture failure");
+                        File.Move(path, Path.Combine(archive.FullName, Path.GetFileName(path)));
+                        return null;
+                    };
+                    var eligibleResult = FileDeleter.ExecutePlan(eligiblePlan, allowed, eligibleRun);
+                    Check(eligibleSnapshots.Where(s => s.Total == 3).Select(s => s.Processed).Distinct().SequenceEqual(Enumerable.Range(0, 4))
+                        && eligibleResult.MovedCount == 1 && eligibleResult.MovedPaths.Single() == successful
+                        && eligibleResult.Failures.Count == 1 && eligibleResult.SkippedCount == 1 && eligibleResult.FailedCount == 1 && File.Exists(failed),
+                        "Eligible cache group preserves successes after a target exception and separates vanished targets");
+                    var resultView = new CelebrationOverlay();
+                    store.LastCleanOutcome = eligibleResult;
+                    store.ShowCelebration = true;
+                    var subtitle = (TextBlock)resultView.FindName("TxtSubtitle");
+                    Check(subtitle.Text.Contains("跳过 1 项") && subtitle.Text.Contains("失败 1 项"),
+                        "Chinese result distinguishes skipped and failed targets");
+                    Loc.SetLanguage("en");
+                    Check(subtitle.Text.Contains("1 skipped") && subtitle.Text.Contains("1 failed"), "English result distinguishes outcomes");
+                    Loc.SetLanguage("fr");
+                    Check(subtitle.Text.Contains("1 ignoré") && subtitle.Text.Contains("1 échec"), "French result distinguishes outcomes");
+                    store.ShowCelebration = false;
+                    store.LastCleanOutcome = null;
+                    Loc.SetLanguage("zh");
+                }
+                finally
+                {
+                    FileDeleter.TestMove = null;
+                    File.Delete(failed);
+                    File.Delete(Path.Combine(archive.FullName, "success"));
+                    batchFolder.Delete();
+                    archive.Delete();
+                }
+
+                var longFolder = Directory.CreateDirectory(Path.Combine(folder.FullName, "long-target"));
+                File.WriteAllText(Path.Combine(longFolder.FullName, "child"), "fixture");
+                var longPlan = FileDeleter.CreatePlan([], [("Large folder", longFolder.FullName)], allowed);
+                var longRun = new CleanProgress(0);
+                var stages = new List<CleanProgressSnapshot>();
+                longRun.Observer = state =>
+                {
+                    stages.Add(state);
+                    // Stop before the Shell call; the fixture stays untouched.
+                    if (state.Stage == CleanStage.Recycling) throw new OperationCanceledException("fixture interruption");
+                };
+                try { FileDeleter.ExecutePlan(longPlan, allowed, longRun); }
+                catch (OperationCanceledException ex) when (ex.Message == "fixture interruption") { }
+                Check(stages.Any(s => s is { Stage: CleanStage.Measuring, Processed: 0, Total: 1 })
+                    && stages.Any(s => s is { Stage: CleanStage.Recycling, Processed: 0, Total: 1 })
+                    && longRun.Snapshot.Processed == 0 && Directory.Exists(longFolder.FullName),
+                    "Long target exposes stages and interruption does not claim completion");
+                using var cancelled = new CancellationTokenSource();
+                var cancelledRun = new CleanProgress(0);
+                cancelledRun.Observer = state => { if (state.Stage == CleanStage.Recycling) cancelled.Cancel(); };
+                var cancelledResult = FileDeleter.ExecutePlan(longPlan, allowed, cancelledRun, token: cancelled.Token);
+                Check(cancelledResult.MovedCount == 0 && cancelledResult.Failures.Count == 1
+                    && Directory.Exists(longFolder.FullName), "Cancellation before Shell keeps the target and records the stop");
+                bool inventoryCancelled = false;
+                try { FileDeleter.CreatePlan([cache], [], allowed, cancelled.Token); }
+                catch (OperationCanceledException) { inventoryCancelled = true; }
+                Check(inventoryCancelled, "Cancellation during inventory never starts execution");
+                File.Delete(Path.Combine(longFolder.FullName, "child"));
+                longFolder.Delete();
+
+                var worktree = Directory.CreateDirectory(Path.Combine(folder.FullName, "unknown-worktree"));
+                var protectedPlan = FileDeleter.CreatePlan([], [("Duplicate", replaced), ("Worktree", worktree.FullName)], allowed);
+                var keepers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [replaced] = Path.Combine(folder.FullName, "missing-keeper") };
+                var worktrees = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { worktree.FullName };
+                var protectedResult = FileDeleter.ExecutePlan(protectedPlan, allowed, new CleanProgress(0), keepers, worktrees);
+                Check(protectedResult.MovedCount == 0 && protectedResult.Failures.Count == 2
+                    && File.Exists(replaced) && Directory.Exists(worktree.FullName),
+                    "Duplicate keeper and Git worktree checks still apply at execution");
+                worktree.Delete();
+
+                var outside = Directory.CreateTempSubdirectory("Purge-progress-outside-");
+                try
+                {
+                    File.WriteAllText(Path.Combine(outside.FullName, "unselected"), "fixture");
+                    var outsideCache = new CacheItem { Entry = new() { Mode = "contents" }, Paths = [outside.FullName], Bytes = 0, LastModified = DateTime.Now };
+                    var outsidePlan = FileDeleter.CreatePlan([outsideCache], [("Outside", outside.FullName)], allowed);
+                    var outsideResult = FileDeleter.ExecutePlan(outsidePlan, allowed, new CleanProgress(0));
+                    Check(outsidePlan.Targets.Count == 1 && outsideResult.Failures.Count == 2
+                        && File.Exists(Path.Combine(outside.FullName, "unselected")),
+                        "Inventory does not enumerate outside scope and execution refuses it");
+                }
+                finally { File.Delete(Path.Combine(outside.FullName, "unselected")); outside.Delete(); }
             }
             finally
             {
@@ -130,6 +276,13 @@ public sealed partial class CleanProgressFlyout
             && !IsHitTestVisible, "Floats over the viewport bottom without resizing the page or blocking input");
         check(entrances == expectedAnimations && hintFades == 0, "Panel enters once and respects the system motion setting");
 
+        var preparing = new CleanProgress(0);
+        store.ActiveClean = preparing;
+        check(ProgressBar.IsIndeterminate && ProgressCount.Visibility == Visibility.Collapsed
+            && ProgressHint.Text == "正在盘点清理目标", "Inventory has an explicit busy state");
+        await Task.Delay(200);
+        hintFades = 0;
+
         var run = new CleanProgress(2);
         using var items = run.Track(new[] { "浏览器缓存", "浏览器缓存" }, name => name).GetEnumerator();
         items.MoveNext();
@@ -153,6 +306,10 @@ public sealed partial class CleanProgressFlyout
         await Task.Delay(650);
         check(ProgressHint.Text == "正在统计浏览器缓存的大小" && hintFades == 2 * expectedAnimations,
             "Changed hint fades in exactly once");
+        run.SetStage(CleanStage.Recycling);
+        RefreshProgress();
+        check(ProgressHint.Text == "正在移入回收站：浏览器缓存" && !ProgressBar.IsIndeterminate
+            && ProgressBar.Value == 1, "Shell stage keeps the settled count without guessing within the target");
         items.MoveNext();
         RefreshProgress();
         check(ProgressBar.Value == 2, "Last item settled");

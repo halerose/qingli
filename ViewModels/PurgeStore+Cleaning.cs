@@ -11,7 +11,7 @@ public sealed partial class PurgeStore
     [ObservableProperty] public partial CleanOutcome? LastCleanOutcome { get; set; }
     [ObservableProperty] public partial bool ShowCelebration { get; set; }
     [ObservableProperty] public partial CleanProgress? ActiveClean { get; internal set; }
-    private bool CanClean => !IsScanning && !IsCleaning && HasActiveDrives;
+    private bool CanClean => !IsScanning && !IsCleaning && ActiveClean is null && HasActiveDrives;
 
     public async Task<bool> WaitForCleaningAppsAsync(IEnumerable<RunningAppDetector.RunningAppInfo> apps)
     {
@@ -75,23 +75,21 @@ public sealed partial class PurgeStore
         IReadOnlySet<string>? gitWorktrees = null)
     {
         if (!CanClean || caches.Count + paths.Count == 0) return null;
+        EnsureScanContext();
         var scope = CreateScope();
         var context = _scopeSession.Current;
         var selectedLargePaths = LargeFileItems.Where(i => i.IsSelected)
             .Select(i => i.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var run = new CleanProgress(caches.Count + paths.Count);
+        var run = new CleanProgress(0);
         ActiveClean = run;
         IsCleaning = true;
         NotifyScope();
         CleanOutcome outcome;
         try
         {
-            var cached = caches.Count == 0 ? new CleanOutcome(0, 0, [], []) : await FileDeleter.CleanAsync(caches, scope: scope, run: run);
-            var direct = paths.Count == 0 ? new CleanOutcome(0, 0, [], [])
-                : await FileDeleter.CleanPathsAsync(paths, scope: scope, duplicateKeepers: duplicateKeepers, gitWorktrees: gitWorktrees, run: run);
-            outcome = new(cached.FreedBytes + direct.FreedBytes, cached.MovedCount + direct.MovedCount,
-                cached.MovedPaths.Concat(direct.MovedPaths).ToList(), cached.Failures.Concat(direct.Failures).ToList());
-            if (Settings.EmptyRecycleBinAfterCleaning && outcome.MovedCount > 0)
+            var plan = await FileDeleter.PlanAsync(caches, paths, scope, context.Token);
+            outcome = await FileDeleter.ExecutePlanAsync(plan, scope, run, duplicateKeepers, gitWorktrees, context.Token);
+            if (!context.Token.IsCancellationRequested && Settings.EmptyRecycleBinAfterCleaning && outcome.MovedCount > 0)
             {
                 outcome = outcome with { RecycleBinEmptyRequested = true };
                 run.SetStage(CleanStage.EmptyingBin);
@@ -106,13 +104,19 @@ public sealed partial class PurgeStore
                 else outcome = outcome with { RecycleBinEmptied = true };
                 RefreshDisk();
             }
-            RecordOutcome(outcome, trigger);
-            ClearSelections();
+            run.SetStage(CleanStage.Refreshing);
+            RecordOutcome(outcome, trigger, showCelebration: false);
+            if (!context.Token.IsCancellationRequested) ClearSelections();
             // Keep failed large-file selections available for an explicit retry.
             var movedPaths = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var item in LargeFileItems.Where(i => selectedLargePaths.Contains(i.FullPath)
                 && !movedPaths.Contains(i.FullPath) && (File.Exists(i.FullPath) || Directory.Exists(i.FullPath))))
                 item.IsSelected = true;
+        }
+        catch (OperationCanceledException) when (context.Token.IsCancellationRequested)
+        {
+            ActiveClean = null;
+            return null;
         }
         catch
         {
@@ -124,6 +128,8 @@ public sealed partial class PurgeStore
         {
             run.SetStage(CleanStage.Refreshing);
             await RefreshAfterCleanAsync(context, caches, paths, outcome);
+            if (ReferenceEquals(ActiveClean, run)) ActiveClean = null;
+            if (outcome.FreedBytes > 0 || outcome.MovedCount > 0 || outcome.Failures.Count > 0 || outcome.SkippedCount > 0) ShowCelebration = true;
             return outcome;
         }
         finally
@@ -196,7 +202,7 @@ public sealed partial class PurgeStore
         return ok;
     }
 
-    public void RecordOutcome(CleanOutcome outcome, string trigger)
+    public void RecordOutcome(CleanOutcome outcome, string trigger, bool showCelebration = true)
     {
         History.Entries.Insert(0, new() { Date = DateTime.Now, Trigger = trigger, FreedBytes = outcome.FreedBytes,
             RecycleBinEmptied = outcome.RecycleBinEmptied,
@@ -205,7 +211,7 @@ public sealed partial class PurgeStore
             Skipped = outcome.Failures.Select(f => $"{f.Path}: {f.Reason}").ToList() });
         AppData.Save("history.json", History);
         LastCleanOutcome = outcome;
-        if (outcome.FreedBytes > 0 || outcome.MovedCount > 0 || outcome.Failures.Count > 0) ShowCelebration = true;
+        if (showCelebration && (outcome.FreedBytes > 0 || outcome.MovedCount > 0 || outcome.Failures.Count > 0)) ShowCelebration = true;
         RefreshDisk();
     }
 

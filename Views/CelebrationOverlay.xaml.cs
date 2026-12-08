@@ -52,6 +52,10 @@ public sealed partial class CelebrationOverlay : UserControl
                 TxtSubtitle.Text = Loc.T("aucun élément déplacé", "no items moved");
             }
 
+            if (outcome.SkippedCount is int skipped && outcome.FailedCount is int failed)
+                TxtSubtitle.Text += Loc.T($" · {skipped} ignoré{(skipped > 1 ? "s" : "")} · {failed} échec{(failed > 1 ? "s" : "")}",
+                    $" · {skipped} skipped · {failed} failed", $" · 跳过 {skipped} 项 · 失败 {failed} 项");
+
             if (outcome.Failures.Count > 0)
             {
                 var first = outcome.Failures[0];
@@ -59,9 +63,13 @@ public sealed partial class CelebrationOverlay : UserControl
                 if (string.IsNullOrEmpty(firstName)) firstName = first.Path;
                 var skipCount = outcome.Failures.Count;
                 SkippedBanner.Visibility = Visibility.Visible;
-                TxtSkippedSummary.Text = Loc.Format(
-                    $"{skipCount} élément{(skipCount > 1 ? "s" : "")} non nettoyé{(skipCount > 1 ? "s" : "")} ({firstName} : {first.Reason})",
-                    $"{skipCount} item{(skipCount > 1 ? "s" : "")} skipped ({firstName}: {first.Reason})");
+                TxtSkippedSummary.Text = outcome.SkippedCount is not null
+                    ? Loc.T($"{skipCount} élément{(skipCount > 1 ? "s" : "")} non déplacé{(skipCount > 1 ? "s" : "")} ({firstName} : {first.Reason})",
+                        $"{skipCount} item{(skipCount == 1 ? "" : "s")} not moved ({firstName}: {first.Reason})",
+                        $"{skipCount} 项未移入（{firstName}：{first.Reason}）")
+                    : Loc.Format(
+                        $"{skipCount} élément{(skipCount > 1 ? "s" : "")} non nettoyé{(skipCount > 1 ? "s" : "")} ({firstName} : {first.Reason})",
+                        $"{skipCount} item{(skipCount > 1 ? "s" : "")} skipped ({firstName}: {first.Reason})");
             }
             else
             {

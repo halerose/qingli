@@ -55,6 +55,8 @@ public sealed record CleanOutcome(
     IReadOnlyList<string> MovedPaths,
     IReadOnlyList<CleanFailure> Failures,
     bool RecycleBinEmptied = false,
-    bool RecycleBinEmptyRequested = false);
+    bool RecycleBinEmptyRequested = false,
+    int? SkippedCount = null,
+    int? FailedCount = null);
 
 public sealed record CleanFailure(string Path, string Reason);

@@ -75,7 +75,7 @@ public sealed partial class CleanProgressFlyout : UserControl
         _lastCleanSnapshot = state;
         _lastCleanLanguage = Loc.CurrentLanguage;
 
-        bool counted = state.Total > 0 && state.Stage is not (CleanStage.WaitingForApps or CleanStage.EmptyingBin or CleanStage.Refreshing);
+        bool counted = state.Total > 0 && state.Stage is not (CleanStage.Preparing or CleanStage.WaitingForApps or CleanStage.EmptyingBin or CleanStage.Refreshing);
         ProgressBar.IsIndeterminate = !counted;
         ProgressCount.Visibility = counted ? Visibility.Visible : Visibility.Collapsed;
         if (counted)
@@ -85,8 +85,6 @@ public sealed partial class CleanProgressFlyout : UserControl
             long percent = 100L * state.Processed / state.Total;
             ProgressCount.Text = Loc.Format($"{state.Processed}/{state.Total} traités ({percent} %)",
                 $"{state.Processed}/{state.Total} processed ({percent}%)");
-            if (state.CacheTarget > 1 && state.Processed < state.Total)
-                ProgressCount.Text += Loc.Format($" · cible {state.CacheTarget}", $" · target {state.CacheTarget}");
         }
         AutomationProperties.SetName(ProgressBar, Loc.T("Progression du nettoyage", "Cleaning progress", "清理进度"));
 
@@ -95,11 +93,12 @@ public sealed partial class CleanProgressFlyout : UserControl
         {
             CleanStage.Measuring => Loc.Format($"Calcul de la taille de {title}", $"Measuring {title}"),
             CleanStage.Recycling => Loc.Format($"Envoi à la Corbeille : {title}", $"Moving to Recycle Bin: {title}"),
+            CleanStage.Cleaning when state.Total == 0 => Loc.T("Aucune cible à traiter", "No targets to process", "没有需要处理的目标"),
             CleanStage.Cleaning => Loc.Format($"Nettoyage de {title}", $"Cleaning {title}"),
             CleanStage.WaitingForApps => Loc.T("Attente de la fermeture des applications", "Waiting for apps to close", "正在等待应用关闭"),
             CleanStage.EmptyingBin => Loc.T("Vidage de la Corbeille", "Emptying Recycle Bin", "正在清空回收站"),
             CleanStage.Refreshing => Loc.T("Actualisation des résultats", "Refreshing results", "正在刷新结果"),
-            _ => Loc.T("Préparation du nettoyage", "Preparing cleanup", "正在准备清理")
+            _ => Loc.T("Inventaire des cibles à nettoyer", "Inventorying cleanup targets", "正在盘点清理目标")
         };
         if (ProgressHint.Text == hint) return;
         ProgressHint.Text = hint;
