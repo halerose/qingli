@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="./README.fr.md">Français</a> · <a href="https://github.com/halerose/qingli/releases"><strong>⬇ Download from GitHub Releases</strong></a>
+  <strong>English</strong> · <a href="./README.fr.md">Français</a> · <a href="./README.zh-CN.md">简体中文</a> · <a href="https://github.com/halerose/qingli/releases"><strong>⬇ Download from GitHub Releases</strong></a>
 </p>
 
 <p align="center">
