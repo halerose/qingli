@@ -7,10 +7,10 @@ les résultats déjà disponibles. Une fin d'analyse tardive ne peut pas remplac
 le périmètre courant. Un disque déconnecté ne devient jamais implicitement « Tous ».
 Les exclusions sont également vérifiées avant déplacement vers la Corbeille.
 
-La vue d'exploration propose un défilement unique, une liste accessible même pour
-les petites tuiles, une recherche locale, un tri, des catégories, des boutons
-d'entrée dans les dossiers, un fil de navigation et un retour à la position précédente.
-Elle reste en lecture seule. À la racine, le récapitulatif affiche la capacité du
+Dans **Vue d'ensemble**, ouvrez **Explorer l'espace disque** pour afficher la
+carte en lecture seule. La page défile verticalement et propose une liste
+accessible même pour les petites tuiles, une recherche locale, un tri et des
+catégories. À la racine, le récapitulatif affiche la capacité du
 périmètre, l'espace disponible et l'espace utilisé indiqué par Windows. La carte
 et les catégories représentent les tailles de fichiers relevées par l’analyse
 rapide. Les valeurs affichées sont arrondies au supérieur dans leur unité.
@@ -21,6 +21,30 @@ nom complet et la taille, y compris sur les petites tuiles. Les éléments sans
 tuile sont accessibles dans la liste sous la carte.
 Les limites de profondeur, de temps et de nombre d'entrées, les éléments ignorés
 et la comptabilisation du système de fichiers peuvent contribuer à cet écart.
+
+Quand vous ouvrez un dossier, le fil de navigation se déplace pour afficher son
+dernier segment si le chemin dépasse la largeur disponible. L'animation suit
+le réglage Windows. Placez le pointeur sur le fil et maintenez **Maj** en
+tournant la molette pour revoir les segments précédents. Le bouton **Dossier
+parent** remonte d'un niveau et restaure la position de défilement précédente.
+
+## Croissance des dossiers
+
+Dans **Vue d'ensemble**, sélectionnez un disque disponible, puis cliquez sur
+**Analyser les dossiers** dans **Croissance des dossiers**. Le bouton est
+désactivé dans le périmètre global, pendant l'analyse et pendant le nettoyage.
+La première analyse exploitable enregistre une référence locale. Relancez
+l'analyse plus tard pour voir jusqu'à dix dossiers ayant le plus grandi.
+
+Chaque référence correspond au même volume, au même chemin racine et aux mêmes
+exclusions. Les emplacements système, les exclusions, les liens et les fichiers
+cloud spéciaux sont ignorés. Lors d'une comparaison réussie, un dossier
+temporairement impossible à mesurer conserve sa dernière mesure exploitable.
+Les dates de référence peuvent donc différer selon le dossier. La référence
+est conservée si l'analyse est annulée, échoue, dépasse la limite d'énumération
+à la racine ou ne trouve aucun dossier comparable.
+
+## Corbeille
 
 « Vider la Corbeille après nettoyage » est désactivé par défaut. L'option figure
 dans Réglages, la confirmation de nettoyage et le menu Corbeille. Après un nettoyage
@@ -72,7 +96,8 @@ le paquet final est construit avec `UxTest=false` et `UpdatePreview=false`.
 
 Dans PowerShell, depuis la racine du projet, la sonde ouvre une fenêtre WinUI
 isolée avec un lecteur de test temporaire. Elle vérifie les tuiles, les arrondis,
-le focus clavier, le filtrage, la recherche et le retour dossier par dossier.
+le focus clavier, le filtrage, la recherche, le retour dossier par dossier et
+le défilement du fil de navigation d'un chemin imbriqué.
 Les données fictives totalisent 6,317 Go relevés pour un écart estimé de 245 Go.
 
 ```powershell
