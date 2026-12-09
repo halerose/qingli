@@ -5,7 +5,7 @@ using PurgeWin.Services;
 
 internal static class RunningAppTests
 {
-    private const uint Close = 0x10, Recreate = 0x8001, Modal = 0x8002, Quit = 0x8003;
+    private const uint Close = 0x10, Recreate = 0x8001, Modal = 0x8002, Quit = 0x8003, Owned = 0x8004, Auxiliary = 0x8005;
     private static string _log = "";
     private static IntPtr _main, _modal;
     private static WindowProc? _proc;
@@ -27,7 +27,14 @@ internal static class RunningAppTests
     {
         if (msg == Close) { File.AppendAllText(_log, "close " + hwnd.ToInt64() + "\n"); if (_ignoreClose) return IntPtr.Zero; DestroyWindow(hwnd); if (hwnd == _main) PostQuitMessage(0); return IntPtr.Zero; }
         if (msg == Recreate) { DestroyWindow(_main); _main = CreateWindow("PurgeTask58Fixture", "Replacement", 0x10CF0000, 50, 50, 300, 200, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero); return IntPtr.Zero; }
-        if (msg == Modal) { EnableWindow(_main, false); _modal = CreateWindow("PurgeTask58Fixture", "Purge fixture modal", 0x10CF0000, 80, 80, 250, 150, _main, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero); return IntPtr.Zero; }
+        if (msg == Modal || msg == Owned || msg == Auxiliary)
+        {
+            if (msg == Modal) EnableWindow(_main, false);
+            _modal = CreateWindow("PurgeTask58Fixture", "Purge fixture popup", 0x10CF0000, 80, 80, 250, 150,
+                msg == Auxiliary ? IntPtr.Zero : _main, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
+            File.WriteAllText(_log + ".ready", _modal.ToInt64().ToString());
+            return IntPtr.Zero;
+        }
         if (msg == Quit) { DestroyWindow(_main); PostQuitMessage(0); return IntPtr.Zero; }
         return DefWindowProc(hwnd, msg, w, l);
     }
@@ -80,14 +87,73 @@ internal static class RunningAppTests
             var second = Start();
             using (var snapshot = RunningAppDetector.FindFixture(processName, product))
                 check("Several instances are counted", snapshot.Apps.Count == 1 && snapshot.Apps[0].InstanceCount == 2 && snapshot.Apps[0].WindowCount == 2);
-            PostMessage(second.hwnd, Modal, IntPtr.Zero, IntPtr.Zero);
-            Thread.Sleep(250);
+            existing.Refresh();
+            PostMessage(existing.MainWindowHandle, Quit, IntPtr.Zero, IntPtr.Zero);
+            check("Previous fixture closed normally", existing.WaitForExit(3000));
+            void ShowPopup((Process process, IntPtr hwnd, string log) fixture, uint message)
+            {
+                PostMessage(fixture.hwnd, message, IntPtr.Zero, IntPtr.Zero);
+                check("Fixture popup was created", SpinWait.SpinUntil(() => File.Exists(fixture.log + ".ready"), 3000));
+            }
+            ShowPopup(second, Modal);
             using (var snapshot = RunningAppDetector.FindFixture(processName, product))
             {
-                check("A modal window is listed while its disabled owner is excluded", snapshot.Apps.Count == 1 && snapshot.Apps[0].WindowCount == 2);
+                check("Existing modal and blocked owner are omitted from the candidate list", snapshot.Apps.Count == 0 && snapshot.Windows.Count == 0);
                 RunningAppDetector.CloseGracefullyAsync(snapshot).GetAwaiter().GetResult();
-                check("Modal close is requested without force killing its owner", !second.process.HasExited && File.Exists(second.log));
+                check("Existing modal and blocked owner receive no close request", !second.process.HasExited && !File.Exists(second.log));
             }
+            PostMessage(second.hwnd, Quit, IntPtr.Zero, IntPtr.Zero);
+            check("Modal fixture closed through its own test command", second.process.WaitForExit(3000));
+            var after = Start();
+            using (var snapshot = RunningAppDetector.FindFixture(processName, product))
+            {
+                check("Unblocked main window is captured before confirmation", snapshot.Apps.Count == 1 && snapshot.Windows.Count == 1 && snapshot.Windows[0].Handle == after.hwnd);
+                ShowPopup(after, Modal);
+                RunningAppDetector.CloseGracefullyAsync(snapshot).GetAwaiter().GetResult();
+                check("Modal appearing after confirmation prevents requests to both main and popup", !after.process.HasExited && !File.Exists(after.log));
+            }
+            PostMessage(after.hwnd, Quit, IntPtr.Zero, IntPtr.Zero);
+            check("Late-modal fixture closed through its own test command", after.process.WaitForExit(3000));
+            var owned = Start();
+            ShowPopup(owned, Owned);
+            using (var snapshot = RunningAppDetector.FindFixture(processName, product))
+            {
+                check("Visible owned popup is excluded even when the owner stays enabled", snapshot.Apps.Count == 0 && snapshot.Windows.Count == 0);
+                RunningAppDetector.CloseGracefullyAsync(snapshot).GetAwaiter().GetResult();
+                check("Neither enabled owner nor its popup receives a close request", !owned.process.HasExited && !File.Exists(owned.log));
+            }
+            PostMessage(owned.hwnd, Quit, IntPtr.Zero, IntPtr.Zero);
+            check("Owned-popup fixture closed through its own test command", owned.process.WaitForExit(3000));
+            var lateOwned = Start();
+            using (var snapshot = RunningAppDetector.FindFixture(processName, product))
+            {
+                check("Main window is captured before an owned popup appears", snapshot.Apps.Count == 1 && snapshot.Windows.Count == 1);
+                ShowPopup(lateOwned, Owned);
+                RunningAppDetector.CloseGracefullyAsync(snapshot).GetAwaiter().GetResult();
+                check("Owned popup appearing after confirmation blocks the main window even when enabled", !lateOwned.process.HasExited && !File.Exists(lateOwned.log));
+            }
+            PostMessage(lateOwned.hwnd, Quit, IntPtr.Zero, IntPtr.Zero);
+            check("Late-owned fixture closed through its own test command", lateOwned.process.WaitForExit(3000));
+            var auxiliary = Start();
+            ShowPopup(auxiliary, Auxiliary);
+            using (var snapshot = RunningAppDetector.FindFixture(processName, product))
+            {
+                check("Ambiguous unowned auxiliary window is never mistaken for the main window", snapshot.Apps.Count == 0 && snapshot.Windows.Count == 0);
+                RunningAppDetector.CloseGracefullyAsync(snapshot).GetAwaiter().GetResult();
+                check("Ambiguous main and auxiliary windows receive no close request", !auxiliary.process.HasExited && !File.Exists(auxiliary.log));
+            }
+            PostMessage(auxiliary.hwnd, Quit, IntPtr.Zero, IntPtr.Zero);
+            check("Auxiliary fixture closed through its own test command", auxiliary.process.WaitForExit(3000));
+            var lateAuxiliary = Start();
+            using (var snapshot = RunningAppDetector.FindFixture(processName, product))
+            {
+                check("Main window is captured before an auxiliary window appears", snapshot.Apps.Count == 1 && snapshot.Windows.Count == 1);
+                ShowPopup(lateAuxiliary, Auxiliary);
+                RunningAppDetector.CloseGracefullyAsync(snapshot).GetAwaiter().GetResult();
+                check("Unowned auxiliary appearing after confirmation blocks the original main window", !lateAuxiliary.process.HasExited && !File.Exists(lateAuxiliary.log));
+            }
+            PostMessage(lateAuxiliary.hwnd, Quit, IntPtr.Zero, IntPtr.Zero);
+            check("Late-auxiliary fixture closed through its own test command", lateAuxiliary.process.WaitForExit(3000));
             var waiting = Start("--ignore-close");
             using (var snapshot = RunningAppDetector.FindFixture(processName, product))
             {
@@ -111,7 +177,7 @@ internal static class RunningAppTests
         {
             foreach (var (p, handle) in processes)
             {
-                if (!p.HasExited) { PostMessage(handle, Quit, IntPtr.Zero, IntPtr.Zero); if (!p.WaitForExit(2000)) p.Kill(); }
+                if (!p.HasExited) { PostMessage(handle, Quit, IntPtr.Zero, IntPtr.Zero); if (!p.WaitForExit(2000)) throw new TimeoutException("Fixture did not exit normally"); }
                 p.Dispose();
             }
             dir.Delete(true);

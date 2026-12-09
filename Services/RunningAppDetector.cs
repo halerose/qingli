@@ -135,27 +135,27 @@ public static class RunningAppDetector
                     catch { /* Exited, protected, or unidentifiable processes are ineligible. */ }
                 }
             }
-            EnumWindows((hwnd, _) =>
+            foreach (var (pid, candidate) in candidates)
             {
                 try
                 {
-                    uint thread = GetWindowThreadProcessId(hwnd, out uint pid);
-                    if (thread == 0 || !candidates.TryGetValue((int)pid, out var candidate) ||
-                        !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) || GetWindowTextLength(hwnd) == 0 ||
-                        (GetWindowStyle(hwnd).ToInt64() & 0x80) != 0) return true;
-                    using var process = Process.GetProcessById((int)pid);
+                    using var process = Process.GetProcessById(pid);
                     if (process.SessionId != session || process.StartTime.ToUniversalTime().Ticks != candidate.Start ||
-                        !string.Equals(process.MainModule?.FileName, candidate.Path, StringComparison.OrdinalIgnoreCase)) return true;
+                        !string.Equals(process.MainModule?.FileName, candidate.Path, StringComparison.OrdinalIgnoreCase)) continue;
+                    process.Refresh();
+                    var hwnd = process.MainWindowHandle;
+                    if (!IsUnblockedMainWindow(process, hwnd)) continue;
+                    uint thread = GetWindowThreadProcessId(hwnd, out uint owner);
+                    if (thread == 0 || owner != pid) continue;
                     string property = "Purge.CloseSnapshot." + Guid.NewGuid().ToString("N");
-                    if (!SetProp(hwnd, property, Marker)) return true;
-                    var window = new WindowIdentity((int)pid, session, candidate.Start, candidate.Path, hwnd, thread, property);
+                    if (!SetProp(hwnd, property, Marker)) continue;
+                    var window = new WindowIdentity(pid, session, candidate.Start, candidate.Path, hwnd, thread, property);
                     snapshot.Windows.Add(window);
                     if (!byApp.TryGetValue(candidate.Spec.Name, out var list)) byApp[candidate.Spec.Name] = list = [];
                     list.Add(window);
                 }
-                catch { /* Ignore windows that disappear while enumerating. */ }
-                return true;
-            }, IntPtr.Zero);
+                catch { /* Exited or inaccessible processes are ineligible. */ }
+            }
             foreach (var (name, windows) in byApp.OrderBy(p => p.Key, StringComparer.CurrentCultureIgnoreCase))
                 snapshot.Items.Add(new(name, windows.Select(w => w.ProcessId).Distinct().Count(), windows.Count));
         }
@@ -177,7 +177,7 @@ public static class RunningAppDetector
                     if (current.SessionId != window.SessionId || process.SessionId != window.SessionId ||
                         process.StartTime.ToUniversalTime().Ticks != window.StartTicks ||
                         !string.Equals(process.MainModule?.FileName, window.Executable, StringComparison.OrdinalIgnoreCase) ||
-                        !IsWindow(window.Handle) || !IsWindowVisible(window.Handle) || !IsWindowEnabled(window.Handle) ||
+                        !IsUnblockedMainWindow(process, window.Handle) ||
                         GetWindowThreadProcessId(window.Handle, out uint owner) != window.ThreadId || owner != window.ProcessId ||
                         GetProp(window.Handle, window.PropertyName) != Marker) continue;
                     if (PostMessage(window.Handle, 0x0010, IntPtr.Zero, IntPtr.Zero)) sent.Add(window);
@@ -188,6 +188,47 @@ public static class RunningAppDetector
             while (watch.ElapsedMilliseconds < 3500 && sent.Any(w => IsWindow(w.Handle) && GetProp(w.Handle, w.PropertyName) == Marker))
                 await Task.Delay(100);
         });
+    }
+
+    // Process.MainWindowHandle is a heuristic, so refuse ambiguity: only a single visible
+    // unowned window is eligible, and any visible owned popup blocks it as well.
+    private static bool IsUnblockedMainWindow(Process process, IntPtr main)
+    {
+        process.Refresh();
+        if (main == IntPtr.Zero || process.MainWindowHandle != main || !IsWindow(main) ||
+            !IsWindowVisible(main) || !IsWindowEnabled(main) || !TryGetOwner(main, out var mainOwner) || mainOwner != IntPtr.Zero ||
+            GetWindowTextLength(main) == 0 || (GetWindowStyle(main).ToInt64() & 0x80) != 0) return false;
+
+        int unowned = 0;
+        bool safe = true;
+        bool complete = EnumWindows((other, _) =>
+        {
+            try
+            {
+                if (!IsWindowVisible(other)) return true;
+                if (GetWindowThreadProcessId(other, out uint pid) == 0) { safe = false; return false; }
+                if (!TryGetOwner(other, out var owner)) { safe = false; return false; }
+                if (pid == process.Id && owner == IntPtr.Zero) unowned++;
+                // GetAncestor(GA_ROOTOWNER) can miss an owner on overlapped windows.
+                // Follow the owner chain itself, rejecting cycles or vanished owners.
+                var visited = new HashSet<IntPtr>();
+                while (owner != IntPtr.Zero)
+                {
+                    if (owner == main || !visited.Add(owner) || !IsWindow(owner))
+                    { safe = false; return false; }
+                    if (!TryGetOwner(owner, out owner)) { safe = false; return false; }
+                }
+                return true;
+            }
+            catch { safe = false; return false; }
+        }, IntPtr.Zero);
+        return complete && safe && unowned == 1;
+    }
+
+    private static bool TryGetOwner(IntPtr window, out IntPtr owner)
+    {
+        owner = GetWindow(window, 4); // GW_OWNER; null also means a legitimate unowned window.
+        return owner != IntPtr.Zero || Marshal.GetLastPInvokeError() == 0;
     }
 
     private static bool IsKnownPublisher(string path, string product) =>
@@ -234,6 +275,7 @@ public static class RunningAppDetector
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr hwnd);
