@@ -190,8 +190,8 @@ public static class RunningAppDetector
         });
     }
 
-    // Process.MainWindowHandle is a heuristic, so refuse ambiguity: only a single visible
-    // unowned window is eligible, and any visible owned popup blocks it as well.
+    // Process.MainWindowHandle is a heuristic. Refuse ambiguity from other unowned
+    // windows, including hidden non-tool windows, and any visible owned popup.
     private static bool IsUnblockedMainWindow(Process process, IntPtr main)
     {
         process.Refresh();
@@ -205,10 +205,13 @@ public static class RunningAppDetector
         {
             try
             {
-                if (!IsWindowVisible(other)) return true;
+                bool visible = IsWindowVisible(other);
                 if (GetWindowThreadProcessId(other, out uint pid) == 0) { safe = false; return false; }
+                if (!visible && pid != process.Id) return true;
                 if (!TryGetOwner(other, out var owner)) { safe = false; return false; }
-                if (pid == process.Id && owner == IntPtr.Zero) unowned++;
+                if (pid == process.Id && owner == IntPtr.Zero &&
+                    (visible || (GetWindowStyle(other).ToInt64() & 0x80) == 0)) unowned++;
+                if (!visible) return true;
                 // GetAncestor(GA_ROOTOWNER) can miss an owner on overlapped windows.
                 // Follow the owner chain itself, rejecting cycles or vanished owners.
                 var visited = new HashSet<IntPtr>();

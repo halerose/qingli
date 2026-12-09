@@ -5,7 +5,7 @@ using PurgeWin.Services;
 
 internal static class RunningAppTests
 {
-    private const uint Close = 0x10, Recreate = 0x8001, Modal = 0x8002, Quit = 0x8003, Owned = 0x8004, Auxiliary = 0x8005;
+    private const uint Close = 0x10, Recreate = 0x8001, Modal = 0x8002, Quit = 0x8003, Owned = 0x8004, Auxiliary = 0x8005, HiddenMain = 0x8006;
     private static string _log = "";
     private static IntPtr _main, _modal;
     private static WindowProc? _proc;
@@ -27,11 +27,12 @@ internal static class RunningAppTests
     {
         if (msg == Close) { File.AppendAllText(_log, "close " + hwnd.ToInt64() + "\n"); if (_ignoreClose) return IntPtr.Zero; DestroyWindow(hwnd); if (hwnd == _main) PostQuitMessage(0); return IntPtr.Zero; }
         if (msg == Recreate) { DestroyWindow(_main); _main = CreateWindow("PurgeTask58Fixture", "Replacement", 0x10CF0000, 50, 50, 300, 200, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero); return IntPtr.Zero; }
-        if (msg == Modal || msg == Owned || msg == Auxiliary)
+        if (msg == Modal || msg == Owned || msg == Auxiliary || msg == HiddenMain)
         {
             if (msg == Modal) EnableWindow(_main, false);
+            if (msg == HiddenMain) ShowWindow(_main, 0);
             _modal = CreateWindow("PurgeTask58Fixture", "Purge fixture popup", 0x10CF0000, 80, 80, 250, 150,
-                msg == Auxiliary ? IntPtr.Zero : _main, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
+                msg is Auxiliary or HiddenMain ? IntPtr.Zero : _main, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
             File.WriteAllText(_log + ".ready", _modal.ToInt64().ToString());
             return IntPtr.Zero;
         }
@@ -154,6 +155,16 @@ internal static class RunningAppTests
             }
             PostMessage(lateAuxiliary.hwnd, Quit, IntPtr.Zero, IntPtr.Zero);
             check("Late-auxiliary fixture closed through its own test command", lateAuxiliary.process.WaitForExit(3000));
+            var hiddenMain = Start();
+            ShowPopup(hiddenMain, HiddenMain);
+            using (var snapshot = RunningAppDetector.FindFixture(processName, product))
+            {
+                check("Visible auxiliary is not selected when a named main window is hidden", snapshot.Apps.Count == 0 && snapshot.Windows.Count == 0);
+                RunningAppDetector.CloseGracefullyAsync(snapshot).GetAwaiter().GetResult();
+                check("A hidden main and its unowned auxiliary receive no close request", !hiddenMain.process.HasExited && !File.Exists(hiddenMain.log));
+            }
+            PostMessage(hiddenMain.hwnd, Quit, IntPtr.Zero, IntPtr.Zero);
+            check("Hidden-main fixture closed through its own test command", hiddenMain.process.WaitForExit(3000));
             var waiting = Start("--ignore-close");
             using (var snapshot = RunningAppDetector.FindFixture(processName, product))
             {
@@ -195,6 +206,7 @@ internal static class RunningAppTests
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr DispatchMessage(ref Msg msg);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr DefWindowProc(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
     [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool EnableWindow(IntPtr hwnd, bool enable);
     [DllImport("user32.dll")] private static extern void PostQuitMessage(int code);
