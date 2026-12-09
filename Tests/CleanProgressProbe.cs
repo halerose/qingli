@@ -41,6 +41,8 @@ public sealed partial class MainWindow
             await VerifyRunningConfirmationAsync(Check);
             await VerifyEntryPointsAsync(store, Check);
             await VerifyMixedResultsAsync(store, Check);
+            await VerifyGpuResultsAsync(Check);
+            await VerifyResultLayoutAsync(store, Check);
 
             var folder = Directory.CreateTempSubdirectory("Purge-clean-progress-");
             var paths = Enumerable.Range(0, 300).Select(i => Path.Combine(folder.FullName, i + ".txt")).ToArray();
@@ -133,13 +135,13 @@ public sealed partial class MainWindow
                     var resultView = new CelebrationOverlay();
                     store.LastCleanOutcome = eligibleResult;
                     store.ShowCelebration = true;
-                    var subtitle = (TextBlock)resultView.FindName("TxtSubtitle");
-                    Check(subtitle.Text.Contains("跳过 1 项") && subtitle.Text.Contains("失败 1 项"),
+                    var subtitle = (TextBlock)resultView.FindName("TxtItemCount");
+                    Check(subtitle.Text.Contains("跳过 1 项") && subtitle.Text.Contains("未清理 1 项"),
                         "Chinese result distinguishes skipped and failed targets");
                     Loc.SetLanguage("en");
-                    Check(subtitle.Text.Contains("1 skipped") && subtitle.Text.Contains("1 failed"), "English result distinguishes outcomes");
+                    Check(subtitle.Text.Contains("1 skipped") && subtitle.Text.Contains("1 not cleaned"), "English result distinguishes outcomes");
                     Loc.SetLanguage("fr");
-                    Check(subtitle.Text.Contains("1 ignoré") && subtitle.Text.Contains("1 échec"), "French result distinguishes outcomes");
+                    Check(subtitle.Text.Contains("1 ignoré") && subtitle.Text.Contains("1 non nettoyé"), "French result distinguishes outcomes");
                     store.ShowCelebration = false;
                     store.LastCleanOutcome = null;
                     Loc.SetLanguage("zh");
@@ -519,38 +521,26 @@ public sealed partial class MainWindow
             store.LastCleanOutcome = result;
             store.ShowCelebration = true;
             var summary = (TextBlock)CelebrationControl.FindName("TxtSkippedSummary");
-            check(summary.Text.Contains("Google Chrome") && summary.Text.Contains("23 项") && summary.Text.Contains("8 项")
-                && summary.Text.Contains("0x7C") && summary.Text.Contains("未能确认占用程序")
-                && !summary.Text.Contains("fixture-") && !summary.Text.Contains("Cache"),
-                "Chinese result groups software, sharing, unknown holder and 0x7C without filenames");
             var detail = (TextBlock)CelebrationControl.FindName("TxtFailureDetails");
+            var details = (Expander)CelebrationControl.FindName("FailureDetails");
+            check(summary.Text.Contains("Google Chrome") && summary.Text.Contains("31 项未清理")
+                && !summary.Text.Contains("0x7C") && !summary.Text.Contains("fixture-") && !details.IsExpanded,
+                "Chinese summary groups failures by source without codes or paths and starts collapsed");
             check(detail.Text.Contains(files[0]) && detail.Text.Contains("0x7C"), "Expandable details preserve paths and codes");
-            await Task.Delay(200);
-            var bitmap = new RenderTargetBitmap();
-            await bitmap.RenderAsync(CelebrationControl);
-            using (var stream = new FileStream(Path.Combine(AppData.Folder, "task57-mixed-results.png"), FileMode.Create))
-            using (var randomAccess = stream.AsRandomAccessStream())
-            {
-                var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, randomAccess);
-                encoder.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
-                    (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, (await bitmap.GetPixelsAsync()).ToArray());
-                await encoder.FlushAsync();
-            }
             Loc.SetLanguage("en");
-            check(summary.Text.Contains("23 item") && summary.Text.Contains("0x7C") && summary.Text.Contains("could not be identified"),
-                "English formats structured failures in the current language");
+            check(summary.Text.Contains("31 not cleaned") && !summary.Text.Contains("0x7C"), "English summary is concise");
             Loc.SetLanguage("fr");
-            check(summary.Text.Contains("23 élément") && summary.Text.Contains("0x7C") && summary.Text.Contains("non identifié"),
-                "French formats structured failures in the current language");
+            check(summary.Text.Contains("31 non nettoyé") && !summary.Text.Contains("0x7C"), "French summary is concise");
             var oldHistory = System.Text.Json.JsonSerializer.Deserialize<HistoryLog>("{\"Entries\":[{\"Skipped\":[\"old detail\"]}]}");
             var newHistory = System.Text.Json.JsonSerializer.Deserialize<HistoryLog>(System.Text.Json.JsonSerializer.Serialize(new HistoryLog
-                { Entries = [new HistoryEntry { Failures = result.Failures.ToList() }] }));
+                { Entries = [new HistoryEntry { Failures = result.Failures.ToList(), SkippedCount = 22, FailedCount = 5 }] }));
             check(oldHistory?.Entries[0].Skipped.Single() == "old detail" && oldHistory.Entries[0].Failures.Count == 0
-                && newHistory?.Entries[0].Failures.Count(f => f.WindowsErrorCode == 0x7C) == 8,
+                && newHistory?.Entries[0].Failures.Count(f => f.WindowsErrorCode == 0x7C) == 8
+                && newHistory.Entries[0].SkippedCount == 22 && newHistory.Entries[0].FailedCount == 5,
                 "Old history loads and new history retains structured error codes");
             var partial = new CleanFailure("folder", "", CleanFailureKind.MoveError, 0x7C,
                 "Google Chrome", "chrome", true, true);
-            check(CleanResultText.Summary([partial]).Contains("partiel"), "A failed folder move can be reported as possibly partial");
+            check(CleanResultText.Summary([partial]).Contains("partie"), "A failed folder move can be reported as possibly partial");
             var unattendedFolder = Directory.CreateDirectory(Path.Combine(folder.FullName, "unattended"));
             var unattendedBad = Path.Combine(unattendedFolder.FullName, "blocked");
             var unattendedGood = Path.Combine(unattendedFolder.FullName, "good");
@@ -579,6 +569,163 @@ public sealed partial class MainWindow
         }
     }
 
+    private async Task VerifyResultLayoutAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var issues = new List<CleanFailure>();
+        issues.AddRange(Enumerable.Range(0, 3).Select(i => new CleanFailure($@"C:\fixture\edge-{i}", "", CleanFailureKind.MoveError, 0x7C, "Microsoft Edge", "edge", true)));
+        issues.AddRange(Enumerable.Range(0, 22).Select(i => new CleanFailure($@"C:\fixture\gpu-{i}", "", CleanFailureKind.SharingSkipped, 0x20, "显卡驱动缓存", "gpu-driver-cache", true)));
+        issues.Add(new CleanFailure(@"C:\fixture\gpu-folder", "", CleanFailureKind.MoveError, 0x7C, "显卡驱动缓存", "gpu-driver-cache", true, true));
+        issues.Add(new CleanFailure(@"C:\fixture\temp", "", CleanFailureKind.MoveError, 0x7C, "临时文件", "user-temp", true));
+        var result = new CleanOutcome(287_000_000, 99, [], issues, true, true, 22, 5);
+        try
+        {
+            Loc.SetLanguage("zh");
+            store.LastCleanOutcome = result;
+            store.ShowCelebration = true;
+            var summary = (TextBlock)CelebrationControl.FindName("TxtSkippedSummary");
+            var counts = (TextBlock)CelebrationControl.FindName("TxtItemCount");
+            var status = (TextBlock)CelebrationControl.FindName("TxtStatus");
+            var details = (Expander)CelebrationControl.FindName("FailureDetails");
+            var subtitle = (TextBlock)CelebrationControl.FindName("TxtSubtitle");
+            check(counts.Text.Contains("已清理 99 项") && counts.Text.Contains("跳过 22 项") && counts.Text.Contains("未清理 5 项")
+                && status.Text == "回收站已清空。" && subtitle.Text.Contains("估算") && summary.Text.Contains("22 项因占用跳过")
+                && summary.Text.Contains("部分文件可能已移入") && !summary.Text.Contains("0x7C") && !details.IsExpanded,
+                "Mixed result separates estimated size, nonzero counts, partial outcomes and successful bin emptying");
+            async Task Capture(string name)
+            {
+                await Task.Delay(250);
+                var bitmap = new RenderTargetBitmap();
+                await bitmap.RenderAsync(CelebrationControl);
+                using var stream = new FileStream(Path.Combine(AppData.Folder, name), FileMode.Create);
+                using var random = stream.AsRandomAccessStream();
+                var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, random);
+                encoder.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                    (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, (await bitmap.GetPixelsAsync()).ToArray());
+                await encoder.FlushAsync();
+            }
+            await Capture("task59-mixed-collapsed.png");
+            details.IsExpanded = true;
+            await Capture("task59-mixed-expanded.png");
+            check(((TextBlock)CelebrationControl.FindName("TxtFailureDetails")).Text.Contains(@"C:\fixture\gpu-folder")
+                && ((TextBlock)CelebrationControl.FindName("TxtFailureDetails")).Text.Contains("0x7C"), "Expanded details contain paths and error codes");
+            foreach (var theme in new[] { ElementTheme.Light, ElementTheme.Dark })
+            {
+                CelebrationControl.RequestedTheme = theme;
+                CelebrationControl.Width = 360;
+                details.IsExpanded = false;
+                await Capture($"task59-{theme}-narrow.png");
+                check(CelebrationControl.ActualWidth <= 360 && summary.ActualWidth > 0 && counts.ActualWidth > 0,
+                    $"{theme} narrow result remains laid out");
+            }
+            foreach (var lang in new[] { "en", "fr", "zh" })
+            {
+                Loc.SetLanguage(lang);
+                await Capture($"task59-{lang}-narrow.png");
+                string expectedSource = lang switch { "en" => "Graphics driver cache", "fr" => "Cache du pilote graphique", _ => "显卡驱动缓存" };
+                string expectedCount = lang switch { "en" => "99 items cleaned", "fr" => "99 éléments nettoyés", _ => "已清理 99 项" };
+                check(!details.IsExpanded && summary.Text.Contains(expectedSource) && counts.Text.Contains(expectedCount)
+                    && !summary.Text.Contains("0x7C") && status.Text.Length > 0,
+                    $"{lang} uses the collapsed localized summary");
+            }
+            store.ShowCelebration = false;
+            store.LastCleanOutcome = new CleanOutcome(0, 0, [], [new("locked", "", CleanFailureKind.SharingSkipped, 0x20)], SkippedCount: 1, FailedCount: 0);
+            store.ShowCelebration = true;
+            check(counts.Text == "跳过 1 项" && subtitle.Text.Contains("没有项目") && ((TextBlock)CelebrationControl.FindName("TxtFreedBytes")).Visibility == Visibility.Collapsed,
+                "All skipped shows no success icon or misleading size");
+            store.ShowCelebration = false;
+            store.LastCleanOutcome = new CleanOutcome(0, 0, [], [new("failed", "error")], SkippedCount: 0, FailedCount: 1);
+            store.ShowCelebration = true;
+            check(counts.Text == "未清理 1 项" && subtitle.Text.Contains("没有项目"), "All failed is not presented as success");
+            store.ShowCelebration = false;
+            store.LastCleanOutcome = new CleanOutcome(100, 1, [], []);
+            store.ShowCelebration = true;
+            check(subtitle.Text.Contains("尚未释放") && status.Visibility == Visibility.Collapsed, "Recycle Bin-only result does not claim released space");
+        }
+        finally { CelebrationControl.Width = double.NaN; CelebrationControl.RequestedTheme = ElementTheme.Default; store.ShowCelebration = false; store.LastCleanOutcome = null; Loc.SetLanguage("zh"); }
+    }
+
+    private async Task VerifyGpuResultsAsync(Action<bool, string> check)
+    {
+        var folder = Directory.CreateTempSubdirectory("Purge-gpu-fixture-");
+        try
+        {
+            var gpu = Directory.CreateDirectory(Path.Combine(folder.FullName, "gpu"));
+            var other = Directory.CreateDirectory(Path.Combine(folder.FullName, "other"));
+            string locked = Path.Combine(gpu.FullName, "locked"), good = Path.Combine(gpu.FullName, "good"),
+                shellLock = Path.Combine(gpu.FullName, "shell-lock"), code = Path.Combine(gpu.FullName, "code"),
+                otherLock = Path.Combine(other.FullName, "locked");
+            foreach (var path in new[] { locked, good, shellLock, code, otherLock }) File.WriteAllText(path, "fixture");
+            var partial = Directory.CreateDirectory(Path.Combine(gpu.FullName, "partial"));
+            File.WriteAllText(Path.Combine(partial.FullName, "child"), "fixture");
+            CacheItem Item(string key, string path) => new() { Entry = new() { Key = key, Mode = "contents", Paths = [path] },
+                Paths = [path], Bytes = 0, LastModified = DateTime.Now };
+            var scope = new PathScope([folder.FullName]);
+            var plan = FileDeleter.CreatePlan([Item("gpu-driver-cache", gpu.FullName), Item("chrome", other.FullName)], [], scope);
+            var called = new List<string>();
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                called.Add(path);
+                if (path == good) { File.Delete(path); return new(0, false, false); }
+                if (path == code) return new(0x7C, false, true);
+                if (path == partial.FullName) File.Move(Path.Combine(partial.FullName, "child"), Path.Combine(folder.FullName, "partially-moved"));
+                return new(0x20, false, true);
+            };
+            using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var run = new CleanProgress(0);
+                var result = FileDeleter.ExecutePlan(plan, scope, run);
+                check(!called.Contains(locked) && File.Exists(locked) && result.MovedCount == 1
+                    && result.SkippedCount == 1 && result.FailedCount == 4 && run.Snapshot.Processed == 6,
+                    "Confirmed GPU sharing is skipped before move and processing continues");
+                check(result.Failures.Single(f => f.Path == locked).Kind.ToString() == "SharingSkipped"
+                    && result.Failures.Single(f => f.Path == shellLock).Kind == CleanFailureKind.Sharing
+                    && result.Failures.Single(f => f.Path == code).Kind == CleanFailureKind.MoveError
+                    && result.Failures.Single(f => f.Path == otherLock).Kind == CleanFailureKind.Sharing
+                    && result.Failures.Single(f => f.Path == partial.FullName) is { Kind: CleanFailureKind.Sharing, MayBePartial: true }
+                    && File.Exists(Path.Combine(folder.FullName, "partially-moved")),
+                    "Only preflight-confirmed GPU files become skips; Shell errors and possible partial directories stay failures");
+            }
+            File.WriteAllText(Path.Combine(partial.FullName, "child"), "fixture");
+            File.Delete(Path.Combine(folder.FullName, "partially-moved"));
+            File.WriteAllText(good, "fixture");
+            using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var unattended = await FileDeleter.CleanAsync([Item("gpu-driver-cache", gpu.FullName)], scope: scope);
+                check(unattended.Failures.Any(f => f.Path == locked && f.Kind.ToString() == "SharingSkipped")
+                    && unattended.MovedCount == 1, "Scheduled cache branch applies the same GPU skip and continues");
+            }
+            var shader = Directory.CreateDirectory(Path.Combine(folder.FullName, "shader"));
+            string replaced = Path.Combine(shader.FullName, "replaced"), aborted = Path.Combine(shader.FullName, "aborted"),
+                lockError = Path.Combine(shader.FullName, "lock-error"), access = Path.Combine(shader.FullName, "access"),
+                shaderLocked = Path.Combine(shader.FullName, "held");
+            foreach (var path in new[] { replaced, aborted, lockError, access, shaderLocked }) File.WriteAllText(path, "fixture");
+            var shaderPlan = FileDeleter.CreatePlan([Item("directx-shader-cache", shader.FullName)], [], scope);
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                if (path == replaced)
+                {
+                    File.Move(path, Path.Combine(folder.FullName, "original"));
+                    File.WriteAllText(path, "replacement");
+                    return new(0x20, false, true);
+                }
+                if (path == aborted) return new(0x20, true, true);
+                if (path == lockError) return new(0x21, false, true);
+                return new(5, false, true);
+            };
+            CleanOutcome uncertain;
+            using (new FileStream(shaderLocked, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                uncertain = FileDeleter.ExecutePlan(shaderPlan, scope, new CleanProgress(0));
+            check(uncertain.SkippedCount == 1 && uncertain.FailedCount == 4
+                && uncertain.Failures.Single(f => f.Path == shaderLocked).Kind == CleanFailureKind.SharingSkipped
+                && uncertain.Failures.Single(f => f.Path == lockError).Kind == CleanFailureKind.Sharing
+                && uncertain.Failures.Single(f => f.Path == replaced).Kind == CleanFailureKind.Sharing
+                && uncertain.Failures.Single(f => f.Path == aborted) is { Kind: CleanFailureKind.Sharing, MayBePartial: true }
+                && uncertain.Failures.Single(f => f.Path == access).Kind == CleanFailureKind.MoveError,
+                "Shader Shell errors, replacement, cancellation and access errors stay failures when prior movement is uncertain");
+        }
+        finally { FileDeleter.TestMoveDetailed = null; folder.Delete(true); }
+    }
+
     private async Task VerifyEmptyingAsync(PurgeStore store, Action<bool, string> check)
     {
         var folder = Directory.CreateTempSubdirectory("Purge-empty-probe-");
@@ -596,9 +743,9 @@ public sealed partial class MainWindow
 
             RecycleBin.TestEmptyAsync = _ => Task.FromResult(new TrashActionResult(1, []));
             var quick = await CleanFixture("quick");
-            var subtitle = (TextBlock)CelebrationControl.FindName("TxtSubtitle");
+            var subtitle = (TextBlock)CelebrationControl.FindName("TxtStatus");
             check(quick is { RecycleBinEmptyRequested: true, RecycleBinEmptied: true }
-                && store.ShowCelebration && subtitle.Text.Contains("回收站已彻底清空"), "Fast automatic empty leaves the actual success in the result");
+                && store.ShowCelebration && subtitle.Text.Contains("回收站已清空"), "Fast automatic empty leaves the actual success in the result");
             store.DismissCelebration();
 
             var pending = new TaskCompletionSource<TrashActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -616,14 +763,14 @@ public sealed partial class MainWindow
             var failed = await CleanFixture("failure");
             check(failed is { RecycleBinEmptyRequested: true, RecycleBinEmptied: false }
                 && failed.Failures.Any(f => f.Reason == "fixture failure")
-                && subtitle.Text.Contains("请查看回收站结果"), "Automatic empty failure remains a failure in the result");
+                && subtitle.Text.Contains("回收站未能完全清空"), "Automatic empty failure remains a failure in the result");
             store.DismissCelebration();
 
             FileDeleter.TestMove = _ => "fixture refusal";
             RecycleBin.TestEmptyAsync = _ => throw new InvalidOperationException("Empty must not run without a move");
             var noMove = await CleanFixture("no-move");
             check(noMove is { MovedCount: 0, RecycleBinEmptyRequested: false, RecycleBinEmptied: false }
-                && noMove.Failures.Count > 0 && !subtitle.Text.Contains("回收站已彻底清空"),
+                && noMove.Failures.Count > 0 && subtitle.Visibility == Visibility.Collapsed,
                 "Failed cleanup does not pretend the Recycle Bin was emptied");
             store.DismissCelebration();
             FileDeleter.TestMove = path => { File.Delete(path); return null; };

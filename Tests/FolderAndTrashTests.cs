@@ -131,6 +131,7 @@ internal static class FolderAndTrashTests
         check("Emptying targets only requested drive roots", emptied.Requested == 1 && emptyRequests.SequenceEqual([@"E:\"]));
         check("No roots can never empty all disks", RecycleBin.EmptyCore([], _ => 100, _ => throw new Exception()).Requested == 0);
         check("Empty bins are skipped", RecycleBin.EmptyCore([@"E:\"], _ => 0, _ => throw new Exception()).Requested == 0);
+        check("An unreadable bin count is reported rather than assumed empty", RecycleBin.EmptyCore([@"E:\"], _ => null, _ => throw new Exception()).Failures.Count == 1);
         check("Native empty failures are reported", RecycleBin.EmptyCore([@"E:\"], _ => 100, _ => unchecked((int)0x80070005)).Failures.Count == 1);
 
         var missingPath = Path.Combine(Path.GetTempPath(), $"PurgeMissing_{Guid.NewGuid():N}");

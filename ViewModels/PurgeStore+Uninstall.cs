@@ -159,7 +159,8 @@ public sealed partial class PurgeStore
                 freedAppBytes + cleanedBytes,
                 uninstalledApps + cleanedCount,
                 movedPaths,
-                failures);
+                failures,
+                IsMixedUninstall: true);
 
             if (Settings.EmptyRecycleBinAfterCleaning && cleanedCount > 0)
             {
@@ -168,6 +169,9 @@ public sealed partial class PurgeStore
                 var emptied = await RecycleBin.EmptyAsync(scope.Roots);
                 if (emptied.Failures.Count == 0)
                     outcome = outcome with { RecycleBinEmptied = true };
+                else
+                    outcome = outcome with { Failures = outcome.Failures.Concat(emptied.Failures.Select(f =>
+                        new CleanFailure(Loc.T("Corbeille", "Recycle Bin", "回收站"), f, CleanFailureKind.Emptying))).ToList() };
             }
 
             RecordOutcome(outcome, "uninstall");

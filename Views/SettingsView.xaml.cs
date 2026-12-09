@@ -159,10 +159,8 @@ public sealed partial class SettingsView : UserControl
         TxtHistoryEmpty.Text = Loc.T("Aucun nettoyage effectué pour le moment.", "No cleanups recorded yet.");
         var history = PurgeStore.Shared.History;
         long lifetime = history.Entries.Sum(entry => entry.FreedBytes);
-        var comparison = SizeComparisonCatalog.Describe(lifetime);
         TxtLifetimeTotal.Text = lifetime > 0
-            ? $"{Loc.T("Volume nettoyé (Corbeille comprise) :", "Volume cleaned (including Recycle Bin):")} {ByteFormatter.Format(lifetime)}"
-                + (comparison is { } c ? $" ({c.Label})" : "")
+            ? $"{Loc.T("Volume traité enregistré (estimation) :", "Recorded processed size (estimate):", "记录的处理量（估算）：")} {ByteFormatter.Format(lifetime)}"
             : "";
         // HistoryEntry does not raise property changes. Recreate the item
         // templates so computed summaries use the newly selected locale.

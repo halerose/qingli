@@ -17,15 +17,21 @@ public static partial class RecycleBin
         TestEmptyAsync is { } test ? test(roots) :
 #endif
         Task.Run(() =>
-        EmptyCore(roots, Count, root => SHEmptyRecycleBin(IntPtr.Zero, root, 1 | 2 | 4)));
+        EmptyCore(roots, CountKnown, root => SHEmptyRecycleBin(IntPtr.Zero, root, 1 | 2 | 4)));
 
-    internal static TrashActionResult EmptyCore(IEnumerable<string> roots, Func<string, long> size, Func<string, int> empty)
+    internal static TrashActionResult EmptyCore(IEnumerable<string> roots, Func<string, long?> size, Func<string, int> empty)
     {
         var failures = new List<string>();
         int requested = 0;
         foreach (var root in ValidRoots(roots))
         {
-            if (size(root) == 0) continue;
+            long? count = size(root);
+            if (count is null)
+            {
+                failures.Add($"{root} — {PurgeWin.Utilities.Loc.T("Impossible de vérifier la Corbeille", "Could not check Recycle Bin", "无法检查回收站")}");
+                continue;
+            }
+            if (count == 0) continue;
             int result = empty(root);
             if (result < 0) failures.Add($"{root} (0x{result:X8})");
             else requested++;

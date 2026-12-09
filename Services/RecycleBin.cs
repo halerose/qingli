@@ -131,14 +131,16 @@ public static partial class RecycleBin
         }
     }
 
-    public static long Count(string rootPath)
+    public static long Count(string rootPath) => CountKnown(rootPath) ?? 0;
+
+    internal static long? CountKnown(string rootPath)
     {
         if (IntPtr.Size == 8)
         {
             var info = new SHQUERYRBINFO64 { cbSize = Marshal.SizeOf<SHQUERYRBINFO64>() };
-            return SHQueryRecycleBin64(rootPath, ref info) == 0 ? info.i64NumItems : 0;
+            return SHQueryRecycleBin64(rootPath, ref info) == 0 ? info.i64NumItems : null;
         }
         var small = new SHQUERYRBINFO32 { cbSize = Marshal.SizeOf<SHQUERYRBINFO32>() };
-        return SHQueryRecycleBin32(rootPath, ref small) == 0 ? small.i64NumItems : 0;
+        return SHQueryRecycleBin32(rootPath, ref small) == 0 ? small.i64NumItems : null;
     }
 }

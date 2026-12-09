@@ -3,60 +3,35 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:c="using:PurgeWin.Controls">
-
-  <Grid Background="#66000000">
-    <Border HorizontalAlignment="Center" VerticalAlignment="Center"
-            Width="440" Padding="32,28"
-            Background="{ThemeResource SurfaceCard}"
-            BorderBrush="{ThemeResource BorderSubtle}"
-            BorderThickness="1"
+  <Grid Background="#66000000" Padding="16">
+    <Border HorizontalAlignment="Stretch" VerticalAlignment="Center" MaxWidth="440"
+            Padding="24" Background="{ThemeResource SurfaceCard}"
+            BorderBrush="{ThemeResource BorderSubtle}" BorderThickness="1"
             CornerRadius="{StaticResource RadiusXl}">
-      <StackPanel HorizontalAlignment="Center" Spacing="14">
-        <Border Width="54" Height="54" HorizontalAlignment="Center"
-                Background="{ThemeResource StatusSafeFill}"
-                CornerRadius="27">
-          <FontIcon Glyph="&#xE73E;" FontSize="24"
-                    Foreground="{ThemeResource StatusSafeText}"
-                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        </Border>
-
-        <StackPanel Spacing="4" HorizontalAlignment="Center">
-          <TextBlock x:Name="TxtFreedBytes" Text="1.2 Go"
-                     Style="{StaticResource DisplayText}"
-                     HorizontalAlignment="Center"/>
-          <TextBlock x:Name="TxtSubtitle" Text="déplacés dans la Corbeille"
-                     Style="{StaticResource HeadlineText}"
-                     Foreground="{ThemeResource TextSecondary}"
-                     TextWrapping="Wrap" TextAlignment="Center" MaxWidth="380"
-                     HorizontalAlignment="Center"/>
-          <TextBlock x:Name="TxtItemCount" Text="14 éléments nettoyés"
-                     Style="{StaticResource CalloutText}"
-                     Foreground="{ThemeResource TextTertiary}"
-                     HorizontalAlignment="Center"/>
-        </StackPanel>
-
-        <Border x:Name="ComparisonChip" Background="{ThemeResource FillSecondary}" CornerRadius="14" Padding="12,5" HorizontalAlignment="Center" Visibility="Collapsed">
-          <TextBlock x:Name="TxtComparison" Style="{StaticResource CalloutText}" FontWeight="SemiBold"/>
-        </Border>
-
-        <Border x:Name="SkippedBanner" Background="{ThemeResource StatusCheckFill}" CornerRadius="{StaticResource RadiusMd}" Padding="14,10" HorizontalAlignment="Stretch" Visibility="Collapsed">
-          <ScrollViewer MaxHeight="210" VerticalScrollBarVisibility="Auto">
-            <StackPanel Spacing="6">
-              <TextBlock x:Name="TxtSkippedSummary" Style="{StaticResource MetadataText}" Foreground="{ThemeResource StatusCheckText}" TextWrapping="Wrap"/>
-              <Expander x:Name="FailureDetails">
-                <TextBlock x:Name="TxtFailureDetails" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="12" HorizontalAlignment="Stretch">
+          <TextBlock x:Name="TxtTitle" Style="{StaticResource HeadlineText}" TextWrapping="Wrap"/>
+          <TextBlock x:Name="TxtFreedBytes" Style="{StaticResource DisplayText}" TextWrapping="Wrap"/>
+          <TextBlock x:Name="TxtSubtitle" Style="{StaticResource CalloutText}"
+                     Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
+          <TextBlock x:Name="TxtItemCount" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
+          <TextBlock x:Name="TxtStatus" Style="{StaticResource CalloutText}" TextWrapping="Wrap" Visibility="Collapsed"/>
+          <Border x:Name="SkippedBanner" Background="{ThemeResource StatusCheckFill}"
+                  CornerRadius="{StaticResource RadiusMd}" Padding="14,10" Visibility="Collapsed">
+            <StackPanel Spacing="8">
+              <TextBlock x:Name="TxtSkippedSummary" Style="{StaticResource MetadataText}"
+                         Foreground="{ThemeResource StatusCheckText}" TextWrapping="Wrap"/>
+              <Expander x:Name="FailureDetails" HorizontalAlignment="Stretch">
+                <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <TextBlock x:Name="TxtFailureDetails" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                </ScrollViewer>
               </Expander>
             </StackPanel>
-          </ScrollViewer>
-        </Border>
-
-        <TextBlock x:Name="TxtTagline" Style="{StaticResource MetadataText}" HorizontalAlignment="Center"/>
-
-        <c:PurgeButton x:Name="BtnDone" Role="Primary" Size="Regular"
-                       Content="Terminé" Width="140"
-                       HorizontalAlignment="Center"
-                       Click="BtnDone_Click" Margin="0,4,0,0"/>
-      </StackPanel>
+          </Border>
+          <c:PurgeButton x:Name="BtnDone" Role="Primary" Size="Regular" HorizontalAlignment="Right"
+                         Click="BtnDone_Click" Margin="0,4,0,0"/>
+        </StackPanel>
+      </ScrollViewer>
     </Border>
   </Grid>
 </UserControl>

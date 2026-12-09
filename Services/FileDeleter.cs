@@ -27,6 +27,7 @@ public static class FileDeleter
         var moves = new List<CleanMove>();
         var failures = new List<CleanFailure>();
         long freed = 0;
+        int skipped = 0, failed = 0;
 
         foreach (var item in run?.Track(items, i => i.Title) ?? items)
         {
@@ -38,9 +39,11 @@ public static class FileDeleter
                 var result = CleanCacheTarget(item, target, scope, ref freed, moved, failures, run);
                 AnnotateFailures(failures, start, CacheSource(item), item.Entry.Key, true, result);
                 if (result == TargetResult.Moved) moves.Add(new(target.FullName, CacheSource(item), item.Entry.Key, true));
+                else if (result == TargetResult.Skipped) skipped++;
+                else failed++;
             }
         }
-        return new CleanOutcome(freed, moved.Count, moved, failures, Moves: moves);
+        return new CleanOutcome(freed, moved.Count, moved, failures, SkippedCount: skipped, FailedCount: failed, Moves: moves);
     }
 
     private static CleanOutcome CleanDirectPaths(List<(string Title, string Path)> targets, IProgress<string>? progress,
@@ -50,6 +53,7 @@ public static class FileDeleter
         var moves = new List<CleanMove>();
         var failures = new List<CleanFailure>();
         long freed = 0;
+        int skipped = 0, failed = 0;
 
         foreach (var (title, rawPath) in run?.Track(targets, t => t.Title) ?? targets)
         {
@@ -58,8 +62,10 @@ public static class FileDeleter
             var result = CleanDirectTarget(rawPath, scope, duplicateKeepers, gitWorktrees, ref freed, moved, failures, run);
             AnnotateFailures(failures, start, SourceForPath(title, rawPath), null, false, result);
             if (result == TargetResult.Moved) moves.Add(new(moved[^1], SourceForPath(title, rawPath)));
+            else if (result == TargetResult.Skipped) skipped++;
+            else failed++;
         }
-        return new CleanOutcome(freed, moved.Count, moved, failures, Moves: moves);
+        return new CleanOutcome(freed, moved.Count, moved, failures, SkippedCount: skipped, FailedCount: failed, Moves: moves);
     }
 
     private enum TargetResult { Moved, Skipped, Failed }
@@ -81,7 +87,8 @@ public static class FileDeleter
                 failures.Add(new(target.FullName, DeletionSafetyPolicy.Describe(decision)));
             return TargetResult.Skipped;
         }
-        return MoveOne(target, ref freed, moved, failures, run, identity, checkIdentity, token);
+        return MoveOne(target, ref freed, moved, failures, run, identity, checkIdentity, token,
+            item.Entry.Key is "gpu-driver-cache" or "directx-shader-cache");
     }
 
     private static TargetResult CleanDirectTarget(string rawPath, PathScope? scope,
@@ -131,11 +138,22 @@ public static class FileDeleter
     }
 
     private static TargetResult MoveOne(FileSystemInfo target, ref long freed, List<string> moved, List<CleanFailure> failures, CleanProgress? run,
-        CleanTargetIdentity? identity = null, bool checkIdentity = false, CancellationToken token = default)
+        CleanTargetIdentity? identity = null, bool checkIdentity = false, CancellationToken token = default, bool graphicsCache = false)
     {
         try
         {
             if (checkIdentity && !MatchesInventory(target.FullName, identity, failures)) return TargetResult.Skipped;
+            // Probe only explicitly catalogued graphics-cache files. Do it before
+            // measuring them; a held file may not be readable for measurement.
+            CleanTargetIdentity? original = graphicsCache && target is FileInfo
+                ? (checkIdentity ? identity : CleanTargetIdentity.Read(target.FullName)) : null;
+            if (!token.IsCancellationRequested && original is not null
+                && CleanTargetIdentity.DeleteSharingConflict(target.FullName) is int conflict
+                && CleanTargetIdentity.Read(target.FullName) == original)
+            {
+                failures.Add(new(target.FullName, "", CleanFailureKind.SharingSkipped, conflict));
+                return TargetResult.Skipped;
+            }
             if (target is DirectoryInfo) run?.SetStage(CleanStage.Measuring);
             var size = FolderSizing.MeasureEntry(target);
             if (checkIdentity && !MatchesInventory(target.FullName, identity, failures)) return TargetResult.Skipped;
@@ -163,6 +181,8 @@ public static class FileDeleter
                 moved.Add(target.FullName);
                 return TargetResult.Moved;
             }
+            // An unchanged source after Shell returns does not prove that Shell
+            // made no copy or partial change. Keep such errors as failures.
             var kind = moveResult.ErrorCode is 0x20 or 0x21 ? CleanFailureKind.Sharing
                 : moveResult.ErrorCode != 0 ? CleanFailureKind.MoveError : CleanFailureKind.PartialMove;
             failures.Add(new CleanFailure(target.FullName, RecycleBin.DescribeMove(moveResult) ?? "", kind,

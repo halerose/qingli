@@ -113,6 +113,8 @@ public sealed class HistoryEntry
     public List<string> Skipped { get; set; } = [];
     public List<CleanFailure> Failures { get; set; } = [];
     public List<CleanMove> Moves { get; set; } = [];
+    public int? SkippedCount { get; set; }
+    public int? FailedCount { get; set; }
 
     [JsonIgnore]
     public string DateText => Date.ToString(Loc.CurrentLanguage switch
@@ -123,7 +125,7 @@ public sealed class HistoryEntry
     }, Loc.FormattingCulture);
 
     [JsonIgnore]
-    public string FreedText => ByteFormatter.Format(FreedBytes);
+    public string FreedText => "≈ " + ByteFormatter.Format(FreedBytes);
 
     [JsonIgnore]
     public string SummaryText
@@ -138,13 +140,14 @@ public sealed class HistoryEntry
                 "optimization" => Loc.T("Maintenance système", "System maintenance"),
                 _ => Loc.T("Nettoyage manuel", "Manual clean")
             };
-            if (RecycleBinEmptied) return Loc.Format($"{ItemCount} éléments nettoyés · Corbeille vidée définitivement · {mode}",
-                $"{ItemCount} items cleaned · Recycle Bin permanently emptied · {mode}");
-            if (RecycleBinEmptyRequested) return Loc.Format($"{ItemCount} éléments nettoyés · Vidage partiel de la Corbeille · {mode}",
-                $"{ItemCount} items cleaned · Recycle Bin partially emptied · {mode}");
-            return Loc.Format(
-                $"{ItemCount} élément{(ItemCount > 1 ? "s" : "")} envoyé{(ItemCount > 1 ? "s" : "")} à la Corbeille · {mode}",
-                $"{ItemCount} item{(ItemCount > 1 ? "s" : "")} moved to Recycle Bin · {mode}");
+            if (Trigger == "optimization") return Loc.T($"{ItemCount} tâche(s) de maintenance · {mode}",
+                $"{ItemCount} maintenance task(s) · {mode}", $"{ItemCount} 项维护任务 · {mode}");
+            string count = Trigger == "uninstall"
+                ? Loc.T($"{ItemCount} élément(s) traité(s)", $"{ItemCount} item(s) processed", $"已处理 {ItemCount} 项")
+                : Loc.T($"{ItemCount} élément(s) déplacé(s) vers la Corbeille", $"{ItemCount} item(s) moved to Recycle Bin", $"{ItemCount} 项已移入回收站");
+            string status = RecycleBinEmptied ? Loc.T(" · Corbeille vidée", " · Recycle Bin emptied", " · 回收站已清空")
+                : RecycleBinEmptyRequested ? Loc.T(" · Corbeille non entièrement vidée", " · Recycle Bin not completely emptied", " · 回收站未能完全清空") : "";
+            return $"{count}{status} · {mode}";
         }
     }
 }

@@ -3,53 +3,52 @@ using PurgeWin.Utilities;
 
 namespace PurgeWin.Services;
 
-/// Formats structured results at display time, independently of the language used to clean.
+/// Formats structured results in the current language, including older history.
 internal static class CleanResultText
 {
-    internal static string Summary(IEnumerable<CleanFailure> failures)
+    private static string? Source(CleanFailure failure)
     {
-        return string.Join("\n", failures.Where(f => f.Kind != CleanFailureKind.Emptying)
-            .GroupBy(f => (f.SourceName, f.IsCache, f.Kind, f.WindowsErrorCode, f.MayBePartial))
-            .Select(g => Describe(g.Key.SourceName, g.Key.IsCache, g.Key.Kind, g.Key.WindowsErrorCode, g.Key.MayBePartial, g.Count())));
+        if (failure.IsCache && !string.IsNullOrWhiteSpace(failure.SourceKey))
+        {
+            var key = failure.SourceKey;
+            return RunningAppDetector.DisplayNameFor(key)
+                ?? CacheCatalog.Entries.FirstOrDefault(e => e.Key == key)?.DisplayName
+                ?? failure.SourceName;
+        }
+        return failure.SourceName;
     }
 
-    private static string Describe(string? source, bool cache, CleanFailureKind kind, int? code, bool partial, int count)
+    internal static string Summary(IEnumerable<CleanFailure> failures)
     {
-        string subject = string.IsNullOrWhiteSpace(source)
-            ? Loc.T("Éléments", "Items", "相关项目")
-            : cache ? Loc.T($"Cache de {source}", $"{source} cache", $"{source} 的缓存") : source;
-        string line = kind switch
+        var items = failures.Where(f => f.Kind != CleanFailureKind.Emptying).ToList();
+        var lines = new List<string>();
+        foreach (var group in items.GroupBy(Source))
         {
-            CleanFailureKind.Sharing => Loc.T(
-                $"{subject} : {count} élément(s) ou sous-élément(s) occupé(s). Programme non identifié.",
-                $"{subject}: {count} item(s) have a file or child in use. The occupying program could not be identified.",
-                $"{subject}：{count} 项的文件或子项被占用；未能确认占用程序。"),
-            CleanFailureKind.MoveError => Loc.T(
-                $"{subject} : {count} échec(s) de déplacement Windows (code 0x{code:X}).",
-                $"{subject}: {count} Windows move failure(s) (code 0x{code:X}).",
-                $"{subject}：{count} 项移入失败（Windows 代码 0x{code:X}）。"),
-            CleanFailureKind.PartialMove => Loc.T(
-                $"{subject} : {count} déplacement(s) incomplet(s) ou annulé(s).",
-                $"{subject}: {count} move(s) incomplete or canceled.",
-                $"{subject}：{count} 项移入未完成或已取消。"),
-            CleanFailureKind.Inventory => Loc.T(
-                $"{subject} : {count} problème(s) pendant l'inventaire.",
-                $"{subject}: {count} inventory issue(s).",
-                $"{subject}：盘点时有 {count} 项异常。"),
-            CleanFailureKind.Skipped => Loc.T(
-                $"{subject} : {count} élément(s) ignoré(s).",
-                $"{subject}: {count} item(s) skipped.",
-                $"{subject}：跳过 {count} 项。"),
-            _ => Loc.T($"{subject} : {count} problème(s).", $"{subject}: {count} issue(s).", $"{subject}：{count} 项异常。")
-        };
-        return partial ? line + " " + Loc.T("Un déplacement partiel est possible.",
-            "Some contents may have moved.", "其中内容可能已部分移入。") : line;
+            string subject = string.IsNullOrWhiteSpace(group.Key)
+                ? Loc.T("Autres éléments", "Other items", "其他项目") : group.Key!;
+            int occupied = group.Count(f => f.Kind == CleanFailureKind.SharingSkipped);
+            int skipped = group.Count(f => f.Kind == CleanFailureKind.Skipped);
+            int inventory = group.Count(f => f.Kind == CleanFailureKind.Inventory);
+            int failed = group.Count() - occupied - skipped - inventory;
+            var parts = new List<string>();
+            if (occupied > 0) parts.Add(Loc.T($"{occupied} ignoré(s), car occupé(s)", $"{occupied} skipped because in use", $"{occupied} 项因占用跳过"));
+            if (skipped > 0) parts.Add(Loc.T($"{skipped} ignoré(s)", $"{skipped} skipped", $"跳过 {skipped} 项"));
+            if (failed > 0) parts.Add(Loc.T($"{failed} non nettoyé(s)", $"{failed} not cleaned", $"{failed} 项未清理"));
+            if (inventory > 0) parts.Add(Loc.T($"{inventory} problème(s) d’inventaire", $"{inventory} inventory issue(s)", $"盘点有 {inventory} 项异常"));
+            lines.Add(subject + Loc.T(" : ", ": ", "：") + string.Join(Loc.T(" · ", " · ", "，"), parts));
+        }
+        if (items.Any(f => f.MayBePartial))
+            lines.Add(Loc.T("Certains contenus ont peut-être été déplacés en partie.",
+                "Some contents may have been moved partially.", "部分文件可能已移入回收站。"));
+        return string.Join("\n", lines);
     }
 
     internal static string Detail(CleanFailure failure)
     {
         string reason = failure.Kind switch
         {
+            CleanFailureKind.SharingSkipped => Loc.T($"Ignoré : fichier occupé (0x{failure.WindowsErrorCode:X})",
+                $"Skipped: file in use (0x{failure.WindowsErrorCode:X})", $"因文件占用跳过（0x{failure.WindowsErrorCode:X}）"),
             CleanFailureKind.Sharing => Loc.T($"Fichier ou sous-élément occupé ; programme non identifié (0x{failure.WindowsErrorCode:X})",
                 $"File or child in use; occupying program unidentified (0x{failure.WindowsErrorCode:X})",
                 $"文件或子项被占用；未能确认占用程序（0x{failure.WindowsErrorCode:X}）"),
@@ -58,6 +57,10 @@ internal static class CleanResultText
             CleanFailureKind.PartialMove => Loc.T("Déplacement incomplet ou annulé", "Move incomplete or canceled", "移入未完成或已取消"),
             _ => failure.Reason
         };
-        return $"{failure.Path} — {reason}";
+        string? sourceName = Source(failure);
+        var source = string.IsNullOrWhiteSpace(sourceName) ? "" : sourceName + " — ";
+        var partial = failure.MayBePartial ? " " + Loc.T("Le contenu a peut-être été déplacé en partie.",
+            "Some contents may have moved.", "其中内容可能已部分移入。") : "";
+        return $"{source}{failure.Path} — {reason}{partial}";
     }
 }

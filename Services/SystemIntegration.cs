@@ -90,6 +90,8 @@ public static class SystemIntegration
         var dev = await FileDeleter.CleanPathsAsync(devPaths, scope: scope);
         var outcome = new CleanOutcome(caches.FreedBytes + dev.FreedBytes, caches.MovedCount + dev.MovedCount,
             caches.MovedPaths.Concat(dev.MovedPaths).ToList(), caches.Failures.Concat(dev.Failures).ToList(),
+            SkippedCount: (caches.SkippedCount ?? 0) + (dev.SkippedCount ?? 0),
+            FailedCount: (caches.FailedCount ?? 0) + (dev.FailedCount ?? 0),
             Moves: (caches.Moves ?? []).Concat(dev.Moves ?? []).ToList());
         if (settings.EmptyRecycleBinAfterCleaning && outcome.MovedCount > 0)
         {
@@ -101,7 +103,7 @@ public static class SystemIntegration
                 Failures = outcome.Failures.Concat(empty.Failures.Select(f => new CleanFailure(Loc.T("Corbeille", "Recycle Bin"), f, CleanFailureKind.Emptying))).ToList(),
             };
         }
-        if (outcome.MovedCount > 0 || outcome.Failures.Count > 0)
+        if (outcome.MovedCount > 0 || outcome.Failures.Count > 0 || outcome.SkippedCount > 0)
         {
             history.Entries.Insert(0, new HistoryEntry
             {
@@ -109,6 +111,8 @@ public static class SystemIntegration
                 Trigger = "scheduled",
                 FreedBytes = outcome.FreedBytes,
                 ItemCount = outcome.MovedCount,
+                SkippedCount = outcome.SkippedCount,
+                FailedCount = outcome.FailedCount,
                 RecycleBinEmptied = outcome.RecycleBinEmptied,
                 RecycleBinEmptyRequested = outcome.RecycleBinEmptyRequested,
                 Moved = outcome.MovedPaths.ToList(),

@@ -208,7 +208,8 @@ public sealed partial class PurgeStore
         History.Entries.Insert(0, new() { Date = DateTime.Now, Trigger = trigger, FreedBytes = outcome.FreedBytes,
             RecycleBinEmptied = outcome.RecycleBinEmptied,
             RecycleBinEmptyRequested = outcome.RecycleBinEmptyRequested,
-            ItemCount = outcome.MovedCount, Moved = outcome.MovedPaths.ToList(),
+            ItemCount = outcome.MovedCount, SkippedCount = outcome.SkippedCount, FailedCount = outcome.FailedCount,
+            Moved = outcome.MovedPaths.ToList(),
             Skipped = outcome.Failures.Select(CleanResultText.Detail).ToList(),
             Failures = outcome.Failures.ToList(), Moves = outcome.Moves?.ToList() ?? [] });
         AppData.Save("history.json", History);
