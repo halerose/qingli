@@ -39,6 +39,7 @@ public sealed partial class MainWindow
             await CleanupProgress.VerifyProgressAsync(store, DetailHost, Check);
             await VerifyEmptyingAsync(store, Check);
             await VerifyRunningConfirmationAsync(Check);
+            await VerifyEntryPointsAsync(store, Check);
             await VerifyMixedResultsAsync(store, Check);
 
             var folder = Directory.CreateTempSubdirectory("Purge-clean-progress-");
@@ -261,15 +262,15 @@ public sealed partial class MainWindow
     {
         int closeRequests = 0;
         bool defaultUnchecked = false;
-        var app = new RunningAppDetector.RunningAppInfo("chrome", "Google Chrome", ["chrome"]);
+        var app = new RunningAppDetector.RunningAppInfo("Google Chrome", 1, 1);
         var candidate = new DeletionConfirmDialog.Candidate("Google Chrome", "fixture", 1, SafetyLevel.Safe, "chrome");
         try
         {
-            DeletionConfirmDialog.TestFindRunning = _ => [app];
+            DeletionConfirmDialog.TestFindRunning = _ => { var snapshot = new RunningAppDetector.Snapshot(); snapshot.Items.Add(app); return snapshot; };
             DeletionConfirmDialog.TestClose = _ => { closeRequests++; return Task.FromResult(true); };
             DeletionConfirmDialog.TestShow = dlg =>
             {
-                var panel = (StackPanel)dlg.Content;
+                var panel = (StackPanel)((ScrollViewer)dlg.Content).Content;
                 var warning = panel.Children.OfType<Border>().Select(b => b.Child).OfType<StackPanel>().First();
                 var box = warning.Children.OfType<CheckBox>().Single();
                 defaultUnchecked = box.IsChecked == false;
@@ -280,7 +281,7 @@ public sealed partial class MainWindow
             check(defaultUnchecked && continued && closeRequests == 0, "Default confirmation continues without requesting closure");
             DeletionConfirmDialog.TestShow = dlg =>
             {
-                var panel = (StackPanel)dlg.Content;
+                var panel = (StackPanel)((ScrollViewer)dlg.Content).Content;
                 var warning = panel.Children.OfType<Border>().Select(b => b.Child).OfType<StackPanel>().First();
                 warning.Children.OfType<CheckBox>().Single().IsChecked = true;
                 return Task.FromResult(ContentDialogResult.Primary);
@@ -290,12 +291,199 @@ public sealed partial class MainWindow
             DeletionConfirmDialog.TestShow = _ => Task.FromResult(ContentDialogResult.None);
             bool cancelled = await DeletionConfirmDialog.ConfirmAsync(RootGrid.XamlRoot, [candidate]);
             check(!cancelled && closeRequests == 1, "Cancel does not clean or request closure");
+
+            DeletionConfirmDialog.TestShow = dlg =>
+            {
+                var panel = (StackPanel)((ScrollViewer)dlg.Content).Content;
+                var warning = panel.Children.OfType<Border>().Select(b => b.Child).OfType<StackPanel>().First();
+                warning.Children.OfType<CheckBox>().Single().IsChecked = true;
+                return Task.FromResult(ContentDialogResult.Primary);
+            };
+            check(!await DeletionConfirmDialog.ConfirmAsync(RootGrid.XamlRoot, [candidate], () => false) && closeRequests == 1,
+                "Changed scope blocks both close and cleanup");
+            DeletionConfirmDialog.TestClose = _ => { closeRequests++; return Task.FromResult(true); };
+            int validityChecks = 0;
+            check(!await DeletionConfirmDialog.ConfirmAsync(RootGrid.XamlRoot, [candidate], () => ++validityChecks == 1),
+                "Changed scope during bounded wait blocks cleanup");
+
+            var selected = new CacheItem { Entry = new() { Key = "chrome" }, Paths = [], Bytes = 1, LastModified = DateTime.Now, IsSelected = true };
+            var items = new System.Collections.ObjectModel.ObservableCollection<CacheItem> { selected };
+            using (var guard = new ConfirmationGuard(PurgeStore.Shared, () => true))
+            {
+                guard.Watch(items, selections: true);
+                selected.IsSelected = false;
+                selected.IsSelected = true;
+                check(!guard.IsValid(), "Changing selection invalidates confirmation even if restored");
+            }
+            using (var guard = new ConfirmationGuard(PurgeStore.Shared, () => true))
+            {
+                guard.Watch(items, selections: true);
+                items.Add(new CacheItem { Entry = new(), Paths = [], Bytes = 1, LastModified = DateTime.Now });
+                check(!guard.IsValid(), "Changed target collection invalidates confirmation");
+            }
+            using (var guard = new ConfirmationGuard(PurgeStore.Shared, () => true))
+            {
+                PurgeStore.Shared.InvalidateAnalysis();
+                check(!guard.IsValid(), "Changed drive or scan scope invalidates confirmation");
+            }
+
+            DeletionConfirmDialog.TestFindRunning = _ => new RunningAppDetector.Snapshot();
+            DeletionConfirmDialog.TestShow = dlg =>
+            {
+                var panel = (StackPanel)((ScrollViewer)dlg.Content).Content;
+                check(!panel.Children.OfType<Border>().Select(b => b.Child).OfType<StackPanel>()
+                    .Any(p => p.Children.OfType<CheckBox>().Any()), "Files without associated apps have no exit option");
+                return Task.FromResult(ContentDialogResult.None);
+            };
+            await DeletionConfirmDialog.ConfirmAsync(RootGrid.XamlRoot,
+                [new("Large file", "fixture", 1, SafetyLevel.Medium)]);
+
+            DeletionConfirmDialog.TestFindRunning = _ =>
+            {
+                var snapshot = new RunningAppDetector.Snapshot();
+                snapshot.Items.AddRange(Enumerable.Range(1, 18).Select(i => new RunningAppDetector.RunningAppInfo("测试软件 " + i, i, i + 1)));
+                return snapshot;
+            };
+            DeletionConfirmDialog.TestShow = async dlg =>
+            {
+                dlg.MaxWidth = 340; // Exercise a narrow dialog without changing system display settings.
+                var showing = dlg.ShowAsync().AsTask();
+                await Task.Delay(400);
+                var panel = (StackPanel)((ScrollViewer)dlg.Content).Content;
+                var warning = panel.Children.OfType<Border>().Select(b => b.Child).OfType<StackPanel>().First();
+                var list = warning.Children.OfType<ScrollViewer>().Single();
+                var names = (StackPanel)list.Content;
+                check(names.Children.Count == 18 && ((TextBlock)names.Children[17]).Text.Contains("18 个进程，19 个窗口"),
+                    "Complete long list includes software and instance/window counts");
+                check(dlg.DefaultButton == ContentDialogButton.Primary && list.IsTabStop && list.ScrollableHeight > 0,
+                    "Continue is default and long list can receive focus and scroll");
+                var bitmap = new RenderTargetBitmap();
+                await bitmap.RenderAsync(dlg);
+                var path = Path.Combine(AppData.Folder, "task58-confirmation-zh.png");
+                using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write))
+                using (var random = stream.AsRandomAccessStream())
+                {
+                    var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, random);
+                    encoder.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                        (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, (await bitmap.GetPixelsAsync()).ToArray());
+                    await encoder.FlushAsync();
+                }
+                list.ChangeView(null, list.ScrollableHeight, null, true);
+                await Task.Delay(100);
+                check(list.VerticalOffset > 0, "Long list scrolls to the final software");
+                dlg.Hide();
+                return await showing;
+            };
+            await DeletionConfirmDialog.ConfirmAsync(RootGrid.XamlRoot, [candidate]);
+
+            DeletionConfirmDialog.TestFindRunning = _ => { var snapshot = new RunningAppDetector.Snapshot(); snapshot.Items.Add(app); return snapshot; };
+            int realCloseCalls = 0;
+            DeletionConfirmDialog.TestClose = _ => { realCloseCalls++; return Task.FromResult(true); };
+            DeletionConfirmDialog.TestShow = async dlg =>
+            {
+                var showing = dlg.ShowAsync().AsTask();
+                await Task.Delay(300);
+                var panel = (StackPanel)((ScrollViewer)dlg.Content).Content;
+                var warning = panel.Children.OfType<Border>().Select(b => b.Child).OfType<StackPanel>().First();
+                var box = warning.Children.OfType<CheckBox>().Single();
+                var boxPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(box);
+                ((Microsoft.UI.Xaml.Automation.Provider.IToggleProvider)boxPeer).Toggle();
+                IEnumerable<DependencyObject> Descendants(DependencyObject parent)
+                {
+                    for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                    {
+                        var child = VisualTreeHelper.GetChild(parent, i);
+                        yield return child;
+                        foreach (var nested in Descendants(child)) yield return nested;
+                    }
+                }
+                var button = Descendants(dlg).OfType<Button>().First(b => b.Content?.ToString()?.StartsWith("移入回收站") == true);
+                var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(button);
+                ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
+                return await showing;
+            };
+            check(await DeletionConfirmDialog.ConfirmAsync(RootGrid.XamlRoot, [candidate]) && realCloseCalls == 1,
+                "Actual Chinese checkbox and Move to Recycle Bin button invoke the opt-in request");
+
         }
         finally
         {
             DeletionConfirmDialog.TestFindRunning = null;
             DeletionConfirmDialog.TestShow = null;
             DeletionConfirmDialog.TestClose = null;
+        }
+    }
+
+    private async Task VerifyEntryPointsAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var cache = new CacheItem { Entry = new() { Key = "chrome", Tag = "safe", DisplayNameEn = "Fixture Chrome" },
+            Paths = [Path.Combine(Path.GetTempPath(), "fixture-cache")], Bytes = 1234, LastModified = DateTime.Now, IsSelected = true };
+        var dev = new DevItem { Id = "dev-vscode", Title = "Fixture Code", Subtitle = "fixture", Explanation = "fixture",
+            Paths = [Path.Combine(Path.GetTempPath(), "fixture-dev")], Bytes = 1234, LastModified = DateTime.Now,
+            Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache, IsSelected = true };
+        var large = new LargeFileItem { FullPath = Path.Combine(Path.GetTempPath(), "fixture-large"), Name = "fixture",
+            FolderDisplay = "fixture", Bytes = 1, LastModified = DateTime.Now, Category = LargeFileCategory.Other, IsSelected = true };
+        var cloud = new OneDriveFileItem { FullPath = Path.Combine(Path.GetTempPath(), "fixture-cloud"), Name = "fixture",
+            FolderDisplay = "fixture", Bytes = 1, LastModified = DateTime.Now, Category = LargeFileCategory.Other, IsSelected = true };
+        int dialogs = 0, closes = 0;
+        string[] seenKeys = [];
+        bool hasExitOption = false, overviewDefault = false;
+        try
+        {
+            store.CacheItems.Add(cache); store.DevItems.Add(dev);
+            store.LargeFileItems.Add(large); store.OneDriveItems.Add(cloud);
+            DeletionConfirmDialog.TestFindRunning = keys =>
+            {
+                seenKeys = keys.ToArray();
+                var snapshot = new RunningAppDetector.Snapshot();
+                if (seenKeys.Length > 0) snapshot.Items.Add(new("Fixture App", 1, 1));
+                return snapshot;
+            };
+            DeletionConfirmDialog.TestClose = _ => { closes++; return Task.FromResult(true); };
+            DeletionConfirmDialog.TestShow = dlg =>
+            {
+                dialogs++;
+                overviewDefault = dlg.DefaultButton == ContentDialogButton.Secondary && dlg.PrimaryButtonText == "请求退出并清理"
+                    && dlg.SecondaryButtonText == "不关闭，继续清理" && dlg.CloseButtonText == "取消";
+                var outer = (ScrollViewer)dlg.Content;
+                var content = outer.Content;
+                var warning = content is Border b ? (StackPanel)b.Child :
+                    ((StackPanel)content).Children.OfType<Border>().Select(x => x.Child).OfType<StackPanel>().FirstOrDefault();
+                hasExitOption = warning?.Children.OfType<ScrollViewer>().Any() == true;
+                return Task.FromResult(ContentDialogResult.None);
+            };
+            async Task Invoke(AppTab tab, string buttonName)
+            {
+                store.SelectedTab = tab;
+                await Task.Delay(120);
+                var view = (FrameworkElement)DetailHost.Children.Single();
+                var button = (Button)view.FindName(buttonName);
+                check(button.IsEnabled, tab + " action is enabled for fixture selection");
+                var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(button);
+                ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
+                await Task.Delay(100);
+            }
+            await Invoke(AppTab.AppCaches, "BtnCleanSelected");
+            check(dialogs == 1 && seenKeys.SequenceEqual(["chrome"]) && hasExitOption, "App Caches action shows its associated application");
+            await Invoke(AppTab.DevTools, "CleanSelectedBtn");
+            check(dialogs == 2 && seenKeys.SequenceEqual(["dev-vscode"]) && hasExitOption, "Dev Tools action shows its associated application");
+            await Invoke(AppTab.Overview, "BtnCleanSafe");
+            check(dialogs == 3 && seenKeys.Contains("chrome") && seenKeys.Contains("dev-vscode") && hasExitOption && overviewDefault,
+                "Overview action shows the same list with continue as default");
+            await Invoke(AppTab.LargeFiles, "CleanSelectedBtn");
+            check(dialogs == 4 && seenKeys.Length == 0 && !hasExitOption, "Large Files has no exit action without associations");
+            await Invoke(AppTab.OneDrive, "CleanSelectedBtn");
+            check(dialogs == 5 && seenKeys.Length == 0 && !hasExitOption && closes == 0,
+                "OneDrive has no exit action without associations; cancellation sends no requests");
+        }
+        finally
+        {
+            DeletionConfirmDialog.TestFindRunning = null;
+            DeletionConfirmDialog.TestShow = null;
+            DeletionConfirmDialog.TestClose = null;
+            store.CacheItems.Remove(cache); store.DevItems.Remove(dev);
+            store.LargeFileItems.Remove(large); store.OneDriveItems.Remove(cloud);
+            store.SelectedTab = AppTab.Overview;
         }
     }
 

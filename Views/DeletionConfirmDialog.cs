@@ -13,13 +13,13 @@ namespace PurgeWin.Views;
 public static class DeletionConfirmDialog
 {
 #if PURGE_UX_TEST
-    internal static Func<IEnumerable<string>, List<RunningAppDetector.RunningAppInfo>>? TestFindRunning { get; set; }
+    internal static Func<IEnumerable<string>, RunningAppDetector.Snapshot>? TestFindRunning { get; set; }
     internal static Func<ContentDialog, Task<ContentDialogResult>>? TestShow { get; set; }
-    internal static Func<IEnumerable<RunningAppDetector.RunningAppInfo>, Task<bool>>? TestClose { get; set; }
+    internal static Func<RunningAppDetector.Snapshot, Task<bool>>? TestClose { get; set; }
 #endif
     public sealed record Candidate(string Title, string Subtitle, long Bytes, SafetyLevel Level, string? CacheKey = null);
 
-    public static async Task<bool> ConfirmAsync(XamlRoot? xamlRoot, IReadOnlyList<Candidate> candidates)
+    public static async Task<bool> ConfirmAsync(XamlRoot? xamlRoot, IReadOnlyList<Candidate> candidates, Func<bool>? stillValid = null)
     {
         if (xamlRoot is null || candidates.Count == 0) return false;
 
@@ -27,12 +27,12 @@ public static class DeletionConfirmDialog
         int checkCount = candidates.Count(c => c.Level != SafetyLevel.Safe);
         var keys = candidates.Select(c => c.CacheKey).OfType<string>();
 #if PURGE_UX_TEST
-        var runningApps = TestFindRunning is { } find ? find(keys) : RunningAppDetector.FindRunning(keys);
+        using var runningApps = TestFindRunning is { } find ? find(keys) : RunningAppDetector.FindRunning(keys);
 #else
-        var runningApps = RunningAppDetector.FindRunning(keys);
+        using var runningApps = RunningAppDetector.FindRunning(keys);
 #endif
 
-        var rootPanel = new StackPanel { Spacing = 12, MinWidth = 440, MaxWidth = 520 };
+        var rootPanel = new StackPanel { Spacing = 12, MaxWidth = 520 };
 
         rootPanel.Children.Add(new TextBlock
         {
@@ -45,39 +45,8 @@ public static class DeletionConfirmDialog
         });
 
         CheckBox? closeRunningCheck = null;
-        if (runningApps.Count > 0)
-        {
-            var names = string.Join(", ", runningApps.Select(r => r.AppName));
-            var appStack = new StackPanel { Spacing = 6 };
-            appStack.Children.Add(new TextBlock
-            {
-                Text = Loc.T(
-                    $"Applications associées en cours : {names}. Elles utilisent peut-être ce cache.",
-                    $"Associated applications are running: {names}. They may be using this cache.",
-                    $"关联应用正在运行：{names}。它们可能正在使用这些缓存。"),
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = ThemeBrushes.Get("StatusCheckText"),
-            });
-            closeRunningCheck = new CheckBox
-            {
-                IsChecked = false,
-                FontSize = 12,
-                Content = Loc.T(
-                    "Demander la fermeture normale de ces applications avant le nettoyage",
-                    "Request these applications to close normally before cleaning",
-                    "清理前请求这些应用正常退出"),
-            };
-            appStack.Children.Add(closeRunningCheck);
-            rootPanel.Children.Add(new Border
-            {
-                Background = ThemeBrushes.Get("StatusCheckFill"),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12, 8, 12, 8),
-                Child = appStack,
-            });
-        }
+        if (runningApps.Apps.Count > 0)
+            rootPanel.Children.Add(CreateRunningAppsPanel(runningApps.Apps, true, out closeRunningCheck));
 
         if (checkCount > 0)
         {
@@ -159,7 +128,8 @@ public static class DeletionConfirmDialog
             Title = Loc.Format(
                 $"Envoyer {candidates.Count} élément{(candidates.Count > 1 ? "s" : "")} ({ByteFormatter.Format(totalBytes)}) à la Corbeille ?",
                 $"Move {candidates.Count} item{(candidates.Count > 1 ? "s" : "")} ({ByteFormatter.Format(totalBytes)}) to Recycle Bin?"),
-            Content = rootPanel,
+            Content = new ScrollViewer { Content = rootPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = Math.Max(120, xamlRoot.Size.Height - 200) },
             PrimaryButtonText = Loc.Format(
                 $"Envoyer à la Corbeille ({ByteFormatter.Format(totalBytes)})",
                 $"Move to Recycle Bin ({ByteFormatter.Format(totalBytes)})"),
@@ -193,14 +163,57 @@ public static class DeletionConfirmDialog
             TestShow is { } show ? await show(dlg) :
 #endif
             await dlg.ShowAsync();
-        if (result != ContentDialogResult.Primary) return false;
+        if (result != ContentDialogResult.Primary || (stillValid is not null && !stillValid())) return false;
         store.SetAutoEmptyRecycleBin(empty.IsChecked == true);
-        if (closeRunningCheck?.IsChecked == true && runningApps.Count > 0)
+        if (closeRunningCheck?.IsChecked == true && runningApps.Apps.Count > 0)
 #if PURGE_UX_TEST
-            return TestClose is { } close ? await close(runningApps) : await store.WaitForCleaningAppsAsync(runningApps);
+            return (TestClose is { } close ? await close(runningApps) : await store.WaitForCleaningAppsAsync(runningApps))
+                && (stillValid is null || stillValid());
 #else
-            return await store.WaitForCleaningAppsAsync(runningApps);
+            return await store.WaitForCleaningAppsAsync(runningApps) && (stillValid is null || stillValid());
 #endif
         return true;
     }
+    internal static Border CreateRunningAppsPanel(IReadOnlyList<RunningAppDetector.RunningAppInfo> apps,
+        bool withCheckBox, out CheckBox? closeCheck)
+    {
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = Loc.T("Ces applications associées sont ouvertes et utilisent peut-être les caches sélectionnés :",
+                "These associated applications are running and may be using the selected caches:",
+                "以下关联软件正在运行，可能正在使用所选缓存："),
+            TextWrapping = TextWrapping.Wrap, FontSize = 12, FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeBrushes.Get("StatusCheckText"),
+        });
+        closeCheck = null;
+        if (withCheckBox)
+        {
+            closeCheck = new CheckBox { IsChecked = false, FontSize = 12,
+                Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Loc.T(
+                    "Demander la fermeture normale des applications ci-dessous avant le nettoyage",
+                    "Request a normal close of the applications below before cleaning",
+                    "清理前请求下列软件正常退出") } };
+            panel.Children.Add(closeCheck);
+        }
+        if (apps.Count > 4)
+            panel.Children.Add(new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap,
+                Text = Loc.T($"Faites défiler la liste complète ({apps.Count} applications)",
+                    $"Scroll to view the complete list ({apps.Count} applications)",
+                    $"滚动查看完整名单（共 {apps.Count} 个软件）") });
+        var names = new StackPanel { Spacing = 4 };
+        foreach (var app in apps)
+            names.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12,
+                Text = Loc.T($"{app.AppName} — {app.InstanceCount} processus, {app.WindowCount} fenêtres",
+                    $"{app.AppName} — {app.InstanceCount} processes, {app.WindowCount} windows",
+                    $"{app.AppName} — {app.InstanceCount} 个进程，{app.WindowCount} 个窗口") });
+        var scroll = new ScrollViewer { Content = names, MaxHeight = 130, IsTabStop = true,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Visible, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(scroll,
+            Loc.T("Liste des applications à fermer", "Applications to request closing", "请求退出的软件名单"));
+        panel.Children.Add(scroll);
+        return new Border { Background = ThemeBrushes.Get("StatusCheckFill"), CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 8, 12, 8), Child = panel };
+    }
+
 }

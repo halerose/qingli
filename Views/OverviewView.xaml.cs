@@ -139,36 +139,51 @@ public sealed partial class OverviewView : UserControl
 
     private async void BtnCleanSafe_Click(object sender, RoutedEventArgs e)
     {
-        var keys = Store.CacheItems.Where(i => i.IsSafe).Select(i => i.Entry.Key)
-            .Concat(Store.DevItems.Where(i => i.IsSafe && i.Section == Models.DevSectionKind.GlobalCache).Select(i => i.Id));
-        var running = Services.RunningAppDetector.FindRunning(keys);
-        if (running.Count > 0 && XamlRoot is not null)
+        var caches = Store.CacheItems.Where(i => i.IsSafe).ToList();
+        var dev = Store.DevItems.Where(i => i.IsSafe && i.Section == Models.DevSectionKind.GlobalCache).ToList();
+        using var guard = new ConfirmationGuard(Store, () =>
+            caches.SequenceEqual(Store.CacheItems.Where(i => i.IsSafe)) &&
+            dev.SequenceEqual(Store.DevItems.Where(i => i.IsSafe && i.Section == Models.DevSectionKind.GlobalCache)));
+        guard.Watch(Store.CacheItems, selections: false);
+        guard.Watch(Store.DevItems, selections: false);
+        var keys = caches.Select(i => i.Entry.Key).Concat(dev.Select(i => i.Id));
+#if PURGE_UX_TEST
+        using var running = DeletionConfirmDialog.TestFindRunning is { } find ? find(keys) : Services.RunningAppDetector.FindRunning(keys);
+#else
+        using var running = Services.RunningAppDetector.FindRunning(keys);
+#endif
+        if (running.Apps.Count > 0)
         {
-            var names = string.Join(", ", running.Select(r => r.AppName));
+            if (XamlRoot is null) return;
+            var panel = DeletionConfirmDialog.CreateRunningAppsPanel(running.Apps, false, out _);
             var dlg = new ContentDialog
             {
                 XamlRoot = XamlRoot,
                 RequestedTheme = Theme.ThemeBrushes.IsDarkTheme() ? ElementTheme.Dark : ElementTheme.Light,
-                Title = Loc.T("Applications ouvertes détectées", "Running applications detected"),
-                Content = new TextBlock
-                {
-                    Text = Loc.T(
-                        $"{names} sont en cours d’exécution et utilisent peut-être ces caches. Vous pouvez demander leur fermeture normale ou continuer.",
-                        $"{names} are running and may be using these caches. You can request a normal close or continue.",
-                        $"{names} 正在运行，可能正在使用这些缓存。您可以请求正常退出，或继续清理。"),
-                    TextWrapping = TextWrapping.Wrap,
-                    MaxWidth = 440,
-                },
+                Title = Loc.T("Applications ouvertes détectées", "Running applications detected", "检测到正在运行的软件"),
+                Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    MaxHeight = Math.Max(120, XamlRoot.Size.Height - 200) },
                 PrimaryButtonText = Loc.T("Demander la fermeture et nettoyer", "Request close & clean", "请求退出并清理"),
                 SecondaryButtonText = Loc.T("Nettoyer sans fermer", "Clean without closing", "不关闭，继续清理"),
-                CloseButtonText = Loc.T("Annuler", "Cancel"),
+                CloseButtonText = Loc.T("Annuler", "Cancel", "取消"),
                 DefaultButton = ContentDialogButton.Secondary,
             };
-            var res = await dlg.ShowAsync();
-            if (res == ContentDialogResult.None) return;
-            if (res == ContentDialogResult.Primary && !await Store.WaitForCleaningAppsAsync(running)) return;
+            var res =
+#if PURGE_UX_TEST
+                DeletionConfirmDialog.TestShow is { } show ? await show(dlg) :
+#endif
+                await dlg.ShowAsync();
+            if (res == ContentDialogResult.None || !guard.IsValid()) return;
+            if (res == ContentDialogResult.Primary)
+            {
+#if PURGE_UX_TEST
+                if (!(DeletionConfirmDialog.TestClose is { } close ? await close(running) : await Store.WaitForCleaningAppsAsync(running))) return;
+#else
+                if (!await Store.WaitForCleaningAppsAsync(running)) return;
+#endif
+            }
         }
-        await Store.CleanSafeItemsAsync();
+        if (guard.IsValid()) await Store.CleanSafeItemsAsync();
     }
 
     private void RowAppCaches_Click(object sender, RoutedEventArgs e) =>

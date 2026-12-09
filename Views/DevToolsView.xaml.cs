@@ -83,7 +83,9 @@ public sealed partial class DevToolsView : UserControl
         if (selected.Count == 0) return;
         var candidates = selected.Select(i =>
             new DeletionConfirmDialog.Candidate(i.Title, i.Subtitle, i.Bytes, i.Level, i.Id)).ToList();
-        if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates))
+        using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.DevItems.Where(i => i.IsSelected)));
+        guard.Watch(Store.DevItems, selections: true);
+        if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid) && guard.IsValid())
             await Store.CleanSelectedDevAsync();
     }
 

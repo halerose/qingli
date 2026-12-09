@@ -95,7 +95,9 @@ public sealed partial class LargeFilesView : UserControl
         if (selected.Count == 0) return;
         var candidates = selected.Select(i =>
             new DeletionConfirmDialog.Candidate(i.Name, i.FullPath, i.Bytes, SafetyLevel.Medium)).ToList();
-        if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates))
+        using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.LargeFileItems.Where(i => i.IsSelected)));
+        guard.Watch(Store.LargeFileItems, selections: true);
+        if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid) && guard.IsValid())
             await Store.CleanSelectedLargeFilesAsync();
     }
 

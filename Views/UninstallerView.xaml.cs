@@ -134,7 +134,9 @@ public sealed partial class UninstallerView : UserControl
             return;
         }
 
-        var candidates = Store.UninstallSubTab switch
+        var tab = Store.UninstallSubTab;
+        var candidates = SelectedCandidates();
+        List<DeletionConfirmDialog.Candidate> SelectedCandidates() => Store.UninstallSubTab switch
         {
             UninstallerSubTab.Leftovers => Store.OrphanLeftovers.Where(o => o.IsSelected)
                 .Select(o => new DeletionConfirmDialog.Candidate(o.FolderName, o.FullPath, o.Bytes, SafetyLevel.Medium)).ToList(),
@@ -142,7 +144,10 @@ public sealed partial class UninstallerView : UserControl
                 .Select(c => new DeletionConfirmDialog.Candidate(c.Name, c.Path, c.Bytes, SafetyLevel.Medium)).ToList(),
         };
         if (candidates.Count == 0) return;
-        if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates))
+        using var guard = new ConfirmationGuard(Store, () => Store.UninstallSubTab == tab && candidates.SequenceEqual(SelectedCandidates()));
+        guard.Watch(Store.OrphanLeftovers, selections: true);
+        guard.Watch(Store.CliTools, selections: true);
+        if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid) && guard.IsValid())
             await Store.CleanSelectedUninstallAsync();
     }
 

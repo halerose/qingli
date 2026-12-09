@@ -13,7 +13,7 @@ public sealed partial class PurgeStore
     [ObservableProperty] public partial CleanProgress? ActiveClean { get; internal set; }
     private bool CanClean => !IsScanning && !IsCleaning && ActiveClean is null && HasActiveDrives;
 
-    public async Task<bool> WaitForCleaningAppsAsync(IEnumerable<RunningAppDetector.RunningAppInfo> apps)
+    public async Task<bool> WaitForCleaningAppsAsync(RunningAppDetector.Snapshot apps)
     {
         if (!CanClean) return false;
         var run = new CleanProgress(0);

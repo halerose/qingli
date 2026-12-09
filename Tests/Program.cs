@@ -2,6 +2,12 @@ using System.Net;
 using PurgeWin.Services;
 using PurgeWin.Utilities;
 
+if (args.Contains("--window-fixture"))
+{
+    RunningAppTests.RunFixture(args);
+    return 0;
+}
+
 if (args.Contains("--restore-fixture") || args.Contains("--restore-zero-fixture"))
 {
     var folder = Path.GetFullPath(args[1]);

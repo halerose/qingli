@@ -82,12 +82,15 @@ public sealed partial class AppCachesView : UserControl
 
     private async void BtnCleanSelected_Click(object sender, RoutedEventArgs e)
     {
-        var selected = PurgeStore.Shared.CacheItems.Where(i => i.IsSelected).ToList();
+        var store = PurgeStore.Shared;
+        var selected = store.CacheItems.Where(i => i.IsSelected).ToList();
         if (selected.Count == 0) return;
         var candidates = selected.Select(i =>
             new DeletionConfirmDialog.Candidate(i.Title, i.PathSummary, i.Bytes, i.Level, i.Entry.Key)).ToList();
-        if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates))
-            await PurgeStore.Shared.CleanSelectedAsync();
+        using var guard = new ConfirmationGuard(store, () => selected.SequenceEqual(store.CacheItems.Where(i => i.IsSelected)));
+        guard.Watch(store.CacheItems, selections: true);
+        if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid) && guard.IsValid())
+            await store.CleanSelectedAsync();
     }
 
     private void ChipAll_Click(object sender, RoutedEventArgs e) =>
