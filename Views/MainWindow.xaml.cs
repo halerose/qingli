@@ -51,6 +51,11 @@ public sealed partial class MainWindow : Window
         InitializeUpdateDetection();
 
 #if PURGE_UX_TEST
+        if (Environment.GetCommandLineArgs().Contains("--clean-performance-probe"))
+        {
+            _ = RunCleanPerformanceProbeAsync();
+            return;
+        }
         if (Environment.GetCommandLineArgs().Contains("--disk-map-probe"))
         {
             _ = RunDiskMapProbeAsync();

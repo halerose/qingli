@@ -1,0 +1,7 @@
+label,repetition,move_calls,disk_refresh_calls,first_ms,measure_recheck_ms,rename_ms,empty_stub_ms,refresh_start_ms,result_visible_property_ms,returned_ms
+baseline,1,1,3,95.617,3.460,0.638,0.066,125.960,574.919,574.960
+baseline,2,1,3,6.064,0.319,0.348,0.002,8.316,104.957,104.964
+baseline,3,1,3,5.125,0.695,0.326,0.003,25.975,83.394,83.401
+candidate,1,1,1,117.314,5.331,0.432,0.216,171.523,926.602,926.785
+candidate,2,1,1,9.029,0.554,0.280,0.004,28.343,125.464,125.474
+candidate,3,1,1,26.358,0.963,0.393,0.002,29.552,91.663,91.671

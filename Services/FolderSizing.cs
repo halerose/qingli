@@ -50,10 +50,11 @@ public static class FolderSizing
         return (total, newest);
     }
 
-    public static long MeasureEntry(FileSystemInfo info)
+    public static long MeasureEntry(FileSystemInfo info, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         if (info is FileInfo f) return f.Length;
-        return Measure(info.FullName).Bytes;
+        return Measure(info.FullName, token).Bytes;
     }
 
     /// Children of a "contents" location older than the entry's minimum age.

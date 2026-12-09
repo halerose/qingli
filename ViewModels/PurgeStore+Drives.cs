@@ -124,7 +124,7 @@ public sealed partial class PurgeStore
         OnPropertyChanged(nameof(DriveCatalogVersion));
         NotifyScope();
         var context = _scopeSession.Current;
-        _ = Task.Run(() => (Bytes: roots.Sum(root => RecycleBin.Size(root)), Count: roots.Sum(root => RecycleBin.Count(root)))).ContinueWith(task => OnUi(() =>
+        _ = Task.Run(() => RecycleBin.Summarize(roots, RecycleBin.Query)).ContinueWith(task => OnUi(() =>
         {
             if (task.IsCompletedSuccessfully && ReferenceEquals(context, _scopeSession.Current))
             { TrashBytes = task.Result.Bytes; TrashItemCount = task.Result.Count; }

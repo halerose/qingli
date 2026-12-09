@@ -117,30 +117,31 @@ public static partial class RecycleBin
     }
 
     /// Bytes already in the Recycle Bin across all drives (sidebar summary).
-    public static long Size(string? rootPath = null)
+    public static long Size(string? rootPath = null) => Query(rootPath)?.Bytes ?? 0;
+
+    internal static (long Bytes, long Count)? Query(string? rootPath)
     {
         if (IntPtr.Size == 8)
         {
             var info = new SHQUERYRBINFO64 { cbSize = Marshal.SizeOf<SHQUERYRBINFO64>() };
-            return SHQueryRecycleBin64(rootPath, ref info) == 0 ? info.i64Size : 0;
+            return SHQueryRecycleBin64(rootPath, ref info) == 0 ? (info.i64Size, info.i64NumItems) : null;
         }
-        else
-        {
-            var info = new SHQUERYRBINFO32 { cbSize = Marshal.SizeOf<SHQUERYRBINFO32>() };
-            return SHQueryRecycleBin32(rootPath, ref info) == 0 ? info.i64Size : 0;
-        }
+        var small = new SHQUERYRBINFO32 { cbSize = Marshal.SizeOf<SHQUERYRBINFO32>() };
+        return SHQueryRecycleBin32(rootPath, ref small) == 0 ? (small.i64Size, small.i64NumItems) : null;
     }
 
     public static long Count(string rootPath) => CountKnown(rootPath) ?? 0;
 
-    internal static long? CountKnown(string rootPath)
+    internal static long? CountKnown(string rootPath) => Query(rootPath)?.Count;
+
+    internal static (long Bytes, long Count) Summarize(IEnumerable<string> roots, Func<string, (long Bytes, long Count)?> query)
     {
-        if (IntPtr.Size == 8)
+        long bytes = 0, count = 0;
+        foreach (string root in roots)
         {
-            var info = new SHQUERYRBINFO64 { cbSize = Marshal.SizeOf<SHQUERYRBINFO64>() };
-            return SHQueryRecycleBin64(rootPath, ref info) == 0 ? info.i64NumItems : null;
+            var result = query(root);
+            if (result is { } item) { checked { bytes += item.Bytes; count += item.Count; } }
         }
-        var small = new SHQUERYRBINFO32 { cbSize = Marshal.SizeOf<SHQUERYRBINFO32>() };
-        return SHQueryRecycleBin32(rootPath, ref small) == 0 ? small.i64NumItems : null;
+        return (bytes, count);
     }
 }

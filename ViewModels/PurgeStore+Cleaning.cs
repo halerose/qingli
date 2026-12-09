@@ -103,10 +103,9 @@ public sealed partial class PurgeStore
                 }
                 else outcome = outcome with { RecycleBinEmptied = true };
                 run.SetEmptyingResult(emptied.Failures.Count == 0);
-                RefreshDisk();
             }
             run.SetStage(CleanStage.Refreshing);
-            RecordOutcome(outcome, trigger, showCelebration: false);
+            RecordOutcome(outcome, trigger, showCelebration: false, refreshDisk: false);
             if (!context.Token.IsCancellationRequested) ClearSelections();
             // Keep failed large-file selections available for an explicit retry.
             var movedPaths = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -142,8 +141,10 @@ public sealed partial class PurgeStore
     private async Task RefreshAfterCleanAsync(ScanContext context, List<CacheItem> caches,
         List<(string Title, string Path)> paths, CleanOutcome outcome)
     {
-        if (_scopeSession.IsCurrent(context))
+        bool diskRefreshed = false;
+        try
         {
+            if (!_scopeSession.IsCurrent(context)) return;
             if (caches.Count > 0) await ScanAppCachesAsync();
             if (paths.Count > 0)
             {
@@ -171,9 +172,11 @@ public sealed partial class PurgeStore
                 });
             }
             RefreshDisk();
+            diskRefreshed = true;
             SaveScopeSnapshot();
             SaveScanCache();
         }
+        finally { if (!diskRefreshed) RefreshDisk(); }
     }
 
     public bool LaunchAppUninstaller(InstalledAppItem app)
@@ -203,7 +206,7 @@ public sealed partial class PurgeStore
         return ok;
     }
 
-    public void RecordOutcome(CleanOutcome outcome, string trigger, bool showCelebration = true)
+    public void RecordOutcome(CleanOutcome outcome, string trigger, bool showCelebration = true, bool refreshDisk = true)
     {
         History.Entries.Insert(0, new() { Date = DateTime.Now, Trigger = trigger, FreedBytes = outcome.FreedBytes,
             RecycleBinEmptied = outcome.RecycleBinEmptied,
@@ -215,7 +218,7 @@ public sealed partial class PurgeStore
         AppData.Save("history.json", History);
         LastCleanOutcome = outcome;
         if (showCelebration && (outcome.FreedBytes > 0 || outcome.MovedCount > 0 || outcome.Failures.Count > 0)) ShowCelebration = true;
-        RefreshDisk();
+        if (refreshDisk) RefreshDisk();
     }
 
     public void DismissCelebration() => ShowCelebration = false;

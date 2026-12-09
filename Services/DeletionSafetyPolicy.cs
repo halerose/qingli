@@ -31,17 +31,13 @@ public static class DeletionSafetyPolicy
             return DeletionDecision.ReparsePoint;
         if (full.Count(c => c == '\\') < 3) return DeletionDecision.ProtectedLocation;
 
-        var roots = entry.Paths.SelectMany(PathExpander.Expand)
-            .Select(r => r.TrimEnd('\\'))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
         switch (entry.CleanMode)
         {
             case CleanMode.Folder:
-                return roots.Contains(full) ? DeletionDecision.Allowed : DeletionDecision.NotInAllowlist;
+                return MatchesRoot(full, entry.Paths) ? DeletionDecision.Allowed : DeletionDecision.NotInAllowlist;
             case CleanMode.Contents:
                 var parent = Path.GetDirectoryName(full)?.TrimEnd('\\');
-                if (parent is null || !roots.Contains(parent)) return DeletionDecision.NotInAllowlist;
+                if (parent is null || !MatchesRoot(parent, entry.Paths)) return DeletionDecision.NotInAllowlist;
                 if (entry.MinAgeHours > 0)
                 {
                     var changed = Directory.Exists(full) ? Directory.GetLastWriteTime(full) : File.GetLastWriteTime(full);
@@ -50,6 +46,28 @@ public static class DeletionSafetyPolicy
                 return DeletionDecision.Allowed;
         }
         return DeletionDecision.NotInAllowlist;
+    }
+
+    private static bool MatchesRoot(string candidate, IEnumerable<string> templates)
+    {
+        foreach (var template in templates)
+        {
+            // For a canonical literal local path, avoid expanding each path
+            // component twice. Recheck the directory and its ancestors here;
+            // an earlier target must never authorize a later one.
+            var expanded = Environment.ExpandEnvironmentVariables(template);
+            if (!expanded.Contains('%') && !expanded.Contains('*') && !expanded.Contains('?')
+                && PathScope.Normalize(expanded) is { } normalized
+                && Path.GetPathRoot(normalized) is { Length: 3 } root && char.IsAsciiLetter(root[0]) && root[1] == ':'
+                && expanded.TrimEnd('\\').Equals(normalized.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+                && candidate.Equals(normalized.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+                && Directory.Exists(normalized) && !PathExpander.IsReparsePoint(normalized)
+                && !PathExpander.HasReparsePointAncestor(normalized)) return true;
+
+            if (PathExpander.Expand(template).Any(path =>
+                path.TrimEnd('\\').Equals(candidate, StringComparison.OrdinalIgnoreCase))) return true;
+        }
+        return false;
     }
 
     public static bool IsProtected(string fullPath)

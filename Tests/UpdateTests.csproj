@@ -8,6 +8,7 @@
     <Version>1.0.3</Version>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="Performance\**\*.cs" />
     <None Include="..\Resources\windows-cache-catalog.json" Link="windows-cache-catalog.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\Services\Update*.cs" Link="Services\%(Filename)%(Extension)" />
     <Compile Include="..\Services\PathScope.cs" Link="Services\PathScope.cs" />

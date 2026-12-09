@@ -178,6 +178,13 @@ public sealed partial class MainWindow
                 var cancelledResult = FileDeleter.ExecutePlan(longPlan, allowed, cancelledRun, token: cancelled.Token);
                 Check(cancelledResult.MovedCount == 0 && cancelledResult.Failures.Count == 1
                     && Directory.Exists(longFolder.FullName), "Cancellation before Shell keeps the target and records the stop");
+                using var cancelMeasuring = new CancellationTokenSource();
+                var measuringRun = new CleanProgress(0);
+                measuringRun.Observer = state => { if (state.Stage == CleanStage.Measuring) cancelMeasuring.Cancel(); };
+                var measuringResult = FileDeleter.ExecutePlan(longPlan, allowed, measuringRun, token: cancelMeasuring.Token);
+                Check(measuringResult.MovedCount == 0 && measuringResult.SkippedCount == 1
+                    && measuringResult.Failures.Count == 1 && Directory.Exists(longFolder.FullName),
+                    "Cancellation during measurement stops before Shell and preserves the skipped result");
                 bool inventoryCancelled = false;
                 try { FileDeleter.CreatePlan([cache], [], allowed, cancelled.Token); }
                 catch (OperationCanceledException) { inventoryCancelled = true; }

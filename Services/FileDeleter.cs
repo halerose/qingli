@@ -155,7 +155,14 @@ public static class FileDeleter
                 return TargetResult.Skipped;
             }
             if (target is DirectoryInfo) run?.SetStage(CleanStage.Measuring);
-            var size = FolderSizing.MeasureEntry(target);
+            long size;
+            try { size = FolderSizing.MeasureEntry(target, token); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                run?.SetStage(CleanStage.Recycling);
+                failures.Add(new(target.FullName, Loc.T("Nettoyage arrêté : sélection de disque modifiée", "Cleanup stopped: disk selection changed", "清理已停止：磁盘范围发生变化")));
+                return TargetResult.Skipped;
+            }
             if (checkIdentity && !MatchesInventory(target.FullName, identity, failures)) return TargetResult.Skipped;
             run?.SetStage(CleanStage.Recycling);
             if (token.IsCancellationRequested)
