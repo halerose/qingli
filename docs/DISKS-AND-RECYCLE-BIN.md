@@ -28,22 +28,6 @@ le réglage Windows. Placez le pointeur sur le fil et maintenez **Maj** en
 tournant la molette pour revoir les segments précédents. Le bouton **Dossier
 parent** remonte d'un niveau et restaure la position de défilement précédente.
 
-## Croissance des dossiers
-
-Dans **Vue d'ensemble**, sélectionnez un disque disponible, puis cliquez sur
-**Analyser les dossiers** dans **Croissance des dossiers**. Le bouton est
-désactivé dans le périmètre global, pendant l'analyse et pendant le nettoyage.
-La première analyse exploitable enregistre une référence locale. Relancez
-l'analyse plus tard pour voir jusqu'à dix dossiers ayant le plus grandi.
-
-Chaque référence correspond au même volume, au même chemin racine et aux mêmes
-exclusions. Les emplacements système, les exclusions, les liens et les fichiers
-cloud spéciaux sont ignorés. Lors d'une comparaison réussie, un dossier
-temporairement impossible à mesurer conserve sa dernière mesure exploitable.
-Les dates de référence peuvent donc différer selon le dossier. La référence
-est conservée si l'analyse est annulée, échoue, dépasse la limite d'énumération
-à la racine ou ne trouve aucun dossier comparable.
-
 ## Corbeille
 
 « Vider la Corbeille après nettoyage » est désactivé par défaut. L'option figure
