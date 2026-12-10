@@ -145,7 +145,7 @@ public sealed partial class PurgeStore : ObservableObject
     }
 
     private async Task RunScanAsync<T>(string label, Action<ScanPhase> phase,
-        Func<ScanContext, Task<T>> scan, Action<T> apply)
+        Func<ScanContext, Task<T>> scan, Action<T> apply, bool saveScanCache = true)
     {
         if (IsScanning || IsCleaning || !HasActiveDrives) return;
         EnsureScanContext();
@@ -179,7 +179,7 @@ public sealed partial class PurgeStore : ObservableObject
                 {
                     LastScan = DateTime.Now;
                     SaveScopeSnapshot();
-                    SaveScanCache();
+                    if (saveScanCache) SaveScanCache();
                 }
                 if (finalPhase == ScanPhase.Failed)
                     SetScanNotice(ScanNotice.Incomplete);
@@ -223,10 +223,12 @@ public sealed partial class PurgeStore : ObservableObject
         };
     }
 
-    public Task ScanAppCachesAsync() => RunScanAsync(Loc.T("Caches d'apps", "App caches"), p => CachePhase = p,
+    public Task ScanAppCachesAsync() => ScanAppCachesAsync(saveScanCache: true);
+
+    private Task ScanAppCachesAsync(bool saveScanCache) => RunScanAsync(Loc.T("Caches d'apps", "App caches"), p => CachePhase = p,
         c => { OnUi(() => CacheItems.Clear()); return CacheScanner.ScanAsync(StreamLive(CacheItems, c, item => item.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(CacheItem.IsSelected)) NotifySelection(); }), c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), c.Token, c.Scope.Roots); },
         items => Replace(CacheItems, items, item => item.PropertyChanged += (_, e) =>
-        { if (e.PropertyName == nameof(CacheItem.IsSelected)) NotifySelection(); }));
+        { if (e.PropertyName == nameof(CacheItem.IsSelected)) NotifySelection(); }), saveScanCache);
 
     public Task ScanDevToolsAsync() => RunScanAsync(Loc.T("Outils de dev", "Dev tools"), p => DevPhase = p,
         c => { OnUi(() => DevItems.Clear()); return DevScanner.ScanAsync(StreamLive(DevItems, c, item => item.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(DevItem.IsSelected)) NotifyDevSelection(); }), c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase),

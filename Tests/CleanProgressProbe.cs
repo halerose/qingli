@@ -38,6 +38,7 @@ public sealed partial class MainWindow
             VerifySafeCleanEstimate(store, Check);
             await CleanupProgress.VerifyProgressAsync(store, DetailHost, Check);
             await VerifyEmptyingAsync(store, Check);
+            await VerifyRefreshAfterMixedCleanAsync(store, Check);
             await VerifyRunningConfirmationAsync(Check);
             await VerifyEntryPointsAsync(store, Check);
             await VerifyMixedResultsAsync(store, Check);
@@ -225,6 +226,72 @@ public sealed partial class MainWindow
         File.WriteAllLines(Path.Combine(AppData.Folder, "clean-progress-probe.txt"), results);
         Environment.ExitCode = results.Any(r => r.StartsWith("FAIL")) ? 1 : 0;
         Close();
+    }
+
+    private async Task VerifyRefreshAfterMixedCleanAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var folder = Directory.CreateTempSubdirectory("Purge-refresh-regression-");
+        try
+        {
+            string selected = Directory.CreateDirectory(Path.Combine(folder.FullName, "selected-cache")).FullName;
+            string other = Directory.CreateDirectory(Path.Combine(folder.FullName, "other-cache")).FullName;
+            string archive = Directory.CreateDirectory(Path.Combine(folder.FullName, "archive")).FullName;
+            File.WriteAllBytes(Path.Combine(selected, "cache"), new byte[70000]);
+            File.WriteAllBytes(Path.Combine(other, "cache"), new byte[70000]);
+            string moved = Path.Combine(folder.FullName, "moved-file");
+            string failed = Path.Combine(folder.FullName, "failed-file");
+            File.WriteAllText(moved, "moved fixture");
+            File.WriteAllText(failed, "failed fixture");
+            var entries = new[]
+            {
+                new CatalogEntry { Key = "fixture-selected", DisplayNameEn = "Selected", Tag = "safe", Mode = "folder", Paths = [selected] },
+                new CatalogEntry { Key = "fixture-other", DisplayNameEn = "Other", Tag = "safe", Mode = "folder", Paths = [other] }
+            };
+            CacheCatalog.TestEntries = entries;
+            await store.ScanAppCachesAsync();
+            var cache = store.CacheItems.Single(i => i.Entry == entries[0]);
+            cache.IsSelected = true;
+            foreach (string path in new[] { moved, failed })
+                store.LargeFileItems.Add(new LargeFileItem { FullPath = path, Name = Path.GetFileName(path), FolderDisplay = folder.FullName,
+                    Bytes = 6 * 1024 * 1024, LastModified = DateTime.Now, Category = LargeFileCategory.Other, IsSelected = true });
+            File.WriteAllBytes(Path.Combine(other, "new"), new byte[4096]);
+            int writes = 0;
+            AppData.TestSaveObserver = (name, _) => { if (name == "scan-cache.json") writes++; };
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                if (path == failed) return new(0x7C, false, true);
+                string destination = Path.Combine(archive, Path.GetFileName(path));
+                if (Directory.Exists(path)) Directory.Move(path, destination); else File.Move(path, destination);
+                return new(0, false, false);
+            };
+            var result = await store.CleanMixedFixtureAsync(cache, moved, failed);
+            AppData.TestSaveObserver = null;
+            var saved = System.Text.Json.JsonSerializer.Deserialize<PurgeStore.ScanCacheRecord>(
+                File.ReadAllText(Path.Combine(AppData.Folder, "scan-cache.json")));
+            check(result is { MovedCount: 2, FailedCount: 1, RecycleBinEmptyRequested: false }
+                && result.MovedPaths.Contains(moved) && result.Failures.Single().Path == failed
+                && !Directory.Exists(selected) && !File.Exists(moved) && File.Exists(failed),
+                "Mixed cleanup preserves successful and failed outcomes and fixture files");
+            check(store.CachePhase == ScanPhase.Done && store.CacheItems.Count == 1
+                && store.CacheItems.Single().Bytes == 74096 && store.CacheItems.Single().Entry == entries[1]
+                && store.LargeFileItems.Count == 1 && store.LargeFileItems.Single().FullPath == failed
+                && store.LargeFileItems.Single().IsSelected && store.FilteredLargeFiles.Single().FullPath == failed,
+                "Refresh rescans unrelated changes, removes moved rows and retains failed selection");
+            check(writes == 2 && saved?.ScopeKey == store.CurrentScanContext.Key && saved.LastScan == store.LastScan
+                && saved.LargeFiles.Count == 1 && saved.LargeFiles[0].FullPath == failed,
+                "Mixed cleanup persists the final updated scoped list");
+        }
+        finally
+        {
+            AppData.TestSaveObserver = null;
+            FileDeleter.TestMoveDetailed = null;
+            CacheCatalog.TestEntries = null;
+            store.CacheItems.Clear();
+            store.LargeFileItems.Clear();
+            store.RefreshAllFilteredViews();
+            store.DismissCelebration();
+            folder.Delete(true);
+        }
     }
 
     private void VerifySafeCleanEstimate(PurgeStore store, Action<bool, string> check)
@@ -819,6 +886,8 @@ namespace PurgeWin.ViewModels
 public sealed partial class PurgeStore
 {
     internal Task<CleanOutcome?> CleanFixtureAsync(string path) => RunCleanAsync([], [("Fixture", path)], "manual");
+    internal Task<CleanOutcome?> CleanMixedFixtureAsync(CacheItem cache, string moved, string failed) =>
+        RunCleanAsync([cache], [("Moved", moved), ("Failed", failed)], "manual");
 }
 }
 

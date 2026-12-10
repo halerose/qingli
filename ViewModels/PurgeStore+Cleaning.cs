@@ -142,10 +142,18 @@ public sealed partial class PurgeStore
         List<(string Title, string Path)> paths, CleanOutcome outcome)
     {
         bool diskRefreshed = false;
+        bool cacheSaveDeferred = false;
         try
         {
             if (!_scopeSession.IsCurrent(context)) return;
-            if (caches.Count > 0) await ScanAppCachesAsync();
+            if (caches.Count > 0)
+            {
+                // With cache-only cleanup the final write follows immediately.
+                // Mixed cleanup may await another scan, so keep its earlier
+                // persistence point before that potentially long wait.
+                cacheSaveDeferred = paths.Count == 0;
+                await ScanAppCachesAsync(saveScanCache: !cacheSaveDeferred);
+            }
             if (paths.Count > 0)
             {
                 if (DevItems.Any(d => d.Paths.Any(dp => paths.Any(p => string.Equals(p.Path, dp, StringComparison.OrdinalIgnoreCase)))))
@@ -175,8 +183,16 @@ public sealed partial class PurgeStore
             diskRefreshed = true;
             SaveScopeSnapshot();
             SaveScanCache();
+            cacheSaveDeferred = false;
         }
-        finally { if (!diskRefreshed) RefreshDisk(); }
+        finally
+        {
+            // Preserve the successful scan's persisted state if later refresh
+            // work throws, as the ordinary scan would have done.
+            if (cacheSaveDeferred && _scopeSession.IsCurrent(context) && CachePhase == ScanPhase.Done)
+                SaveScanCache();
+            if (!diskRefreshed) RefreshDisk();
+        }
     }
 
     public bool LaunchAppUninstaller(InstalledAppItem app)

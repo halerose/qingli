@@ -51,6 +51,11 @@ public sealed partial class MainWindow : Window
         InitializeUpdateDetection();
 
 #if PURGE_UX_TEST
+        if (Environment.GetCommandLineArgs().Contains("--refresh-performance-probe"))
+        {
+            _ = RunRefreshPerformanceProbeAsync();
+            return;
+        }
         if (Environment.GetCommandLineArgs().Contains("--clean-performance-probe"))
         {
             _ = RunCleanPerformanceProbeAsync();

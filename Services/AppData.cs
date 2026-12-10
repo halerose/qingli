@@ -31,6 +31,9 @@ public static class AppData
     private static readonly object IoLock = new();
     private const int MaxHistoryEntries = 100;
     private const int MaxPathsPerHistoryEntry = 50;
+#if PURGE_UX_TEST
+    internal static Action<string, long>? TestSaveObserver { get; set; }
+#endif
 
     public static T Load<T>(string name) where T : new()
     {
@@ -47,6 +50,9 @@ public static class AppData
 
     public static void Save<T>(string name, T value)
     {
+#if PURGE_UX_TEST
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
         lock (IoLock)
         {
             var tmp = Path.Combine(Folder, $"{name}.tmp-{Guid.NewGuid():N}");
@@ -76,6 +82,9 @@ public static class AppData
             finally
             {
                 try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+#if PURGE_UX_TEST
+                TestSaveObserver?.Invoke(name, System.Diagnostics.Stopwatch.GetTimestamp() - started);
+#endif
             }
         }
     }
