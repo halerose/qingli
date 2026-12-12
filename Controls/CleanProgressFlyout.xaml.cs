@@ -118,7 +118,8 @@ public sealed partial class CleanProgressFlyout : UserControl
         _lastCleanSnapshot = state;
         _lastCleanLanguage = Loc.CurrentLanguage;
 
-        bool counted = state.Total > 0 && state.Stage is not (CleanStage.Preparing or CleanStage.WaitingForApps or CleanStage.EmptyingBin or CleanStage.Refreshing);
+        bool counted = state.Total > 0 && state.Stage is not (CleanStage.Preparing or CleanStage.CheckingTemporary
+            or CleanStage.WaitingForApps or CleanStage.EmptyingBin or CleanStage.Refreshing);
         ProgressBar.IsIndeterminate = !counted;
         ProgressCount.Visibility = counted ? Visibility.Visible : Visibility.Collapsed;
         if (counted)
@@ -134,6 +135,7 @@ public sealed partial class CleanProgressFlyout : UserControl
         string title = state.Title;
         string hint = state.Stage switch
         {
+            CleanStage.CheckingTemporary => Loc.T("Vérification des fichiers temporaires…", "Checking temporary files…", "正在检查临时文件…"),
             CleanStage.Measuring => Loc.Format($"Calcul de la taille de {title}", $"Measuring {title}"),
             CleanStage.Recycling => Loc.Format($"Envoi à la Corbeille : {title}", $"Moving to Recycle Bin: {title}"),
             CleanStage.Cleaning when state.Total == 0 => Loc.T("Aucune cible à traiter", "No targets to process", "没有需要处理的目标"),

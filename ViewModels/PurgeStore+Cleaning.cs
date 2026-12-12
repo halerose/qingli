@@ -36,8 +36,29 @@ public sealed partial class PurgeStore
 
     public Task<CleanOutcome?> CleanSelectedAsync() => RunCleanAsync(CacheItems.Where(i => i.IsSelected).ToList(), [], "manual");
 
-    public Task<CleanOutcome?> CleanSafeItemsAsync() => RunCleanAsync(CacheItems.Where(i => i.IsSafe).ToList(),
-        DevItems.Where(i => i.IsSafe && i.Section == DevSectionKind.GlobalCache)
+    internal async Task<FileDeleter.TemporaryCleanupPlan?> PreviewTemporaryAsync(CacheItem item, ScanContext context,
+        CancellationToken token)
+    {
+        if (!CanClean || !ReferenceEquals(CurrentScanContext, context)) return null;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, context.Token);
+        var progress = new CleanProgress(0);
+        progress.SetStage(CleanStage.CheckingTemporary);
+        ActiveClean = progress;
+        try { return await FileDeleter.PlanTemporaryAsync(item, context.Scope, cancellation.Token); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return null; }
+        finally { if (ReferenceEquals(ActiveClean, progress)) ActiveClean = null; }
+    }
+
+    internal Task<CleanOutcome?> CleanSelectedAsync(FileDeleter.TemporaryCleanupPlan temporary, ScanContext context)
+    {
+        var selected = CacheItems.Where(i => i.IsSelected).ToList();
+        if (!ReferenceEquals(CurrentScanContext, context) || context.Token.IsCancellationRequested ||
+            !selected.Contains(temporary.Item)) return Task.FromResult<CleanOutcome?>(null);
+        return RunCleanAsync(selected, [], "manual", temporary: temporary);
+    }
+
+    public Task<CleanOutcome?> CleanSafeItemsAsync() => RunCleanAsync(CacheItems.Where(i => AutomaticCleanupPolicy.Includes(i.Entry)).ToList(),
+        DevItems.Where(i => i.IsInAutomaticCleanup)
             .SelectMany(i => i.Paths.Select(path => (i.Title, path))).ToList(), "safe");
 
     public Task<CleanOutcome?> CleanSelectedDevAsync()
@@ -72,7 +93,7 @@ public sealed partial class PurgeStore
 
     private async Task<CleanOutcome?> RunCleanAsync(List<CacheItem> caches, List<(string Title, string Path)> paths,
         string trigger, IReadOnlyDictionary<string, string>? duplicateKeepers = null,
-        IReadOnlySet<string>? gitWorktrees = null)
+        IReadOnlySet<string>? gitWorktrees = null, FileDeleter.TemporaryCleanupPlan? temporary = null)
     {
         if (!CanClean || caches.Count + paths.Count == 0) return null;
         EnsureScanContext();
@@ -87,7 +108,7 @@ public sealed partial class PurgeStore
         CleanOutcome outcome;
         try
         {
-            var plan = await FileDeleter.PlanAsync(caches, paths, scope, context.Token);
+            var plan = await FileDeleter.PlanAsync(caches, paths, scope, context.Token, automatic: trigger == "safe", temporary: temporary);
             outcome = await FileDeleter.ExecutePlanAsync(plan, scope, run, duplicateKeepers, gitWorktrees, context.Token);
             if (!context.Token.IsCancellationRequested && Settings.EmptyRecycleBinAfterCleaning && outcome.MovedCount > 0)
             {
@@ -230,7 +251,8 @@ public sealed partial class PurgeStore
             ItemCount = outcome.MovedCount, SkippedCount = outcome.SkippedCount, FailedCount = outcome.FailedCount,
             Moved = outcome.MovedPaths.ToList(),
             Skipped = outcome.Failures.Select(CleanResultText.Detail).ToList(),
-            Failures = outcome.Failures.ToList(), Moves = outcome.Moves?.ToList() ?? [] });
+            Failures = outcome.Failures.ToList(), Moves = outcome.Moves?.ToList() ?? [],
+            Retained = CleanResultText.SummarizeRetained(outcome.Failures).ToList() });
         AppData.Save("history.json", History);
         LastCleanOutcome = outcome;
         if (showCelebration && (outcome.FreedBytes > 0 || outcome.MovedCount > 0 || outcome.Failures.Count > 0)) ShowCelebration = true;

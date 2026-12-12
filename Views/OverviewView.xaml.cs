@@ -21,7 +21,7 @@ public sealed partial class OverviewView : UserControl
         Store.Drives.CollectionChanged += (_, _) => RebuildDriveButtons();
         Loc.LanguageChanged += () => { RebuildDriveButtons(); UpdateUI(); };
         Theme.ThemeBrushes.ThemeChanged += () => { RebuildDriveButtons(); UpdateUI(); };
-        Loaded += (_, _) => { RebuildDriveButtons(); UpdateUI(); };
+        Loaded += (_, _) => { Store.RefreshAutomaticCleanupEstimate(); RebuildDriveButtons(); UpdateUI(); };
     }
 
     private void UpdateUI()
@@ -61,7 +61,7 @@ public sealed partial class OverviewView : UserControl
                 _ => Loc.T("Nettoyer les éléments sûrs", "Clean Safe Items")
             };
         }
-        BtnCleanSafe.IsEnabled = safeBytes > 0 && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
+        BtnCleanSafe.IsEnabled = Store.HasAutomaticCleanupCandidates && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
 
         TxtCachesTitle.Text = Loc.T("Caches d'applications", "App Caches");
         TxtDevTitle.Text = Loc.T("Outils de développement", "Dev Tools");
@@ -136,54 +136,8 @@ public sealed partial class OverviewView : UserControl
     private async void BtnScanAll_Click(object sender, RoutedEventArgs e) =>
         await Store.ScanEverythingAsync();
 
-    private async void BtnCleanSafe_Click(object sender, RoutedEventArgs e)
-    {
-        var caches = Store.CacheItems.Where(i => i.IsSafe).ToList();
-        var dev = Store.DevItems.Where(i => i.IsSafe && i.Section == Models.DevSectionKind.GlobalCache).ToList();
-        using var guard = new ConfirmationGuard(Store, () =>
-            caches.SequenceEqual(Store.CacheItems.Where(i => i.IsSafe)) &&
-            dev.SequenceEqual(Store.DevItems.Where(i => i.IsSafe && i.Section == Models.DevSectionKind.GlobalCache)));
-        guard.Watch(Store.CacheItems, selections: false);
-        guard.Watch(Store.DevItems, selections: false);
-        var keys = caches.Select(i => i.Entry.Key).Concat(dev.Select(i => i.Id));
-#if PURGE_UX_TEST
-        using var running = DeletionConfirmDialog.TestFindRunning is { } find ? find(keys) : Services.RunningAppDetector.FindRunning(keys);
-#else
-        using var running = Services.RunningAppDetector.FindRunning(keys);
-#endif
-        if (running.Apps.Count > 0)
-        {
-            if (XamlRoot is null) return;
-            var panel = DeletionConfirmDialog.CreateRunningAppsPanel(running.Apps, false, out _);
-            var dlg = new ContentDialog
-            {
-                XamlRoot = XamlRoot,
-                RequestedTheme = Theme.ThemeBrushes.IsDarkTheme() ? ElementTheme.Dark : ElementTheme.Light,
-                Title = Loc.T("Applications ouvertes détectées", "Running applications detected", "检测到正在运行的软件"),
-                Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    MaxHeight = Math.Max(120, XamlRoot.Size.Height - 200) },
-                PrimaryButtonText = Loc.T("Demander la fermeture et nettoyer", "Request close & clean", "请求退出并清理"),
-                SecondaryButtonText = Loc.T("Nettoyer sans fermer", "Clean without closing", "不关闭，继续清理"),
-                CloseButtonText = Loc.T("Annuler", "Cancel", "取消"),
-                DefaultButton = ContentDialogButton.Secondary,
-            };
-            var res =
-#if PURGE_UX_TEST
-                DeletionConfirmDialog.TestShow is { } show ? await show(dlg) :
-#endif
-                await dlg.ShowAsync();
-            if (res == ContentDialogResult.None || !guard.IsValid()) return;
-            if (res == ContentDialogResult.Primary)
-            {
-#if PURGE_UX_TEST
-                if (!(DeletionConfirmDialog.TestClose is { } close ? await close(running) : await Store.WaitForCleaningAppsAsync(running))) return;
-#else
-                if (!await Store.WaitForCleaningAppsAsync(running)) return;
-#endif
-            }
-        }
-        if (guard.IsValid()) await Store.CleanSafeItemsAsync();
-    }
+    private async void BtnCleanSafe_Click(object sender, RoutedEventArgs e) =>
+        await Store.CleanSafeItemsAsync();
 
     private void RowAppCaches_Click(object sender, RoutedEventArgs e) =>
         Store.SelectedTab = AppTab.AppCaches;

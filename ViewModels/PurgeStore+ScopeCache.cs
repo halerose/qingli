@@ -121,6 +121,7 @@ public sealed partial class PurgeStore
             ClearSelections();
         }
         RefreshAllFilteredViews();
+        RefreshAutomaticCleanupEstimate();
         NotifyTotals();
         NotifyScanState();
     }

@@ -35,6 +35,7 @@ public sealed partial class DevItem : ObservableObject
     [ObservableProperty] public partial bool IsSelected { get; set; }
 
     public bool IsSafe => Level == SafetyLevel.Safe;
+    internal bool IsInAutomaticCleanup => IsSafe && Section == DevSectionKind.GlobalCache;
     public bool CanSelect => Section != DevSectionKind.OrphanWorktree || GitState == GitWorktreeState.Clean;
     public string SizeText => ByteFormatter.Format(Bytes);
     public string SafetyText => GitState switch

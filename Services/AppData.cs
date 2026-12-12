@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.UI.Xaml;
 using PurgeWin.Models;
 using PurgeWin.Utilities;
 
@@ -124,6 +125,16 @@ public sealed class HistoryEntry
     public List<CleanMove> Moves { get; set; } = [];
     public int? SkippedCount { get; set; }
     public int? FailedCount { get; set; }
+    public List<CleanRetentionSummary> Retained { get; set; } = [];
+
+    [JsonIgnore]
+    public Visibility FailureDetailsVisibility => Failures.Count > 0 || Skipped.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    [JsonIgnore]
+    public string FailureDetailsLabel => Loc.T("Voir les éléments non nettoyés", "View items not cleaned", "查看未清理项");
+
+    [JsonIgnore]
+    public string FailureDetailsText => string.Join("\n", Failures.Count > 0 ? Failures.Select(CleanResultText.Detail) : Skipped);
 
     [JsonIgnore]
     public string DateText => Date.ToString(Loc.CurrentLanguage switch

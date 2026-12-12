@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using PurgeWin.Models;
 using PurgeWin.Utilities;
 
@@ -6,7 +7,7 @@ namespace PurgeWin.Services;
 /// Port of FileDeleter: every cache target passes DeletionSafetyPolicy.Evaluate,
 /// and user-selected items (Dev Tools, Large Files, Uninstaller leftovers) pass
 /// protected-root and reparse-point checks right before moving to Recycle Bin.
-public static class FileDeleter
+public static partial class FileDeleter
 {
 #if PURGE_UX_TEST
     internal static Func<string, string?>? TestMove { get; set; }
@@ -70,25 +71,33 @@ public static class FileDeleter
 
     private enum TargetResult { Moved, Skipped, Failed }
 
+    internal static bool IsSkipped(CleanFailureKind kind) => kind is CleanFailureKind.Skipped or CleanFailureKind.SharingSkipped
+        or CleanFailureKind.AppInUseSkipped or CleanFailureKind.UnverifiedSkipped;
+
     private static TargetResult CleanCacheTarget(CacheItem item, FileSystemInfo target, PathScope? scope,
         ref long freed, List<string> moved, List<CleanFailure> failures, CleanProgress? run,
-        CleanTargetIdentity? identity = null, bool checkIdentity = false, CancellationToken token = default)
+        CleanTargetIdentity? identity = null, bool checkIdentity = false, CancellationToken token = default,
+        bool automatic = false, string? temporaryRoot = null)
     {
         if (scope?.CanDelete(target.FullName) == false)
         {
             failures.Add(new(target.FullName, Loc.T("Hors du disque sélectionné ou chemin exclu", "Outside selected disk or excluded")));
             return TargetResult.Skipped;
         }
-        var decision = DeletionSafetyPolicy.Evaluate(target.FullName, item.Entry);
+        var decision = temporaryRoot is null ? DeletionSafetyPolicy.Evaluate(target.FullName, item.Entry)
+            : DeletionSafetyPolicy.EvaluateTemporaryFile(target.FullName, temporaryRoot, item.Entry);
         if (decision == DeletionDecision.Missing) return TargetResult.Skipped;
         if (decision != DeletionDecision.Allowed)
         {
-            if (decision != DeletionDecision.TooYoung)
-                failures.Add(new(target.FullName, DeletionSafetyPolicy.Describe(decision)));
+            if (decision != DeletionDecision.TooYoung || temporaryRoot is not null)
+                failures.Add(new(target.FullName, DeletionSafetyPolicy.Describe(decision),
+                    RetentionReason: decision == DeletionDecision.TooYoung ? CleanRetentionReason.RecentlyModified :
+                        temporaryRoot is not null ? CleanRetentionReason.ProtectedLocation : null));
             return TargetResult.Skipped;
         }
+        bool inspect = item.Entry.Key is "edge" or "user-temp" or "gpu-driver-cache" or "directx-shader-cache";
         return MoveOne(target, ref freed, moved, failures, run, identity, checkIdentity, token,
-            item.Entry.Key is "gpu-driver-cache" or "directx-shader-cache");
+            inspect ? item.Entry : null, checkEdge: automatic && AutomaticCleanupPolicy.IsEdge(item.Entry));
     }
 
     private static TargetResult CleanDirectTarget(string rawPath, PathScope? scope,
@@ -138,33 +147,45 @@ public static class FileDeleter
     }
 
     private static TargetResult MoveOne(FileSystemInfo target, ref long freed, List<string> moved, List<CleanFailure> failures, CleanProgress? run,
-        CleanTargetIdentity? identity = null, bool checkIdentity = false, CancellationToken token = default, bool graphicsCache = false)
+        CleanTargetIdentity? identity = null, bool checkIdentity = false, CancellationToken token = default,
+        CatalogEntry? inspectedCache = null, bool checkEdge = false)
     {
         try
         {
-            if (checkIdentity && !MatchesInventory(target.FullName, identity, failures)) return TargetResult.Skipped;
-            // Probe only explicitly catalogued graphics-cache files. Do it before
-            // measuring them; a held file may not be readable for measurement.
-            CleanTargetIdentity? original = graphicsCache && target is FileInfo
-                ? (checkIdentity ? identity : CleanTargetIdentity.Read(target.FullName)) : null;
-            if (!token.IsCancellationRequested && original is not null
-                && CleanTargetIdentity.DeleteSharingConflict(target.FullName) is int conflict
-                && CleanTargetIdentity.Read(target.FullName) == original)
+            if (inspectedCache is not null && !checkIdentity)
             {
-                failures.Add(new(target.FullName, "", CleanFailureKind.SharingSkipped, conflict));
-                return TargetResult.Skipped;
+                identity = CleanTargetIdentity.Read(target.FullName);
+                checkIdentity = true;
             }
+            if (checkIdentity && !MatchesInventory(target.FullName, identity, failures)) return TargetResult.Skipped;
             if (target is DirectoryInfo) run?.SetStage(CleanStage.Measuring);
             long size;
-            try { size = FolderSizing.MeasureEntry(target, token); }
+            try
+            {
+                if (inspectedCache is null) size = FolderSizing.MeasureEntry(target, token);
+                else if (InspectCacheTarget(target, inspectedCache.MinAgeHours, token, out size) is { } blocked)
+                {
+                    if (MatchesInventory(target.FullName, identity, failures)) failures.Add(blocked);
+                    return TargetResult.Skipped;
+                }
+            }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 run?.SetStage(CleanStage.Recycling);
                 failures.Add(new(target.FullName, Loc.T("Nettoyage arrêté : sélection de disque modifiée", "Cleanup stopped: disk selection changed", "清理已停止：磁盘范围发生变化")));
                 return TargetResult.Skipped;
             }
-            if (checkIdentity && !MatchesInventory(target.FullName, identity, failures)) return TargetResult.Skipped;
             run?.SetStage(CleanStage.Recycling);
+            if (checkEdge)
+            {
+                var edge = AutomaticCleanupPolicy.CheckEdgeActivity();
+                if (edge != EdgeActivity.Idle)
+                {
+                    failures.Add(EdgeDeferred(target.FullName, edge));
+                    return TargetResult.Skipped;
+                }
+            }
+            if (checkIdentity && !MatchesInventory(target.FullName, identity, failures)) return TargetResult.Skipped;
             if (token.IsCancellationRequested)
             {
                 failures.Add(new(target.FullName, Loc.T("Nettoyage arrêté : sélection de disque modifiée", "Cleanup stopped: disk selection changed", "清理已停止：磁盘范围发生变化")));
@@ -204,12 +225,85 @@ public static class FileDeleter
         }
     }
 
+    private static readonly EnumerationOptions InspectionOptions = new()
+    {
+        AttributesToSkip = 0,
+        IgnoreInaccessible = false,
+    };
+
+    internal static CleanFailure? InspectCacheTarget(FileSystemInfo target, int minAgeHours, CancellationToken token,
+        out long bytes, int entryLimit = 2048)
+    {
+        bytes = 0;
+        var cutoff = DateTime.UtcNow.AddHours(-minAgeHours);
+        var started = Stopwatch.GetTimestamp();
+        var pending = new Stack<FileSystemInfo>();
+        pending.Push(target);
+        int discovered = 1;
+        CleanFailure? unverified = null;
+        try
+        {
+            while (pending.TryPop(out var entry))
+            {
+                token.ThrowIfCancellationRequested();
+                if (Stopwatch.GetElapsedTime(started) >= TimeSpan.FromMilliseconds(500))
+                    return unverified ?? InspectionIncomplete(target.FullName, reason: CleanRetentionReason.InspectionTimeout);
+
+                entry.Refresh();
+                if ((entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0
+                    || PathExpander.HasReparsePointAncestor(entry.FullName))
+                {
+                    unverified ??= InspectionIncomplete(entry.FullName);
+                    continue;
+                }
+                if (minAgeHours > 0 && entry.LastWriteTimeUtc > cutoff)
+                    return new(entry.FullName, DeletionSafetyPolicy.Describe(DeletionDecision.TooYoung), CleanFailureKind.Skipped,
+                        RetentionReason: CleanRetentionReason.RecentlyModified);
+
+                bool isDirectory = entry is DirectoryInfo;
+                int code = CleanTargetIdentity.ProbeDeleteAccess(entry.FullName, isDirectory);
+                if (code is 32 or 33) return new(entry.FullName, "", CleanFailureKind.SharingSkipped, code);
+                if (code != 0) unverified ??= InspectionIncomplete(entry.FullName, code);
+
+                if (entry is FileInfo file) bytes += file.Length;
+                else if (entry is DirectoryInfo directory)
+                {
+                    foreach (var child in directory.EnumerateFileSystemInfos("*", InspectionOptions))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (++discovered > entryLimit)
+                            return unverified ?? InspectionIncomplete(target.FullName, reason: CleanRetentionReason.InspectionLimit);
+                        if (Stopwatch.GetElapsedTime(started) >= TimeSpan.FromMilliseconds(500))
+                            return unverified ?? InspectionIncomplete(target.FullName, reason: CleanRetentionReason.InspectionTimeout);
+                        pending.Push(child);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return unverified ?? InspectionIncomplete(target.FullName);
+        }
+        return unverified;
+    }
+
+    private static CleanFailure InspectionIncomplete(string path, int? code = null,
+        CleanRetentionReason reason = CleanRetentionReason.Unverified) => new(path,
+        Loc.T("Vérification incomplète, élément conservé", "Could not finish checking this item; it was kept", "无法完成检查，已保留此项"),
+        CleanFailureKind.UnverifiedSkipped, code, RetentionReason: reason);
+
+    private static CleanFailure EdgeDeferred(string path, EdgeActivity activity) => activity == EdgeActivity.Running
+        ? new(path, Loc.T("Microsoft Edge est en cours d’exécution, le cache est conservé",
+            "Microsoft Edge is running, so its cache was kept", "Microsoft Edge 正在运行，已保留它的缓存"), CleanFailureKind.AppInUseSkipped)
+        : InspectionIncomplete(path);
+
     private static bool MatchesInventory(string path, CleanTargetIdentity? identity, List<CleanFailure> failures)
     {
         if (!File.Exists(path) && !Directory.Exists(path)) return false;
         if (identity is not null && CleanTargetIdentity.Read(path) == identity
             && !PathExpander.IsReparsePoint(path) && !PathExpander.HasReparsePointAncestor(path)) return true;
-        failures.Add(new(path, Loc.T("Élément modifié ou invérifiable depuis l'inventaire", "Item changed or could not be verified since inventory", "盘点后目标已变化或无法核实")));
+        failures.Add(new(path, Loc.T("Élément modifié ou invérifiable depuis l'inventaire", "Item changed or could not be verified since inventory", "盘点后目标已变化或无法核实"),
+            RetentionReason: CleanRetentionReason.ChangedAfterPreview));
         return false;
     }
 
@@ -249,19 +343,36 @@ public static class FileDeleter
     }
 
     internal sealed record PlannedTarget(string Title, string Path, CacheItem? Cache, FileSystemInfo? Info,
-        CleanTargetIdentity? Identity);
-    internal sealed record CleanPlan(IReadOnlyList<PlannedTarget> Targets, IReadOnlyList<CleanFailure> Failures);
+        CleanTargetIdentity? Identity, string? TemporaryRoot = null, long? EstimatedBytes = null);
+    internal sealed record CleanPlan(IReadOnlyList<PlannedTarget> Targets, IReadOnlyList<CleanFailure> Failures, bool Automatic);
 
     internal static Task<CleanPlan> PlanAsync(List<CacheItem> caches, List<(string Title, string Path)> paths,
-        PathScope scope, CancellationToken token = default) => Task.Run(() => CreatePlan(caches, paths, scope, token));
+        PathScope scope, CancellationToken token = default, bool automatic = false, TemporaryCleanupPlan? temporary = null) =>
+        Task.Run(() => CreatePlan(caches, paths, scope, token, automatic, temporary));
 
     internal static CleanPlan CreatePlan(List<CacheItem> caches, List<(string Title, string Path)> paths, PathScope scope,
-        CancellationToken token = default)
+        CancellationToken token = default, bool automatic = false, TemporaryCleanupPlan? temporary = null)
     {
         var targets = new List<PlannedTarget>();
         var failures = new List<CleanFailure>();
+        var edge = automatic && caches.Any(item => AutomaticCleanupPolicy.IsEdge(item.Entry) && AutomaticCleanupPolicy.Includes(item.Entry))
+            ? AutomaticCleanupPolicy.CheckEdgeActivity() : EdgeActivity.Idle;
         foreach (var item in caches)
         {
+            token.ThrowIfCancellationRequested();
+            if (!automatic && temporary is not null && ReferenceEquals(temporary.Item, item))
+            {
+                targets.AddRange(temporary.Targets);
+                failures.AddRange(temporary.Failures);
+                continue;
+            }
+            if (automatic && !AutomaticCleanupPolicy.Includes(item.Entry)) continue;
+            if (edge != EdgeActivity.Idle && AutomaticCleanupPolicy.IsEdge(item.Entry))
+            {
+                failures.Add(EdgeDeferred(item.Paths.FirstOrDefault() ?? "", edge) with
+                    { SourceName = CacheSource(item), SourceKey = item.Entry.Key, IsCache = true });
+                continue;
+            }
             foreach (var path in item.Paths)
             {
                 token.ThrowIfCancellationRequested();
@@ -300,7 +411,7 @@ public static class FileDeleter
             targets.Add(new(title, path, null, null, identity));
         }
         token.ThrowIfCancellationRequested();
-        return new(targets, failures);
+        return new(targets, failures, automatic);
     }
 
     internal static Task<CleanOutcome> ExecutePlanAsync(CleanPlan plan, PathScope scope, CleanProgress run,
@@ -318,7 +429,7 @@ public static class FileDeleter
         long freed = 0;
         // Scope and link exclusions found during inventory are skipped selections too;
         // inventory errors themselves remain a separate category.
-        int skipped = plan.Failures.Count(f => f.Kind == CleanFailureKind.Skipped), failed = 0;
+        int skipped = plan.Failures.Count(f => IsSkipped(f.Kind)), failed = 0;
         run.SetTotal(plan.Targets.Count);
         foreach (var target in run.Track(plan.Targets, t => t.Title))
         {
@@ -331,10 +442,16 @@ public static class FileDeleter
             {
                 int failureStart = failures.Count;
                 var result = target.Cache is not null && target.Info is not null
-                    ? CleanCacheTarget(target.Cache, target.Info, scope, ref freed, moved, failures, run, target.Identity, true, token)
+                    ? CleanCacheTarget(target.Cache, target.Info, scope, ref freed, moved, failures, run, target.Identity, true,
+                        token, plan.Automatic, target.TemporaryRoot)
                     : CleanDirectTarget(target.Path, scope, duplicateKeepers, gitWorktrees, ref freed, moved, failures, run, target.Identity, true, token);
                 AnnotateFailures(failures, failureStart, target.Cache is not null ? CacheSource(target.Cache) : SourceForPath(target.Title, target.Path),
                     target.Cache?.Entry.Key, target.Cache is not null, result);
+                if (target.TemporaryRoot is not null)
+                {
+                    for (int i = failureStart; i < failures.Count; i++)
+                        failures[i] = failures[i] with { Bytes = target.EstimatedBytes };
+                }
                 if (result == TargetResult.Moved) moves.Add(new(moved[^1],
                     target.Cache is not null ? CacheSource(target.Cache) : SourceForPath(target.Title, target.Path),
                     target.Cache?.Entry.Key, target.Cache is not null));

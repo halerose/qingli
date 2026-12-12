@@ -31,6 +31,8 @@
       <SolidColorBrush x:Key="StatusSafeFill" Color="#E6F4EA"/>
       <SolidColorBrush x:Key="StatusCheckText" Color="#8A5300"/>
       <SolidColorBrush x:Key="StatusCheckFill" Color="#FAEEDA"/>
+      <SolidColorBrush x:Key="StatusManualText" Color="#24559A"/>
+      <SolidColorBrush x:Key="StatusManualFill" Color="#E7F0FF"/>
       <SolidColorBrush x:Key="StatusDangerText" Color="#B4302A"/>
       <SolidColorBrush x:Key="StatusDangerFill" Color="#FBE8E5"/>
       <SolidColorBrush x:Key="StatusUnsureText" Color="#5A5853"/>
@@ -89,6 +91,8 @@
       <SolidColorBrush x:Key="StatusSafeFill" Color="#1B2E22"/>
       <SolidColorBrush x:Key="StatusCheckText" Color="#F2B84B"/>
       <SolidColorBrush x:Key="StatusCheckFill" Color="#332910"/>
+      <SolidColorBrush x:Key="StatusManualText" Color="#A8C8FF"/>
+      <SolidColorBrush x:Key="StatusManualFill" Color="#213652"/>
       <SolidColorBrush x:Key="StatusDangerText" Color="#F47468"/>
       <SolidColorBrush x:Key="StatusDangerFill" Color="#321B19"/>
       <SolidColorBrush x:Key="StatusUnsureText" Color="#A9A6A0"/>

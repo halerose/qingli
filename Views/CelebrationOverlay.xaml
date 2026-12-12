@@ -15,21 +15,15 @@
           <TextBlock x:Name="TxtSubtitle" Style="{StaticResource CalloutText}"
                      Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
           <TextBlock x:Name="TxtItemCount" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
+          <TextBlock x:Name="TxtRetained" Style="{StaticResource CalloutText}" TextWrapping="Wrap" Visibility="Collapsed"/>
           <TextBlock x:Name="TxtStatus" Style="{StaticResource CalloutText}" TextWrapping="Wrap" Visibility="Collapsed"/>
-          <Border x:Name="SkippedBanner" Background="{ThemeResource StatusCheckFill}"
-                  CornerRadius="{StaticResource RadiusMd}" Padding="14,10" Visibility="Collapsed">
-            <StackPanel Spacing="8">
-              <TextBlock x:Name="TxtSkippedSummary" Style="{StaticResource MetadataText}"
-                         Foreground="{ThemeResource StatusCheckText}" TextWrapping="Wrap"/>
-              <Expander x:Name="FailureDetails" HorizontalAlignment="Stretch">
-                <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                  <TextBlock x:Name="TxtFailureDetails" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
-                </ScrollViewer>
-              </Expander>
-            </StackPanel>
-          </Border>
-          <c:PurgeButton x:Name="BtnDone" Role="Primary" Size="Regular" HorizontalAlignment="Right"
-                         Click="BtnDone_Click" Margin="0,4,0,0"/>
+          <TextBlock x:Name="TxtFailureSummary" Style="{StaticResource CalloutText}"
+                     Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap" Visibility="Collapsed"/>
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,4,0,0">
+            <c:PurgeButton x:Name="BtnUncleanedItems" Role="Secondary" Size="Regular" Visibility="Collapsed"
+                           Click="BtnUncleanedItems_Click"/>
+            <c:PurgeButton x:Name="BtnDone" Role="Primary" Size="Regular" Click="BtnDone_Click"/>
+          </StackPanel>
         </StackPanel>
       </ScrollViewer>
     </Border>

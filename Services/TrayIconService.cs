@@ -113,6 +113,7 @@ public sealed class TrayIconService : IDisposable
         var hMenu = CreatePopupMenu();
         if (hMenu == IntPtr.Zero) return;
         var s = PurgeStore.Shared;
+        s.RefreshAutomaticCleanupEstimate();
         var statusLine = Loc.Format(
             $"Espace libre : {ByteFormatter.Format(s.DiskFree)} · Corbeille : {ByteFormatter.Format(s.TrashBytes)}",
             $"Free space: {ByteFormatter.Format(s.DiskFree)} · Recycle Bin: {ByteFormatter.Format(s.TrashBytes)}");
@@ -120,7 +121,7 @@ public sealed class TrayIconService : IDisposable
         AppendMenu(hMenu, MF_SEPARATOR, UIntPtr.Zero, string.Empty);
         AppendMenu(hMenu, MF_STRING, (UIntPtr)CMD_OPEN, Loc.T("Ouvrir Purge", "Open Purge"));
         AppendMenu(hMenu, MF_STRING, (UIntPtr)CMD_SCAN, Loc.T("Tout analyser", "Scan Everything"));
-        if (s.SafeBytes > 0)
+        if (s.HasAutomaticCleanupCandidates)
         {
             AppendMenu(hMenu, MF_STRING, (UIntPtr)CMD_QUICK_CLEAN,
                 Loc.Format($"Nettoyage rapide sûr ({ByteFormatter.Format(s.SafeBytes)})", $"Quick Safe Clean ({ByteFormatter.Format(s.SafeBytes)})"));

@@ -36,6 +36,10 @@ public sealed partial class MainWindow : Window
 
         store.RefreshDisk();
         store.PropertyChanged += OnStoreChanged;
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated) store.RefreshAutomaticCleanupEstimate();
+        };
         Loc.LanguageChanged += SyncSidebarTexts;
         ThemeBrushes.ThemeChanged += OnThemeUpdated;
         RootGrid.ActualThemeChanged += (_, _) => ThemeBrushes.UpdateWindowTitleBar(this);

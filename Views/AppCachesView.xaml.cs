@@ -1,6 +1,8 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Models;
+using PurgeWin.Services;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
@@ -10,6 +12,7 @@ namespace PurgeWin.Views;
 public sealed partial class AppCachesView : UserControl
 {
     private bool _isUpdatingSelectAll;
+    private bool _confirmingClean;
 
     public AppCachesView()
     {
@@ -18,6 +21,7 @@ public sealed partial class AppCachesView : UserControl
         PurgeStore.Shared.PropertyChanged += OnStoreChanged;
         Loc.LanguageChanged += UpdateUI;
         ThemeBrushes.ThemeChanged += UpdateUI;
+        ActualThemeChanged += (_, _) => UpdateChipStyles();
         Loaded += (_, _) => UpdateUI();
     }
 
@@ -32,8 +36,10 @@ public sealed partial class AppCachesView : UserControl
         TxtPageTitle.Text = Loc.T("Caches d'applications", "App Caches");
         TxtSubtitle.Text = store.CacheSubtitle;
         TxtFilterAll.Text = $"{Loc.T("Tout", "All")} ({store.AllCount})";
-        TxtFilterSafe.Text = $"{Loc.T("Sûr à nettoyer", "Safe to clean")} ({store.SafeCount})";
+        TxtFilterSafe.Text = $"{Loc.T("Sûr à nettoyer", "Safe to clean")} ({store.SafeCacheFilterCount})";
         TxtFilterCheck.Text = $"{Loc.T("À vérifier", "Check first")} ({store.CheckFirstCount})";
+        TxtFilterManual.Text = $"{Loc.T("Nettoyage manuel", "Manual cleanup", "仅手动清理")} ({store.ManualCleanupCount})";
+        AutomationProperties.SetName(ChipManual, TxtFilterManual.Text);
 
         BtnScan.IsBusy = store.CachePhase == ScanPhase.Scanning;
         BtnScan.Content = store.CachePhase == ScanPhase.Scanning
@@ -48,11 +54,14 @@ public sealed partial class AppCachesView : UserControl
         }
         else
         {
-            BtnCleanSelected.Content = store.SelectedBytes > 0
-                ? Loc.Format($"Nettoyer ({ByteFormatter.Format(store.SelectedBytes)})", $"Clean ({ByteFormatter.Format(store.SelectedBytes)})")
-                : Loc.T("Nettoyer la sélection", "Clean Selected");
+            if (store.CacheItems.Any(item => item.IsSelected && item.Entry.Key == "user-temp"))
+                BtnCleanSelected.Content = Loc.T("Vérifier et nettoyer", "Check and clean", "检查并清理");
+            else
+                BtnCleanSelected.Content = store.SelectedBytes > 0
+                    ? Loc.Format($"Nettoyer ({ByteFormatter.Format(store.SelectedBytes)})", $"Clean ({ByteFormatter.Format(store.SelectedBytes)})")
+                    : Loc.T("Nettoyer la sélection", "Clean Selected");
         }
-        BtnCleanSelected.IsEnabled = store.SelectedCount > 0 && !store.IsScanning && !store.IsCleaning;
+        BtnCleanSelected.IsEnabled = !_confirmingClean && store.SelectedCount > 0 && !store.IsScanning && !store.IsCleaning;
 
         ChkSelectAll.Content = Loc.T("Tout sélectionner", "Select All");
         SortLargestItem.Content = Loc.T("Plus volumineux", "Largest");
@@ -75,6 +84,7 @@ public sealed partial class AppCachesView : UserControl
         ChipAll.Background = filter == SafetyFilter.All ? activeBrush : inactiveBrush;
         ChipSafe.Background = filter == SafetyFilter.Safe ? activeBrush : inactiveBrush;
         ChipCheck.Background = filter == SafetyFilter.CheckFirst ? activeBrush : inactiveBrush;
+        ChipManual.Background = filter == SafetyFilter.ManualOnly ? ThemeBrushes.Get(this, "StatusManualFill") : inactiveBrush;
     }
 
     private async void BtnScan_Click(object sender, RoutedEventArgs e) =>
@@ -84,13 +94,29 @@ public sealed partial class AppCachesView : UserControl
     {
         var store = PurgeStore.Shared;
         var selected = store.CacheItems.Where(i => i.IsSelected).ToList();
-        if (selected.Count == 0) return;
+        if (_confirmingClean || selected.Count == 0) return;
+        var context = store.CurrentScanContext;
+        var temporary = selected.FirstOrDefault(item => item.Entry.Key == "user-temp");
+        FileDeleter.TemporaryCleanupPlan? preview = null;
         var candidates = selected.Select(i =>
             new DeletionConfirmDialog.Candidate(i.Title, i.PathSummary, i.Bytes, i.Level, i.Entry.Key)).ToList();
         using var guard = new ConfirmationGuard(store, () => selected.SequenceEqual(store.CacheItems.Where(i => i.IsSelected)));
         guard.Watch(store.CacheItems, selections: true);
-        if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid) && guard.IsValid())
-            await store.CleanSelectedAsync();
+        _confirmingClean = true;
+        UpdateUI();
+        try
+        {
+            if (!await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid, temporary is null
+                ? null : async token => preview = await store.PreviewTemporaryAsync(temporary, context, token)) || !guard.IsValid())
+                return;
+            if (preview is not null) await store.CleanSelectedAsync(preview, context);
+            else if (temporary is null) await store.CleanSelectedAsync();
+        }
+        finally
+        {
+            _confirmingClean = false;
+            UpdateUI();
+        }
     }
 
     private void ChipAll_Click(object sender, RoutedEventArgs e) =>
@@ -101,6 +127,9 @@ public sealed partial class AppCachesView : UserControl
 
     private void ChipCheck_Click(object sender, RoutedEventArgs e) =>
         PurgeStore.Shared.SetFilter(SafetyFilter.CheckFirst);
+
+    private void ChipManual_Click(object sender, RoutedEventArgs e) =>
+        PurgeStore.Shared.SetFilter(SafetyFilter.ManualOnly);
 
     private void ChkSelectAll_Click(object sender, RoutedEventArgs e)
     {

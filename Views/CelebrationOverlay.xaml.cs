@@ -9,8 +9,6 @@ namespace PurgeWin.Views;
 
 public sealed partial class CelebrationOverlay : UserControl
 {
-    private CleanOutcome? _shownOutcome;
-
     public CelebrationOverlay()
     {
         InitializeComponent();
@@ -36,11 +34,8 @@ public sealed partial class CelebrationOverlay : UserControl
         if (!store.ShowCelebration || store.LastCleanOutcome is not { } outcome)
         {
             Visibility = Visibility.Collapsed;
-            _shownOutcome = null;
             return;
         }
-        if (!ReferenceEquals(_shownOutcome, outcome)) FailureDetails.IsExpanded = false;
-        _shownOutcome = outcome;
         TxtTitle.Text = Loc.T("Résultat du nettoyage", "Cleanup result", "清理结果");
         BtnDone.Content = Loc.T("Terminé", "Done", "完成");
         TxtFreedBytes.Visibility = outcome.MovedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -53,13 +48,16 @@ public sealed partial class CelebrationOverlay : UserControl
                     ? Loc.T("Taille des éléments déplacés (estimation)", "Size of items moved (estimate)", "已移入项目大小（估算）")
                     : Loc.T("Déplacés vers la Corbeille (taille estimée, espace non encore libéré)",
                         "Moved to Recycle Bin (estimated size; space not yet freed)", "已移入回收站（大小为估算，空间尚未释放）");
+        TxtSubtitle.Visibility = outcome.MovedCount == 0 && outcome.Failures.Any(f => f.MayBePartial)
+            ? Visibility.Collapsed : Visibility.Visible;
         var counts = new List<string>();
         if (outcome.MovedCount > 0)
             counts.Add(outcome.IsMixedUninstall
                 ? Loc.T($"{outcome.MovedCount} élément{(outcome.MovedCount > 1 ? "s" : "")} traité{(outcome.MovedCount > 1 ? "s" : "")}", $"{outcome.MovedCount} item{(outcome.MovedCount == 1 ? "" : "s")} processed", $"已处理 {outcome.MovedCount} 项")
                 : Loc.T($"{outcome.MovedCount} élément{(outcome.MovedCount > 1 ? "s" : "")} nettoyé{(outcome.MovedCount > 1 ? "s" : "")}", $"{outcome.MovedCount} item{(outcome.MovedCount == 1 ? "" : "s")} cleaned", $"已清理 {outcome.MovedCount} 项"));
-        int skipped = outcome.SkippedCount ?? outcome.Failures.Count(f => f.Kind is CleanFailureKind.Skipped or CleanFailureKind.SharingSkipped);
-        int failed = outcome.FailedCount ?? outcome.Failures.Count(f => f.Kind is not (CleanFailureKind.Skipped or CleanFailureKind.SharingSkipped or CleanFailureKind.Emptying or CleanFailureKind.Inventory));
+        int skipped = outcome.SkippedCount ?? outcome.Failures.Count(f => FileDeleter.IsSkipped(f.Kind));
+        int failed = outcome.FailedCount ?? outcome.Failures.Count(f => !FileDeleter.IsSkipped(f.Kind)
+            && f.Kind is not (CleanFailureKind.Emptying or CleanFailureKind.Inventory));
         if (skipped > 0) counts.Add(Loc.T($"{skipped} ignoré(s)", $"{skipped} skipped", $"跳过 {skipped} 项"));
         if (failed > 0) counts.Add(Loc.T($"{failed} non nettoyé(s)", $"{failed} not cleaned", $"未清理 {failed} 项"));
         TxtItemCount.Text = string.Join(" · ", counts);
@@ -68,13 +66,22 @@ public sealed partial class CelebrationOverlay : UserControl
         TxtStatus.Text = outcome.RecycleBinEmptied
             ? Loc.T("Corbeille vidée.", "Recycle Bin emptied.", "回收站已清空。")
             : Loc.T("La Corbeille n’a pas pu être entièrement vidée.", "Recycle Bin could not be completely emptied.", "回收站未能完全清空。");
-        var itemFailures = outcome.Failures.Where(f => f.Kind != CleanFailureKind.Emptying).ToList();
-        SkippedBanner.Visibility = outcome.Failures.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TxtSkippedSummary.Text = CleanResultText.Summary(itemFailures);
-        TxtSkippedSummary.Visibility = itemFailures.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        FailureDetails.Header = Loc.T("Voir les détails", "View details", "查看详情");
-        TxtFailureDetails.Text = string.Join("\n", outcome.Failures.Select(CleanResultText.Detail));
+        TxtFailureSummary.Text = CleanResultText.Summary(outcome.Failures, skipped, failed);
+        TxtFailureSummary.Visibility = TxtFailureSummary.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var retained = CleanResultText.SummarizeRetained(outcome.Failures).ToList();
+        string retainedAmount = CleanResultText.RetainedAmount(retained);
+        TxtRetained.Text = Loc.T($"Restés en place : {retainedAmount}", $"Left in place: {retainedAmount}", $"仍留在原处 {retainedAmount}");
+        TxtRetained.Visibility = retained.Count > 0 && (retained.Any(group => group.KnownBytes > 0)
+            || outcome.Failures.Any(failure => failure.SourceKey == "user-temp")) ? Visibility.Visible : Visibility.Collapsed;
+        BtnUncleanedItems.Content = Loc.T("Voir les éléments non nettoyés", "View items not cleaned", "查看未清理项");
+        BtnUncleanedItems.Visibility = outcome.Failures.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Visibility = Visibility.Visible;
+    }
+
+    private async void BtnUncleanedItems_Click(object sender, RoutedEventArgs e)
+    {
+        if (XamlRoot is { } root && PurgeStore.Shared.LastCleanOutcome is { } outcome)
+            await UncleanedItemsDialog.ShowAsync(root, outcome.Failures);
     }
 
     private void BtnDone_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.DismissCelebration();

@@ -41,9 +41,16 @@ public sealed partial class MainWindow
             await VerifyRefreshAfterMixedCleanAsync(store, Check);
             await VerifyRunningConfirmationAsync(Check);
             await VerifyEntryPointsAsync(store, Check);
+            await VerifyTemporaryCleanupPreviewAsync(Check);
+            await VerifyTemporaryReviewDialogAsync(Check);
+            await VerifyTemporaryAppCachesFlowAsync(store, Check);
+            await VerifyAutomaticCleanupAsync(store, Check);
+            await VerifyManualCleanupFilterAsync(store, Check);
             await VerifyMixedResultsAsync(store, Check);
             await VerifyGpuResultsAsync(Check);
+            VerifyActiveCacheFolders(Check);
             await VerifyResultLayoutAsync(store, Check);
+            await VerifyHistoryFailureDetailsAsync(store, Check);
 
             var folder = Directory.CreateTempSubdirectory("Purge-clean-progress-");
             var paths = Enumerable.Range(0, 300).Select(i => Path.Combine(folder.FullName, i + ".txt")).ToArray();
@@ -302,12 +309,15 @@ public sealed partial class MainWindow
         {
             Entry = new() { Tag = "safe" }, Paths = [], Bytes = 3_500_000_000, LastModified = DateTime.Now
         };
+        var shader = new CacheItem { Entry = CacheCatalog.Entries.Single(entry => entry.Key == "gpu-driver-cache"),
+            Paths = [], Bytes = 800_000_000, LastModified = DateTime.Now };
         bool wasAutoEmpty = store.AutoEmptyRecycleBin;
         var cachePhase = store.CachePhase;
         var devPhase = store.DevPhase;
         try
         {
             store.CacheItems.Add(safeCache);
+            store.CacheItems.Add(shader);
             store.SetAutoEmptyRecycleBin(false);
             check(Equals(button.Content, "清理安全项目（3.5 GB）"), "Safe cleanup button shows its estimate");
             store.SetAutoEmptyRecycleBin(true);
@@ -327,10 +337,66 @@ public sealed partial class MainWindow
         finally
         {
             store.CacheItems.Remove(safeCache);
+            store.CacheItems.Remove(shader);
             store.CachePhase = cachePhase;
             store.DevPhase = devPhase;
             store.SetAutoEmptyRecycleBin(wasAutoEmpty);
             Loc.SetLanguage("zh");
+        }
+    }
+
+    private static void VerifyActiveCacheFolders(Action<bool, string> check)
+    {
+        var root = Directory.CreateTempSubdirectory("Purge-active-cache-");
+        try
+        {
+            var edge = Directory.CreateDirectory(Path.Combine(root.FullName, "edge"));
+            var leaf = Directory.CreateDirectory(Path.Combine(edge.FullName, "nested"));
+            string locked = Path.Combine(leaf.FullName, "journal");
+            File.WriteAllText(locked, "keep locked content");
+            var temp = Directory.CreateDirectory(Path.Combine(root.FullName, "temp"));
+            string active = Path.Combine(temp.FullName, "busy"), available = Path.Combine(temp.FullName, "available");
+            File.WriteAllText(active, "keep busy content");
+            File.WriteAllText(available, "available content");
+            CacheItem Item(string key, string folder, string mode) => new()
+            {
+                Entry = new() { Key = key, Mode = mode, Paths = [folder] }, Paths = [folder], Bytes = 1, LastModified = DateTime.Now
+            };
+            var scope = new PathScope([root.FullName]);
+            var plan = FileDeleter.CreatePlan([Item("edge", edge.FullName, "folder"), Item("user-temp", temp.FullName, "contents")], [], scope);
+            var calls = new List<string>();
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                calls.Add(path);
+                return path == available ? new(0, false, false) : new(0x7C, false, true);
+            };
+            using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            using (new FileStream(active, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var result = FileDeleter.ExecutePlan(plan, scope, new CleanProgress(0));
+                check(calls.SequenceEqual([available]) && result is { MovedCount: 1, SkippedCount: 2, FailedCount: 0 }
+                    && result.Failures.Any(f => f.Path == locked && f.Kind == CleanFailureKind.SharingSkipped && f.WindowsErrorCode == 32)
+                    && result.Failures.Any(f => f.Path == active && f.Kind == CleanFailureKind.SharingSkipped && f.WindowsErrorCode == 32),
+                    "Quick protection leaves an Edge folder with a busy child and a busy temp file untouched");
+            }
+            check(File.ReadAllText(locked) == "keep locked content" && File.ReadAllText(active) == "keep busy content",
+                "Protected fixture content is preserved");
+            check(FileDeleter.InspectCacheTarget(edge, 0, default, out _, entryLimit: 1)?.Kind == CleanFailureKind.UnverifiedSkipped,
+                "Reaching the directory inspection limit keeps the target without claiming a lock");
+            Directory.SetLastWriteTimeUtc(edge.FullName, DateTime.UtcNow.AddDays(-2));
+            check(FileDeleter.InspectCacheTarget(edge, 24, default, out _)?.Kind == CleanFailureKind.Skipped,
+                "A recently changed child preserves an otherwise old temporary directory");
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            bool stopped = false;
+            try { FileDeleter.InspectCacheTarget(edge, 0, cancelled.Token, out _); }
+            catch (OperationCanceledException) { stopped = true; }
+            check(stopped, "Directory inspection respects cancellation before touching a target");
+        }
+        finally
+        {
+            FileDeleter.TestMoveDetailed = null;
+            root.Delete(true);
         }
     }
 
@@ -490,6 +556,217 @@ public sealed partial class MainWindow
         }
     }
 
+    private static async Task VerifyTemporaryCleanupPreviewAsync(Action<bool, string> check)
+    {
+        using var files = new CancellationTokenSource();
+        var root = Directory.CreateTempSubdirectory("Purge-temp-preview-");
+        var group = root.CreateSubdirectory("large");
+        var excluded = group.CreateSubdirectory("excluded");
+        var changed = Path.Combine(group.FullName, "changed.txt");
+        var recent = Path.Combine(group.FullName, "recent.txt");
+        var locked = Path.Combine(group.FullName, "locked.txt");
+        var excludedFile = Path.Combine(excluded.FullName, "keep.txt");
+        var redirected = Path.Combine(group.FullName, "redirected");
+        const int fileCount = 6100;
+        var old = DateTime.UtcNow.AddDays(-2);
+        void WriteOld(string path)
+        {
+            File.WriteAllText(path, "fixture");
+            File.SetLastWriteTimeUtc(path, old);
+        }
+        try
+        {
+            for (int i = 0; i < fileCount; i++) WriteOld(Path.Combine(group.FullName, $"{i}.tmp"));
+            WriteOld(changed); WriteOld(locked); WriteOld(excludedFile);
+            File.WriteAllText(recent, "recent");
+            using var junction = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe", Arguments = $"/d /c mklink /J \"{redirected}\" \"{excluded.FullName}\"",
+                CreateNoWindow = true, UseShellExecute = false,
+            })!;
+            await junction.WaitForExitAsync();
+            if (junction.ExitCode != 0) throw new InvalidOperationException("Could not create the isolated junction fixture");
+            Directory.SetLastWriteTimeUtc(group.FullName, old);
+            var item = new CacheItem
+            {
+                Entry = new() { Key = "user-temp", DisplayNameEn = "Temporary files", Mode = "contents",
+                    Paths = [root.FullName], MinAgeHours = 24 },
+                Paths = [root.FullName], Bytes = fileCount * 7, LastModified = old,
+            };
+            var scope = new PathScope([root.FullName], [excluded.FullName]);
+            using var held = new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None);
+            var preview = await FileDeleter.PlanTemporaryAsync(item, scope, files.Token);
+            check(preview.Targets.Count == fileCount + 1 && preview.Targets.All(t => t.Info is FileInfo),
+                "Manual temporary cleanup previews individual files even above the old folder inspection cap");
+            check(preview.Failures.Any(f => f.Path == locked) && preview.Failures.Any(f => f.Path == recent) &&
+                preview.Failures.Any(f => f.Path == excluded.FullName) && preview.Failures.Any(f => f.Path == redirected),
+                "Preview identifies the locked, recent, excluded and redirected entries");
+
+            File.Delete(changed);
+            WriteOld(changed);
+            var unexpected = Path.Combine(group.FullName, "appeared-after-preview.txt");
+            WriteOld(unexpected);
+            var plan = FileDeleter.CreatePlan([item], [], scope, temporary: preview);
+            var moved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                moved.Add(path);
+                return new(0, false, false);
+            };
+            var run = new CleanProgress(0);
+            var outcome = await FileDeleter.ExecutePlanAsync(plan, scope, run);
+            check(outcome.MovedCount == fileCount && outcome.FreedBytes == fileCount * 7 &&
+                !moved.Contains(changed) && !moved.Contains(unexpected) && !moved.Contains(excludedFile) &&
+                run.Snapshot is { Processed: fileCount + 1, Total: fileCount + 1 },
+                "Execution reuses the preview, verifies replacement identity and settles the fixed progress total");
+            check(Directory.Exists(group.FullName) && File.Exists(recent) && File.Exists(locked) && File.Exists(excludedFile),
+                "Temporary files that fail a check and their containing folders stay in place");
+            var groups = CleanResultText.SummarizeRetained(outcome.Failures).ToList();
+            check(groups.Any(g => g.Reason == CleanRetentionReason.RecentlyModified && g.KnownBytes == 6) &&
+                groups.Any(g => g.Reason == CleanRetentionReason.ProtectedLocation && g.UnknownSizes == 2) &&
+                groups.Any(g => g.Reason == CleanRetentionReason.ChangedAfterPreview),
+                "Retained summaries preserve reasons and separate known and unknown sizes");
+        }
+        finally
+        {
+            FileDeleter.TestMoveDetailed = null;
+            if (Directory.Exists(redirected)) Directory.Delete(redirected);
+            root.Delete(true);
+        }
+    }
+
+    private async Task VerifyTemporaryReviewDialogAsync(Action<bool, string> check)
+    {
+        const string tempKey = "user-temp";
+        var item = new CacheItem
+        {
+            Entry = new() { Key = tempKey, DisplayNameEn = "Temporary files", Tag = "safe", Mode = "contents" },
+            Paths = [@"C:\fixture"], Bytes = 2_600_000_000, LastModified = DateTime.Now,
+        };
+        var preserved = new CleanFailure(@"C:\fixture\kept.txt", "", CleanFailureKind.Skipped, Bytes: 7,
+            RetentionReason: CleanRetentionReason.RecentlyModified);
+        var review = new TaskCompletionSource<FileDeleter.TemporaryCleanupPlan?>();
+        bool autoEmpty = PurgeStore.Shared.AutoEmptyRecycleBin;
+        try
+        {
+            PurgeStore.Shared.SetAutoEmptyRecycleBin(true);
+            DeletionConfirmDialog.TestFindRunning = _ => new RunningAppDetector.Snapshot();
+            DeletionConfirmDialog.TestShow = async dialog =>
+            {
+                var showing = dialog.ShowAsync().AsTask();
+                await Task.Delay(250);
+                var panel = (StackPanel)((ScrollViewer)dialog.Content).Content;
+                var reviewPanel = panel.Children.OfType<Border>().Select(border => border.Child).OfType<StackPanel>().Single();
+                check(dialog is { IsPrimaryButtonEnabled: false, DefaultButton: ContentDialogButton.Close } &&
+                    reviewPanel.Children.OfType<TextBlock>().Any(text => text.Text == "正在检查临时文件…"),
+                    "Temporary confirmation blocks the action while checking and defaults to cancel with permanent emptying enabled");
+                review.TrySetResult(new(item, [], [preserved], 0));
+                await Task.Delay(200);
+                check(!dialog.IsPrimaryButtonEnabled && reviewPanel.Children.OfType<TextBlock>().Any(text => text.Text == "扫描到 2.6 GB") &&
+                    reviewPanel.Children.OfType<TextBlock>().Any(text => text.Text.Contains("近期修改")),
+                    "All-retained review uses Chinese scanned size and retention reasons without enabling cleanup");
+                dialog.Hide();
+                return await showing;
+            };
+            var accepted = await DeletionConfirmDialog.ConfirmAsync(RootGrid.XamlRoot,
+                [new("临时文件", @"C:\fixture", item.Bytes, SafetyLevel.Safe, tempKey)], () => true, _ => review.Task);
+            check(!accepted && PurgeStore.Shared.AutoEmptyRecycleBin, "Closing an empty temporary review leaves the persisted recycle setting intact");
+        }
+        finally
+        {
+            DeletionConfirmDialog.TestShow = null;
+            DeletionConfirmDialog.TestFindRunning = null;
+            PurgeStore.Shared.SetAutoEmptyRecycleBin(autoEmpty);
+        }
+    }
+
+    private async Task VerifyTemporaryAppCachesFlowAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var root = Directory.CreateTempSubdirectory("Purge-temp-app-caches-");
+        var folder = root.CreateSubdirectory("cached");
+        var oldFile = Path.Combine(folder.FullName, "old.txt");
+        var newFile = Path.Combine(folder.FullName, "recent.txt");
+        File.WriteAllText(oldFile, "old");
+        File.WriteAllText(newFile, "recent");
+        DateTime old = DateTime.UtcNow.AddDays(-2);
+        File.SetLastWriteTimeUtc(oldFile, old);
+        Directory.SetLastWriteTimeUtc(folder.FullName, old);
+        var item = new CacheItem
+        {
+            Entry = new() { Key = "user-temp", DisplayNameEn = "Temporary files", Tag = "safe", Mode = "contents",
+                Paths = [root.FullName], MinAgeHours = 24 },
+            Paths = [root.FullName], Bytes = 9, LastModified = old, IsSelected = true,
+        };
+        bool autoEmpty = store.AutoEmptyRecycleBin;
+        CleanOutcome? priorOutcome = store.LastCleanOutcome;
+        string? moved = null;
+        try
+        {
+            foreach (var cache in store.CacheItems) cache.IsSelected = false;
+            store.SetAutoEmptyRecycleBin(false);
+            store.CacheItems.Add(item);
+            DeletionConfirmDialog.TestFindRunning = _ => new RunningAppDetector.Snapshot();
+            DeletionConfirmDialog.TestShow = async dialog =>
+            {
+                var showing = dialog.ShowAsync().AsTask();
+                for (int i = 0; i < 80 && !dialog.IsPrimaryButtonEnabled; i++) await Task.Delay(50);
+                var panel = (StackPanel)((ScrollViewer)dialog.Content).Content;
+                var reviewPanel = panel.Children.OfType<Border>().Select(border => border.Child).OfType<StackPanel>().Single();
+                bool ready = dialog.IsPrimaryButtonEnabled && reviewPanel.Children.OfType<TextBlock>()
+                    .Any(text => text.Text.Contains("预计移入回收站 1 项"));
+                check(ready, "The real application-cache action previews only the eligible temporary file");
+                if (!ready) { dialog.Hide(); return await showing; }
+                var primary = FindButton(dialog, "移入回收站");
+                if (primary is null) { dialog.Hide(); return await showing; }
+                Invoke(primary);
+                return await showing;
+            };
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                if (!string.Equals(path, oldFile, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Only the reviewed, disposable test file may reach the mover");
+                moved = path;
+                return new(0, false, false);
+            };
+            Invoke(NavAppCaches);
+            await Task.Delay(200);
+            var view = (FrameworkElement)DetailHost.Children.Single();
+            var button = (Button)view.FindName("BtnCleanSelected");
+            check(TxtNavCaches.Text == "应用缓存" && button.IsEnabled && Equals(button.Content, "检查并清理"),
+                "Chinese Application Caches shows Check and clean for a selected temporary-file row");
+            Invoke(button);
+            for (int i = 0; i < 120 && !store.ShowCelebration; i++) await Task.Delay(75);
+            check(moved == oldFile && store.LastCleanOutcome is { MovedCount: 1, FreedBytes: 3 } &&
+                store.ShowCelebration && File.Exists(newFile),
+                "Confirming uses the reviewed file list and shows the result while keeping the recently modified file");
+        }
+        finally
+        {
+            FileDeleter.TestMoveDetailed = null;
+            DeletionConfirmDialog.TestShow = null;
+            DeletionConfirmDialog.TestFindRunning = null;
+            store.DismissCelebration();
+            store.LastCleanOutcome = priorOutcome;
+            store.SetAutoEmptyRecycleBin(autoEmpty);
+            store.CacheItems.Remove(item);
+            store.SelectedTab = AppTab.Overview;
+            root.Delete(true);
+        }
+
+        static void Invoke(Button button)
+        {
+            var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(button);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
+        }
+        static Button? FindButton(DependencyObject parent, string label)
+        {
+            if (parent is Button button && Equals(button.Content, label)) return button;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                if (FindButton(VisualTreeHelper.GetChild(parent, i), label) is { } found) return found;
+            return null;
+        }
+    }
+
     private async Task VerifyEntryPointsAsync(PurgeStore store, Action<bool, string> check)
     {
         var cache = new CacheItem { Entry = new() { Key = "chrome", Tag = "safe", DisplayNameEn = "Fixture Chrome" },
@@ -503,7 +780,7 @@ public sealed partial class MainWindow
             FolderDisplay = "fixture", Bytes = 1, LastModified = DateTime.Now, Category = LargeFileCategory.Other, IsSelected = true };
         int dialogs = 0, closes = 0;
         string[] seenKeys = [];
-        bool hasExitOption = false, overviewDefault = false;
+        bool hasExitOption = false;
         try
         {
             store.CacheItems.Add(cache); store.DevItems.Add(dev);
@@ -519,8 +796,6 @@ public sealed partial class MainWindow
             DeletionConfirmDialog.TestShow = dlg =>
             {
                 dialogs++;
-                overviewDefault = dlg.DefaultButton == ContentDialogButton.Secondary && dlg.PrimaryButtonText == "请求退出并清理"
-                    && dlg.SecondaryButtonText == "不关闭，继续清理" && dlg.CloseButtonText == "取消";
                 var outer = (ScrollViewer)dlg.Content;
                 var content = outer.Content;
                 var warning = content is Border b ? (StackPanel)b.Child :
@@ -543,13 +818,10 @@ public sealed partial class MainWindow
             check(dialogs == 1 && seenKeys.SequenceEqual(["chrome"]) && hasExitOption, "App Caches action shows its associated application");
             await Invoke(AppTab.DevTools, "CleanSelectedBtn");
             check(dialogs == 2 && seenKeys.SequenceEqual(["dev-vscode"]) && hasExitOption, "Dev Tools action shows its associated application");
-            await Invoke(AppTab.Overview, "BtnCleanSafe");
-            check(dialogs == 3 && seenKeys.Contains("chrome") && seenKeys.Contains("dev-vscode") && hasExitOption && overviewDefault,
-                "Overview action shows the same list with continue as default");
             await Invoke(AppTab.LargeFiles, "CleanSelectedBtn");
-            check(dialogs == 4 && seenKeys.Length == 0 && !hasExitOption, "Large Files has no exit action without associations");
+            check(dialogs == 3 && seenKeys.Length == 0 && !hasExitOption, "Large Files has no exit action without associations");
             await Invoke(AppTab.OneDrive, "CleanSelectedBtn");
-            check(dialogs == 5 && seenKeys.Length == 0 && !hasExitOption && closes == 0,
+            check(dialogs == 4 && seenKeys.Length == 0 && !hasExitOption && closes == 0,
                 "OneDrive has no exit action without associations; cancellation sends no requests");
         }
         finally
@@ -559,6 +831,200 @@ public sealed partial class MainWindow
             DeletionConfirmDialog.TestClose = null;
             store.CacheItems.Remove(cache); store.DevItems.Remove(dev);
             store.LargeFileItems.Remove(large); store.OneDriveItems.Remove(cloud);
+            store.SelectedTab = AppTab.Overview;
+        }
+    }
+
+    private async Task VerifyAutomaticCleanupAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var root = Directory.CreateTempSubdirectory("Purge-automatic-fixture-");
+        var originalSettings = AppData.Load<AppSettings>("settings.json");
+        var originalHistory = AppData.Load<HistoryLog>("history.json");
+        var originalEntries = CacheCatalog.TestEntries;
+        var originalCaches = store.CacheItems.ToArray();
+        var originalDev = store.DevItems.ToArray();
+        bool autoEmpty = store.AutoEmptyRecycleBin;
+        try
+        {
+            CatalogEntry Entry(string key, string folder, bool manualOnly = false, string mode = "folder")
+            {
+                string path = Directory.CreateDirectory(Path.Combine(root.FullName, folder)).FullName;
+                File.WriteAllBytes(Path.Combine(path, "fixture.cache"), new byte[80_000]);
+                return new() { Key = key, Tag = "safe", Paths = [path], ManualOnly = manualOnly, Mode = mode };
+            }
+
+            var edge = Entry("edge", "edge");
+            var shader = Entry("gpu-driver-cache", "shader", manualOnly: true, mode: "contents");
+            var temp = Entry("user-temp", "temp", mode: "contents");
+            string available = Path.Combine(temp.Paths.Single(), "fixture.cache");
+            var entries = new[] { edge, shader, temp };
+            CacheCatalog.TestEntries = entries;
+            store.CacheItems.Clear();
+            store.DevItems.Clear();
+            foreach (var entry in entries)
+                store.CacheItems.Add(new CacheItem { Entry = entry, Paths = entry.Paths, Bytes = 80_000, LastModified = DateTime.Now });
+            store.SetAutoEmptyRecycleBin(false);
+            AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Running;
+            store.RefreshAutomaticCleanupEstimate();
+            check(store.SafeBytes == 80_000 && store.SafeCount == 1,
+                "The estimate excludes active Edge and manual-only graphics caches");
+
+            var calls = new List<string>();
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                calls.Add(path);
+                return path == available ? new(0, false, false) : new(0x7C, false, true);
+            };
+            int prompts = 0, closeRequests = 0;
+            DeletionConfirmDialog.TestShow = _ => { prompts++; return Task.FromResult(ContentDialogResult.None); };
+            DeletionConfirmDialog.TestClose = _ => { closeRequests++; return Task.FromResult(false); };
+            var wasOutcome = store.LastCleanOutcome;
+            store.SelectedTab = AppTab.Overview;
+            await Task.Delay(120);
+            var view = DetailHost.Children.OfType<OverviewView>().Single();
+            var button = (Button)view.FindName("BtnCleanSafe");
+            var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(button);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
+            for (int i = 0; i < 150 && (ReferenceEquals(wasOutcome, store.LastCleanOutcome) || store.ActiveClean is not null); i++)
+                await Task.Delay(20);
+            check(calls.SequenceEqual([available]) && prompts == 0 && closeRequests == 0
+                && store.LastCleanOutcome is { MovedCount: 1, SkippedCount: 1 } ran
+                && ran.Failures.Single().Kind == CleanFailureKind.AppInUseSkipped,
+                "Overview quick cleanup defers active Edge, omits graphics and continues without a prompt");
+            var text = (TextBlock)CelebrationControl.FindName("TxtFailureSummary");
+            check(text.Text == "Microsoft Edge 正在运行，已保留它的缓存。",
+                "Quick cleanup explains an active browser separately from a file lock");
+            store.DismissCelebration();
+
+            var rootDrive = Path.GetPathRoot(root.FullName)!;
+            var devItems = await DevScanner.ScanAsync(null, new HashSet<string>(), 0, [], [rootDrive],
+                CancellationToken.None, globalCachesOnly: true);
+            AppData.Save("settings.json", new AppSettings { SelectedDrive = rootDrive, Language = "zh",
+                ExcludedPaths = devItems.SelectMany(item => item.Paths).ToList() });
+            calls.Clear();
+            await SystemIntegration.RunHeadlessScheduledCleanAsync();
+            var scheduled = AppData.Load<HistoryLog>("history.json").Entries.FirstOrDefault();
+            check(calls.SequenceEqual([available]) && scheduled is { Trigger: "scheduled", ItemCount: 1, SkippedCount: 1 }
+                && scheduled.Failures.Single().Kind == CleanFailureKind.AppInUseSkipped,
+                "Scheduled cleanup protects active Edge and manual graphics while moving the remaining candidate");
+
+            var edgeItem = new CacheItem { Entry = edge, Paths = edge.Paths, Bytes = 80_000, LastModified = DateTime.Now };
+            var scope = new PathScope([root.FullName]);
+            AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Idle;
+            var plan = await FileDeleter.PlanAsync([edgeItem], [], scope, automatic: true);
+            AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Running;
+            calls.Clear();
+            var late = await FileDeleter.ExecutePlanAsync(plan, scope, new CleanProgress(0));
+            check(late.Failures.Single().Kind == CleanFailureKind.AppInUseSkipped && calls.Count == 0,
+                "Edge starting after the cleanup plan was prepared still protects its cache");
+            AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Unknown;
+            var uncertain = await FileDeleter.PlanAsync([edgeItem], [], scope, automatic: true);
+            check(uncertain.Targets.Count == 0 && uncertain.Failures.Single().Kind == CleanFailureKind.UnverifiedSkipped,
+                "An unidentifiable Edge owner defers its cache without claiming a lock");
+        }
+        finally
+        {
+            FileDeleter.TestMoveDetailed = null;
+            DeletionConfirmDialog.TestShow = null;
+            DeletionConfirmDialog.TestClose = null;
+            AutomaticCleanupPolicy.TestEdgeActivity = null;
+            CacheCatalog.TestEntries = originalEntries;
+            store.DismissCelebration();
+            store.CacheItems.Clear();
+            foreach (var item in originalCaches) store.CacheItems.Add(item);
+            store.DevItems.Clear();
+            foreach (var item in originalDev) store.DevItems.Add(item);
+            store.SetAutoEmptyRecycleBin(autoEmpty);
+            store.RefreshAutomaticCleanupEstimate();
+            AppData.Save("settings.json", originalSettings);
+            AppData.Save("history.json", originalHistory);
+            root.Delete(true);
+        }
+    }
+
+    private async Task VerifyManualCleanupFilterAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var original = store.CacheItems.ToArray();
+        var originalFilter = store.CurrentFilter;
+        var originalTheme = RootGrid.RequestedTheme;
+        var originalLanguage = Loc.CurrentLanguage;
+        CacheItem Item(string key, string path, long bytes) => new()
+        {
+            Entry = CacheCatalog.Entries.Single(entry => entry.Key == key), Paths = [path], Bytes = bytes, LastModified = DateTime.Now
+        };
+        var safe = Item("edge", @"C:\fixture\Edge\Cache", 231_000_000);
+        var manual = Item("directx-shader-cache", @"C:\fixture\D3DSCache", 202_000_000);
+        var checkFirst = Item("windows-update-download", @"C:\fixture\WindowsUpdate\Download", 50_000_000);
+        static Windows.UI.Color ColorOf(Brush brush) => ((SolidColorBrush)brush).Color;
+        try
+        {
+            Loc.SetLanguage("zh");
+            store.CacheItems.Clear();
+            foreach (var item in new[] { safe, manual, checkFirst }) store.CacheItems.Add(item);
+            store.SetFilter(SafetyFilter.All);
+
+            void Invoke(Button button)
+            {
+                var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(button);
+                ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
+            }
+
+            Invoke(NavAppCaches);
+            await Task.Delay(200);
+            var view = DetailHost.Children.OfType<AppCachesView>().Single();
+            var manualChip = view.FindName("ChipManual") as Button;
+            var list = (ListView)view.FindName("ItemsList");
+            Border? Badge(CacheItem item, string name) =>
+                ((list.ContainerFromItem(item) as ListViewItem)?.ContentTemplateRoot as FrameworkElement)?.FindName(name) as Border;
+            check(TxtNavCaches.Text == "应用缓存" && manualChip is { IsEnabled: true, Visibility: Visibility.Visible },
+                "Chinese App Caches has a visible, enabled manual cleanup filter");
+            var manualBadge = Badge(manual, "ManualStatusBadge");
+            check(manualBadge?.Background is SolidColorBrush bg && bg.Color != ColorOf(safe.BadgeBgBrush)
+                && manualBadge.Child is TextBlock { Foreground: SolidColorBrush fg } && fg.Color != ColorOf(safe.BadgeFgBrush),
+                "Manual cleanup badges have distinct colors from safe cleanup badges");
+
+            Invoke((Button)view.FindName("ChipSafe"));
+            await Task.Delay(70);
+            check(store.FilteredCacheItems.SequenceEqual([safe]), "The safe cleanup filter excludes manual-only items");
+            if (manualChip is null) return;
+
+            Invoke(manualChip);
+            await Task.Delay(70);
+            check(store.FilteredCacheItems.SequenceEqual([manual]) && ((TextBlock)view.FindName("TxtFilterManual")).Text == "仅手动清理 (1)",
+                "The manual cleanup filter shows just its matching item and count");
+            Invoke((Button)view.FindName("ChipCheck"));
+            await Task.Delay(70);
+            check(store.FilteredCacheItems.SequenceEqual([checkFirst]), "The review filter remains separate from manual cleanup");
+            Invoke((Button)view.FindName("ChipAll"));
+            await Task.Delay(70);
+            check(store.FilteredCacheItems.Count == 3, "The all filter includes the three groups");
+            foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
+            {
+                RootGrid.RequestedTheme = theme;
+                await Task.Delay(180);
+                manualBadge = Badge(manual, "ManualStatusBadge");
+                var expected = PurgeWin.Theme.ThemeBrushes.Get("StatusManualFill", theme == ElementTheme.Dark).Color;
+                check(manualBadge?.Background is SolidColorBrush brush && brush.Color == expected,
+                    $"The rendered manual cleanup badge uses its {theme} color after switching themes");
+                check(expected != ColorOf(safe.BadgeBgBrush) && expected != ColorOf(checkFirst.BadgeBgBrush),
+                    $"Manual cleanup color is distinct from both statuses in {theme}");
+                var bitmap = new RenderTargetBitmap();
+                await bitmap.RenderAsync(view);
+                using var stream = new FileStream(Path.Combine(AppData.Folder, $"manual-cleanup-{theme}.png"), FileMode.Create);
+                using var random = stream.AsRandomAccessStream();
+                var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, random);
+                encoder.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                    (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, (await bitmap.GetPixelsAsync()).ToArray());
+                await encoder.FlushAsync();
+            }
+        }
+        finally
+        {
+            RootGrid.RequestedTheme = originalTheme;
+            Loc.SetLanguage(originalLanguage);
+            store.CacheItems.Clear();
+            foreach (var item in original) store.CacheItems.Add(item);
+            store.SetFilter(originalFilter);
             store.SelectedTab = AppTab.Overview;
         }
     }
@@ -594,17 +1060,14 @@ public sealed partial class MainWindow
                 && run.Snapshot.Processed == 33, "Mixed 23 sharing and 8 0x7C failures keep processing remaining targets");
             store.LastCleanOutcome = result;
             store.ShowCelebration = true;
-            var summary = (TextBlock)CelebrationControl.FindName("TxtSkippedSummary");
-            var detail = (TextBlock)CelebrationControl.FindName("TxtFailureDetails");
-            var details = (Expander)CelebrationControl.FindName("FailureDetails");
-            check(summary.Text.Contains("Google Chrome") && summary.Text.Contains("31 项未清理")
-                && !summary.Text.Contains("0x7C") && !summary.Text.Contains("fixture-") && !details.IsExpanded,
-                "Chinese summary groups failures by source without codes or paths and starts collapsed");
-            check(detail.Text.Contains(files[0]) && detail.Text.Contains("0x7C"), "Expandable details preserve paths and codes");
+            var summary = (TextBlock)CelebrationControl.FindName("TxtFailureSummary");
+            check(summary.Text.Contains("正在使用") && summary.Text.Contains("移入回收站")
+                && summary.Text.Count(c => c == '。') == 1 && !summary.Text.Contains("0x7C") && !summary.Text.Contains("fixture-"),
+                "Mixed outcomes explain known causes in one plain Chinese sentence");
             Loc.SetLanguage("en");
-            check(summary.Text.Contains("31 not cleaned") && !summary.Text.Contains("0x7C"), "English summary is concise");
+            check(summary.Text.Contains("files are in use") && !summary.Text.Contains("0x7C"), "English summary is concise");
             Loc.SetLanguage("fr");
-            check(summary.Text.Contains("31 non nettoyé") && !summary.Text.Contains("0x7C"), "French summary is concise");
+            check(summary.Text.Contains("fichiers sont utilisés") && !summary.Text.Contains("0x7C"), "French summary is concise");
             var oldHistory = System.Text.Json.JsonSerializer.Deserialize<HistoryLog>("{\"Entries\":[{\"Skipped\":[\"old detail\"]}]}");
             var newHistory = System.Text.Json.JsonSerializer.Deserialize<HistoryLog>(System.Text.Json.JsonSerializer.Serialize(new HistoryLog
                 { Entries = [new HistoryEntry { Failures = result.Failures.ToList(), SkippedCount = 22, FailedCount = 5 }] }));
@@ -612,9 +1075,6 @@ public sealed partial class MainWindow
                 && newHistory?.Entries[0].Failures.Count(f => f.WindowsErrorCode == 0x7C) == 8
                 && newHistory.Entries[0].SkippedCount == 22 && newHistory.Entries[0].FailedCount == 5,
                 "Old history loads and new history retains structured error codes");
-            var partial = new CleanFailure("folder", "", CleanFailureKind.MoveError, 0x7C,
-                "Google Chrome", "chrome", true, true);
-            check(CleanResultText.Summary([partial]).Contains("partie"), "A failed folder move can be reported as possibly partial");
             var unattendedFolder = Directory.CreateDirectory(Path.Combine(folder.FullName, "unattended"));
             var unattendedBad = Path.Combine(unattendedFolder.FullName, "blocked");
             var unattendedGood = Path.Combine(unattendedFolder.FullName, "good");
@@ -648,7 +1108,8 @@ public sealed partial class MainWindow
         var issues = new List<CleanFailure>();
         issues.AddRange(Enumerable.Range(0, 3).Select(i => new CleanFailure($@"C:\fixture\edge-{i}", "", CleanFailureKind.MoveError, 0x7C, "Microsoft Edge", "edge", true)));
         issues.AddRange(Enumerable.Range(0, 22).Select(i => new CleanFailure($@"C:\fixture\gpu-{i}", "", CleanFailureKind.SharingSkipped, 0x20, "显卡驱动缓存", "gpu-driver-cache", true)));
-        issues.Add(new CleanFailure(@"C:\fixture\gpu-folder", "", CleanFailureKind.MoveError, 0x7C, "显卡驱动缓存", "gpu-driver-cache", true, true));
+        var partialMove = new CleanFailure(@"C:\fixture\gpu-folder", "", CleanFailureKind.MoveError, 0x7C, "显卡驱动缓存", "gpu-driver-cache", true, true);
+        issues.Add(partialMove);
         issues.Add(new CleanFailure(@"C:\fixture\temp", "", CleanFailureKind.MoveError, 0x7C, "临时文件", "user-temp", true));
         var result = new CleanOutcome(287_000_000, 99, [], issues, true, true, 22, 5);
         try
@@ -656,14 +1117,16 @@ public sealed partial class MainWindow
             Loc.SetLanguage("zh");
             store.LastCleanOutcome = result;
             store.ShowCelebration = true;
-            var summary = (TextBlock)CelebrationControl.FindName("TxtSkippedSummary");
+            var summary = (TextBlock)CelebrationControl.FindName("TxtFailureSummary");
             var counts = (TextBlock)CelebrationControl.FindName("TxtItemCount");
             var status = (TextBlock)CelebrationControl.FindName("TxtStatus");
-            var details = (Expander)CelebrationControl.FindName("FailureDetails");
             var subtitle = (TextBlock)CelebrationControl.FindName("TxtSubtitle");
+            check(CelebrationControl.FindName("BtnUncleanedItems") is Button
+                { Visibility: Visibility.Visible, Content: "查看未清理项" } && summary.Visibility == Visibility.Visible,
+                "Failure sentence and the shared details action are visible");
             check(counts.Text.Contains("已清理 99 项") && counts.Text.Contains("跳过 22 项") && counts.Text.Contains("未清理 5 项")
-                && status.Text == "回收站已清空。" && subtitle.Text.Contains("估算") && summary.Text.Contains("22 项因占用跳过")
-                && summary.Text.Contains("部分文件可能已移入") && !summary.Text.Contains("0x7C") && !details.IsExpanded,
+                && status.Text == "回收站已清空。" && subtitle.Text.Contains("估算") && summary.Text.Contains("正在使用")
+                && summary.Text.Contains("可能已移入") && !summary.Text.Contains("0x7C"),
                 "Mixed result separates estimated size, nonzero counts, partial outcomes and successful bin emptying");
             async Task Capture(string name)
             {
@@ -677,16 +1140,11 @@ public sealed partial class MainWindow
                     (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, (await bitmap.GetPixelsAsync()).ToArray());
                 await encoder.FlushAsync();
             }
-            await Capture("task59-mixed-collapsed.png");
-            details.IsExpanded = true;
-            await Capture("task59-mixed-expanded.png");
-            check(((TextBlock)CelebrationControl.FindName("TxtFailureDetails")).Text.Contains(@"C:\fixture\gpu-folder")
-                && ((TextBlock)CelebrationControl.FindName("TxtFailureDetails")).Text.Contains("0x7C"), "Expanded details contain paths and error codes");
+            await Capture("cleanup-result-mixed.png");
             foreach (var theme in new[] { ElementTheme.Light, ElementTheme.Dark })
             {
                 CelebrationControl.RequestedTheme = theme;
                 CelebrationControl.Width = 360;
-                details.IsExpanded = false;
                 await Capture($"task59-{theme}-narrow.png");
                 check(CelebrationControl.ActualWidth <= 360 && summary.ActualWidth > 0 && counts.ActualWidth > 0,
                     $"{theme} narrow result remains laid out");
@@ -695,27 +1153,96 @@ public sealed partial class MainWindow
             {
                 Loc.SetLanguage(lang);
                 await Capture($"task59-{lang}-narrow.png");
-                string expectedSource = lang switch { "en" => "Graphics driver cache", "fr" => "Cache du pilote graphique", _ => "显卡驱动缓存" };
+                string expectedReason = lang switch { "en" => "files are in use", "fr" => "fichiers sont utilisés", _ => "正在使用" };
                 string expectedCount = lang switch { "en" => "99 items cleaned", "fr" => "99 éléments nettoyés", _ => "已清理 99 项" };
-                check(!details.IsExpanded && summary.Text.Contains(expectedSource) && counts.Text.Contains(expectedCount)
+                check(summary.Text.Contains(expectedReason) && counts.Text.Contains(expectedCount)
+                    && (lang != "en" || summary.Text.Contains("may have been moved"))
                     && !summary.Text.Contains("0x7C") && status.Text.Length > 0,
-                    $"{lang} uses the collapsed localized summary");
+                    $"{lang} uses the plain localized summary");
             }
             store.ShowCelebration = false;
             store.LastCleanOutcome = new CleanOutcome(0, 0, [], [new("locked", "", CleanFailureKind.SharingSkipped, 0x20)], SkippedCount: 1, FailedCount: 0);
             store.ShowCelebration = true;
-            check(counts.Text == "跳过 1 项" && subtitle.Text.Contains("没有项目") && ((TextBlock)CelebrationControl.FindName("TxtFreedBytes")).Visibility == Visibility.Collapsed,
+            check(counts.Text == "跳过 1 项" && summary.Text == "有些文件正在使用。" && subtitle.Text.Contains("没有项目")
+                && ((TextBlock)CelebrationControl.FindName("TxtFreedBytes")).Visibility == Visibility.Collapsed,
                 "All skipped shows no success icon or misleading size");
             store.ShowCelebration = false;
             store.LastCleanOutcome = new CleanOutcome(0, 0, [], [new("failed", "error")], SkippedCount: 0, FailedCount: 1);
             store.ShowCelebration = true;
-            check(counts.Text == "未清理 1 项" && subtitle.Text.Contains("没有项目"), "All failed is not presented as success");
+            check(counts.Text == "未清理 1 项" && subtitle.Text.Contains("没有项目") && summary.Text.Contains("原因不明"),
+                "Unknown failures do not guess a cause or display the raw message");
+            store.ShowCelebration = false;
+            store.LastCleanOutcome = new CleanOutcome(0, 0, [], [], SkippedCount: 1, FailedCount: 0);
+            store.ShowCelebration = true;
+            check(summary.Visibility == Visibility.Visible && summary.Text.Contains("未通过清理检查"),
+                "A skipped item without a failure record gets a plain explanation");
             store.ShowCelebration = false;
             store.LastCleanOutcome = new CleanOutcome(100, 1, [], []);
             store.ShowCelebration = true;
-            check(subtitle.Text.Contains("尚未释放") && status.Visibility == Visibility.Collapsed, "Recycle Bin-only result does not claim released space");
+            check(subtitle.Text.Contains("尚未释放") && status.Visibility == Visibility.Collapsed
+                && summary.Visibility == Visibility.Collapsed, "Successful Recycle Bin-only result hides the failure sentence");
+            store.ShowCelebration = false;
+            store.LastCleanOutcome = new CleanOutcome(0, 0, [], [partialMove], SkippedCount: 0, FailedCount: 1);
+            store.ShowCelebration = true;
+            check(summary.Text.Contains("可能已移入") && subtitle.Visibility == Visibility.Collapsed,
+                "A possible partial move is disclosed without claiming nothing moved");
         }
         finally { CelebrationControl.Width = double.NaN; CelebrationControl.RequestedTheme = ElementTheme.Default; store.ShowCelebration = false; store.LastCleanOutcome = null; Loc.SetLanguage("zh"); }
+    }
+
+    private async Task VerifyHistoryFailureDetailsAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var path = @"C:\fixture\busy-cache";
+        var entry = new HistoryEntry { Date = DateTime.Now, Failures = [new(path, "", CleanFailureKind.Sharing, 0x20)] };
+        store.History.Entries.Insert(0, entry);
+        ContentDialog? dialog = null;
+        try
+        {
+            var navPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(NavSettings);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)navPeer).Invoke();
+            await Task.Delay(250);
+            var list = (ListView)_settingsView!.FindName("HistoryList");
+            list.ScrollIntoView(entry);
+            await Task.Delay(250);
+            var container = (ListViewItem)list.ContainerFromItem(entry);
+            var button = FindChild<Button>(container, "HistoryFailureButton");
+            check(button is { IsEnabled: true, Visibility: Visibility.Visible } && Equals(button.Content, "查看未清理项"),
+                "A cleanup with recorded failures has a localized entry in Settings history");
+            if (button is null) return;
+            button.StartBringIntoView();
+            var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(button);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
+            for (int i = 0; i < 20 && dialog is null; i++)
+            {
+                await Task.Delay(50);
+                dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)
+                    .Select(popup => FindChild<ContentDialog>(popup.Child)).FirstOrDefault(popup => popup is not null);
+            }
+            check(dialog?.Content is ScrollViewer { Content: StackPanel groups } &&
+                groups.Children.OfType<Expander>().Any(group => group.Header.ToString()!.Contains("正在使用") &&
+                    group.Content is TextBlock { IsTextSelectionEnabled: true } text &&
+                    text.Text.Contains(path) && text.Text.Contains("0x20")),
+                "History groups copyable paths and raw error codes by reason");
+            var legacy = new HistoryEntry { Skipped = ["old path and error"] };
+            check(legacy.FailureDetailsText == "old path and error" && legacy.FailureDetailsVisibility == Visibility.Visible
+                && new HistoryEntry().FailureDetailsVisibility == Visibility.Collapsed,
+                "Older history keeps its details and successful records hide the action");
+        }
+        finally
+        {
+            dialog?.Hide();
+            store.History.Entries.Remove(entry);
+            store.SelectedTab = AppTab.Overview;
+        }
+
+        static T? FindChild<T>(DependencyObject? parent, string? name = null) where T : FrameworkElement
+        {
+            if (parent is null) return null;
+            if (parent is T match && (name is null || match.Name == name)) return match;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                if (FindChild<T>(VisualTreeHelper.GetChild(parent, i), name) is { } child) return child;
+            return null;
+        }
     }
 
     private async Task VerifyGpuResultsAsync(Action<bool, string> check)

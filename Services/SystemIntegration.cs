@@ -79,20 +79,15 @@ public static class SystemIntegration
         var scope = new PathScope(roots, excluded);
 
         var items = await CacheScanner.ScanAsync(null, excluded, CancellationToken.None, roots);
-        var safeItems = items.Where(i => i.IsSafe).ToList();
+        var safeItems = items.Where(i => AutomaticCleanupPolicy.Includes(i.Entry)).ToList();
         var devItems = await DevScanner.ScanAsync(null, excluded, settings.StaleProjectDays,
             settings.CustomProjectRoots, roots, CancellationToken.None, globalCachesOnly: true);
-        var devPaths = devItems.Where(i => i.IsSafe && i.Section == DevSectionKind.GlobalCache)
+        var devPaths = devItems.Where(i => i.IsInAutomaticCleanup)
             .SelectMany(i => i.Paths.Select(path => (i.Title, path))).ToList();
         if (safeItems.Count == 0 && devPaths.Count == 0) return;
 
-        var caches = await FileDeleter.CleanAsync(safeItems, scope: scope);
-        var dev = await FileDeleter.CleanPathsAsync(devPaths, scope: scope);
-        var outcome = new CleanOutcome(caches.FreedBytes + dev.FreedBytes, caches.MovedCount + dev.MovedCount,
-            caches.MovedPaths.Concat(dev.MovedPaths).ToList(), caches.Failures.Concat(dev.Failures).ToList(),
-            SkippedCount: (caches.SkippedCount ?? 0) + (dev.SkippedCount ?? 0),
-            FailedCount: (caches.FailedCount ?? 0) + (dev.FailedCount ?? 0),
-            Moves: (caches.Moves ?? []).Concat(dev.Moves ?? []).ToList());
+        var plan = await FileDeleter.PlanAsync(safeItems, devPaths, scope, automatic: true);
+        var outcome = await FileDeleter.ExecutePlanAsync(plan, scope, new CleanProgress(0));
         if (settings.EmptyRecycleBinAfterCleaning && outcome.MovedCount > 0)
         {
             var empty = await RecycleBin.EmptyAsync(roots);

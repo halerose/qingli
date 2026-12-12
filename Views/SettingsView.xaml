@@ -222,6 +222,9 @@
                     <StackPanel Grid.Column="0" Spacing="2">
                       <TextBlock Text="{x:Bind DateText}" Style="{StaticResource RowTitleText}"/>
                       <TextBlock Text="{x:Bind SummaryText}" Style="{StaticResource CalloutText}"/>
+                      <c:PurgeButton x:Name="HistoryFailureButton" Content="{x:Bind FailureDetailsLabel}"
+                                     Visibility="{x:Bind FailureDetailsVisibility}" Role="Secondary" Size="Compact"
+                                     Click="OnHistoryFailureClick" HorizontalAlignment="Left"/>
                     </StackPanel>
                     <TextBlock Grid.Column="1" Text="{x:Bind FreedText}" Style="{StaticResource NumbersText}" VerticalAlignment="Center"/>
                   </Grid>

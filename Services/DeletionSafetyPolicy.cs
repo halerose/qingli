@@ -70,6 +70,27 @@ public static class DeletionSafetyPolicy
         return false;
     }
 
+    // The manual user-temp review inventories files below an approved contents root.
+    // Other catalog entries retain the immediate-child policy in Evaluate.
+    internal static DeletionDecision EvaluateTemporaryFile(string path, string root, CatalogEntry entry)
+    {
+        if (!PathScope.IsWithin(path, root) || string.Equals(path, root, StringComparison.OrdinalIgnoreCase) ||
+            !IsApprovedTemporaryRoot(root, entry))
+            return DeletionDecision.NotInAllowlist;
+        if (IsTemporaryLocationProtected(path)) return DeletionDecision.ProtectedLocation;
+        if (PathExpander.IsReparsePoint(path) || PathExpander.HasReparsePointAncestor(path))
+            return DeletionDecision.ReparsePoint;
+        if (!File.Exists(path)) return DeletionDecision.Missing;
+        return entry.MinAgeHours > 0 && File.GetLastWriteTimeUtc(path) > DateTime.UtcNow.AddHours(-entry.MinAgeHours)
+            ? DeletionDecision.TooYoung : DeletionDecision.Allowed;
+    }
+
+    internal static bool IsApprovedTemporaryRoot(string root, CatalogEntry entry) =>
+        entry.Key == "user-temp" && entry.CleanMode == CleanMode.Contents && MatchesRoot(root, entry.Paths);
+
+    internal static bool IsTemporaryLocationProtected(string path) =>
+        IsProtected(path) || IsSystemPath(path) || PathScope.IsWithin(path, AppContext.BaseDirectory);
+
     public static bool IsProtected(string fullPath)
     {
         var normalized = PathScope.Normalize(fullPath);

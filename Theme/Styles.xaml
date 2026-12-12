@@ -1,6 +1,7 @@
 <!-- Type scale, radii, spacing and shared control styles for Purge on Windows. -->
 <ResourceDictionary
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:c="using:PurgeWin.Controls"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
   <FontFamily x:Key="Onest">ms-appx:///Assets/Fonts/OnestText.ttf#Onest, Segoe UI Variable Text</FontFamily>
@@ -101,5 +102,89 @@
   <Style x:Key="PurgeCard" TargetType="Border" BasedOn="{StaticResource Card}"/>
   <Style x:Key="InsetCard" TargetType="Border" BasedOn="{StaticResource Card}">
     <Setter Property="Background" Value="{ThemeResource FillSecondary}"/>
+  </Style>
+
+  <Style x:Key="PurgeDialogStyle" TargetType="ContentDialog">
+    <Setter Property="IsTabStop" Value="False"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ContentDialog">
+          <!-- Keep the ContentDialog template parts for native dismissal and keyboard handling. -->
+          <Border x:Name="Container">
+            <VisualStateManager.VisualStateGroups>
+              <VisualStateGroup x:Name="DialogShowingStates">
+                <VisualState x:Name="DialogHidden"/>
+                <VisualState x:Name="DialogShowing">
+                  <VisualState.Setters>
+                    <Setter Target="LayoutRoot.Visibility" Value="Visible"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="DialogShowingWithoutSmokeLayer">
+                  <VisualState.Setters>
+                    <Setter Target="LayoutRoot.Visibility" Value="Visible"/>
+                    <Setter Target="SmokeLayerBackground.Visibility" Value="Collapsed"/>
+                  </VisualState.Setters>
+                </VisualState>
+              </VisualStateGroup>
+              <VisualStateGroup x:Name="ButtonsVisibilityStates">
+                <VisualState x:Name="PrimaryAndCloseVisible"/>
+                <VisualState x:Name="CloseVisible">
+                  <VisualState.Setters>
+                    <Setter Target="PrimaryButton.Visibility" Value="Collapsed"/>
+                    <Setter Target="CommandSpace.ColumnSpacing" Value="0"/>
+                  </VisualState.Setters>
+                </VisualState>
+              </VisualStateGroup>
+              <VisualStateGroup x:Name="DefaultButtonStates">
+                <VisualState x:Name="NoDefaultButton"/>
+                <VisualState x:Name="PrimaryAsDefaultButton">
+                  <VisualState.Setters>
+                    <Setter Target="PrimaryButton.Role" Value="Primary"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="CloseAsDefaultButton">
+                  <VisualState.Setters>
+                    <Setter Target="CloseButton.Role" Value="Primary"/>
+                  </VisualState.Setters>
+                </VisualState>
+              </VisualStateGroup>
+            </VisualStateManager.VisualStateGroups>
+            <Grid x:Name="LayoutRoot" Visibility="Collapsed">
+              <Rectangle x:Name="SmokeLayerBackground" Fill="{ThemeResource ContentDialogSmokeFill}"/>
+              <Border x:Name="BackgroundElement" Style="{StaticResource Card}" MaxWidth="480"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      Margin="16" Padding="24" TabFocusNavigation="Cycle">
+                <Grid x:Name="DialogSpace" RowSpacing="12">
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                  </Grid.RowDefinitions>
+                  <ContentControl x:Name="Title" Content="{TemplateBinding Title}" IsTabStop="False">
+                    <ContentControl.ContentTemplate>
+                      <DataTemplate>
+                        <TextBlock Text="{Binding}" Style="{StaticResource PageTitleText}" TextWrapping="Wrap"/>
+                      </DataTemplate>
+                    </ContentControl.ContentTemplate>
+                  </ContentControl>
+                  <ContentPresenter x:Name="Content" Grid.Row="1" Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"/>
+                  <Grid x:Name="CommandSpace" Grid.Row="2" ColumnSpacing="8" HorizontalAlignment="Right">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <c:PurgeButton x:Name="PrimaryButton" Content="{TemplateBinding PrimaryButtonText}"
+                                   IsEnabled="{TemplateBinding IsPrimaryButtonEnabled}" UseSystemFocusVisuals="True"/>
+                    <c:PurgeButton x:Name="CloseButton" Grid.Column="1" Content="{TemplateBinding CloseButtonText}"
+                                   UseSystemFocusVisuals="True"/>
+                  </Grid>
+                </Grid>
+              </Border>
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
 </ResourceDictionary>

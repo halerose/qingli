@@ -1,6 +1,6 @@
 namespace PurgeWin.Services;
 
-public enum CleanStage { Preparing, WaitingForApps, Cleaning, Measuring, Recycling, EmptyingBin, Refreshing }
+public enum CleanStage { Preparing, WaitingForApps, Cleaning, Measuring, Recycling, EmptyingBin, Refreshing, CheckingTemporary }
 public enum BinEmptyResult { NotRequested, Emptied, Incomplete }
 
 public readonly record struct CleanProgressSnapshot(CleanStage Stage, string Title, int Processed, int Total, int CacheTarget = 0,
