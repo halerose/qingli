@@ -9,7 +9,14 @@ public static class CacheCatalog
 {
     private static IReadOnlyList<CatalogEntry>? _entries;
 
-    public static IReadOnlyList<CatalogEntry> Entries => _entries ??= Load();
+#if PURGE_UX_TEST
+    internal static IReadOnlyList<CatalogEntry>? TestEntries { get; set; }
+#endif
+    public static IReadOnlyList<CatalogEntry> Entries =>
+#if PURGE_UX_TEST
+        TestEntries ??
+#endif
+        (_entries ??= Load());
 
     private static List<CatalogEntry> Load()
     {

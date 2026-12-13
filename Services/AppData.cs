@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.UI.Xaml;
 using PurgeWin.Models;
 using PurgeWin.Utilities;
 
@@ -31,6 +32,9 @@ public static class AppData
     private static readonly object IoLock = new();
     private const int MaxHistoryEntries = 100;
     private const int MaxPathsPerHistoryEntry = 50;
+#if PURGE_UX_TEST
+    internal static Action<string, long>? TestSaveObserver { get; set; }
+#endif
 
     public static T Load<T>(string name) where T : new()
     {
@@ -47,6 +51,9 @@ public static class AppData
 
     public static void Save<T>(string name, T value)
     {
+#if PURGE_UX_TEST
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
         lock (IoLock)
         {
             var tmp = Path.Combine(Folder, $"{name}.tmp-{Guid.NewGuid():N}");
@@ -62,6 +69,10 @@ public static class AppData
                             entry.Moved.RemoveRange(MaxPathsPerHistoryEntry, entry.Moved.Count - MaxPathsPerHistoryEntry);
                         if (entry.Skipped.Count > MaxPathsPerHistoryEntry)
                             entry.Skipped.RemoveRange(MaxPathsPerHistoryEntry, entry.Skipped.Count - MaxPathsPerHistoryEntry);
+                        if (entry.Failures.Count > MaxPathsPerHistoryEntry)
+                            entry.Failures.RemoveRange(MaxPathsPerHistoryEntry, entry.Failures.Count - MaxPathsPerHistoryEntry);
+                        if (entry.Moves.Count > MaxPathsPerHistoryEntry)
+                            entry.Moves.RemoveRange(MaxPathsPerHistoryEntry, entry.Moves.Count - MaxPathsPerHistoryEntry);
                     }
                 }
                 var path = Path.Combine(Folder, name);
@@ -72,6 +83,9 @@ public static class AppData
             finally
             {
                 try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+#if PURGE_UX_TEST
+                TestSaveObserver?.Invoke(name, System.Diagnostics.Stopwatch.GetTimestamp() - started);
+#endif
             }
         }
     }
@@ -107,6 +121,20 @@ public sealed class HistoryEntry
     public bool RecycleBinEmptyRequested { get; set; }
     public List<string> Moved { get; set; } = [];
     public List<string> Skipped { get; set; } = [];
+    public List<CleanFailure> Failures { get; set; } = [];
+    public List<CleanMove> Moves { get; set; } = [];
+    public int? SkippedCount { get; set; }
+    public int? FailedCount { get; set; }
+    public List<CleanRetentionSummary> Retained { get; set; } = [];
+
+    [JsonIgnore]
+    public Visibility FailureDetailsVisibility => Failures.Count > 0 || Skipped.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    [JsonIgnore]
+    public string FailureDetailsLabel => Loc.T("Voir les éléments non nettoyés", "View items not cleaned", "查看未清理项");
+
+    [JsonIgnore]
+    public string FailureDetailsText => string.Join("\n", Failures.Count > 0 ? Failures.Select(CleanResultText.Detail) : Skipped);
 
     [JsonIgnore]
     public string DateText => Date.ToString(Loc.CurrentLanguage switch
@@ -117,7 +145,7 @@ public sealed class HistoryEntry
     }, Loc.FormattingCulture);
 
     [JsonIgnore]
-    public string FreedText => ByteFormatter.Format(FreedBytes);
+    public string FreedText => "≈ " + ByteFormatter.Format(FreedBytes);
 
     [JsonIgnore]
     public string SummaryText
@@ -132,13 +160,14 @@ public sealed class HistoryEntry
                 "optimization" => Loc.T("Maintenance système", "System maintenance"),
                 _ => Loc.T("Nettoyage manuel", "Manual clean")
             };
-            if (RecycleBinEmptied) return Loc.Format($"{ItemCount} éléments nettoyés · Corbeille vidée définitivement · {mode}",
-                $"{ItemCount} items cleaned · Recycle Bin permanently emptied · {mode}");
-            if (RecycleBinEmptyRequested) return Loc.Format($"{ItemCount} éléments nettoyés · Vidage partiel de la Corbeille · {mode}",
-                $"{ItemCount} items cleaned · Recycle Bin partially emptied · {mode}");
-            return Loc.Format(
-                $"{ItemCount} élément{(ItemCount > 1 ? "s" : "")} envoyé{(ItemCount > 1 ? "s" : "")} à la Corbeille · {mode}",
-                $"{ItemCount} item{(ItemCount > 1 ? "s" : "")} moved to Recycle Bin · {mode}");
+            if (Trigger == "optimization") return Loc.T($"{ItemCount} tâche(s) de maintenance · {mode}",
+                $"{ItemCount} maintenance task(s) · {mode}", $"{ItemCount} 项维护任务 · {mode}");
+            string count = Trigger == "uninstall"
+                ? Loc.T($"{ItemCount} élément(s) traité(s)", $"{ItemCount} item(s) processed", $"已处理 {ItemCount} 项")
+                : Loc.T($"{ItemCount} élément(s) déplacé(s) vers la Corbeille", $"{ItemCount} item(s) moved to Recycle Bin", $"{ItemCount} 项已移入回收站");
+            string status = RecycleBinEmptied ? Loc.T(" · Corbeille vidée", " · Recycle Bin emptied", " · 回收站已清空")
+                : RecycleBinEmptyRequested ? Loc.T(" · Corbeille non entièrement vidée", " · Recycle Bin not completely emptied", " · 回收站未能完全清空") : "";
+            return $"{count}{status} · {mode}";
         }
     }
 }

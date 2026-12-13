@@ -108,10 +108,25 @@ public sealed partial class PurgeStore : ObservableObject
     public long InstalledAppBytes => InstalledApps.Sum(i => i.TotalBytes);
     public long LeftoverBytes => OrphanLeftovers.Sum(i => i.Bytes) + CliTools.Sum(i => i.Bytes);
     public long TotalReclaimableBytes => CacheBytes + DevBytes + LargeFileBytes + LeftoverBytes;
-    public long SafeBytes => CacheItems.Where(i => i.IsSafe).Sum(i => i.Bytes)
-        + DevItems.Where(i => i.IsSafe && i.Section == DevSectionKind.GlobalCache).Sum(i => i.Bytes);
-    public int SafeCount => CacheItems.Count(i => i.IsSafe)
-        + DevItems.Count(i => i.IsSafe && i.Section == DevSectionKind.GlobalCache);
+    private EdgeActivity _estimatedEdgeActivity = EdgeActivity.Unknown;
+    public long SafeBytes => CacheItems.Where(IsInAutomaticCleanupEstimate).Sum(i => i.Bytes)
+        + DevItems.Where(i => i.IsInAutomaticCleanup).Sum(i => i.Bytes);
+    public int SafeCount => CacheItems.Count(IsInAutomaticCleanupEstimate) + DevItems.Count(i => i.IsInAutomaticCleanup);
+    internal bool HasAutomaticCleanupCandidates => CacheItems.Any(i => AutomaticCleanupPolicy.Includes(i.Entry))
+        || DevItems.Any(i => i.IsInAutomaticCleanup);
+
+    private bool IsInAutomaticCleanupEstimate(CacheItem item) => AutomaticCleanupPolicy.Includes(item.Entry)
+        && (!AutomaticCleanupPolicy.IsEdge(item.Entry) || _estimatedEdgeActivity == EdgeActivity.Idle);
+
+    internal void RefreshAutomaticCleanupEstimate()
+    {
+        var edgeActivity = CacheItems.Any(i => AutomaticCleanupPolicy.IsEdge(i.Entry) && AutomaticCleanupPolicy.Includes(i.Entry))
+            ? AutomaticCleanupPolicy.CheckEdgeActivity() : EdgeActivity.Idle;
+        if (_estimatedEdgeActivity == edgeActivity) return;
+        _estimatedEdgeActivity = edgeActivity;
+        OnPropertyChanged(nameof(SafeBytes));
+        OnPropertyChanged(nameof(SafeCount));
+    }
     public bool IsScanning => new[] { CachePhase, DevPhase, LargePhase, OneDrivePhase, UninstallPhase, OptimizationPhase, EverythingElsePhase }
         .Contains(ScanPhase.Scanning);
     public string LastScanText => IsScanning ? Loc.T("Analyse en cours…", "Scanning…")
@@ -145,7 +160,7 @@ public sealed partial class PurgeStore : ObservableObject
     }
 
     private async Task RunScanAsync<T>(string label, Action<ScanPhase> phase,
-        Func<ScanContext, Task<T>> scan, Action<T> apply)
+        Func<ScanContext, Task<T>> scan, Action<T> apply, bool saveScanCache = true)
     {
         if (IsScanning || IsCleaning || !HasActiveDrives) return;
         EnsureScanContext();
@@ -179,7 +194,7 @@ public sealed partial class PurgeStore : ObservableObject
                 {
                     LastScan = DateTime.Now;
                     SaveScopeSnapshot();
-                    SaveScanCache();
+                    if (saveScanCache) SaveScanCache();
                 }
                 if (finalPhase == ScanPhase.Failed)
                     SetScanNotice(ScanNotice.Incomplete);
@@ -223,10 +238,16 @@ public sealed partial class PurgeStore : ObservableObject
         };
     }
 
-    public Task ScanAppCachesAsync() => RunScanAsync(Loc.T("Caches d'apps", "App caches"), p => CachePhase = p,
+    public Task ScanAppCachesAsync() => ScanAppCachesAsync(saveScanCache: true);
+
+    private Task ScanAppCachesAsync(bool saveScanCache) => RunScanAsync(Loc.T("Caches d'apps", "App caches"), p => CachePhase = p,
         c => { OnUi(() => CacheItems.Clear()); return CacheScanner.ScanAsync(StreamLive(CacheItems, c, item => item.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(CacheItem.IsSelected)) NotifySelection(); }), c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), c.Token, c.Scope.Roots); },
-        items => Replace(CacheItems, items, item => item.PropertyChanged += (_, e) =>
-        { if (e.PropertyName == nameof(CacheItem.IsSelected)) NotifySelection(); }));
+        items =>
+        {
+            Replace(CacheItems, items, item => item.PropertyChanged += (_, e) =>
+            { if (e.PropertyName == nameof(CacheItem.IsSelected)) NotifySelection(); });
+            RefreshAutomaticCleanupEstimate();
+        }, saveScanCache);
 
     public Task ScanDevToolsAsync() => RunScanAsync(Loc.T("Outils de dev", "Dev tools"), p => DevPhase = p,
         c => { OnUi(() => DevItems.Clear()); return DevScanner.ScanAsync(StreamLive(DevItems, c, item => item.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(DevItem.IsSelected)) NotifyDevSelection(); }), c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase),

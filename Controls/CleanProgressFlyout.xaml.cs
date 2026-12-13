@@ -18,6 +18,13 @@ public sealed partial class CleanProgressFlyout : UserControl
     private CleanProgress? _progress;
     private CleanProgressSnapshot? _lastCleanSnapshot;
     private string? _lastCleanLanguage;
+#if PURGE_UX_TEST
+    private bool? _motionOverride;
+    internal bool? MotionOverride { get => _motionOverride; set { _motionOverride = value; UpdateEmptyIndicator(); } }
+    private bool AnimationsEnabled => _motionOverride ?? _motionSettings.AnimationsEnabled;
+#else
+    private bool AnimationsEnabled => _motionSettings.AnimationsEnabled;
+#endif
 
     public CleanProgressFlyout()
     {
@@ -26,14 +33,24 @@ public sealed partial class CleanProgressFlyout : UserControl
         AddAnimation(_entrance, ProgressCard, "Opacity", 0.25, 1, 220);
         AddAnimation(_entrance, EntranceOffset, "Y", 18, 0, 220, new CubicEase { EasingMode = EasingMode.EaseOut });
         _refreshTimer.Tick += (_, _) => RefreshProgress();
-        Loaded += (_, _) => UpdateVisibility();
-        Unloaded += (_, _) => StopAnimations();
+        Loaded += (_, _) =>
+        {
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) _motionSettings.AnimationsEnabledChanged += OnAnimationsEnabledChanged;
+            UpdateVisibility();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) _motionSettings.AnimationsEnabledChanged -= OnAnimationsEnabledChanged;
+            StopAnimations();
+        };
     }
 
     internal void SetProgress(CleanProgress? progress)
     {
         if (ReferenceEquals(_progress, progress)) return;
+        if (_progress is not null) _progress.PhaseChanged -= OnPhaseChanged;
         _progress = progress;
+        if (_progress is not null) _progress.PhaseChanged += OnPhaseChanged;
         // Waiting for apps can hand off to cleaning on this same dispatcher turn.
         if (progress is not null || !DispatcherQueue.TryEnqueue(UpdateVisibility))
             UpdateVisibility();
@@ -48,14 +65,17 @@ public sealed partial class CleanProgressFlyout : UserControl
             ProgressHint.Text = "";
             Visibility = Visibility.Collapsed;
             ProgressBar.IsIndeterminate = false;
+            EmptySpinner.IsActive = false;
+            EmptyIndicator.Visibility = Visibility.Collapsed;
             return;
         }
 
         bool appearing = Visibility == Visibility.Collapsed;
         Visibility = Visibility.Visible;
         RefreshProgress(animateHint: !appearing);
+        UpdateEmptyIndicator();
         if (!IsLoaded) return;
-        if (appearing && _motionSettings.AnimationsEnabled) _entrance.Begin();
+        if (appearing && AnimationsEnabled) _entrance.Begin();
         _refreshTimer.Start();
     }
 
@@ -64,6 +84,28 @@ public sealed partial class CleanProgressFlyout : UserControl
         _refreshTimer.Stop();
         _hintFade.Stop();
         _entrance.Stop();
+        EmptySpinner.IsActive = false;
+    }
+
+    private void OnPhaseChanged()
+    {
+        if (DispatcherQueue.HasThreadAccess) RefreshProgress();
+        else DispatcherQueue.TryEnqueue(RefreshProgress);
+    }
+
+    private void OnAnimationsEnabledChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (!AnimationsEnabled) { _hintFade.Stop(); _entrance.Stop(); }
+        UpdateEmptyIndicator();
+    });
+
+    private void UpdateEmptyIndicator()
+    {
+        bool emptying = _progress?.Snapshot.Stage == CleanStage.EmptyingBin;
+        EmptyIndicator.Visibility = emptying ? Visibility.Visible : Visibility.Collapsed;
+        EmptySpinner.IsActive = emptying && AnimationsEnabled && IsLoaded;
+        EmptySpinner.Visibility = EmptySpinner.IsActive ? Visibility.Visible : Visibility.Collapsed;
+        ProgressBar.Visibility = emptying ? Visibility.Collapsed : Visibility.Visible;
     }
 
     internal void RefreshProgress() => RefreshProgress(animateHint: true);
@@ -71,11 +113,13 @@ public sealed partial class CleanProgressFlyout : UserControl
     private void RefreshProgress(bool animateHint)
     {
         if (_progress?.Snapshot is not { } state) return;
+        UpdateEmptyIndicator();
         if (_lastCleanSnapshot == state && _lastCleanLanguage == Loc.CurrentLanguage) return;
         _lastCleanSnapshot = state;
         _lastCleanLanguage = Loc.CurrentLanguage;
 
-        bool counted = state.Total > 0 && state.Stage is not (CleanStage.WaitingForApps or CleanStage.EmptyingBin or CleanStage.Refreshing);
+        bool counted = state.Total > 0 && state.Stage is not (CleanStage.Preparing or CleanStage.CheckingTemporary
+            or CleanStage.WaitingForApps or CleanStage.EmptyingBin or CleanStage.Refreshing);
         ProgressBar.IsIndeterminate = !counted;
         ProgressCount.Visibility = counted ? Visibility.Visible : Visibility.Collapsed;
         if (counted)
@@ -85,26 +129,28 @@ public sealed partial class CleanProgressFlyout : UserControl
             long percent = 100L * state.Processed / state.Total;
             ProgressCount.Text = Loc.Format($"{state.Processed}/{state.Total} traités ({percent} %)",
                 $"{state.Processed}/{state.Total} processed ({percent}%)");
-            if (state.CacheTarget > 1 && state.Processed < state.Total)
-                ProgressCount.Text += Loc.Format($" · cible {state.CacheTarget}", $" · target {state.CacheTarget}");
         }
         AutomationProperties.SetName(ProgressBar, Loc.T("Progression du nettoyage", "Cleaning progress", "清理进度"));
 
         string title = state.Title;
         string hint = state.Stage switch
         {
+            CleanStage.CheckingTemporary => Loc.T("Vérification des fichiers temporaires…", "Checking temporary files…", "正在检查临时文件…"),
             CleanStage.Measuring => Loc.Format($"Calcul de la taille de {title}", $"Measuring {title}"),
             CleanStage.Recycling => Loc.Format($"Envoi à la Corbeille : {title}", $"Moving to Recycle Bin: {title}"),
+            CleanStage.Cleaning when state.Total == 0 => Loc.T("Aucune cible à traiter", "No targets to process", "没有需要处理的目标"),
             CleanStage.Cleaning => Loc.Format($"Nettoyage de {title}", $"Cleaning {title}"),
             CleanStage.WaitingForApps => Loc.T("Attente de la fermeture des applications", "Waiting for apps to close", "正在等待应用关闭"),
             CleanStage.EmptyingBin => Loc.T("Vidage de la Corbeille", "Emptying Recycle Bin", "正在清空回收站"),
+            CleanStage.Refreshing when state.BinResult == BinEmptyResult.Emptied => Loc.T("Corbeille vidée · Actualisation des résultats", "Recycle Bin emptied · Refreshing results", "回收站已清空 · 正在刷新结果"),
+            CleanStage.Refreshing when state.BinResult == BinEmptyResult.Incomplete => Loc.T("Corbeille non entièrement vidée · Actualisation des résultats", "Recycle Bin not fully emptied · Refreshing results", "回收站未能完全清空 · 正在刷新结果"),
             CleanStage.Refreshing => Loc.T("Actualisation des résultats", "Refreshing results", "正在刷新结果"),
-            _ => Loc.T("Préparation du nettoyage", "Preparing cleanup", "正在准备清理")
+            _ => Loc.T("Inventaire des cibles à nettoyer", "Inventorying cleanup targets", "正在盘点清理目标")
         };
         if (ProgressHint.Text == hint) return;
         ProgressHint.Text = hint;
         _hintFade.Stop();
-        if (animateHint && _motionSettings.AnimationsEnabled) _hintFade.Begin();
+        if (animateHint && AnimationsEnabled) _hintFade.Begin();
         if (AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
             FrameworkElementAutomationPeer.CreatePeerForElement(ProgressHint)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }

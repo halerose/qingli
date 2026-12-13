@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);PURGE_UX_TEST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\Services\AutomaticCleanupPolicy.cs;..\..\Services\FileDeleter+Temporary.cs;..\..\Models\CleanOutcome.cs" />
+    <Compile Include="..\..\Services\FileDeleter.cs;..\..\Services\FolderSizing.cs;..\..\Services\PathScope.cs;..\..\Services\PathExpander.cs;..\..\Services\DeletionSafetyPolicy.cs;..\..\Services\CleanProgress.cs;..\..\Services\CleanTargetIdentity.cs;..\..\Services\DuplicateFileVerifier.cs;..\..\Services\GitWorktreeInspector.cs;..\..\Services\RecycleBin*.cs;..\..\Services\CacheScanner.cs;..\..\Models\Safety.cs;..\..\Utilities\Loc.cs" />
+    <EmbeddedResource Include="..\..\Utilities\Strings.zh-Hans.json" WithCulture="false" LogicalName="PurgeWin.Utilities.Strings.zh-Hans.json" />
+  </ItemGroup>
+</Project>

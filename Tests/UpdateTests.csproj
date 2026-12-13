@@ -4,13 +4,16 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);PURGE_CONSOLE_TEST</DefineConstants>
     <Version>1.0.3</Version>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="Performance\**\*.cs" />
     <None Include="..\Resources\windows-cache-catalog.json" Link="windows-cache-catalog.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\Services\Update*.cs" Link="Services\%(Filename)%(Extension)" />
     <Compile Include="..\Services\PathScope.cs" Link="Services\PathScope.cs" />
     <Compile Include="..\Services\ScopeSession.cs" Link="Services\ScopeSession.cs" />
+    <Compile Include="..\Services\RunningAppDetector.cs" Link="Services\RunningAppDetector.cs" />
     <Compile Include="..\Services\CleanProgress.cs" Link="Services\CleanProgress.cs" />
     <Compile Include="..\Services\PathExpander.cs" Link="Services\PathExpander.cs" />
     <Compile Include="..\Services\DeletionSafetyPolicy.cs" Link="Services\DeletionSafetyPolicy.cs" />
@@ -23,7 +26,6 @@
     <Compile Include="..\Services\StartupApproval.cs" Link="Services\StartupApproval.cs" />
     <Compile Include="..\Models\Safety.cs" Link="Models\Safety.cs" />
     <Compile Include="..\Services\FolderExplorer.cs" Link="Services\FolderExplorer.cs" />
-    <Compile Include="..\Services\DiskGrowth.cs" Link="Services\DiskGrowth.cs" />
     <Compile Include="..\Services\EverythingElseScanner.cs" Link="Services\EverythingElseScanner.cs" />
     <Compile Include="..\Services\RecycleBin*.cs" Link="Services\%(Filename)%(Extension)" />
     <Compile Include="..\Models\FolderEntry.cs" Link="Models\FolderEntry.cs" />

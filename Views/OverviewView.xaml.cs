@@ -16,13 +16,12 @@ public sealed partial class OverviewView : UserControl
         Store.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(PurgeStore.ScopeTitle) or nameof(PurgeStore.IsAllDrives) or nameof(PurgeStore.DriveCatalogVersion) or nameof(PurgeStore.IsCleaning)) RebuildDriveButtons();
-            if (e.PropertyName is nameof(PurgeStore.ScopeRevision) or nameof(PurgeStore.HasActiveDrives) or nameof(PurgeStore.IsCleaning)) RefreshDiskGrowth();
             UpdateUI();
         };
         Store.Drives.CollectionChanged += (_, _) => RebuildDriveButtons();
-        Loc.LanguageChanged += () => { RebuildDriveButtons(); UpdateUI(); RefreshDiskGrowth(); };
+        Loc.LanguageChanged += () => { RebuildDriveButtons(); UpdateUI(); };
         Theme.ThemeBrushes.ThemeChanged += () => { RebuildDriveButtons(); UpdateUI(); };
-        Loaded += (_, _) => { RebuildDriveButtons(); UpdateUI(); RefreshDiskGrowth(); };
+        Loaded += (_, _) => { Store.RefreshAutomaticCleanupEstimate(); RebuildDriveButtons(); UpdateUI(); };
     }
 
     private void UpdateUI()
@@ -62,7 +61,7 @@ public sealed partial class OverviewView : UserControl
                 _ => Loc.T("Nettoyer les éléments sûrs", "Clean Safe Items")
             };
         }
-        BtnCleanSafe.IsEnabled = safeBytes > 0 && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
+        BtnCleanSafe.IsEnabled = Store.HasAutomaticCleanupCandidates && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
 
         TxtCachesTitle.Text = Loc.T("Caches d'applications", "App Caches");
         TxtDevTitle.Text = Loc.T("Outils de développement", "Dev Tools");
@@ -137,38 +136,8 @@ public sealed partial class OverviewView : UserControl
     private async void BtnScanAll_Click(object sender, RoutedEventArgs e) =>
         await Store.ScanEverythingAsync();
 
-    private async void BtnCleanSafe_Click(object sender, RoutedEventArgs e)
-    {
-        var keys = Store.CacheItems.Where(i => i.IsSafe).Select(i => i.Entry.Key)
-            .Concat(Store.DevItems.Where(i => i.IsSafe && i.Section == Models.DevSectionKind.GlobalCache).Select(i => i.Id));
-        var running = Services.RunningAppDetector.FindRunning(keys);
-        if (running.Count > 0 && XamlRoot is not null)
-        {
-            var names = string.Join(", ", running.Select(r => r.AppName));
-            var dlg = new ContentDialog
-            {
-                XamlRoot = XamlRoot,
-                RequestedTheme = Theme.ThemeBrushes.IsDarkTheme() ? ElementTheme.Dark : ElementTheme.Light,
-                Title = Loc.T("Applications ouvertes détectées", "Running applications detected"),
-                Content = new TextBlock
-                {
-                    Text = Loc.Format(
-                        $"{names} sont en cours d'exécution. Les fermer proprement permet de nettoyer la totalité de leur cache sans fichier verrouillé.",
-                        $"{names} are currently running. Closing them gracefully allows Purge to clean 100% of their cache without locked files."),
-                    TextWrapping = TextWrapping.Wrap,
-                    MaxWidth = 440,
-                },
-                PrimaryButtonText = Loc.T("Fermer et nettoyer", "Close & clean"),
-                SecondaryButtonText = Loc.T("Nettoyer sans fermer", "Clean without closing"),
-                CloseButtonText = Loc.T("Annuler", "Cancel"),
-                DefaultButton = ContentDialogButton.Primary,
-            };
-            var res = await dlg.ShowAsync();
-            if (res == ContentDialogResult.None) return;
-            if (res == ContentDialogResult.Primary && !await Store.WaitForCleaningAppsAsync(running)) return;
-        }
+    private async void BtnCleanSafe_Click(object sender, RoutedEventArgs e) =>
         await Store.CleanSafeItemsAsync();
-    }
 
     private void RowAppCaches_Click(object sender, RoutedEventArgs e) =>
         Store.SelectedTab = AppTab.AppCaches;

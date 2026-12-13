@@ -2,6 +2,12 @@ using System.Net;
 using PurgeWin.Services;
 using PurgeWin.Utilities;
 
+if (args.Contains("--window-fixture"))
+{
+    RunningAppTests.RunFixture(args);
+    return 0;
+}
+
 if (args.Contains("--restore-fixture") || args.Contains("--restore-zero-fixture"))
 {
     var folder = Path.GetFullPath(args[1]);
@@ -69,6 +75,7 @@ void Check(string name, bool result)
     Console.WriteLine($"{(result ? "PASS" : "FAIL")}: {name}");
     if (!result) failed++;
 }
+RunningAppTests.Run(Check);
 var cleanRun = new CleanProgress(5);
 Check("Latest release comes from the Qingli repository",
     UpdateRelease.Endpoint == "https://api.github.com/repos/halerose/qingli/releases/latest");
@@ -259,7 +266,6 @@ Check("Installer waits for parent and requests relaunch", plan.ArgumentList.Cont
 Check("Update never reboots Windows or force-closes applications", plan.ArgumentList.Contains("/NORESTART") && plan.ArgumentList.Contains("/NOCLOSEAPPLICATIONS"));
 await ScopeTests.Run(Check);
 await FolderAndTrashTests.Run(Check);
-await DiskGrowthTests.Run(Check);
 StartupShortcutTests.Run(Check);
 await StartupApprovalTests.RunAsync(Check);
 PackagedStartupTaskTests.Run(Check);

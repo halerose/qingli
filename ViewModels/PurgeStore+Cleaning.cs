@@ -11,9 +11,9 @@ public sealed partial class PurgeStore
     [ObservableProperty] public partial CleanOutcome? LastCleanOutcome { get; set; }
     [ObservableProperty] public partial bool ShowCelebration { get; set; }
     [ObservableProperty] public partial CleanProgress? ActiveClean { get; internal set; }
-    private bool CanClean => !IsScanning && !IsCleaning && HasActiveDrives;
+    private bool CanClean => !IsScanning && !IsCleaning && ActiveClean is null && HasActiveDrives;
 
-    public async Task<bool> WaitForCleaningAppsAsync(IEnumerable<RunningAppDetector.RunningAppInfo> apps)
+    public async Task<bool> WaitForCleaningAppsAsync(RunningAppDetector.Snapshot apps)
     {
         if (!CanClean) return false;
         var run = new CleanProgress(0);
@@ -36,8 +36,29 @@ public sealed partial class PurgeStore
 
     public Task<CleanOutcome?> CleanSelectedAsync() => RunCleanAsync(CacheItems.Where(i => i.IsSelected).ToList(), [], "manual");
 
-    public Task<CleanOutcome?> CleanSafeItemsAsync() => RunCleanAsync(CacheItems.Where(i => i.IsSafe).ToList(),
-        DevItems.Where(i => i.IsSafe && i.Section == DevSectionKind.GlobalCache)
+    internal async Task<FileDeleter.TemporaryCleanupPlan?> PreviewTemporaryAsync(CacheItem item, ScanContext context,
+        CancellationToken token)
+    {
+        if (!CanClean || !ReferenceEquals(CurrentScanContext, context)) return null;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, context.Token);
+        var progress = new CleanProgress(0);
+        progress.SetStage(CleanStage.CheckingTemporary);
+        ActiveClean = progress;
+        try { return await FileDeleter.PlanTemporaryAsync(item, context.Scope, cancellation.Token); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return null; }
+        finally { if (ReferenceEquals(ActiveClean, progress)) ActiveClean = null; }
+    }
+
+    internal Task<CleanOutcome?> CleanSelectedAsync(FileDeleter.TemporaryCleanupPlan temporary, ScanContext context)
+    {
+        var selected = CacheItems.Where(i => i.IsSelected).ToList();
+        if (!ReferenceEquals(CurrentScanContext, context) || context.Token.IsCancellationRequested ||
+            !selected.Contains(temporary.Item)) return Task.FromResult<CleanOutcome?>(null);
+        return RunCleanAsync(selected, [], "manual", temporary: temporary);
+    }
+
+    public Task<CleanOutcome?> CleanSafeItemsAsync() => RunCleanAsync(CacheItems.Where(i => AutomaticCleanupPolicy.Includes(i.Entry)).ToList(),
+        DevItems.Where(i => i.IsInAutomaticCleanup)
             .SelectMany(i => i.Paths.Select(path => (i.Title, path))).ToList(), "safe");
 
     public Task<CleanOutcome?> CleanSelectedDevAsync()
@@ -72,26 +93,24 @@ public sealed partial class PurgeStore
 
     private async Task<CleanOutcome?> RunCleanAsync(List<CacheItem> caches, List<(string Title, string Path)> paths,
         string trigger, IReadOnlyDictionary<string, string>? duplicateKeepers = null,
-        IReadOnlySet<string>? gitWorktrees = null)
+        IReadOnlySet<string>? gitWorktrees = null, FileDeleter.TemporaryCleanupPlan? temporary = null)
     {
         if (!CanClean || caches.Count + paths.Count == 0) return null;
+        EnsureScanContext();
         var scope = CreateScope();
         var context = _scopeSession.Current;
         var selectedLargePaths = LargeFileItems.Where(i => i.IsSelected)
             .Select(i => i.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var run = new CleanProgress(caches.Count + paths.Count);
+        var run = new CleanProgress(0);
         ActiveClean = run;
         IsCleaning = true;
         NotifyScope();
         CleanOutcome outcome;
         try
         {
-            var cached = caches.Count == 0 ? new CleanOutcome(0, 0, [], []) : await FileDeleter.CleanAsync(caches, scope: scope, run: run);
-            var direct = paths.Count == 0 ? new CleanOutcome(0, 0, [], [])
-                : await FileDeleter.CleanPathsAsync(paths, scope: scope, duplicateKeepers: duplicateKeepers, gitWorktrees: gitWorktrees, run: run);
-            outcome = new(cached.FreedBytes + direct.FreedBytes, cached.MovedCount + direct.MovedCount,
-                cached.MovedPaths.Concat(direct.MovedPaths).ToList(), cached.Failures.Concat(direct.Failures).ToList());
-            if (Settings.EmptyRecycleBinAfterCleaning && outcome.MovedCount > 0)
+            var plan = await FileDeleter.PlanAsync(caches, paths, scope, context.Token, automatic: trigger == "safe", temporary: temporary);
+            outcome = await FileDeleter.ExecutePlanAsync(plan, scope, run, duplicateKeepers, gitWorktrees, context.Token);
+            if (!context.Token.IsCancellationRequested && Settings.EmptyRecycleBinAfterCleaning && outcome.MovedCount > 0)
             {
                 outcome = outcome with { RecycleBinEmptyRequested = true };
                 run.SetStage(CleanStage.EmptyingBin);
@@ -101,18 +120,24 @@ public sealed partial class PurgeStore
                     SetTrashActionMessage("Le nettoyage est terminé, mais la Corbeille n'a pas pu être entièrement vidée.",
                         "Cleaning finished, but the Recycle Bin could not be emptied completely.",
                         "清理已完成，但回收站未能完全清空。");
-                    outcome = outcome with { Failures = outcome.Failures.Concat(emptied.Failures.Select(f => new CleanFailure(Loc.T("Corbeille", "Recycle Bin"), f))).ToList() };
+                    outcome = outcome with { Failures = outcome.Failures.Concat(emptied.Failures.Select(f => new CleanFailure(Loc.T("Corbeille", "Recycle Bin"), f, CleanFailureKind.Emptying))).ToList() };
                 }
                 else outcome = outcome with { RecycleBinEmptied = true };
-                RefreshDisk();
+                run.SetEmptyingResult(emptied.Failures.Count == 0);
             }
-            RecordOutcome(outcome, trigger);
-            ClearSelections();
+            run.SetStage(CleanStage.Refreshing);
+            RecordOutcome(outcome, trigger, showCelebration: false, refreshDisk: false);
+            if (!context.Token.IsCancellationRequested) ClearSelections();
             // Keep failed large-file selections available for an explicit retry.
             var movedPaths = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var item in LargeFileItems.Where(i => selectedLargePaths.Contains(i.FullPath)
                 && !movedPaths.Contains(i.FullPath) && (File.Exists(i.FullPath) || Directory.Exists(i.FullPath))))
                 item.IsSelected = true;
+        }
+        catch (OperationCanceledException) when (context.Token.IsCancellationRequested)
+        {
+            ActiveClean = null;
+            return null;
         }
         catch
         {
@@ -124,6 +149,8 @@ public sealed partial class PurgeStore
         {
             run.SetStage(CleanStage.Refreshing);
             await RefreshAfterCleanAsync(context, caches, paths, outcome);
+            if (ReferenceEquals(ActiveClean, run)) ActiveClean = null;
+            if (outcome.FreedBytes > 0 || outcome.MovedCount > 0 || outcome.Failures.Count > 0 || outcome.SkippedCount > 0) ShowCelebration = true;
             return outcome;
         }
         finally
@@ -135,9 +162,19 @@ public sealed partial class PurgeStore
     private async Task RefreshAfterCleanAsync(ScanContext context, List<CacheItem> caches,
         List<(string Title, string Path)> paths, CleanOutcome outcome)
     {
-        if (_scopeSession.IsCurrent(context))
+        bool diskRefreshed = false;
+        bool cacheSaveDeferred = false;
+        try
         {
-            if (caches.Count > 0) await ScanAppCachesAsync();
+            if (!_scopeSession.IsCurrent(context)) return;
+            if (caches.Count > 0)
+            {
+                // With cache-only cleanup the final write follows immediately.
+                // Mixed cleanup may await another scan, so keep its earlier
+                // persistence point before that potentially long wait.
+                cacheSaveDeferred = paths.Count == 0;
+                await ScanAppCachesAsync(saveScanCache: !cacheSaveDeferred);
+            }
             if (paths.Count > 0)
             {
                 if (DevItems.Any(d => d.Paths.Any(dp => paths.Any(p => string.Equals(p.Path, dp, StringComparison.OrdinalIgnoreCase)))))
@@ -164,8 +201,18 @@ public sealed partial class PurgeStore
                 });
             }
             RefreshDisk();
+            diskRefreshed = true;
             SaveScopeSnapshot();
             SaveScanCache();
+            cacheSaveDeferred = false;
+        }
+        finally
+        {
+            // Preserve the successful scan's persisted state if later refresh
+            // work throws, as the ordinary scan would have done.
+            if (cacheSaveDeferred && _scopeSession.IsCurrent(context) && CachePhase == ScanPhase.Done)
+                SaveScanCache();
+            if (!diskRefreshed) RefreshDisk();
         }
     }
 
@@ -196,17 +243,20 @@ public sealed partial class PurgeStore
         return ok;
     }
 
-    public void RecordOutcome(CleanOutcome outcome, string trigger)
+    public void RecordOutcome(CleanOutcome outcome, string trigger, bool showCelebration = true, bool refreshDisk = true)
     {
         History.Entries.Insert(0, new() { Date = DateTime.Now, Trigger = trigger, FreedBytes = outcome.FreedBytes,
             RecycleBinEmptied = outcome.RecycleBinEmptied,
             RecycleBinEmptyRequested = outcome.RecycleBinEmptyRequested,
-            ItemCount = outcome.MovedCount, Moved = outcome.MovedPaths.ToList(),
-            Skipped = outcome.Failures.Select(f => $"{f.Path}: {f.Reason}").ToList() });
+            ItemCount = outcome.MovedCount, SkippedCount = outcome.SkippedCount, FailedCount = outcome.FailedCount,
+            Moved = outcome.MovedPaths.ToList(),
+            Skipped = outcome.Failures.Select(CleanResultText.Detail).ToList(),
+            Failures = outcome.Failures.ToList(), Moves = outcome.Moves?.ToList() ?? [],
+            Retained = CleanResultText.SummarizeRetained(outcome.Failures).ToList() });
         AppData.Save("history.json", History);
         LastCleanOutcome = outcome;
-        if (outcome.FreedBytes > 0 || outcome.MovedCount > 0 || outcome.Failures.Count > 0) ShowCelebration = true;
-        RefreshDisk();
+        if (showCelebration && (outcome.FreedBytes > 0 || outcome.MovedCount > 0 || outcome.Failures.Count > 0)) ShowCelebration = true;
+        if (refreshDisk) RefreshDisk();
     }
 
     public void DismissCelebration() => ShowCelebration = false;

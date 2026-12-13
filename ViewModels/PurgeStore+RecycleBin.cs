@@ -26,8 +26,11 @@ public sealed partial class PurgeStore
 
     public async Task<TrashActionResult?> ActOnTrashAsync(bool restore)
     {
-        if (IsCleaning || IsScanning || !HasActiveDrives) return null;
+        if (IsCleaning || IsScanning || ActiveClean is not null || !HasActiveDrives) return null;
         var roots = ActiveDriveRoots;
+        var run = restore ? null : new CleanProgress(0);
+        run?.SetStage(CleanStage.EmptyingBin);
+        if (run is not null) ActiveClean = run;
         IsCleaning = true;
         CleaningLabel = restore ? Loc.T("Restauration demandée à Windows…", "Requesting restore from Windows…")
             : Loc.T("Vidage de la Corbeille…", "Emptying Recycle Bin…");
@@ -49,6 +52,7 @@ public sealed partial class PurgeStore
                     "The Recycle Bin for this scope has been emptied.", "此范围的回收站已清空。");
             return result;
         }
-        finally { IsCleaning = false; CleaningLabel = ""; RefreshDisk(); NotifyScope(); }
+        finally { if (ReferenceEquals(ActiveClean, run) && run is not null) ActiveClean = null;
+            IsCleaning = false; CleaningLabel = ""; RefreshDisk(); NotifyScope(); }
     }
 }

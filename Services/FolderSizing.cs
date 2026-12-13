@@ -50,14 +50,15 @@ public static class FolderSizing
         return (total, newest);
     }
 
-    public static long MeasureEntry(FileSystemInfo info)
+    public static long MeasureEntry(FileSystemInfo info, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         if (info is FileInfo f) return f.Length;
-        return Measure(info.FullName).Bytes;
+        return Measure(info.FullName, token).Bytes;
     }
 
     /// Children of a "contents" location older than the entry's minimum age.
-    public static IEnumerable<FileSystemInfo> AgedChildren(string root, int minAgeHours)
+    public static IEnumerable<FileSystemInfo> AgedChildren(string root, int minAgeHours, Action<string, Exception>? onError = null)
     {
         var cutoff = DateTime.Now.AddHours(-minAgeHours);
         IEnumerable<FileSystemInfo> children;
@@ -65,17 +66,30 @@ public static class FolderSizing
         {
             children = new DirectoryInfo(root).EnumerateFileSystemInfos("*", new EnumerationOptions
             {
-                IgnoreInaccessible = true,
+                IgnoreInaccessible = onError is null,
             }).ToList();
         }
-        catch { yield break; }
+        catch (DirectoryNotFoundException) { yield break; }
+        catch (Exception ex)
+        {
+            onError?.Invoke(root, ex);
+            yield break;
+        }
         foreach (var child in children)
         {
-            if (PathExpander.IsReparseLink(child)) continue;
             DateTime modified;
-            try { modified = child.LastWriteTime; }
-            catch (IOException) { continue; }
-            catch (UnauthorizedAccessException) { continue; }
+            try
+            {
+                if (PathExpander.IsReparseLink(child)) continue;
+                modified = child.LastWriteTime;
+            }
+            catch (FileNotFoundException) { continue; }
+            catch (DirectoryNotFoundException) { continue; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                onError?.Invoke(child.FullName, ex);
+                continue;
+            }
             if (minAgeHours <= 0 || modified < cutoff) yield return child;
         }
     }

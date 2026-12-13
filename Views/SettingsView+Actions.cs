@@ -10,6 +10,13 @@ namespace PurgeWin.Views;
 
 public sealed partial class SettingsView
 {
+    private async void OnHistoryFailureClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: HistoryEntry entry } || XamlRoot is null) return;
+
+        await UncleanedItemsDialog.ShowAsync(XamlRoot, entry.Failures, entry.Retained, entry.Skipped);
+    }
+
     private async Task ShowIntegrationFailureAsync(string message)
     {
         if (XamlRoot is null) return;

@@ -36,15 +36,15 @@
     "paths": ["%LOCALAPPDATA%\\Microsoft\\Windows\\WER\\ReportArchive", "%LOCALAPPDATA%\\Microsoft\\Windows\\WER\\ReportQueue"]
   },
   {
-    "key": "directx-shader-cache", "display_name": "Cache de shaders DirectX", "display_name_en": "DirectX shader cache", "tag": "safe", "kind": "system", "mode": "contents",
-    "explanation": "Shaders compilés pour vos jeux et applications 3D. Ils sont recompilés au besoin ; le premier lancement d'un jeu peut être un peu plus lent.",
-    "explanation_en": "Compiled shaders used by games and 3D apps. They are rebuilt as needed, so the next game launch may take a little longer.",
+    "key": "directx-shader-cache", "display_name": "Cache de shaders DirectX", "display_name_en": "DirectX shader cache", "tag": "safe", "kind": "system", "mode": "contents", "manual_only": true,
+    "explanation": "Nettoyage manuel. Les jeux et applications 3D reconstruisent ces shaders au besoin, ce qui peut ralentir le prochain lancement.",
+    "explanation_en": "Manual cleanup. Games and 3D apps rebuild these shaders as needed, which can slow down the next launch.",
     "paths": ["%LOCALAPPDATA%\\D3DSCache"]
   },
   {
-    "key": "gpu-driver-cache", "display_name": "Cache du pilote graphique", "display_name_en": "Graphics driver cache", "tag": "safe", "kind": "system", "mode": "contents", "icon": null,
-    "explanation": "Shaders mis en cache par les pilotes NVIDIA, AMD ou Intel. Le pilote les recrée au fil de l'utilisation.",
-    "explanation_en": "Shaders cached by NVIDIA, AMD or Intel graphics drivers. The driver recreates them as they are needed.",
+    "key": "gpu-driver-cache", "display_name": "Cache du pilote graphique", "display_name_en": "Graphics driver cache", "tag": "safe", "kind": "system", "mode": "contents", "icon": null, "manual_only": true,
+    "explanation": "Nettoyage manuel. Le pilote graphique NVIDIA, AMD ou Intel recrée ces shaders au besoin, ce qui peut ralentir le prochain lancement d'un jeu.",
+    "explanation_en": "Manual cleanup. NVIDIA, AMD or Intel graphics drivers rebuild these shaders as needed, which can slow down the next game launch.",
     "paths": ["%LOCALAPPDATA%\\NVIDIA\\DXCache", "%LOCALAPPDATA%\\NVIDIA\\GLCache", "%LOCALAPPDATA%\\AMD\\DxCache", "%LOCALAPPDATA%\\AMD\\GLCache", "%LOCALAPPDATA%\\Intel\\ShaderCache"]
   },
   {

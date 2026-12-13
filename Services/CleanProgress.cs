@@ -1,14 +1,24 @@
 namespace PurgeWin.Services;
 
-public enum CleanStage { Preparing, WaitingForApps, Cleaning, Measuring, Recycling, EmptyingBin, Refreshing }
+public enum CleanStage { Preparing, WaitingForApps, Cleaning, Measuring, Recycling, EmptyingBin, Refreshing, CheckingTemporary }
+public enum BinEmptyResult { NotRequested, Emptied, Incomplete }
 
-public readonly record struct CleanProgressSnapshot(CleanStage Stage, string Title, int Processed, int Total, int CacheTarget = 0);
+public readonly record struct CleanProgressSnapshot(CleanStage Stage, string Title, int Processed, int Total, int CacheTarget = 0,
+    BinEmptyResult BinResult = BinEmptyResult.NotRequested);
 
 // One writer (the sequential cleanup) and one reader (the window's display timer).
 public sealed class CleanProgress(int total)
 {
     private readonly object _gate = new();
     private CleanProgressSnapshot _current = new(CleanStage.Preparing, "", 0, total);
+    internal event Action? PhaseChanged;
+
+#if PURGE_UX_TEST
+    internal Action<CleanProgressSnapshot>? Observer { get; set; }
+    private void Observe() => Observer?.Invoke(Snapshot);
+#else
+    private void Observe() { }
+#endif
 
     public CleanProgressSnapshot Snapshot
     {
@@ -18,6 +28,23 @@ public sealed class CleanProgress(int total)
     public void SetStage(CleanStage stage)
     {
         lock (_gate) _current = _current with { Stage = stage };
+        Observe();
+        // These short transitions need not wait for the sampled target counter.
+        if (stage is CleanStage.EmptyingBin or CleanStage.Refreshing) PhaseChanged?.Invoke();
+    }
+
+    internal void SetEmptyingResult(bool succeeded)
+    {
+        lock (_gate) _current = _current with { Stage = CleanStage.Refreshing,
+            BinResult = succeeded ? BinEmptyResult.Emptied : BinEmptyResult.Incomplete };
+        Observe();
+        PhaseChanged?.Invoke();
+    }
+
+    internal void SetTotal(int total)
+    {
+        lock (_gate) _current = _current with { Total = total, Stage = CleanStage.Cleaning };
+        Observe();
     }
 
     internal void BeginCacheTarget()
@@ -32,8 +59,10 @@ public sealed class CleanProgress(int total)
         foreach (var item in items)
         {
             lock (_gate) _current = _current with { Stage = CleanStage.Cleaning, Title = title(item), CacheTarget = 0 };
+            Observe();
             yield return item;
             lock (_gate) _current = _current with { Processed = _current.Processed + 1 };
+            Observe();
         }
     }
 }

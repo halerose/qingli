@@ -5,7 +5,7 @@ using PurgeWin.Utilities;
 
 namespace PurgeWin.ViewModels;
 
-public enum SafetyFilter { All, Safe, CheckFirst }
+public enum SafetyFilter { All, Safe, CheckFirst, ManualOnly }
 public enum SortOrder { Largest, Name, DateModified }
 public enum DevSectionFilter { All, GlobalCache, AndroidAvd, ProjectArtifact, OrphanWorktree }
 
@@ -38,7 +38,9 @@ public sealed partial class PurgeStore
     public ObservableCollection<CliToolItem> FilteredCliTools { get; } = [];
 
     public int AllCount => CacheItems.Count;
-    public int CheckFirstCount => CacheItems.Count(i => i.Level == SafetyLevel.Medium);
+    public int SafeCacheFilterCount => CacheItems.Count(item => MatchesCacheFilter(item, SafetyFilter.Safe));
+    public int CheckFirstCount => CacheItems.Count(item => MatchesCacheFilter(item, SafetyFilter.CheckFirst));
+    public int ManualCleanupCount => CacheItems.Count(item => MatchesCacheFilter(item, SafetyFilter.ManualOnly));
     public int SelectedCount => CacheItems.Count(i => i.IsSelected);
     public long SelectedBytes => CacheItems.Where(i => i.IsSelected).Sum(i => i.Bytes);
 
@@ -65,8 +67,9 @@ public sealed partial class PurgeStore
 
     public string CacheSubtitle => CacheItems.Count == 0
         ? EmptyScanText(CachePhase)
-        : Loc.Format($"{CacheItems.Count} éléments · {ByteFormatter.Format(CacheBytes)} récupérables",
-                $"{CacheItems.Count} items · {ByteFormatter.Format(CacheBytes)} reclaimable");
+        : Loc.T($"{CacheItems.Count} éléments · {ByteFormatter.Format(CacheBytes)} détectés",
+                $"{CacheItems.Count} items · {ByteFormatter.Format(CacheBytes)} scanned",
+                $"{CacheItems.Count} 项 · 扫描到 {ByteFormatter.Format(CacheBytes)}");
 
     public string DevSubtitle => DevItems.Count == 0
         ? EmptyScanText(DevPhase)
@@ -104,15 +107,17 @@ public sealed partial class PurgeStore
     public void SetFilter(SafetyFilter filter) { CurrentFilter = filter; ApplyFilter(); }
     public void SetSort(SortOrder sort) { CurrentSort = sort; ApplyFilter(); }
 
+    private static bool MatchesCacheFilter(CacheItem item, SafetyFilter filter) => filter switch
+    {
+        SafetyFilter.Safe => !item.Entry.ManualOnly && item.IsSafe,
+        SafetyFilter.CheckFirst => !item.Entry.ManualOnly && item.Level == SafetyLevel.Medium,
+        SafetyFilter.ManualOnly => item.Entry.ManualOnly,
+        _ => true,
+    };
+
     public void ApplyFilter()
     {
-        var items = CacheItems.AsEnumerable();
-        items = CurrentFilter switch
-        {
-            SafetyFilter.Safe => items.Where(i => i.IsSafe),
-            SafetyFilter.CheckFirst => items.Where(i => i.Level == SafetyLevel.Medium),
-            _ => items
-        };
+        var items = CacheItems.Where(item => MatchesCacheFilter(item, CurrentFilter));
         items = CurrentSort switch
         {
             SortOrder.Name => items.OrderBy(i => i.Title, StringComparer.CurrentCultureIgnoreCase),
@@ -251,7 +256,9 @@ public sealed partial class PurgeStore
         OnPropertyChanged(nameof(SafeBytes));
         OnPropertyChanged(nameof(SafeCount));
         OnPropertyChanged(nameof(AllCount));
+        OnPropertyChanged(nameof(SafeCacheFilterCount));
         OnPropertyChanged(nameof(CheckFirstCount));
+        OnPropertyChanged(nameof(ManualCleanupCount));
         OnPropertyChanged(nameof(CacheSubtitle));
         OnPropertyChanged(nameof(DevSubtitle));
         OnPropertyChanged(nameof(LargeSubtitle));

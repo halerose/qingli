@@ -53,6 +53,7 @@ public sealed class CatalogEntry
     [JsonPropertyName("icon")] public string? Icon { get; set; }
     [JsonPropertyName("mode")] public string Mode { get; set; } = "folder";
     [JsonPropertyName("min_age_hours")] public int MinAgeHours { get; set; }
+    [JsonPropertyName("manual_only")] public bool ManualOnly { get; set; }
     [JsonPropertyName("needs_admin")] public bool NeedsAdmin { get; set; }
     [JsonPropertyName("paths")] public List<string> Paths { get; set; } = [];
 

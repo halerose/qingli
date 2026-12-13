@@ -9,13 +9,20 @@
     <StackPanel Spacing="6">
       <Grid ColumnSpacing="12">
         <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
-        <TextBlock x:Name="ProgressHint" Style="{StaticResource BodyText}" FontWeight="SemiBold"
+        <Grid x:Name="EmptyIndicator" Width="34" Height="34" Visibility="Collapsed" VerticalAlignment="Center">
+          <ProgressRing x:Name="EmptySpinner" Width="34" Height="34" Foreground="{ThemeResource ActionPrimary}"
+                        IsActive="False" IsHitTestVisible="False"/>
+          <FontIcon x:Name="EmptyIcon" Glyph="&#xE74D;" FontSize="14" Foreground="{ThemeResource TextPrimary}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Grid>
+        <TextBlock x:Name="ProgressHint" Grid.Column="1" Style="{StaticResource BodyText}" FontWeight="SemiBold"
                    TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                    AutomationProperties.LiveSetting="Polite"/>
-        <TextBlock x:Name="ProgressCount" Grid.Column="1" VerticalAlignment="Center"
+        <TextBlock x:Name="ProgressCount" Grid.Column="2" VerticalAlignment="Center"
                    Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}"/>
       </Grid>
       <ProgressBar x:Name="ProgressBar" Minimum="0" HorizontalAlignment="Stretch"
