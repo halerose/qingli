@@ -43,7 +43,7 @@
 
 **Purge** is a fast, open-source, native **WinUI 3** disk space analyzer, system cache cleaner, and developer artifact cleaner for **Windows 11 and Windows 10**. It inspects all your local drives (`C:`, `D:`, `E:`, or all drives combined) and breaks down candidate files into five categories—paired with an interactive squarified treemap of everything else on your PC.
 
-Every item displays a plain-language explanation of what it is and what happens after you clean it. **Cleaned files are sent to the Windows Recycle Bin by default.** The cleanup result counts skipped items, including canceled or failed moves and partially kept items. It shows the first reason with the Windows error code when available. Moving files to the Recycle Bin does not immediately free disk space. Optional permanent emptying requires explicit activation and also affects older Recycle Bin contents on the affected drives.
+Every item displays a plain-language explanation of what it is and what happens after you clean it. **Cleaned files are sent to the Windows Recycle Bin by default.** Moving files to the Recycle Bin does not immediately free disk space. Optional permanent emptying requires explicit activation and also removes older Recycle Bin contents within the selected disk scope.
 
 ---
 
@@ -85,12 +85,16 @@ Every item displays a plain-language explanation of what it is and what happens 
 
 ## Modules and Squarified Treemap
 
-1. **Overview & disk map** — High-contrast Okabe-Ito 7-segment storage bar across your drives. Compare folder sizes between scans of the same drive to see where space usage grew. **Explore disk space** opens a read-only squarified treemap with the categories *Managed in apps*, *Your files*, *App profiles and data*, and *Managed by Windows*.
+1. **Overview & disk map** — High-contrast Okabe-Ito 7-segment storage bar across your drives. **Explore disk space** opens a read-only squarified treemap with the categories *Managed in apps*, *Your files*, *App profiles and data*, and *Managed by Windows*.
 2. **App Caches** — Browser caches (Chrome, Edge, Brave, Opera, Firefox), DirectX & GPU shader caches (NVIDIA, AMD, Intel), Windows Temp & WER reports, Discord, Slack, Teams, Figma, Notion, Spotify, Steam, Adobe Media Cache, and staged Electron updaters.
 3. **Dev Tools** — Global toolchain caches, stale project build artifacts filterable by age (`All`, `> 30d`, `> 90d`, `> 180d`), Android Studio AVDs, and AI agent worktree folders (`.claude/worktrees`, `.cursor/worktrees`, `.codex/worktrees`) with Git registration and dirty-status protection.
 4. **Large Files, AI Models & Duplicates** — Multi-threaded scanner (`>= 5 MB`) with category filters (*Videos*, *Archives*, *Disk Images*, *Virtual Machines*, *AI Models* like Ollama/LM Studio/Hugging Face `.gguf`/`.safetensors`, *OneDrive*, and two-stage partial+SHA-256 *Duplicates* with **Keep One of Each**).
 5. **Uninstaller, Orphaned Leftovers & CLI Tools** — Inspects installed desktop apps with native icon extraction, offers Grid (`AppTile`) and List (`AppListRow`) view switching, dynamic sorting, detects orphaned `%APPDATA%` / `%LOCALAPPDATA%` folders, lists standalone CLI binaries in `.cargo\bin`, `go\bin`, `.dotnet\tools`, and `scoop\shims`, and features an interactive safety review sheet sending leftovers to the Recycle Bin.
 6. **Startup Apps & System Maintenance** — Inspect user and system startup entries, Startup-folder shortcuts, and packaged startup tasks. Toggle supported entries in place. Windows requests administrator permission for system-wide changes when needed. The scan skips Startup folders on UNC paths or mapped network drives. Registry entries that point to network targets stay listed with a generic icon, and the scanner skips reading those targets.
+
+### Cleanup review and results
+
+When you select personal temporary files (`%TEMP%`) for manual cleanup, the confirmation dialog checks files individually. It shows the scanned size, the estimated count and size of files to move to the Recycle Bin, and what is expected to stay. The progress panel shows the current stage and the number of targets processed. Cleanup results and history let you see why items were kept or skipped.
 
 ---
 
@@ -100,7 +104,7 @@ Every item displays a plain-language explanation of what it is and what happens 
 
 Sign in to GitHub with an account that has access to [this repository's Releases](https://github.com/halerose/qingli/releases). Open the latest release and choose the installer for your device under **Assets**.
 
-If you have the published v1.0.15, manually download and install the first release that restores in-app updates when it becomes available. Then open **About → GitHub access** and save a fine-grained GitHub token restricted to `halerose/qingli` with **Contents: Read-only**. With access configured, the app checks the repository's latest stable release at startup by default. You choose when to download and restart to install.
+If you are on v1.0.15, manually install [v1.1.0](https://github.com/halerose/qingli/releases/tag/v1.1.0) to restore in-app updates. Then open **About → GitHub access** and save a fine-grained GitHub token restricted to `halerose/qingli` with **Contents: Read-only**. With access configured, the app checks the repository's latest stable release at startup by default. You choose when to download and restart to install.
 
 | Architecture | Installer filename | Target Systems |
 | :--- | :--- | :--- |
@@ -132,7 +136,7 @@ dotnet run --project PurgeWin.csproj -p:Platform=x64
 | Flag | Description |
 | :--- | :--- |
 | *(none)* | Launches the full WinUI 3 desktop interface. |
-| `--scheduled-clean` | Headless background mode registered by Windows Task Scheduler (`PurgeScheduledClean`): scans only verified `Safe` caches and moves them to the Recycle Bin. |
+| `--scheduled-clean` | Background mode registered by Windows Task Scheduler (`PurgeSafeCleanup`). Respects the selected drives and exclusions. Eligible targets may include personal temporary files (`%TEMP%`) and global developer caches. Files go to the Recycle Bin by default. If automatic emptying is enabled and items were moved, it permanently empties the Recycle Bin in the selected scope, including older items. |
 | `--selftest` | Runs an automated end-to-end verification pass across all scanners, tabs, themes, and languages, then exits with code `0`. |
 
 ---

@@ -28,33 +28,17 @@ le réglage Windows. Placez le pointeur sur le fil et maintenez **Maj** en
 tournant la molette pour revoir les segments précédents. Le bouton **Dossier
 parent** remonte d'un niveau et restaure la position de défilement précédente.
 
-## Croissance des dossiers
-
-Dans **Vue d'ensemble**, sélectionnez un disque disponible, puis cliquez sur
-**Analyser les dossiers** dans **Croissance des dossiers**. Le bouton est
-désactivé dans le périmètre global, pendant l'analyse et pendant le nettoyage.
-La première analyse exploitable enregistre une référence locale. Relancez
-l'analyse plus tard pour voir jusqu'à dix dossiers ayant le plus grandi.
-
-Chaque référence correspond au même volume, au même chemin racine et aux mêmes
-exclusions. Les emplacements système, les exclusions, les liens et les fichiers
-cloud spéciaux sont ignorés. Lors d'une comparaison réussie, un dossier
-temporairement impossible à mesurer conserve sa dernière mesure exploitable.
-Les dates de référence peuvent donc différer selon le dossier. La référence
-est conservée si l'analyse est annulée, échoue, dépasse la limite d'énumération
-à la racine ou ne trouve aucun dossier comparable.
-
 ## Corbeille
 
 « Vider la Corbeille après nettoyage » est désactivé par défaut. L'option figure
 dans Réglages, la confirmation de nettoyage et le menu Corbeille. Après un nettoyage
 ayant déplacé des éléments, elle vide définitivement toute la Corbeille des volumes
-concernés, anciens éléments compris. Le texte et l'historique distinguent ce cas
+du périmètre sélectionné, anciens éléments compris. Le texte et l'historique distinguent ce cas
 d'un déplacement restaurable. Le nettoyage planifié respecte également cette option.
-Le résultat du nettoyage indique le nombre d'éléments ignorés et le premier
-motif, notamment en cas de déplacement annulé, échoué ou partiel.
-Les chemins et motifs sont enregistrés localement, jusqu'à 50 par nettoyage.
-La liste Historique dans Réglages affiche un résumé de chaque nettoyage.
+Le résultat distingue les éléments déplacés, ignorés et en échec. Les détails des
+éléments non nettoyés sont regroupés par motif, avec jusqu'à 50 exemples par motif
+dans le résultat immédiat. L'historique conserve localement jusqu'à 50 chemins et
+leurs motifs par nettoyage. Il permet de rouvrir les détails enregistrés.
 Le menu Corbeille permet d'ouvrir Windows, demander une restauration du périmètre,
 choisir individuellement dans Windows ou confirmer un vidage définitif.
 

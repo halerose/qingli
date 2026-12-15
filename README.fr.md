@@ -43,7 +43,7 @@
 
 **Purge** est un analyseur d'espace disque, nettoyeur de caches système et nettoyeur d'artefacts de développement natif **WinUI 3** pour **Windows 11 et Windows 10**. Il inspecte tous vos disques locaux (`C:`, `D:`, `E:`, ou l'ensemble des disques combinés) et répartit l'espace récupérable en cinq catégories claires — accompagnées d'une carte proportionnelle (Treemap) de tout le reste de votre PC.
 
-Chaque élément est documenté en langage clair pour expliquer son rôle et l'effet de son nettoyage. **Par défaut, les éléments nettoyés sont envoyés dans la Corbeille de Windows.** Le résultat compte les éléments ignorés, notamment les déplacements annulés ou échoués et les éléments partiellement conservés. Il affiche le premier motif et le code d'erreur Windows lorsqu'il est disponible. Le déplacement ne libère pas immédiatement d'espace disque. L'option de vidage définitif exige une activation explicite et concerne aussi les anciens éléments de la Corbeille sur les disques touchés.
+Chaque élément est documenté en langage clair pour expliquer son rôle et l'effet de son nettoyage. **Par défaut, les éléments nettoyés sont envoyés dans la Corbeille de Windows.** Le déplacement ne libère pas immédiatement d'espace disque. L'option de vidage définitif exige une activation explicite et concerne aussi les anciens éléments de la Corbeille dans le périmètre sélectionné.
 
 ---
 
@@ -85,12 +85,16 @@ Chaque élément est documenté en langage clair pour expliquer son rôle et l'e
 
 ## Modules et carte Treemap
 
-1. **Vue d'ensemble et carte du disque** — Barre de stockage à 7 segments Okabe-Ito à fort contraste sur tous vos disques. Comparez la taille des dossiers entre deux analyses du même disque pour repérer où l'espace occupé a augmenté. **Explorer l'espace disque** ouvre une carte proportionnelle en lecture seule avec les catégories *Géré dans les apps*, *Vos fichiers*, *Profils et données d'apps* et *Géré par Windows*.
+1. **Vue d'ensemble et carte du disque** — Barre de stockage à 7 segments Okabe-Ito à fort contraste sur tous vos disques. **Explorer l'espace disque** ouvre une carte proportionnelle en lecture seule avec les catégories *Géré dans les apps*, *Vos fichiers*, *Profils et données d'apps* et *Géré par Windows*.
 2. **Caches d'applications** — Caches de navigateurs (Chrome, Edge, Brave, Opera, Firefox), caches graphiques DirectX / GPU (NVIDIA, AMD, Intel), fichiers temporaires Windows et rapports d'erreur, Discord, Slack, Teams, Figma, Notion, Spotify, Steam, Adobe Media Cache, et programmes d'installation Electron en attente.
 3. **Outils de développement** — Caches de paquets globaux, artefacts de build filtrables par ancienneté (`Tous`, `> 30j`, `> 90j`, `> 180j`), émulateurs Android Studio AVD et dossiers de worktrees d'agents IA avec vérification Git préalable (aucune suppression directe d'un worktree enregistré ou modifié).
 4. **Fichiers volumineux, modèles IA & Doublons** — Analyse multi-threadée (`>= 5 Mo`) avec filtres thématiques (*Vidéos*, *Archives*, *Images disque*, *Machines virtuelles*, *Modèles IA* tels qu'Ollama, LM Studio ou Hugging Face `.gguf`/`.safetensors`, *OneDrive*, et détection des doublons en deux passes avec bouton **Garder un seul exemplaire**).
-5. **Désinstallateur, restes orphelins & outils CLI** — Analyse des logiciels installés avec extraction de leurs icônes réelles, affichage en Grille (`AppTile`) ou Liste (`AppListRow`), tri par taille et nom, détection des dossiers orphelins dans `AppData` et `ProgramData`, inventaire des exécutables CLI (`.cargo\bin`, `go\bin`, `.dotnet\tools`, `scoop\shims`), et dialogue de confirmation déplaçant les données vers la Corbeille.
+5. **Désinstallateur, restes orphelins & outils CLI** — Analyse des logiciels installés avec extraction de leurs icônes réelles, affichage en Grille (`AppTile`) ou Liste (`AppListRow`), tri par taille et nom, détection des dossiers orphelins dans `%APPDATA%` et `%LOCALAPPDATA%`, inventaire des exécutables CLI (`.cargo\bin`, `go\bin`, `.dotnet\tools`, `scoop\shims`), et dialogue de confirmation déplaçant les données vers la Corbeille.
 6. **Applications au démarrage et maintenance système** — Consultez les entrées de démarrage de l'utilisateur et du système, les raccourcis des dossiers de démarrage et les tâches des applications empaquetées. Activez ou désactivez les entrées prises en charge. Windows demande une autorisation administrateur pour les modifications système lorsque nécessaire. L'analyse ignore les dossiers de démarrage situés sur un chemin UNC ou un lecteur réseau mappé. Les entrées du registre pointant vers le réseau restent visibles avec une icône générique et leurs cibles sont ignorées par l'analyse.
+
+### Vérification et résultats du nettoyage
+
+Pour un nettoyage manuel des fichiers temporaires personnels (`%TEMP%`), la confirmation vérifie les fichiers un par un. Elle indique la taille relevée, le nombre et la taille estimés des fichiers à déplacer vers la Corbeille et les éléments qui devraient rester. Le panneau de progression affiche la phase en cours et le nombre d'éléments traités. Le résultat et l'historique indiquent pourquoi certains éléments ont été conservés ou ignorés.
 
 ---
 
@@ -100,7 +104,7 @@ Chaque élément est documenté en langage clair pour expliquer son rôle et l'e
 
 Connectez-vous à GitHub avec un compte autorisé à accéder aux [versions de ce dépôt](https://github.com/halerose/qingli/releases). Ouvrez la dernière version et choisissez, sous **Assets**, l'installateur adapté à votre appareil.
 
-Si vous utilisez la version publiée v1.0.15, téléchargez et installez manuellement la première version qui rétablit les mises à jour intégrées dès qu'elle est disponible. Ouvrez ensuite **À propos → Accès à GitHub** et enregistrez un jeton GitHub à granularité fine limité à `halerose/qingli`, avec l’autorisation **Contents** en lecture seule. Une fois l'accès configuré, l’application vérifie par défaut la dernière version stable du dépôt au démarrage. Vous choisissez quand télécharger puis redémarrer pour l’installer.
+Si vous utilisez la version v1.0.15, installez manuellement la [v1.1.0](https://github.com/halerose/qingli/releases/tag/v1.1.0) pour rétablir les mises à jour intégrées. Ouvrez ensuite **À propos → Accès à GitHub** et enregistrez un jeton GitHub à granularité fine limité à `halerose/qingli`, avec l’autorisation **Contents** en lecture seule. Une fois l'accès configuré, l’application vérifie par défaut la dernière version stable du dépôt au démarrage. Vous choisissez quand télécharger puis redémarrer pour l’installer.
 
 | Architecture | Nom de l'installateur | Systèmes cibles |
 | :--- | :--- | :--- |
@@ -132,7 +136,7 @@ dotnet run --project PurgeWin.csproj -p:Platform=x64
 | Paramètre | Description |
 | :--- | :--- |
 | *(aucun)* | Lance l'interface graphique native WinUI 3 complète. |
-| `--scheduled-clean` | Mode silencieux en arrière-plan (Planificateur de tâches Windows) : nettoie uniquement les caches de niveau `Safe` vers la Corbeille. |
+| `--scheduled-clean` | Mode en arrière-plan du Planificateur de tâches Windows. Respecte les disques sélectionnés et les exclusions. Les cibles admissibles peuvent inclure les fichiers temporaires personnels (`%TEMP%`) et les caches globaux de développement. Les fichiers vont dans la Corbeille par défaut. Si le vidage automatique est activé et que des éléments ont été déplacés, la Corbeille du périmètre sélectionné est vidée définitivement, anciens éléments compris. |
 | `--selftest` | Exécute une passe d'auto-vérification complète de tous les scanners, onglets, thèmes et langues, puis quitte avec le code `0`. |
 
 ---

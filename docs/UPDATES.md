@@ -4,12 +4,28 @@ Purge suit la dernière version stable indiquée par GitHub Releases pour
 `halerose/qingli`. Publiez la version en tant que release stable et marquez-la
 comme dernière version. Joignez les installateurs compilés par le workflow
 `release.yml` en conservant leurs noms, par exemple
-`Purge-1.0.16-win-x64-Setup.exe`. GitHub fournit leur empreinte SHA-256 dans
+`Purge-<version>-win-x64-Setup.exe`. GitHub fournit leur empreinte SHA-256 dans
 les métadonnées de la release.
 
 L’installateur propose l’anglais, le français et le chinois simplifié. La
 [traduction chinoise d’Inno Setup 6.7.4](https://github.com/jrsoftware/issrc/blob/c2913c993858a781fcb455bac8b8949c1c366cb8/Files/Languages/Unofficial/ChineseSimplified.isl)
 est incluse dans `installer/Languages` avec sa licence.
+
+### Choisir le numéro de version
+
+Partez de la dernière version stable publiée sur GitHub dans `halerose/qingli`.
+Examinez tous les changements du lot et appliquez une seule hausse, celle du niveau
+le plus élevé.
+
+| Changement | Version suivante |
+| --- | --- |
+| Fonctionnalité majeure, changement d'architecture ou rupture de compatibilité | Incrémenter `X` et remettre `Y` et `Z` à zéro |
+| Nouvelle fonctionnalité ou nouveau module rétrocompatible | Incrémenter `Y` et remettre `Z` à zéro |
+| Correctif, petite optimisation ou ajustement compatible | Incrémenter `Z` |
+
+Reportez le numéro `X.Y.Z` dans `PurgeWin.csproj` et dans la valeur par défaut
+`MyAppVersion` de `installer/PurgeSetup.iss`. Rédigez les notes du lot dans
+`docs/releases/X.Y.Z.md` et utilisez le tag `vX.Y.Z` pour la publication.
 
 ### Préparer les fichiers signés
 
@@ -30,6 +46,8 @@ git checkout --detach $run.headSha
 if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $run.headSha) { throw 'Révision source incorrecte.' }
 $version = ([xml](Get-Content -Raw PurgeWin.csproj)).Project.PropertyGroup.Version | Select-Object -First 1
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version incorrecte.' }
+$notes = "docs/releases/$version.md"
+if (!(Test-Path -LiteralPath $notes -PathType Leaf)) { throw 'Notes de version manquantes.' }
 $tagCommit = git rev-parse "refs/tags/v$version^{commit}"
 if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $run.headSha) { throw 'Le tag ne correspond pas à la révision compilée.' }
 $output = Join-Path (Get-Location) 'release-files'
@@ -60,7 +78,7 @@ $sums = foreach ($file in $installers) {
 Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Value $sums -Encoding ascii
 
 # Créez une release brouillon pour le tag correspondant, si elle n'existe pas.
-gh release create "v$version" --repo $repo --draft --verify-tag --title "v$version"
+gh release create "v$version" --repo $repo --draft --verify-tag --title "Purge v$version" --notes-file $notes
 if ($LASTEXITCODE -ne 0) { throw 'Création du brouillon impossible ; vérifiez si la release existe déjà.' }
 gh release upload "v$version" --repo $repo ($installers.FullName) (Join-Path $output 'SHA256SUMS.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Chargement des fichiers impossible.' }
@@ -85,9 +103,9 @@ service d'horodatage réels avant une publication. Une signature valide permet
 à Windows d’identifier l’éditeur ; SmartScreen peut encore avertir tant que la
 réputation du fichier ou du certificat est insuffisante.
 
-La version publiée v1.0.15 se met à niveau manuellement. Téléchargez depuis
-GitHub la première version qui rétablit les mises à jour intégrées dès qu'elle
-est disponible. Faites un clic droit sur l'icône Purge dans la zone de
+Les installations encore en v1.0.15 se mettent à niveau manuellement vers la
+[v1.1.0](https://github.com/halerose/qingli/releases/tag/v1.1.0), qui rétablit les
+mises à jour intégrées. Faites un clic droit sur l'icône Purge dans la zone de
 notification Windows, puis choisissez **Quitter Purge**. Lancez l'installateur
 avec la même architecture et le même mode d'installation.
 
