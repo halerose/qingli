@@ -211,7 +211,10 @@ public sealed partial class MainWindow : Window
         if (e.PropertyName == nameof(PurgeStore.ActiveClean))
             CleanupProgress.SetProgress(PurgeStore.Shared.ActiveClean);
         else if (e.PropertyName is nameof(PurgeStore.SelectedTab) or nameof(PurgeStore.OverviewPage))
+        {
             UpdateActiveTabUI();
+            if (e.PropertyName == nameof(PurgeStore.SelectedTab)) RefreshUpdateUI();
+        }
         else if (e.PropertyName is nameof(PurgeStore.TrashBytes) or nameof(PurgeStore.TrashItemCount))
             UpdateTrashSummary();
         else if (e.PropertyName is nameof(PurgeStore.CacheBytes) or nameof(PurgeStore.DevBytes)

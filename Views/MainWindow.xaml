@@ -271,22 +271,18 @@
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
-          <FontIcon x:Name="IconUpdateBanner" Grid.Column="0" Glyph="&#xE896;" FontSize="16" Foreground="{ThemeResource ActionPrimary}" VerticalAlignment="Center"/>
+          <c:UpdatePackageIcon Grid.Column="0"/>
           <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
             <TextBlock x:Name="TxtUpdateBannerTitle" Text="Mise à jour disponible" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap"/>
             <TextBlock x:Name="TxtUpdateBannerDesc" Text="Une nouvelle version de Purge est disponible." FontSize="12" Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
           </StackPanel>
-          <StackPanel Grid.Column="2" Orientation="Vertical" Spacing="4" VerticalAlignment="Center">
-            <c:PurgeButton x:Name="BtnBannerDownload" Content="Télécharger" Role="Primary" Size="Compact" Click="BtnBannerDownload_Click"/>
-            <Button x:Name="BtnBannerCancel" Content="Annuler" Click="BtnBannerCancel_Click" Visibility="Collapsed"
-                    Background="Transparent" BorderThickness="0" FontSize="12" Padding="8,4" HorizontalAlignment="Center"/>
-          </StackPanel>
+          <c:PurgeButton x:Name="BtnBannerDownload" Grid.Column="2" Content="Télécharger"
+                         Role="Primary" Size="Compact" VerticalAlignment="Center" Click="BtnBannerDownload_Click"/>
           <Button Grid.Column="3" x:Name="BtnBannerDismiss" Click="BtnBannerDismiss_Click" Background="Transparent" BorderThickness="0" Padding="6" CornerRadius="8" VerticalAlignment="Center">
             <FontIcon Glyph="&#xE711;" FontSize="11" Foreground="{ThemeResource TextSecondary}"/>
           </Button>
-          <ProgressBar x:Name="UpdateDownloadProgress" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
-                       Minimum="0" Maximum="100" Height="3" Margin="0,10,0,0" Visibility="Collapsed"
-                       AutomationProperties.Name="Progression du téléchargement"/>
+          <c:UpdateDownloadStatus x:Name="BannerDownloadStatus" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3"
+                                  Margin="0,8,0,0" Visibility="Collapsed"/>
         </Grid>
       </Border>
 

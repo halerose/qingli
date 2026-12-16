@@ -1,0 +1,17 @@
+<UserControl
+    x:Class="PurgeWin.Controls.UpdatePackageIcon"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Width="20" Height="20" VerticalAlignment="Center"
+    AutomationProperties.AccessibilityView="Raw" IsHitTestVisible="False">
+  <Viewbox>
+    <Canvas Width="24" Height="24">
+      <Path Stroke="{ThemeResource ActionPrimary}" StrokeThickness="1.65" StrokeLineJoin="Round"
+            StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+            Data="M4,12 L6.5,8.5 H8.25 M15.75,8.5 H17.5 L20,12 V17.75 Q20,19.5 18.25,19.5 H5.75 Q4,19.5 4,17.75 V12 M4,12 H8.5 L10,14 H14 L15.5,12 H20"/>
+      <Path Stroke="{ThemeResource ActionPrimary}" StrokeThickness="1.65" StrokeLineJoin="Round"
+            StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+            Data="M12,3.5 V10.5 M9.5,8 L12,10.5 L14.5,8"/>
+    </Canvas>
+  </Viewbox>
+</UserControl>

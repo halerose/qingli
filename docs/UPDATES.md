@@ -113,11 +113,14 @@ La version utilisée par la détection et la page « À propos » provient déso
 du binaire. Les formes `1.0.3` et `1.0.3.0` sont équivalentes ; une version
 identique ou antérieure ne déclenche pas de proposition de mise à jour.
 
-Le parcours est partagé entre la bannière et la page « À propos » :
+La bannière et la page À propos partagent le même composant de téléchargement.
+Sur la page À propos, la bannière est masquée.
 
-1. Télécharger dans Purge, avec pourcentage et quantité reçue.
-2. Annuler ou réessayer si nécessaire.
-3. Vérifier la taille et l'empreinte SHA-256 fournie par GitHub.
+1. Télécharger dans Purge, avec le pourcentage et la quantité reçue.
+2. Annuler le téléchargement depuis la ligne de progression ou relancer
+   le téléchargement ensuite.
+3. Vérifier la taille et l'empreinte SHA-256 fournie par GitHub. La barre reste
+   pleine pendant la vérification.
 4. Proposer « Redémarrer pour mettre à jour », au choix de l'utilisateur.
 5. L'installateur attend que Purge se ferme, puis installe au même emplacement
    et rouvre Purge. Si le délai d'attente est dépassé, l'installation s'arrête.

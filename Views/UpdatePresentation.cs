@@ -4,7 +4,7 @@ using PurgeWin.ViewModels;
 
 namespace PurgeWin.Views;
 
-internal sealed record UpdatePresentation(string Title, string Detail, string Action, string Glyph)
+internal sealed record UpdatePresentation(string Title, string Detail, string Action)
 {
     public static UpdatePresentation From(UpdateState state)
     {
@@ -12,37 +12,37 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
         if (state.Error == UpdateError.Install)
             return new(Loc.T("Installation non démarrée", "Installation did not start"),
                 Loc.T("Réessayez lorsque vous êtes prêt. Purge reste ouvert.", "Try again when you are ready. Purge stays open."),
-                Loc.T("Redémarrer pour mettre à jour", "Restart to update"), "\uE7BA");
+                Loc.T("Redémarrer pour mettre à jour", "Restart to update"));
         return state.Stage switch
         {
             UpdateStage.Checking => new(Loc.T("Recherche de mises à jour", "Checking for updates"),
                 Loc.T("Vérification de la dernière version…", "Checking the latest version…"),
-                Loc.T("Vérification…", "Checking…"), "\uE895"),
+                Loc.T("Vérification…", "Checking…")),
             UpdateStage.UpToDate => new(Loc.T("Purge est à jour", "Purge is up to date"),
-                Loc.Format($"Vous utilisez la version {UpdateService.CurrentVersion}.", $"You are using version {UpdateService.CurrentVersion}."), "", "\uE73E"),
+                Loc.Format($"Vous utilisez la version {UpdateService.CurrentVersion}.", $"You are using version {UpdateService.CurrentVersion}."), ""),
             UpdateStage.NoRelease => new(Loc.T("Mises à jour du logiciel", "Software updates"),
-                Loc.T("Aucune version stable n’a encore été publiée.", "No stable release has been published yet.", "目前还没有正式发布。"), "", "\uE895"),
+                Loc.T("Aucune version stable n’a encore été publiée.", "No stable release has been published yet.", "目前还没有正式发布。"), ""),
             UpdateStage.Available => new(Loc.Format($"Mise à jour {version} disponible", $"Update {version} available"),
                 Loc.T("Téléchargez la mise à jour ici. Vous choisirez quand redémarrer.", "Download the update here. Choose when to restart."),
-                Loc.T("Télécharger", "Download"), "\uE896"),
+                Loc.T("Télécharger", "Download")),
             UpdateStage.Downloading => new(Loc.Format($"Téléchargement de Purge {version}", $"Downloading Purge {version}"),
                 $"{state.Percent:0} % · {ByteFormatter.Format(state.DownloadedBytes)} / {ByteFormatter.Format(state.TotalBytes)}",
-                Loc.T("Téléchargement…", "Downloading…"), "\uE896"),
+                Loc.T("Téléchargement…", "Downloading…")),
             UpdateStage.Verifying => new(Loc.T("Vérification du téléchargement", "Verifying download"),
                 Loc.T("Vérification de l'intégrité du fichier…", "Checking the file's integrity…"),
-                Loc.T("Vérification…", "Verifying…"), "\uE895"),
+                Loc.T("Vérification…", "Verifying…")),
             UpdateStage.Ready => new(Loc.Format($"Purge {version} est prêt à être installé", $"Purge {version} is ready to install"),
                 PurgeStore.Shared.IsCleaning
                     ? Loc.T("Attendez la fin du nettoyage pour redémarrer.", "Wait for cleaning to finish before restarting.")
                     : Loc.T("Le téléchargement est vérifié. Vos réglages seront conservés.", "The download is verified. Your settings will be kept."),
-                Loc.T("Redémarrer pour mettre à jour", "Restart to update"), "\uE73E"),
+                Loc.T("Redémarrer pour mettre à jour", "Restart to update")),
             UpdateStage.Installing => new(Loc.T("Redémarrage pour la mise à jour", "Restarting to update"),
                 Loc.T("Purge va se fermer puis se rouvrir après l'installation.", "Purge will close and reopen after installation."),
-                Loc.T("Redémarrage…", "Restarting…"), "\uE777"),
+                Loc.T("Redémarrage…", "Restarting…")),
             UpdateStage.Error => new(Loc.T("Mise à jour interrompue", "Update interrupted"),
-                ErrorText(state.Error), Loc.T("Réessayer", "Retry"), "\uE7BA"),
+                ErrorText(state.Error), Loc.T("Réessayer", "Retry")),
             _ => new(Loc.T("Mises à jour du logiciel", "Software updates"),
-                Loc.T("Recherchez une nouvelle version de Purge.", "Check for a new version of Purge."), "", "\uE895")
+                Loc.T("Recherchez une nouvelle version de Purge.", "Check for a new version of Purge."), "")
         };
     }
 
