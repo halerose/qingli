@@ -104,7 +104,7 @@
 
 ### 方式一：Windows 安装程序（`Setup.exe`）
 
-此仓库为私有仓库。请使用有权访问仓库的 GitHub 账号登录，从 [最新正式版](https://github.com/halerose/qingli/releases/latest) 下载适合设备架构的安装程序，并使用随附的 `SHA256SUMS.txt` 核对文件。
+从 [最新正式版](https://github.com/halerose/qingli/releases/latest) 下载适合设备架构的安装程序，并使用随附的 `SHA256SUMS.txt` 核对文件。
 
 | 架构 | 安装程序文件名 | 适用设备 |
 | :--- | :--- | :--- |
@@ -112,15 +112,14 @@
 | **ARM64** | `Purge-<版本号>-win-arm64-Setup.exe` | Windows on ARM 设备，如 Snapdragon X Elite / Plus 和 Surface Pro |
 | **x86（32 位）** | `Purge-<版本号>-win-x86-Setup.exe` | 32 位 Windows 10 电脑和虚拟机 |
 
-从 v1.0.15 升级时，需要先手动下载并安装一次 [v1.1.0](https://github.com/halerose/qingli/releases/tag/v1.1.0)。升级已有安装时，在 Windows 通知区域右键单击 Purge 图标，选择 **退出 Purge**，然后运行相同架构和安装范围（当前用户或所有用户）的安装程序。安装程序会沿用原安装目录。设置和清理历史保存在 `%LOCALAPPDATA%\Purge`。
+如果旧版提示需要 GitHub 令牌，可以手动安装最新正式版。退出正在运行的 Purge 后，运行相同架构和安装范围（当前用户或所有用户）的安装程序。安装程序会沿用原安装目录。设置和清理历史保存在 `%LOCALAPPDATA%\Purge`。
 
-要使用应用内更新，在 Purge 中打开 **关于 → GitHub 访问**，保存一个仅限 `halerose/qingli` 仓库、具有 **Contents: Read-only** 权限的 GitHub 细粒度令牌。配置访问权限后，应用默认在启动时检查仓库的最新稳定版；何时下载和重启安装由你决定。
+从 v2.0.1 起，Purge 可以直接检查和下载公开仓库的更新，无需 GitHub 令牌。应用默认在启动时检查最新正式版。何时下载和重启安装由你决定。
 
 ### 方式二：从源码构建
 
 - **Windows 10**（版本 19041 或更高）或 **Windows 11**（x64 或 ARM64）
 - **.NET 10 SDK**（`10.0.100` 或更高）
-- 有权访问此私有仓库的 GitHub 账号
 
 ```powershell
 # 克隆仓库

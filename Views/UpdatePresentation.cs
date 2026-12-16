@@ -39,8 +39,6 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
             UpdateStage.Installing => new(Loc.T("Redémarrage pour la mise à jour", "Restarting to update"),
                 Loc.T("Purge va se fermer puis se rouvrir après l'installation.", "Purge will close and reopen after installation."),
                 Loc.T("Redémarrage…", "Restarting…"), "\uE777"),
-            UpdateStage.Error when state.Error == UpdateError.TokenRequired => new(Loc.T("Mises à jour du logiciel", "Software updates"),
-                ErrorText(state.Error), "", "\uE895"),
             UpdateStage.Error => new(Loc.T("Mise à jour interrompue", "Update interrupted"),
                 ErrorText(state.Error), Loc.T("Réessayer", "Retry"), "\uE7BA"),
             _ => new(Loc.T("Mises à jour du logiciel", "Software updates"),
@@ -67,12 +65,6 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
 
     internal static string ErrorText(UpdateError? error) => error switch
     {
-        UpdateError.TokenRequired => Loc.T("Ajoutez un jeton dans Accès à GitHub pour vérifier les mises à jour.",
-            "Add a token under GitHub access to check for updates.", "请在「GitHub 访问」中添加令牌，以检查更新。"),
-        UpdateError.AccessDenied => Loc.T("Vérifiez que le jeton est valide et autorisé à lire le contenu de halerose/qingli.",
-            "Check that the token is valid and has Contents read access to halerose/qingli.", "请确认令牌有效，并拥有 halerose/qingli 的 Contents 读取权限。"),
-        UpdateError.CredentialStore => Loc.T("Impossible d’accéder au gestionnaire d’identifiants Windows.",
-            "Could not access Windows Credential Manager.", "无法访问 Windows 凭据管理器。"),
         UpdateError.Integrity => Loc.T("Le fichier n'a pas pu être vérifié. Téléchargez-le à nouveau.", "The file could not be verified. Download it again."),
         UpdateError.NoInstaller => Loc.T("Cette version n'a pas encore d'installateur compatible. Réessayez plus tard.", "This version has no compatible installer yet. Try again later."),
         UpdateError.Download => Loc.T("Téléchargement impossible. Vérifiez la connexion et l'espace disque, puis réessayez.", "Download failed. Check your connection and free disk space, then retry."),

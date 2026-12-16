@@ -102,9 +102,9 @@ When you select personal temporary files (`%TEMP%`) for manual cleanup, the conf
 
 ### Option 1 — Windows Installers (`Setup.exe`)
 
-Sign in to GitHub with an account that has access to [this repository's Releases](https://github.com/halerose/qingli/releases). Open the latest release and choose the installer for your device under **Assets**.
+Download the installer for your device from the [latest stable release](https://github.com/halerose/qingli/releases/latest). Use the accompanying `SHA256SUMS.txt` to verify the download.
 
-If you are on v1.0.15, manually install [v1.1.0](https://github.com/halerose/qingli/releases/tag/v1.1.0) to restore in-app updates. Then open **About → GitHub access** and save a fine-grained GitHub token restricted to `halerose/qingli` with **Contents: Read-only**. With access configured, the app checks the repository's latest stable release at startup by default. You choose when to download and restart to install.
+Purge v2.0.1 and later check and download updates from the public `halerose/qingli` repository without a GitHub token. By default, Purge checks for the latest stable release at startup. You choose when to download and restart to install. If your current version asks for a GitHub token, you can install the latest release manually to start using token-free updates.
 
 | Architecture | Installer filename | Target Systems |
 | :--- | :--- | :--- |

@@ -103,19 +103,11 @@ service d'horodatage réels avant une publication. Une signature valide permet
 à Windows d’identifier l’éditeur ; SmartScreen peut encore avertir tant que la
 réputation du fichier ou du certificat est insuffisante.
 
-Les installations encore en v1.0.15 se mettent à niveau manuellement vers la
-[v1.1.0](https://github.com/halerose/qingli/releases/tag/v1.1.0), qui rétablit les
-mises à jour intégrées. Faites un clic droit sur l'icône Purge dans la zone de
-notification Windows, puis choisissez **Quitter Purge**. Lancez l'installateur
-avec la même architecture et le même mode d'installation.
-
-Le dépôt étant privé, l’utilisateur configure l’accès dans **À propos → Accès
-à GitHub**. Lors de la création du jeton à granularité fine sur GitHub, limitez-le
-au dépôt `halerose/qingli` et accordez uniquement l’autorisation **Contents** en
-lecture. Purge vérifie que le jeton peut lire les versions avant de l’enregistrer
-dans le gestionnaire d’identifiants Windows. GitHub applique la portée et les
-autorisations choisies. Le bouton **Supprimer le jeton** dans ce
-même dialogue retire l’accès enregistré.
+À partir de la v2.0.1, Purge vérifie et télécharge les versions stables du dépôt
+public `halerose/qingli` sans jeton GitHub. Si votre version actuelle demande un
+jeton, téléchargez la [dernière version stable](https://github.com/halerose/qingli/releases/latest).
+Quittez Purge, puis lancez l'installateur de la même architecture et du même
+mode d'installation.
 
 La version utilisée par la détection et la page « À propos » provient désormais
 du binaire. Les formes `1.0.3` et `1.0.3.0` sont équivalentes ; une version

@@ -55,7 +55,6 @@
                            Role="Primary" Size="Compact" Visibility="Collapsed" Click="BtnDownloadUpdate_Click"/>
             <Button x:Name="BtnCancelUpdate" Content="Annuler" Click="BtnCancelUpdate_Click" Visibility="Collapsed"
                     Background="Transparent" BorderThickness="0" FontSize="12" HorizontalAlignment="Left"/>
-            <c:PurgeButton x:Name="BtnGitHubAccess" Role="Secondary" Size="Compact" Click="BtnGitHubAccess_Click"/>
             <HyperlinkButton x:Name="LinkReleases" HorizontalAlignment="Left"/>
           </StackPanel>
         </Grid>

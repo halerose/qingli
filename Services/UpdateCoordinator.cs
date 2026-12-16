@@ -16,14 +16,13 @@ internal sealed class UpdateCoordinator(UpdateGitHub github, string folder, stri
         StateChanged?.Invoke(state);
     }
 
-    public async Task CheckAsync(bool credentialsChanged = false)
+    public async Task CheckAsync()
     {
-        if (credentialsChanged) await _operation.WaitAsync();
-        else if (!await _operation.WaitAsync(0)) return;
+        if (!await _operation.WaitAsync(0)) return;
         var previous = State;
         try
         {
-            if (previous.Stage == UpdateStage.Installing || (!credentialsChanged && previous.Stage == UpdateStage.Ready)) return;
+            if (previous.Stage is UpdateStage.Installing or UpdateStage.Ready) return;
             Set(new(UpdateStage.Checking));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var json = await github.GetLatestReleaseAsync(timeout.Token);
@@ -62,10 +61,6 @@ internal sealed class UpdateCoordinator(UpdateGitHub github, string folder, stri
             Set(new(UpdateStage.Ready, info, info.Asset.Size, info.Asset.Size, path));
         }
         catch (OperationCanceledException) { Set(new(UpdateStage.Available, info)); }
-        catch (UpdateException e) when (e.Error is UpdateError.TokenRequired or UpdateError.AccessDenied or UpdateError.CredentialStore)
-        {
-            Set(new(UpdateStage.Error, Error: e.Error));
-        }
         catch (UpdateException e) { Set(new(UpdateStage.Error, info, Error: e.Error)); }
         catch (Exception) { Set(new(UpdateStage.Error, info, Error: UpdateError.Download)); }
         finally { _downloadCts = null; _operation.Release(); }

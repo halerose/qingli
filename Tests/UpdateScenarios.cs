@@ -21,9 +21,9 @@ internal sealed class UpdateScenarios
     public bool LatestRequestVerified;
     public bool AssetRequestVerified;
     public bool RedirectRequestVerified;
-    public string? AccessToken = "fixture-token";
     public HttpStatusCode LatestStatus = HttpStatusCode.OK;
-    public HttpStatusCode AccessStatus = HttpStatusCode.OK;
+    public HttpStatusCode ReleaseListStatus = HttpStatusCode.OK;
+    public bool ReleaseListRequestVerified;
     public Uri? AssetRedirect;
     public HttpStatusCode CdnStatus = HttpStatusCode.OK;
     public string? LastDirectory;
@@ -52,16 +52,21 @@ internal sealed class UpdateScenarios
             if (request.RequestUri!.AbsolutePath.EndsWith("/releases/latest", StringComparison.Ordinal))
             {
                 LatestRequestVerified = request.RequestUri.AbsoluteUri == "https://api.github.com/repos/halerose/qingli/releases/latest"
-                    && request.Headers.Authorization?.ToString() == "Bearer fixture-token"
+                    && request.Headers.Authorization == null
                     && request.Headers.Accept.SingleOrDefault()?.MediaType == "application/vnd.github+json";
                 return new(LatestStatus) { Content = new StringContent(Release(), Encoding.UTF8, "application/json") };
             }
             if (request.RequestUri.AbsolutePath == "/repos/halerose/qingli/releases")
-                return new(AccessStatus);
+            {
+                ReleaseListRequestVerified = request.RequestUri.AbsoluteUri == "https://api.github.com/repos/halerose/qingli/releases?per_page=1"
+                    && request.Headers.Authorization == null
+                    && request.Headers.Accept.SingleOrDefault()?.MediaType == "application/vnd.github+json";
+                return new(ReleaseListStatus);
+            }
             if (request.RequestUri.Host == "api.github.com")
             {
                 AssetRequestVerified = request.RequestUri.AbsoluteUri == "https://api.github.com/repos/halerose/qingli/releases/assets/123"
-                    && request.Headers.Authorization?.ToString() == "Bearer fixture-token"
+                    && request.Headers.Authorization == null
                     && request.Headers.Accept.SingleOrDefault()?.MediaType == "application/octet-stream";
                 if (AssetRedirect != null)
                     return new(HttpStatusCode.Found) { Headers = { Location = AssetRedirect } };
@@ -77,7 +82,7 @@ internal sealed class UpdateScenarios
                 ? new StreamContent(new SlowStream(Payload, Started))
                 : new ByteArrayContent(Corrupt ? new byte[Payload.Length] : Payload) };
         }));
-        return new(new UpdateGitHub(http, () => AccessToken), Folder, current, "x64",
+        return new(new UpdateGitHub(http), Folder, current, "x64",
             start ?? ((path, dir, pid) => { Launches++; LastDirectory = dir; }));
     }
 

@@ -8,16 +8,8 @@ public static class UpdateService
     public static string CurrentVersion { get; } =
         GetCurrentVersion();
 
-    internal static UpdateCredentials Credentials { get; } = new("PurgeWin/halerose/qingli/updates");
-    private static readonly UpdateGitHub GitHub = new(CreateHttpClient(), Credentials.Load);
+    private static readonly UpdateGitHub GitHub = new(CreateHttpClient());
     internal static UpdateCoordinator Shared { get; } = CreateCoordinator();
-
-    internal static async Task SaveTokenAsync(string token)
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        await GitHub.VerifyAccessAsync(token, timeout.Token);
-        Credentials.Save(token);
-    }
 
     public static int CompareVersions(string left, string right) => UpdateRelease.CompareVersions(left, right);
 

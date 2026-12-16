@@ -102,9 +102,9 @@ Pour un nettoyage manuel des fichiers temporaires personnels (`%TEMP%`), la conf
 
 ### Option 1 — Installateurs Windows (`Setup.exe`)
 
-Connectez-vous à GitHub avec un compte autorisé à accéder aux [versions de ce dépôt](https://github.com/halerose/qingli/releases). Ouvrez la dernière version et choisissez, sous **Assets**, l'installateur adapté à votre appareil.
+Téléchargez l'installateur adapté à votre appareil depuis la [dernière version stable](https://github.com/halerose/qingli/releases/latest). Vérifiez le fichier à l'aide du document `SHA256SUMS.txt` fourni.
 
-Si vous utilisez la version v1.0.15, installez manuellement la [v1.1.0](https://github.com/halerose/qingli/releases/tag/v1.1.0) pour rétablir les mises à jour intégrées. Ouvrez ensuite **À propos → Accès à GitHub** et enregistrez un jeton GitHub à granularité fine limité à `halerose/qingli`, avec l’autorisation **Contents** en lecture seule. Une fois l'accès configuré, l’application vérifie par défaut la dernière version stable du dépôt au démarrage. Vous choisissez quand télécharger puis redémarrer pour l’installer.
+À partir de la v2.0.1, Purge vérifie et télécharge les mises à jour depuis le dépôt public `halerose/qingli` sans jeton GitHub. Par défaut, l'application vérifie la dernière version stable au démarrage. Vous choisissez quand télécharger et redémarrer pour l'installer. Si votre version actuelle demande un jeton GitHub, installez la dernière version manuellement pour bénéficier des mises à jour sans jeton.
 
 | Architecture | Nom de l'installateur | Systèmes cibles |
 | :--- | :--- | :--- |

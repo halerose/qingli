@@ -8,7 +8,7 @@ public static class UpdateRelease
     private const string Api = "https://api.github.com/repos/" + Repository + "/releases";
     public const string Endpoint = Api + "/latest";
     public const string ReleasesPage = "https://github.com/" + Repository + "/releases";
-    internal const string AccessCheckEndpoint = Api + "?per_page=1";
+    internal const string ReleaseListEndpoint = Api + "?per_page=1";
 
     internal static string AssetEndpoint(long id) => FormattableString.Invariant($"{Api}/assets/{id}");
 

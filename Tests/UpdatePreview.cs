@@ -12,7 +12,7 @@ internal static class UpdatePreview
     private static readonly Version CurrentVersion = UpdateRelease.ParseVersion(UpdateService.CurrentVersion);
     private static readonly string PreviewVersion = new Version(CurrentVersion.Major, CurrentVersion.Minor, CurrentVersion.Build + 1).ToString(3);
 
-    public static UpdateCoordinator Create() => new(new UpdateGitHub(new HttpClient(new Handler()), () => "preview"),
+    public static UpdateCoordinator Create() => new(new UpdateGitHub(new HttpClient(new Handler())),
         Path.Combine(AppContext.BaseDirectory, "preview-download"), UpdateService.CurrentVersion,
         "x64", (_, _, _) => throw new InvalidOperationException("Preview cannot install software."));
 

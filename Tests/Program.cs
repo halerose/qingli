@@ -29,7 +29,7 @@ if (args.Contains("--restore-fixture") || args.Contains("--restore-zero-fixture"
 if (args.Contains("--live-download"))
 {
     using var http = UpdateService.CreateHttpClient();
-    var github = new UpdateGitHub(http, () => Environment.GetEnvironmentVariable("PURGE_UPDATE_TEST_TOKEN"));
+    var github = new UpdateGitHub(http);
     var live = new UpdateCoordinator(github, Path.GetFullPath(args[1]), "0.0.0", "x64",
         (_, _, _) => throw new InvalidOperationException("Live validation never installs software."));
     await live.CheckAsync();
@@ -42,22 +42,6 @@ if (args.Contains("--live-download"))
 if (args.Contains("--installer-probe"))
 {
     File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "restarted.txt"), DateTime.UtcNow.ToString("O"));
-    return 0;
-}
-if (args.Contains("--credential-store-probe"))
-{
-    var credentials = new UpdateCredentials("Qingli/verification/" + Guid.NewGuid().ToString("N"));
-    try
-    {
-        if (credentials.Load() != null) throw new Exception("Unexpected credential at the test target.");
-        credentials.Save("fixture-token");
-        if (credentials.Load() != "fixture-token") throw new Exception("Credential retrieval did not match.");
-        credentials.Save("replacement-token");
-        if (credentials.Load() != "replacement-token") throw new Exception("Credential replacement did not persist.");
-    }
-    finally { credentials.Remove(); }
-    if (credentials.Load() != null) throw new Exception("Credential removal did not persist.");
-    Console.WriteLine("PASS: Windows Credential Manager saves, replaces, reads and removes the test credential.");
     return 0;
 }
 if (args.Contains("--wait-for-update") || args.Contains("--wait-for-update-timeout"))
@@ -143,7 +127,7 @@ try
     Check("New release becomes available", updater.State.Stage == UpdateStage.Available);
     await Task.WhenAll(updater.DownloadAsync(), updater.DownloadAsync(), updater.CheckAsync());
     Check("Concurrent clicks produce one download", fixture.Downloads == 1);
-    Check("Release and binary requests target only the fixed GitHub repository with the correct headers",
+    Check("Release and binary requests target the fixed GitHub repository without authentication",
         fixture.LatestRequestVerified && fixture.AssetRequestVerified);
     Check("Download passes through verification to ready", stages.Contains(UpdateStage.Downloading)
         && stages.Contains(UpdateStage.Verifying) && updater.State.Stage == UpdateStage.Ready);
@@ -181,52 +165,41 @@ try
 }
 finally { fixture.Cleanup(); }
 
-var privateFixture = new UpdateScenarios { AccessToken = null };
+var publicFixture = new UpdateScenarios();
 try
 {
-    var updater = privateFixture.Create();
+    var updater = publicFixture.Create();
+    publicFixture.LatestStatus = HttpStatusCode.TooManyRequests;
     await updater.CheckAsync();
-    Check("Missing credentials stop the check before any network request",
-        updater.State.Error == UpdateError.TokenRequired && !privateFixture.LatestRequestVerified);
-    privateFixture.AccessToken = "fixture-token";
-    privateFixture.LatestStatus = System.Net.HttpStatusCode.Unauthorized;
+    Check("Rate limiting reports a check failure", updater.State.Error == UpdateError.Network && publicFixture.LatestRequestVerified);
+    publicFixture.LatestStatus = HttpStatusCode.NotFound;
+    publicFixture.ReleaseListStatus = HttpStatusCode.NotFound;
     await updater.CheckAsync();
-    Check("Expired credentials can be replaced", updater.State.Error == UpdateError.AccessDenied);
-    privateFixture.LatestStatus = System.Net.HttpStatusCode.NotFound;
-    privateFixture.AccessStatus = System.Net.HttpStatusCode.NotFound;
-    await updater.CheckAsync();
-    Check("Private repository authorization failure is not reported as no release", updater.State.Error == UpdateError.AccessDenied);
-    privateFixture.AccessStatus = System.Net.HttpStatusCode.OK;
+    Check("An inaccessible repository is distinguished from an empty release list",
+        updater.State.Error == UpdateError.Network && publicFixture.ReleaseListRequestVerified);
+    publicFixture.ReleaseListStatus = HttpStatusCode.OK;
     await updater.CheckAsync();
     Check("An accessible repository can have no official release", updater.State.Stage == UpdateStage.NoRelease);
-    privateFixture.LatestStatus = System.Net.HttpStatusCode.OK;
+    publicFixture.LatestStatus = HttpStatusCode.OK;
     await updater.CheckAsync();
-    privateFixture.AssetRedirect = new Uri("https://untrusted.example/download");
+    publicFixture.AssetRedirect = new Uri("https://untrusted.example/download");
     await updater.DownloadAsync();
     Check("Untrusted asset redirect is rejected before following it",
-        updater.State.Error == UpdateError.Integrity && privateFixture.Downloads == 0);
-    privateFixture.AssetRedirect = new Uri("https://release-assets.githubusercontent.com/download");
+        updater.State.Error == UpdateError.Integrity && publicFixture.Downloads == 0);
+    publicFixture.AssetRedirect = new Uri("https://release-assets.githubusercontent.com/download");
     foreach (var status in new[] { HttpStatusCode.Forbidden, HttpStatusCode.NotFound })
     {
-        privateFixture.CdnStatus = status;
+        publicFixture.CdnStatus = status;
         await updater.DownloadAsync();
         Check($"CDN response {status} leaves the update available to retry",
             updater.State.Error == UpdateError.Download && updater.State.HasUpdate && updater.State.InstallerPath == null);
     }
-    privateFixture.CdnStatus = HttpStatusCode.OK;
+    publicFixture.CdnStatus = HttpStatusCode.OK;
     await updater.DownloadAsync();
-    Check("Private download follows signed asset URL without forwarding the token",
-        updater.State.Stage == UpdateStage.Ready && privateFixture.AssetRequestVerified && privateFixture.RedirectRequestVerified);
-    var verifiedPath = updater.State.InstallerPath!;
-    privateFixture.AccessToken = null;
-    await updater.CheckAsync(credentialsChanged: true);
-    Check("Removing authorization clears the ready action while retaining the verified installer",
-        updater.State.Error == UpdateError.TokenRequired && !updater.State.HasUpdate && File.Exists(verifiedPath));
-    privateFixture.AccessToken = "fixture-token";
-    await updater.CheckAsync(credentialsChanged: true);
-    Check("Reauthorization reuses the verified installer", updater.State.Stage == UpdateStage.Ready && privateFixture.Downloads == 1);
+    Check("Public download follows GitHub's signed asset URL without authentication",
+        updater.State.Stage == UpdateStage.Ready && publicFixture.AssetRequestVerified && publicFixture.RedirectRequestVerified);
 }
-finally { privateFixture.Cleanup(); }
+finally { publicFixture.Cleanup(); }
 Check("Production update HTTP client leaves redirects for the updater to validate", await UpdateTransportTests.ReportsRedirectAsync());
 
 var cancelFixture = new UpdateScenarios { Slow = true };
