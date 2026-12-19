@@ -61,11 +61,12 @@ $legacy = Join-Path $install 'mscordaccore_amd64_amd64_10.0.1526.53008.dll'
 Check 'official upgrade reproduced the exact obsolete runtime' ((Get-FileHash -LiteralPath $legacy).Hash -ieq '3eb536b8bd054c0b4a19332d25ffc90787f307b0367bae4dc222417d8107d247')
 
 $payload = Join-Path $work 'payload'
-New-Item -ItemType Directory -Path "$payload/Fixtures",$profile | Out-Null
+New-Item -ItemType Directory -Path "$payload/Fixtures/Linked",$profile | Out-Null
 Copy-Item -LiteralPath "$install/Purge.exe","$install/Purge.dll" -Destination $payload
 foreach ($name in 'obsolete.dll','edited.dll','locked.dll','kept.dll') {
     Set-Content -LiteralPath "$payload/Fixtures/$name" -Value "Fixture: $name"
 }
+Set-Content -LiteralPath "$payload/Fixtures/Linked/file.dll" -Value 'Directory junction test fixture'
 $sentinels = @{
     "$profile/settings.json" = '{"test": "keep settings"}'
     "$profile/history.json" = '{"test": "keep history"}'
@@ -84,6 +85,12 @@ Check 'inventory includes a delivered file' ($installed.PurgeInstalledFiles -mat
 
 Set-Content -LiteralPath "$install/Fixtures/edited.dll" -Value 'User changed this old component.'
 $hashes["$install/Fixtures/edited.dll"] = (Get-FileHash -LiteralPath "$install/Fixtures/edited.dll").Hash
+$outside = Join-Path $work 'unmanaged'
+Move-Item -LiteralPath "$install/Fixtures/Linked" -Destination $outside
+New-Item -ItemType Junction -Path "$install/Fixtures/Linked" -Target $outside | Out-Null
+$hashes["$outside/file.dll"] = (Get-FileHash -LiteralPath "$outside/file.dll").Hash
+Remove-Item -LiteralPath "$payload/Fixtures/Linked/file.dll"
+Remove-Item -LiteralPath "$payload/Fixtures/Linked"
 foreach ($name in 'obsolete.dll','edited.dll','locked.dll') { Remove-Item -LiteralPath "$payload/Fixtures/$name" }
 Build-TestSetup '2.0.5' $payload
 $lock = [IO.File]::Open("$install/Fixtures/locked.dll", 'Open', 'Read', 'Read')
