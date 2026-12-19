@@ -125,7 +125,13 @@ Sur la page À propos, la bannière est masquée.
 5. L'installateur attend que Purge se ferme, puis installe au même emplacement
    et rouvre Purge. Si le délai d'attente est dépassé, l'installation s'arrête.
    Le mode d'installation existant, les réglages et l'historique restent
-   conservés. Le nettoyage en cours bloque l'action de redémarrage.
+   conservés. Après une mise à niveau réussie, l'installateur retire uniquement
+   les anciens composants inscrits dans son inventaire dont le contenu est
+   intact et que la nouvelle version ne fournit plus. Sans inventaire antérieur,
+   seul l'ancien composant de diagnostic .NET x64 identifié est retiré si son
+   empreinte correspond. L'installateur réessaie à la prochaine installation
+   si un fichier est verrouillé. Le nettoyage en cours bloque l'action de
+   redémarrage.
 
 Un téléchargement vérifié est retrouvé à la prochaine ouverture. Il est
 revérifié avant toute exécution. Aucun lien de téléchargement n'ouvre le
