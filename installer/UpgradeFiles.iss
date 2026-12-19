@@ -41,6 +41,7 @@ begin
   while Path <> '' do
   begin
     Attributes := GetFileAttributesW(Path);
+    Log('Inventory fixture attributes: ' + Path + ' => ' + IntToStr(Integer(Attributes)));
     if (Attributes = $FFFFFFFF) or ((Attributes and $400) <> 0) then
       exit;
     Parent := ExtractFileDir(Path);
@@ -56,6 +57,7 @@ var
   Target, RelativePath: String;
 begin
   Target := CurrentFilename;
+  Log('Inventory fixture track: ' + Target + ' under ' + InstallRoot);
   if CompareText(Copy(Target, 1, Length(InstallRoot)), InstallRoot) <> 0 then
     exit;
   RelativePath := Copy(Target, Length(InstallRoot) + 1, Length(Target));
@@ -68,7 +70,11 @@ var
   RegisteredLocation, Inventory: String;
 begin
   if not RegQueryStringValue(HKEY_AUTO, UninstallKey, 'InstallLocation', RegisteredLocation) then
+  begin
+    Log('Inventory fixture could not read install location: ' + UninstallKey);
     exit;
+  end;
+  Log('Inventory fixture found install location: ' + RegisteredLocation);
   if CompareText(AddBackslash(RegisteredLocation), InstallRoot) <> 0 then
     exit;
 
@@ -127,6 +133,7 @@ var
 begin
   if InstalledFiles.Count = 0 then
     exit;
+  Log('Inventory fixture tracked ' + IntToStr(InstalledFiles.Count) + ' current files and ' + IntToStr(PreviousInventory.Count) + ' prior entries');
   NewInventory := TStringList.Create;
   try
     try
