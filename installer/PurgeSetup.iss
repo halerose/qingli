@@ -7,9 +7,10 @@
 #ifndef SourceDir
   #define SourceDir "..\bin\x64\Release\net10.0-windows10.0.19041.0\win-x64"
 #endif
+#define PurgeAppId "{8E6C34A2-7F19-4C8B-A540-9D31E20B1045}"
 
 [Setup]
-AppId={{8E6C34A2-7F19-4C8B-A540-9D31E20B1045}
+AppId={{#PurgeAppId}
 AppName=Purge
 AppVersion={#MyAppVersion}
 AppVerName=Purge {#MyAppVersion} ({#MyArch})
@@ -56,7 +57,7 @@ chinesesimplified.UpdateWaitFailed=无法安全等待 Purge 退出。请关闭 P
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; AfterInstall: RecordInstalledFile
 
 [Icons]
 Name: "{autoprograms}\Purge"; Filename: "{app}\Purge.exe"; IconFilename: "{app}\Assets\AppIcon.ico"
@@ -70,3 +71,4 @@ Filename: "{app}\Purge.exe"; Flags: nowait runasoriginaluser; Check: IsPurgeUpda
 Filename: "{app}\Purge.exe"; Parameters: "--uninstall-cleanup"; Flags: runhidden; RunOnceId: "CleanupPurgeTasks"
 
 #include "UpdateHandoff.iss"
+#include "UpgradeFiles.iss"
