@@ -1,6 +1,7 @@
 const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#PurgeAppId}_is1';
   InventoryValue = 'PurgeInstalledFiles';
+  AppPrefix = '{app}\';
   // Released installers predating the inventory left this versioned .NET file behind.
   LegacyRuntimeFile = '3eb536b8bd054c0b4a19332d25ffc90787f307b0367bae4dc222417d8107d247' +
     '|mscordaccore_amd64_amd64_10.0.1526.53008.dll';
@@ -52,8 +53,6 @@ begin
 end;
 
 procedure RecordInstalledFile;
-const
-  AppPrefix = '{app}\';
 var
   Target, RelativePath: String;
 begin
