@@ -68,10 +68,7 @@
       <!-- Navigation Items -->
       <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="2" Padding="8,0,8,8">
-          <Button x:Name="NavOverview" Click="NavOverview_Click"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                  Padding="8,6" CornerRadius="{StaticResource RadiusMd}"
-                  Background="Transparent" BorderThickness="0">
+          <Button x:Name="NavOverview" Click="NavOverview_Click" Style="{StaticResource SidebarNavigationButton}">
             <Grid ColumnSpacing="8">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
@@ -84,10 +81,7 @@
 
           <TextBlock x:Name="TxtSecClean" Text="Nettoyer" Style="{StaticResource SidebarSectionText}"/>
 
-          <Button x:Name="NavAppCaches" Click="NavAppCaches_Click"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                  Padding="8,6" CornerRadius="{StaticResource RadiusMd}"
-                  Background="Transparent" BorderThickness="0">
+          <Button x:Name="NavAppCaches" Click="NavAppCaches_Click" Style="{StaticResource SidebarNavigationButton}">
             <Grid ColumnSpacing="8">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
@@ -101,10 +95,7 @@
             </Grid>
           </Button>
 
-          <Button x:Name="NavDevTools" Click="NavDevTools_Click"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                  Padding="8,6" CornerRadius="{StaticResource RadiusMd}"
-                  Background="Transparent" BorderThickness="0">
+          <Button x:Name="NavDevTools" Click="NavDevTools_Click" Style="{StaticResource SidebarNavigationButton}">
             <Grid ColumnSpacing="8">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
@@ -120,7 +111,7 @@
 
           <TextBlock x:Name="TxtSecReview" Text="Vérifier" Style="{StaticResource SidebarSectionText}"/>
 
-          <Button x:Name="NavLargeFiles" Click="NavLargeFiles_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="8,6" CornerRadius="{StaticResource RadiusMd}" Background="Transparent" BorderThickness="0">
+          <Button x:Name="NavLargeFiles" Click="NavLargeFiles_Click" Style="{StaticResource SidebarNavigationButton}">
             <Grid ColumnSpacing="8">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <FontIcon Grid.Column="0" Glyph="&#xE8B7;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
@@ -129,7 +120,7 @@
             </Grid>
           </Button>
 
-          <Button x:Name="NavOneDrive" Click="NavOneDrive_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="8,6" CornerRadius="{StaticResource RadiusMd}" Background="Transparent" BorderThickness="0">
+          <Button x:Name="NavOneDrive" Click="NavOneDrive_Click" Style="{StaticResource SidebarNavigationButton}">
             <Grid ColumnSpacing="8">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <FontIcon Grid.Column="0" Glyph="&#xE753;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
@@ -138,7 +129,7 @@
             </Grid>
           </Button>
 
-          <Button x:Name="NavUninstaller" Click="NavUninstaller_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="8,6" CornerRadius="{StaticResource RadiusMd}" Background="Transparent" BorderThickness="0">
+          <Button x:Name="NavUninstaller" Click="NavUninstaller_Click" Style="{StaticResource SidebarNavigationButton}">
             <Grid ColumnSpacing="8">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <FontIcon Grid.Column="0" Glyph="&#xE74D;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
@@ -147,7 +138,7 @@
             </Grid>
           </Button>
 
-          <Button x:Name="NavOptimization" Click="NavOptimization_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="8,6" CornerRadius="{StaticResource RadiusMd}" Background="Transparent" BorderThickness="0">
+          <Button x:Name="NavOptimization" Click="NavOptimization_Click" Style="{StaticResource SidebarNavigationButton}">
             <Grid ColumnSpacing="8">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <FontIcon Grid.Column="0" Glyph="&#xEC4A;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
@@ -158,10 +149,7 @@
 
           <Border Height="1" Background="{ThemeResource BorderSubtle}" Margin="8,8,8,8"/>
 
-          <Button x:Name="NavSettings" Click="NavSettings_Click"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                  Padding="8,6" CornerRadius="{StaticResource RadiusMd}"
-                  Background="Transparent" BorderThickness="0">
+          <Button x:Name="NavSettings" Click="NavSettings_Click" Style="{StaticResource SidebarNavigationButton}">
             <Grid ColumnSpacing="8">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
@@ -172,10 +160,7 @@
             </Grid>
           </Button>
 
-          <Button x:Name="NavAbout" Click="NavAbout_Click"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                  Padding="8,6" CornerRadius="{StaticResource RadiusMd}"
-                  Background="Transparent" BorderThickness="0">
+          <Button x:Name="NavAbout" Click="NavAbout_Click" Style="{StaticResource SidebarNavigationButton}">
             <Grid ColumnSpacing="8">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
@@ -215,14 +200,13 @@
           </ResourceDictionary>
         </Button.Resources>
         <Button.Flyout>
-          <MenuFlyout x:Name="TrashMenu" Opening="OnTrashMenuOpening">
+          <MenuFlyout x:Name="TrashMenu" Placement="Top" Opening="OnTrashMenuOpening">
             <MenuFlyoutItem x:Name="TrashScopeLabel" Text="Corbeille du périmètre" IsEnabled="False"/>
-            <MenuFlyoutSeparator/>
             <MenuFlyoutItem x:Name="OpenTrashItem" Text="Ouvrir dans Windows" Click="OnOpenTrashInWindows"/>
             <MenuFlyoutItem x:Name="RestoreTrashItem" Text="Restaurer les éléments…" Click="OnRestoreTrash"/>
-            <MenuFlyoutItem x:Name="EmptyTrashItem" Text="Vider la Corbeille…" Click="OnEmptyTrash"/>
-            <MenuFlyoutSeparator/>
+            <MenuFlyoutSeparator x:Name="TrashMenuDivider"/>
             <ToggleMenuFlyoutItem x:Name="AutoEmptyTrashItem" Text="Vider après nettoyage" Click="OnAutoEmptyTrash"/>
+            <MenuFlyoutItem x:Name="EmptyTrashItem" Text="Vider la Corbeille…" Click="OnEmptyTrash"/>
           </MenuFlyout>
         </Button.Flyout>
         <Grid ColumnSpacing="8">

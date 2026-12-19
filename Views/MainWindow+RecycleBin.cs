@@ -3,11 +3,24 @@ using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Services;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
+using Windows.UI.ViewManagement;
 
 namespace PurgeWin.Views;
 
 public sealed partial class MainWindow
 {
+    private void ApplyTrashMenuAppearance()
+    {
+        var resources = Application.Current.Resources;
+        bool standardTheme = !new AccessibilitySettings().HighContrast;
+        TrashMenu.MenuFlyoutPresenterStyle = standardTheme ? (Style)resources["PurgeMenuPresenter"] : null;
+        TrashScopeLabel.Style = standardTheme ? (Style)resources["PurgeMenuScope"] : null;
+        OpenTrashItem.Style = RestoreTrashItem.Style = AutoEmptyTrashItem.Style =
+            standardTheme ? (Style)resources["PurgeMenuAction"] : null;
+        EmptyTrashItem.Style = standardTheme ? (Style)resources["PurgeMenuDestructiveAction"] : null;
+        TrashMenuDivider.Style = standardTheme ? (Style)resources["PurgeMenuDivider"] : null;
+    }
+
     private void OnTrashMenuOpening(object? sender, object e)
     {
         var store = PurgeStore.Shared;

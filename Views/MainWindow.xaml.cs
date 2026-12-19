@@ -167,6 +167,7 @@ public sealed partial class MainWindow : Window
     private void OnThemeUpdated()
     {
         bool dark = ThemeBrushes.IsDarkTheme(RootGrid);
+        ApplyTrashMenuAppearance();
         IconThemeToggle.Glyph = dark ? "\uE706" : "\uE708"; // Sun in dark mode, Moon in light mode
         UpdateActiveTabUI();
     }

@@ -104,6 +104,87 @@
     <Setter Property="Background" Value="{ThemeResource FillSecondary}"/>
   </Style>
 
+  <Style x:Key="PurgeMenuPresenter" TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
+    <Setter Property="SystemBackdrop" Value="{x:Null}"/>
+    <Setter Property="Background" Value="{ThemeResource SurfaceRaised}"/>
+    <Setter Property="BorderBrush" Value="{ThemeResource BorderSubtle}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}"/>
+    <Setter Property="Padding" Value="6"/>
+    <Setter Property="MinWidth" Value="208"/>
+  </Style>
+  <Style x:Key="PurgeMenuScope" TargetType="MenuFlyoutItem">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="MenuFlyoutItem">
+          <TextBlock Text="{TemplateBinding Text}" Style="{StaticResource MetadataText}"
+                     Margin="12,5,12,6"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="PurgeMenuAction" TargetType="MenuFlyoutItem" BasedOn="{StaticResource DefaultMenuFlyoutItemStyle}">
+    <Setter Property="FontFamily" Value="{StaticResource Onest}"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="Foreground" Value="{ThemeResource TextPrimary}"/>
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}"/>
+    <Setter Property="MinHeight" Value="32"/>
+    <Setter Property="Padding" Value="12,6"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="MenuFlyoutItem">
+          <Grid x:Name="LayoutRoot" Background="{TemplateBinding Background}"
+                CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}"
+                ColumnSpacing="12">
+            <VisualStateManager.VisualStateGroups>
+              <VisualStateGroup x:Name="CommonStates">
+                <VisualState x:Name="Normal"/>
+                <VisualState x:Name="PointerOver">
+                  <VisualState.Setters>
+                    <Setter Target="LayoutRoot.Background" Value="{ThemeResource FillSecondaryHover}"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Pressed">
+                  <VisualState.Setters>
+                    <Setter Target="LayoutRoot.Background" Value="{ThemeResource FillSecondaryPressed}"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Disabled">
+                  <VisualState.Setters>
+                    <Setter Target="Label.Foreground" Value="{ThemeResource MenuFlyoutItemForegroundDisabled}"/>
+                  </VisualState.Setters>
+                </VisualState>
+              </VisualStateGroup>
+              <VisualStateGroup x:Name="CheckStates">
+                <VisualState x:Name="Unchecked"/>
+                <VisualState x:Name="Checked">
+                  <VisualState.Setters>
+                    <Setter Target="CheckGlyph.Visibility" Value="Visible"/>
+                  </VisualState.Setters>
+                </VisualState>
+              </VisualStateGroup>
+            </VisualStateManager.VisualStateGroups>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="Label" Text="{TemplateBinding Text}" Foreground="{TemplateBinding Foreground}"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <FontIcon x:Name="CheckGlyph" Grid.Column="1" Glyph="&#xE73E;" FontSize="12"
+                      AutomationProperties.AccessibilityView="Raw" Visibility="Collapsed"/>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="PurgeMenuDestructiveAction" TargetType="MenuFlyoutItem" BasedOn="{StaticResource PurgeMenuAction}">
+    <Setter Property="Foreground" Value="{ThemeResource StatusDangerText}"/>
+  </Style>
+  <Style x:Key="PurgeMenuDivider" TargetType="MenuFlyoutSeparator">
+    <Setter Property="Padding" Value="12,4"/>
+    <Setter Property="Background" Value="{ThemeResource BorderStrong}"/>
+  </Style>
+
   <Style x:Key="PurgeDialogStyle" TargetType="ContentDialog">
     <Setter Property="IsTabStop" Value="False"/>
     <Setter Property="Template">
