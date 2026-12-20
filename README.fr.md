@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Plateforme-Windows%2010%20%2F%2011%20(x64%20%26%20ARM64)-6B4DE6?style=flat-square" alt="Plateforme : Windows 10/11">
+  <img src="https://img.shields.io/badge/Plateforme-Windows%2010%20%2F%2011%20(x64%2C%20ARM64%2C%20x86)-6B4DE6?style=flat-square" alt="Plateforme : Windows 10/11">
   <img src="https://img.shields.io/badge/Interface-WinUI%203%20%C2%B7%20.NET%2010-2E2D2B?style=flat-square" alt="Interface : WinUI 3 .NET 10">
   <img src="https://img.shields.io/badge/S%C3%A9curit%C3%A9-Corbeille%20par%20d%C3%A9faut-1F7A35?style=flat-square" alt="Sécurité : Corbeille par défaut">
   <img src="https://img.shields.io/badge/Confidentialit%C3%A9-Z%C3%A9ro%20t%C3%A9l%C3%A9m%C3%A9trie-2E2D2B?style=flat-square" alt="Confidentialité : zéro télémétrie">
@@ -16,32 +16,25 @@
 
 ---
 
-## Aperçu réel de l'application
+## Consulter l’espace disque
 
-<p align="center">
-  <img src="./Assets/readme/screenshot-overview-fr.png" width="100%" alt="Vue d'ensemble de Purge en français (mode sombre) avec analyse multi-disques">
-</p>
+Les captures utilisent des données de démonstration.
 
-<p align="center">
-  <img src="./Assets/readme/screenshot-overview-light.png" width="49%" alt="Purge en mode clair">
-  <img src="./Assets/readme/screenshot-devtools-dark.png" width="49%" alt="Outils de développement dans Purge">
-</p>
+1. Sélectionnez **Vue d'ensemble** pour voir l’espace utilisé et disponible. Choisissez un disque pour limiter l’analyse.
 
-<p align="center">
-  <img src="./Assets/readme/screenshot-uninstaller-grid-dark.png" width="49%" alt="Désinstallateur Purge en vue Grille avec extraction d'icônes natives">
-  <img src="./Assets/readme/screenshot-uninstaller-list-dark.png" width="49%" alt="Désinstallateur Purge en vue Liste avec détails de stockage">
-</p>
+   ![Vue d'ensemble de Purge avec le disque sélectionné et son espace utilisé et disponible](./Assets/readme/screenshot-overview-fr.png)
 
-<p align="center">
-  <img src="./Assets/readme/screenshot-treemap-dark.png" width="49%" alt="Carte Treemap Tout le reste dans Purge">
-  <img src="./Assets/readme/screenshot-settings-dark.png" width="49%" alt="Réglages de Purge avec thèmes Clair, Sombre, Système et choix de langue">
-</p>
+2. Dans la section **Vérifier** de la barre latérale, sélectionnez **Carte du disque**. Sélectionnez la tuile d’un dossier pour voir ce qui occupe de l’espace à l’intérieur.
+
+   ![Carte du disque sélectionnée dans la section Vérifier, avec la recherche et le filtre au-dessus de la carte](./Assets/readme/screenshot-treemap-fr.png)
+
+3. Si la tuile **Autres éléments** apparaît, sélectionnez-la pour voir les petits fichiers et dossiers regroupés. Survolez la tuile pour obtenir un aperçu.
 
 ---
 
 ## Qu'est-ce que Purge ?
 
-**Purge** est un analyseur d'espace disque, nettoyeur de caches système et nettoyeur d'artefacts de développement natif **WinUI 3** pour **Windows 11 et Windows 10**. Il inspecte tous vos disques locaux (`C:`, `D:`, `E:`, ou l'ensemble des disques combinés) et répartit l'espace récupérable en cinq catégories claires — accompagnées d'une carte proportionnelle (Treemap) de tout le reste de votre PC.
+**Purge** est un analyseur d'espace disque, nettoyeur de caches système et nettoyeur d'artefacts de développement natif **WinUI 3** pour **Windows 11 et Windows 10**. Il inspecte tous vos disques locaux et amovibles (`C:`, `D:`, `E:`, ou l'ensemble des disques combinés), résume dans la vue d'ensemble l'espace récupérable (caches d'apps, outils de dev, fichiers volumineux, OneDrive, applications installées et restes, optimisation et démarrage) et propose une **Carte du disque** proportionnelle distincte pour parcourir la taille des dossiers sur les disques sélectionnés.
 
 Chaque élément est documenté en langage clair pour expliquer son rôle et l'effet de son nettoyage. **Par défaut, les éléments nettoyés sont envoyés dans la Corbeille de Windows.** Le déplacement ne libère pas immédiatement d'espace disque. L'option de vidage définitif exige une activation explicite et concerne aussi les anciens éléments de la Corbeille dans le périmètre sélectionné.
 
@@ -50,19 +43,19 @@ Chaque élément est documenté en langage clair pour expliquer son rôle et l'e
 ## Pourquoi Purge est différent
 
 <p align="center">
-  <img src="./Assets/readme/architecture.svg" width="100%" alt="Architecture de sécurité de Purge en 3 étapes : Analyse parallèle multi-disques, Liste blanche stricte, Déplacement vers la Corbeille">
+  <img src="./Assets/readme/architecture.svg" width="100%" alt="Architecture de sécurité de Purge en 3 étapes : Analyse multi-disques par périmètre, Liste blanche stricte, Déplacement vers la Corbeille">
 </p>
 
 | Principe | Garantie technique |
 | :--- | :--- |
-| **Corbeille par défaut** | Utilise l'API native Windows Shell `SHFileOperationW` (`FOF_ALLOWUNDO`) afin que chaque fichier ou dossier nettoyé puisse être restauré depuis la Corbeille à tout moment. |
-| **Liste blanche stricte (Allowlist)** | Seuls les emplacements vérifiés dans [`windows-cache-catalog.json`](./Resources/windows-cache-catalog.json) sont éligibles au nettoyage sûr en un clic. Les mots de passe, sessions, cookies et clés SSH/GPG ne sont jamais touchés. |
-| **Analyse & sélecteur multi-disques** | Analysez tous vos disques (`Tous les disques`) simultanément ou basculez d'un clic entre vos disques individuels (`C:`, `D:`, `E:`). |
-| **Conçu pour les développeurs** | Détecte les caches globaux (`npm`, `pnpm`, `Yarn`, `Bun`, `NuGet`, `Cargo`, `pip`, `uv`, `Gradle`, `Go`, `JetBrains`, `VS Code`, `Cursor`) et les dossiers de build (`node_modules`, `target`, `.next`, `.nuxt`, `.venv`, émulateurs Android AVD et worktrees IA à vérifier). Les worktrees Git encore enregistrés, modifiés ou non vérifiables sont protégés. |
-| **Désinstallateur avec icônes natives** | Extraction d'icônes haute résolution (catalogue de 83+ applications de marque + Registre Windows + raccourcis Démarrer), bascule Grille (`[ ⊞ ]`) et Liste (`[ ≡ ]`), tri dynamique (`Plus volumineux`, `Moins volumineux`, `Nom A-Z`), et dialogue lançant le désinstalleur enregistré sous Windows. |
-| **Exécution en arrière-plan (Zone de notification)** | Se réduit proprement dans la zone de notification système Windows (`Shell_NotifyIconW`) pour un accès rapide et une surveillance discrète. |
+| **Corbeille par défaut** | Utilise la Corbeille de Windows par défaut. Si **Vider la Corbeille après nettoyage** est activé, une opération qui déplace des fichiers vide définitivement la Corbeille des disques sélectionnés. |
+| **Liste blanche stricte (Allowlist)** | Le nettoyage sûr en un clic ne prend que les entrées du catalogue marquées « Sûr à nettoyer » (jamais les caches GPU/DirectX réservés au nettoyage manuel) ainsi que les caches globaux de développement marqués sûrs. Vérifiez les autres éléments pris en charge avant de confirmer. Le catalogue cible les dossiers de cache. Purge bloque les dossiers de clés SSH/GPG et les coffres d’identifiants connus. |
+| **Analyse & périmètre multi-disques** | Analysez tous les disques fixes et amovibles (**Tous les disques**) en une fois ou basculez vers un disque précis (`C:`, `D:`, `E:`) dans **Vue d'ensemble** ou avec le sélecteur de disque des pages d’analyse comme **Carte du disque**. Ce choix s’applique aux résultats, au nettoyage et aux actions de Purge sur la Corbeille. |
+| **Conçu pour les développeurs** | Détecte les caches globaux (`npm`, `pnpm`, `Yarn`, `Bun`, `NuGet`, `Cargo`, `pip`, `uv`, `Gradle`, `Go`, `Composer`, `Playwright`, `JetBrains`, `VS Code`, `Cursor`) et les artefacts de build (`node_modules`, `target`, `.next`, `.nuxt`, `.svelte-kit`, `.astro`, `.turbo`, `.venv`, `.gradle`, `.pytest_cache`), ainsi que les AVD Android et les worktrees d'agents IA. Les worktrees Git enregistrés, modifiés ou non vérifiables sont protégés. |
+| **Désinstallateur avec icônes natives** | Extraction d'icônes depuis le Registre Windows, le dossier d'installation et les raccourcis du menu Démarrer, avec un catalogue d’icônes de marque en secours. Affichez les applications en grille ou en liste, lancez une recherche ou triez par **Taille (décroissante)**, **Taille (croissante)** ou **Nom (A à Z)**. Un écran de vérification précède la désinstallation simple ou par lots. |
+| **Exécution en arrière-plan (Zone de notification)** | La fermeture de la fenêtre laisse Purge actif dans la zone de notification Windows (`Shell_NotifyIconW`), avec un accès rapide aux analyses, au nettoyage sûr, à la Corbeille et aux principales pages. Choisissez **Quitter Purge** dans le menu de la zone de notification pour quitter. |
 | **Respect de OneDrive & des liens NTFS** | Ne traverse jamais les jonctions ou liens symboliques NTFS et permet de libérer l'espace local des fichiers OneDrive (`attrib +U -P`) tout en les conservant dans le cloud. |
-| **Confidentialité et langues** | Nettoyage local sans télémétrie. Choix **Français / English / 简体中文** dans les réglages et thèmes **Clair / Sombre / Système**. |
+| **Confidentialité et langues** | Le nettoyage s’effectue localement, sans télémétrie. Purge utilise GitHub pour vérifier et télécharger les mises à jour. Choix **Français / English / 简体中文** dans les réglages et thèmes **Système / Clair / Sombre**. |
 
 ---
 
@@ -83,18 +76,27 @@ Chaque élément est documenté en langage clair pour expliquer son rôle et l'e
 
 ---
 
-## Modules et carte Treemap
+## Modules et carte du disque
 
-1. **Vue d'ensemble et carte du disque** — La vue d'ensemble résume l'utilisation du stockage sur une barre à sept segments à fort contraste. Dans la section **Vérifier** de la barre latérale, ouvrez **Carte du disque** pour afficher une carte proportionnelle en lecture seule avec les catégories *Géré dans les apps*, *Vos fichiers*, *Profils et données d'apps* et *Géré par Windows*.
-2. **Caches d'applications** — Caches de navigateurs (Chrome, Edge, Brave, Opera, Firefox), caches graphiques DirectX / GPU (NVIDIA, AMD, Intel), fichiers temporaires Windows et rapports d'erreur, Discord, Slack, Teams, Figma, Notion, Spotify, Steam, Adobe Media Cache, et programmes d'installation Electron en attente.
-3. **Outils de développement** — Caches de paquets globaux, artefacts de build filtrables par ancienneté (`Tous`, `> 30j`, `> 90j`, `> 180j`), émulateurs Android Studio AVD et dossiers de worktrees d'agents IA avec vérification Git préalable (aucune suppression directe d'un worktree enregistré ou modifié).
-4. **Fichiers volumineux, modèles IA & Doublons** — Analyse multi-threadée (`>= 5 Mo`) avec filtres thématiques (*Vidéos*, *Archives*, *Images disque*, *Machines virtuelles*, *Modèles IA* tels qu'Ollama, LM Studio ou Hugging Face `.gguf`/`.safetensors`, *OneDrive*, et détection des doublons en deux passes avec bouton **Garder un seul exemplaire**).
-5. **Désinstallateur, restes orphelins & outils CLI** — Analyse des logiciels installés avec extraction de leurs icônes réelles, affichage en Grille (`AppTile`) ou Liste (`AppListRow`), tri par taille et nom, détection des dossiers orphelins dans `%APPDATA%` et `%LOCALAPPDATA%`, inventaire des exécutables CLI (`.cargo\bin`, `go\bin`, `.dotnet\tools`, `scoop\shims`), et dialogue de confirmation déplaçant les données vers la Corbeille.
-6. **Applications au démarrage et maintenance système** — Consultez les entrées de démarrage de l'utilisateur et du système, les raccourcis des dossiers de démarrage et les tâches des applications empaquetées. Activez ou désactivez les entrées prises en charge. Windows demande une autorisation administrateur pour les modifications système lorsque nécessaire. L'analyse ignore les dossiers de démarrage situés sur un chemin UNC ou un lecteur réseau mappé. Les entrées du registre pointant vers le réseau restent visibles avec une icône générique et leurs cibles sont ignorées par l'analyse.
+1. **Vue d'ensemble et carte du disque** — **Vue d'ensemble** résume l’occupation des disques et les estimations par catégorie. **Carte du disque** présente les dossiers et fichiers analysés sur une carte en lecture seule, avec une recherche et un filtre par catégorie.
+2. **Caches d'applications** — Caches de navigateurs (Chrome, Edge, Brave, Opera, Vivaldi, Arc, Zen, Firefox), caches de shaders DirectX et de pilotes graphiques (nettoyage manuel uniquement), fichiers temporaires Windows, cache de téléchargement Windows Update, cache Internet, vidages de plantage et rapports d'erreur, ainsi que les caches de Discord, Slack, Teams, Figma, Notion, Spotify, Steam, Adobe Media Cache, Zoom, CapCut, DaVinci Resolve, Canva, Telegram, Postman, Insomnia et les programmes de mise à jour Electron en attente. Filtres : *Tout*, *Sûr à nettoyer*, *À vérifier* et *Nettoyage manuel*.
+3. **Outils de développement** — Caches globaux d'outils (npm, pnpm, Yarn, Bun, NuGet, pip, uv, Cargo, Gradle, Go, Composer, Playwright, JetBrains, VS Code, Cursor), artefacts de build tels que `node_modules`, `target`, `.next`, `.nuxt`, `.svelte-kit`, `.astro`, `.turbo`, `.venv`, `.gradle` et `.pytest_cache`, émulateurs Android Studio AVD et dossiers de worktrees d'agents IA (`.cursor/worktrees`, `.codex/worktrees`, `.claude/worktrees`) protégés lorsque Git les signale enregistrés, modifiés ou non vérifiables. L'ancienneté minimale des artefacts de projet se règle dans **Réglages → Ancienneté des artefacts de projets** (*Tous les projets*, *> 30 jours*, *> 90 jours*, *> 180 jours*). Filtres de la page : *Tout*, *Caches globaux*, *Projets de dev*, *Émulateurs Android* et *Worktrees IA*.
+4. **Fichiers volumineux, modèles IA et doublons** — Analyse en arrière-plan des dossiers utilisateur courants et des dossiers à la racine des disques non système (`>= 5 Mo`, avec des seuils de taille jusqu'à `> 1 Go` et les filtres d'âge *Tout âge*, *> 30 jours*, *> 90 jours* et *> 1 an*). Catégories : *Vidéos*, *Audio*, *Images*, *Documents*, *Archives*, *Images disque*, *Machines virtuelles*, *Modèles IA* (Ollama, LM Studio, Hugging Face, GPT4All, Jan), *OneDrive* et *Doublons*. La détection des doublons regroupe par taille, compare une empreinte partielle puis vérifie le SHA-256 complet ; utilisez **Garder un exemplaire de chaque**, et les doublons sélectionnés sont revérifiés par rapport à l'exemplaire conservé avant déplacement.
+5. **Désinstallateur, restes orphelins et outils CLI** — Inspecte les applications installées avec extraction de leurs icônes, vues Grille et Liste, tri par **Taille (décroissante)**, **Taille (croissante)** ou **Nom (A à Z)**, recherche et désinstallation simple ou par lots. Il repère les dossiers `%LOCALAPPDATA%` / `%APPDATA%` potentiellement orphelins, liste les outils installés par **Scoop** (`~\scoop\apps`), **npm global** (`%APPDATA%\npm\node_modules`), **pipx** (`~\.local\pipx\venvs`) et **uv** (`%APPDATA%\uv\tools`), et affiche une feuille de révision avant de lancer les désinstalleurs enregistrés ou de déplacer les restes et outils sélectionnés vers la Corbeille.
+6. **Optimisation : applications au démarrage et maintenance système** — La page **Optimisation** comporte deux onglets. *Applications au démarrage* inspecte les entrées de démarrage utilisateur et système, les raccourcis des dossiers de démarrage et les tâches des applications empaquetées ; les entrées prises en charge peuvent être activées ou désactivées sur place et Windows demande une autorisation administrateur pour les modifications système. L'analyse ignore les dossiers de démarrage sur un chemin UNC ou un lecteur réseau mappé ; les entrées du registre pointant vers le réseau restent visibles avec une icône générique et leurs cibles ne sont pas lues. *Maintenance système* propose des tâches sûres : **Vider le cache DNS Windows**, **Régénérer le cache de miniatures de l'Explorateur**, **Nettoyer le cache local du Microsoft Store** et **Purger les installeurs de mises à jour obsolètes**.
+7. **OneDrive** — Affiché dans la barre latérale lorsqu'un dossier OneDrive est détecté. Il liste les fichiers OneDrive d'au moins 1 Mo selon leur état *Sur ce PC*, *En ligne* ou *Épinglés*, affiche une barre de répartition local / épinglé / cloud, permet de passer des fichiers locaux en ligne uniquement (`attrib +U -P`) pour libérer de l'espace sans les supprimer de OneDrive, et peut déplacer les fichiers sélectionnés vers la Corbeille.
+
+### Réglages et automatisation
+
+- **Apparence & Langue** — Thème Système, Clair ou Sombre ; interface English, Français ou 简体中文. La barre latérale propose aussi des boutons rapides pour le thème et la langue.
+- **Automatisation & Projets** — Lancer au démarrage de Windows, Nettoyage automatique sécurisé (Désactivé, Chaque semaine, Chaque mois ou Chaque trimestre ; exécute `--scheduled-clean` via la tâche planifiée `PurgeSafeCleanup`), Ancienneté des artefacts de projets (*Tous les projets*, *> 30 jours*, *> 90 jours*, *> 180 jours*), Vérifier les mises à jour au démarrage et Dossiers de projets personnalisés analysés par Outils de dev.
+- **Corbeille** — **Vider la Corbeille après nettoyage** est désactivé par défaut et peut aussi être activé depuis le menu Corbeille et les confirmations de nettoyage. Une fois activé, chaque nettoyage manuel ou planifié ayant déplacé des éléments vide définitivement toute la Corbeille des disques sélectionnés, anciens éléments compris.
+- **Historique des nettoyages** — Conserve les 100 derniers nettoyages avec une estimation de la taille traitée et permet de rouvrir le détail des éléments conservés, ignorés ou en échec (jusqu’à 50 entrées par liste de détails, par exemple les éléments déplacés, ignorés ou en échec).
+- **Dossiers exclus & Maintenance** — Gérez les chemins exclus. **Désinstaller Purge...** supprime l’entrée de démarrage et la tâche planifiée, puis déplace les données locales de Purge vers la Corbeille. Utilisez la fonction de désinstallation de Windows pour supprimer l’application installée.
 
 ### Vérification et résultats du nettoyage
 
-Pour un nettoyage manuel des fichiers temporaires personnels (`%TEMP%`), la confirmation vérifie les fichiers un par un. Elle indique la taille relevée, le nombre et la taille estimés des fichiers à déplacer vers la Corbeille et les éléments qui devraient rester. Le panneau de progression affiche la phase en cours et le nombre d'éléments traités. Le résultat et l'historique indiquent pourquoi certains éléments ont été conservés ou ignorés.
+Pour un nettoyage manuel des fichiers temporaires personnels (`%TEMP%`), la confirmation vérifie les fichiers un par un. Elle indique la taille relevée, le nombre et la taille estimés des fichiers à déplacer vers la Corbeille et les éléments qui devraient rester. Le panneau de progression affiche la phase en cours et le nombre d'éléments traités. Le résultat distingue les éléments déplacés, ignorés et en échec ; **Voir les éléments non nettoyés** regroupe les éléments conservés par motif, et l'historique conserve les 100 derniers nettoyages.
 
 ---
 
@@ -137,7 +139,7 @@ dotnet run --project PurgeWin.csproj -p:Platform=x64
 | :--- | :--- |
 | *(aucun)* | Lance l'interface graphique native WinUI 3 complète. |
 | `--scheduled-clean` | Mode en arrière-plan du Planificateur de tâches Windows. Respecte les disques sélectionnés et les exclusions. Les cibles admissibles peuvent inclure les fichiers temporaires personnels (`%TEMP%`) et les caches globaux de développement. Les fichiers vont dans la Corbeille par défaut. Si le vidage automatique est activé et que des éléments ont été déplacés, la Corbeille du périmètre sélectionné est vidée définitivement, anciens éléments compris. |
-| `--selftest` | Exécute une passe d'auto-vérification complète de tous les scanners, onglets, thèmes et langues, puis quitte avec le code `0`. |
+| `--selftest` | Exécute une passe de vérification automatique sur les scanners Caches d'apps, Outils de dev, Désinstalleur et Carte du disque, parcourt toutes les pages, alterne les thèmes clair et sombre, bascule entre l'anglais et le français, puis se ferme avec le code `0`. |
 
 ---
 
@@ -145,9 +147,9 @@ dotnet run --project PurgeWin.csproj -p:Platform=x64
 
 | Raccourci | Action |
 | :--- | :--- |
-| `Ctrl + R` | Analyser la catégorie active |
-| `Ctrl + Shift + R` | Analyser toutes les catégories sur les disques actifs |
-| `Ctrl + 1` … `Ctrl + 5` | Basculer entre *Vue d'ensemble*, *Caches*, *Outils de dev*, *Fichiers volumineux* et *Désinstallateur* |
+| <kbd>Ctrl</kbd>+<kbd>R</kbd> | Analyser la page active : Caches d'apps, Outils de dev, Fichiers volumineux et Désinstalleur relancent leur analyse ; Carte du disque actualise le dossier courant ; les autres pages lancent l'analyse complète. |
+| <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>R</kbd> | Analyser toutes les catégories sur les disques actifs |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> à <kbd>Ctrl</kbd>+<kbd>5</kbd> | Basculer entre *Vue d'ensemble*, *Caches*, *Outils de dev*, *Fichiers volumineux* et *Désinstallateur* |
 
 ---
 

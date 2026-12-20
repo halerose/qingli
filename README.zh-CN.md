@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64%20%26%20ARM64)-6B4DE6?style=flat-square" alt="平台：Windows 10/11">
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64%2C%20ARM64%2C%20x86)-6B4DE6?style=flat-square" alt="平台：Windows 10/11">
   <img src="https://img.shields.io/badge/UI-WinUI%203%20%C2%B7%20.NET%2010-2E2D2B?style=flat-square" alt="界面：WinUI 3 和 .NET 10">
   <img src="https://img.shields.io/badge/Safety-Recycle%20Bin%20First-1F7A35?style=flat-square" alt="安全：默认移入回收站">
   <img src="https://img.shields.io/badge/Privacy-No%20Telemetry-2E2D2B?style=flat-square" alt="隐私：无遥测">
@@ -16,34 +16,25 @@
 
 ---
 
-## 界面预览
+## 查看磁盘占用
 
-以下截图展示英文界面；Purge 也支持简体中文。
+截图使用示例数据。
 
-<p align="center">
-  <img src="./Assets/readme/screenshot-overview-dark.png" width="100%" alt="深色模式下的 Purge 总览，显示多磁盘存储情况">
-</p>
+1. 选择 **总览**，查看已用空间和可用空间。选择一个磁盘可缩小扫描范围。
 
-<p align="center">
-  <img src="./Assets/readme/screenshot-overview-light.png" width="49%" alt="浅色模式下的 Purge 总览">
-  <img src="./Assets/readme/screenshot-devtools-dark.png" width="49%" alt="Purge 开发工具页面">
-</p>
+   ![Purge 总览中的磁盘选择和已用、可用空间](./Assets/readme/screenshot-overview-zh.png)
 
-<p align="center">
-  <img src="./Assets/readme/screenshot-uninstaller-grid-dark.png" width="49%" alt="应用卸载页面的网格视图">
-  <img src="./Assets/readme/screenshot-uninstaller-list-dark.png" width="49%" alt="应用卸载页面的列表视图">
-</p>
+2. 在侧栏的 **审阅** 分组中选择 **磁盘地图**。选择文件夹图块，查看该文件夹内的空间分布。
 
-<p align="center">
-  <img src="./Assets/readme/screenshot-treemap-dark.png" width="49%" alt="Purge 磁盘空间地图">
-  <img src="./Assets/readme/screenshot-settings-dark.png" width="49%" alt="Purge 设置页面">
-</p>
+   ![审阅分组中选中的磁盘地图，地图上方有搜索框和分类筛选](./Assets/readme/screenshot-treemap-zh.png)
+
+3. 如果地图中出现 **其他项目**，选择该图块可查看合并的小文件和文件夹。把鼠标放在图块上可预览。
 
 ---
 
 ## Purge 是什么？
 
-**Purge** 是一款开源的 Windows 10/11 磁盘空间分析和清理工具，使用原生 **WinUI 3** 界面。它可以检查本地磁盘上的应用缓存、开发产物和其他文件，并用磁盘地图展示空间分布。
+**Purge** 是一款开源的 Windows 10/11 磁盘空间分析和清理工具，使用原生 **WinUI 3** 界面。它可以检查所有本地磁盘和可移动磁盘（`C:`、`D:`、`E:` 或全部磁盘），在总览中汇总应用缓存、开发工具、大文件、OneDrive、已安装应用及残留、启动项和维护等情况，并提供独立的磁盘地图来浏览所选磁盘的文件夹大小分布。
 
 每个项目都有说明，帮助你了解它是什么以及清理后的影响。**默认情况下，清理的文件会移入 Windows 回收站。**移入回收站不会立即释放磁盘空间。永久清空回收站需要明确开启，也会删除所选磁盘回收站中原有的项目。
 
@@ -57,14 +48,14 @@
 
 | 特点 | 说明 |
 | :--- | :--- |
-| **默认移入回收站** | 使用 Windows Shell 的 `SHFileOperationW`（`FOF_ALLOWUNDO`）移动清理项目，方便在回收站中恢复。 |
-| **严格的允许列表** | 只有 [`windows-cache-catalog.json`](./Resources/windows-cache-catalog.json) 中经过核实的缓存位置才符合一键安全清理条件。浏览器密码、Cookie、会话和 SSH/GPG 密钥不属于清理目标。 |
-| **多磁盘扫描** | 可同时扫描固定和可移动磁盘，或选择单个磁盘，如 `C:`、`D:`、`E:`。 |
-| **开发者工具** | 查找 `npm`、`pnpm`、Yarn、Bun、NuGet、Cargo、pip、uv、Gradle、Go、JetBrains、VS Code 和 Cursor 等缓存，以及 `node_modules`、`target`、`.next`、`.nuxt`、`.venv`、Android AVD 和 AI 工作树等需检查的项目。已注册、已修改或无法核实的 Git 工作树会受到保护。 |
-| **应用卸载** | 提取应用图标，提供网格和列表视图、排序与确认页面，并调用 Windows 中登记的卸载程序。 |
-| **通知区域** | 可最小化到 Windows 通知区域，方便重新打开或在后台查看清理情况。 |
+| **默认移入回收站** | 普通文件清理默认移入 Windows 回收站。开启 **清理后清空回收站** 后，移入项目的清理会永久清空所选磁盘的回收站。 |
+| **严格的允许列表** | 一键安全清理只处理 [`windows-cache-catalog.json`](./Resources/windows-cache-catalog.json) 中标记为「可安全清理」的条目（不含仅手动清理的显卡和 DirectX 着色器缓存）以及标记为安全的全局开发缓存；清理其他受支持的项目时，请先核对再确认。缓存目录只包含缓存路径，Purge 还会保护已知的凭据存储位置和 SSH/GPG 密钥目录。 |
+| **多磁盘扫描** | 可同时扫描全部固定和可移动磁盘，也可在 **总览** 或 **磁盘地图** 等扫描页面切换到单个磁盘。所选范围用于扫描结果、清理和 Purge 内的回收站操作。 |
+| **开发者工具** | 查找 `npm`、`pnpm`、Yarn、Bun、NuGet、Cargo、pip、uv、Gradle、Go、Composer、Playwright、JetBrains、VS Code 和 Cursor 等全局缓存，以及 `node_modules`、`target`、`.next`、`.nuxt`、`.svelte-kit`、`.astro`、`.turbo`、`.venv`、`.gradle`、`.pytest_cache` 等项目产物，还有 Android AVD 和 AI 工作树。已注册、已修改或无法核实的 Git 工作树会受到保护。 |
+| **应用卸载** | 从注册表、安装目录、开始菜单快捷方式及 83 个品牌图标的回退目录中提取应用图标，提供网格和列表视图、排序、搜索、单个或批量卸载，并在确认页面调用应用登记的 Windows 卸载程序，可按需清理精确匹配的残留。 |
+| **通知区域** | 关闭主窗口后 Purge 会继续驻留在 Windows 通知区域，可快速打开、扫描、清理安全项目、处理回收站或进入主要页面；需要退出时请在托盘菜单中选择「退出 Purge」。 |
 | **云文件和重解析点** | 计算大小时不遍历 NTFS 联接点和符号链接；识别 OneDrive 仅联机文件，并可释放文件的本地副本。 |
-| **隐私和语言** | 清理在本地进行，无遥测；界面支持 English、Français 和简体中文，以及深色、浅色和跟随系统的主题。 |
+| **隐私和语言** | 清理在本地进行，不发送遥测。Purge 通过 GitHub 检查和下载更新。界面支持 English、Français 和简体中文，以及跟随系统、浅色和深色主题。 |
 
 ---
 
@@ -87,16 +78,25 @@
 
 ## 功能模块和磁盘地图
 
-1. **总览和磁盘地图** — 使用七段存储条显示磁盘空间。在侧栏的 **审阅** 分组中点击 **磁盘地图**，即可打开只读矩形树图。地图展示磁盘空间分布，包括由应用管理、个人文件、应用配置与数据和由 Windows 管理的部分。
-2. **应用缓存** — 检查浏览器、DirectX 和 GPU 着色器、Windows 临时文件与错误报告，以及 Discord、Slack、Teams、Figma、Notion、Spotify、Steam、Adobe Media Cache 和待处理的 Electron 更新程序等缓存。
-3. **开发工具** — 检查全局工具链缓存和过期构建产物，可按时间筛选；也检查 Android Studio AVD 和 AI 代理工作树目录（`.claude/worktrees`、`.cursor/worktrees`、`.codex/worktrees`），并保护已注册、已修改或无法核实的 Git 工作树。
-4. **大文件、AI 模型和重复文件** — 多线程扫描至少 5 MB 的文件，可按视频、压缩包、磁盘映像、虚拟机、AI 模型和 OneDrive 等类别筛选；重复文件通过部分内容和 SHA-256 两阶段检查，可选择每组保留一份。
-5. **应用卸载、残留和命令行工具** — 查看已安装应用及其图标，检查 `%APPDATA%` 和 `%LOCALAPPDATA%` 中孤立的残留文件夹，并列出 `.cargo\bin`、`go\bin`、`.dotnet\tools` 和 `scoop\shims` 中的独立命令行工具。清理残留前可先检查确认。
-6. **启动项和系统维护** — 查看用户及系统启动项、启动文件夹快捷方式和打包应用的启动任务，并切换受支持的项目。需要时 Windows 会为系统范围的更改请求管理员权限。扫描会跳过 UNC 路径或映射网络驱动器上的启动文件夹；指向网络目标的注册表项仍会显示通用图标，但不会读取目标。
+1. **总览和磁盘地图** — **总览** 汇总磁盘占用和各类别的估算大小。**磁盘地图** 用只读矩形图展示已扫描的文件和文件夹，支持搜索和分类筛选。
+2. **应用缓存** — 检查浏览器（Chrome、Edge、Brave、Opera、Vivaldi、Arc、Zen、Firefox）、DirectX 与显卡驱动着色器（仅手动清理）、Windows 临时文件、Windows 更新下载缓存、Internet 缓存、崩溃转储与错误报告，以及 Discord、Slack、Teams、Figma、Notion、Spotify、Steam、Adobe Media Cache、Zoom、CapCut、DaVinci Resolve、Canva、Telegram、Postman、Insomnia 和待处理的 Electron 更新程序等缓存。可按 **全部**、**可安全清理**、**请先核对** 和 **仅手动清理** 筛选。
+3. **开发工具** — 检查全局工具链缓存（npm、pnpm、Yarn、Bun、NuGet、pip、uv、Cargo、Gradle、Go、Composer、Playwright、JetBrains、VS Code、Cursor），项目构建产物（例如 `node_modules`、`target`、`.next`、`.nuxt`、`.svelte-kit`、`.astro`、`.turbo`、`.venv`、`.gradle`、`.pytest_cache`），Android Studio AVD，以及 AI 代理工作树目录（`.cursor/worktrees`、`.codex/worktrees`、`.claude/worktrees`）。Git 报告为已注册、有修改或无法核实的工作树会受到保护。项目产物的最小存放时间可在 **设置 → 项目构建产物的存放时间** 中选择（**所有项目**、**超过 30 天**、**超过 90 天**、**超过 180 天**）。页面可按 **全部**、**全局缓存**、**开发项目**、**Android 模拟器** 和 **AI 工作树** 筛选。
+4. **大文件、AI 模型和重复文件** — 后台扫描常见用户文件夹和非系统磁盘上的文件夹（默认至少 5 MB，大小阈值可选 `> 5 MB`、`> 50 MB`、`> 250 MB`、`> 1 GB`，时间筛选可选 **不限时间**、**超过 30 天**、**超过 90 天**、**超过 1 年**）。类别包括视频、音频、图片、文档、压缩包、磁盘映像、虚拟机、AI 模型（Ollama、LM Studio、Hugging Face、GPT4All、Jan）、OneDrive 和重复文件。重复文件先按大小分组，再比对部分指纹，最后校验完整 SHA-256；可使用 **每组保留一份**，移入回收站前还会与保留副本再次核对。
+5. **应用卸载、残留和命令行工具** — 查看已安装应用及其图标，提供网格和列表视图、排序、搜索以及单个或批量卸载；检查 `%LOCALAPPDATA%` 和 `%APPDATA%` 中可能孤立的残留文件夹；列出通过 **Scoop**（`~\scoop\apps`）、**npm 全局**（`%APPDATA%\npm\node_modules`）、**pipx**（`~\.local\pipx\venvs`）和 **uv**（`%APPDATA%\uv\tools`）安装的工具，并在调用登记的卸载程序或把所选残留和工具移入回收站前显示确认页面。
+6. **优化：启动应用与系统维护** — **优化** 页面包含两个标签页。**启动应用** 检查用户和系统启动项、启动文件夹快捷方式和打包应用的启动任务；受支持的项目可原地切换，系统范围的更改会由 Windows 请求管理员权限。扫描会跳过 UNC 路径或映射网络驱动器上的启动文件夹；指向网络目标的注册表项仍会显示通用图标，但不会读取目标。**系统维护** 提供安全的维护任务：**清空 Windows DNS 缓存**、**刷新文件资源管理器缩略图缓存**、**清理 Microsoft Store 本地缓存** 和 **清理过期的应用更新包**。
+7. **OneDrive** — 检测到 OneDrive 文件夹时，侧栏会显示 **OneDrive** 页面。它列出至少 1 MB 的 OneDrive 文件，并分为 **本机**、**仅联机** 和 **始终保留** 状态，显示本机、始终保留和仅联机的空间占比；可将所选本机文件设为仅联机（`attrib +U -P`）以释放空间而不从 OneDrive 删除，也可将所选文件移入回收站。
+
+### 设置与自动化
+
+- **外观与语言** — 跟随系统、浅色或深色主题；English、Français 或简体中文。侧栏还提供快速切换主题和语言的按钮。
+- **自动化与项目** — 随 Windows 启动、定时安全清理（关闭、每周、每月或每季度；通过任务计划程序 `PurgeSafeCleanup` 运行 `--scheduled-clean`）、项目构建产物的存放时间（**所有项目**、**超过 30 天**、**超过 90 天**、**超过 180 天**）、启动时检查更新，以及由开发工具扫描的自定义项目文件夹。
+- **回收站** — **清理后清空回收站** 默认关闭，也可在回收站菜单和清理确认窗口中切换。开启后，每次移入项目的手动或定时清理都会永久清空所选磁盘范围内的整个回收站，包括原有项目。
+- **清理历史** — 保留最近 100 次清理记录和估算的处理量，并可按原因重新打开仍留在原处、跳过或失败的项目明细。每份明细列表最多保留 50 条，例如已移动、跳过或失败的项目。
+- **排除的文件夹与维护** — 管理已排除的路径。**卸载 Purge…** 会移除启动项和计划任务，并将 Purge 的本地数据移入回收站。如需移除已安装的程序，请使用 Windows 的应用卸载功能。
 
 ### 清理前后能看到什么
 
-手动清理个人临时文件（`%TEMP%`）时，确认窗口会逐个检查文件，显示扫描到的大小、预计移入回收站的数量和大小，以及预计保留的内容。清理面板会显示进行中的阶段和已处理的目标数。清理结果和清理历史都可以按原因查看未清理项。
+手动清理个人临时文件（`%TEMP%`）时，确认窗口会逐个检查文件，显示扫描到的大小、预计移入回收站的数量和大小，以及预计保留的内容。清理面板会显示进行中的阶段和已处理的目标数。结果窗口分别报告已移入、跳过和未清理的项目；**查看未清理项** 会按原因归类保留的项目，清理历史保留最近 100 次记录。
 
 ---
 
@@ -139,7 +139,7 @@ dotnet run --project PurgeWin.csproj -p:Platform=x64
 | :--- | :--- |
 | 不带参数 | 启动 WinUI 3 桌面界面。 |
 | `--scheduled-clean` | 计划任务使用的无界面模式。按所选磁盘和排除项清理符合条件的安全缓存，其中可能包括 `%TEMP%` 个人临时文件和全局开发缓存。默认移入回收站。若已开启清理后清空回收站，移入项目后会永久清空所选范围的回收站，包括原有项目。 |
-| `--selftest` | 运行自动自检，扫描部分模块并切换页面、主题和语言，然后关闭。 |
+| `--selftest` | 运行自动冒烟检查：扫描应用缓存、开发工具、应用卸载和磁盘地图，依次切换到每个页面，切换浅色和深色主题、英语和法语，然后以退出码 `0` 关闭。 |
 
 ---
 
@@ -147,9 +147,9 @@ dotnet run --project PurgeWin.csproj -p:Platform=x64
 
 | 快捷键 | 操作 |
 | :--- | :--- |
-| `Ctrl + R` | 扫描当前页面；在部分页面会扫描全部类别。 |
-| `Ctrl + Shift + R` | 扫描当前磁盘范围内的全部类别。 |
-| `Ctrl + 1` … `Ctrl + 5` | 依次切换到总览、应用缓存、开发工具、大文件和应用卸载。 |
+| <kbd>Ctrl</kbd>+<kbd>R</kbd> | 扫描当前页面：应用缓存、开发工具、大文件和应用卸载会重新扫描对应类别；磁盘地图会刷新当前文件夹；其他页面会扫描全部类别。 |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | 扫描当前磁盘范围内的全部类别。 |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> 至 <kbd>Ctrl</kbd>+<kbd>5</kbd> | 依次切换到总览、应用缓存、开发工具、大文件和应用卸载。 |
 
 ---
 

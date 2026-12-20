@@ -7,24 +7,26 @@ les résultats déjà disponibles. Une fin d'analyse tardive ne peut pas remplac
 le périmètre courant. Un disque déconnecté ne devient jamais implicitement « Tous ».
 Les exclusions sont également vérifiées avant déplacement vers la Corbeille.
 
-Dans la section **Vérifier** de la barre latérale, ouvrez **Carte du disque**.
-Cette page en lecture seule propose une recherche locale et un filtre par
-catégorie. À la racine, le récapitulatif affiche la capacité du
-périmètre, l'espace disponible et l'espace utilisé indiqué par Windows. La carte
-et les catégories représentent les tailles de fichiers relevées par l’analyse
-rapide. Les valeurs affichées sont arrondies au supérieur dans leur unité.
-La différence positive entre espace utilisé et tailles relevées figure au-dessus
-de la carte. La taille des tuiles et le tri utilisent les tailles en octets.
-Un clic ou une activation au clavier ouvre le dossier. L’infobulle indique le
-nom complet et la taille, y compris sur les petites tuiles. Les éléments qui
-sont trop petits pour être affichés individuellement se retrouvent dans une
-tuile « Autres éléments » sur la même carte. Le regroupement suit l’espace
-disponible à l’écran. La tuile suit la taille réelle du groupe. Si sa surface
-est trop petite, elle prend une taille minimale pour rester activable, avec une
-surface inférieure à celle de chaque tuile ordinaire. Le détail permet de parcourir
-tous les éléments regroupés.
-Les limites de profondeur, de temps et de nombre d'entrées, les éléments ignorés
-et la comptabilisation du système de fichiers peuvent contribuer à cet écart.
+## Consulter la carte du disque
+
+1. Dans la section **Vérifier** de la barre latérale, sélectionnez **Carte du disque**.
+2. Dans le sélecteur **Afficher**, choisissez un disque ou **Tous les disques**.
+3. Sélectionnez la tuile d’un dossier pour l’ouvrir. Vous pouvez aussi rechercher
+   un dossier ou un chemin et filtrer les résultats par catégorie.
+
+La carte est en lecture seule. À la racine, le récapitulatif affiche l’espace
+utilisé, l’espace disponible et la capacité totale indiqués par Windows.
+La carte représente les tailles relevées par l’analyse rapide. Les valeurs
+affichées sont arrondies au supérieur, mais la carte et le classement utilisent
+les tailles en octets. L’écart entre l’espace utilisé et les tailles relevées
+apparaît au-dessus de la carte. Les limites de l’analyse, les éléments ignorés
+et la comptabilisation du système de fichiers peuvent expliquer cet écart.
+
+Sélectionnez un fichier pour afficher ses détails. L’infobulle d’une tuile
+indique le nom complet et la taille. Lorsque l’espace manque, les petits
+éléments sont réunis dans la tuile **Autres éléments**. Survolez-la pour obtenir
+un aperçu ou sélectionnez-la pour ouvrir la liste complète. Si nécessaire, la
+tuile prend une taille minimale pour rester utilisable.
 
 Quand vous ouvrez un dossier, le fil de navigation se déplace pour afficher son
 dernier segment si le chemin dépasse la largeur disponible. L'animation suit
@@ -34,15 +36,17 @@ parent** remonte d'un niveau et restaure la position de défilement précédente
 
 ## Corbeille
 
-« Vider la Corbeille après nettoyage » est désactivé par défaut. L'option figure
-dans Réglages, la confirmation de nettoyage et le menu Corbeille. Après un nettoyage
+L’option **Vider la Corbeille après nettoyage** est désactivée par défaut.
+Elle est disponible dans **Réglages**, dans la confirmation de nettoyage et
+dans le menu de la Corbeille. Après un nettoyage
 ayant déplacé des éléments, elle vide définitivement toute la Corbeille des volumes
 du périmètre sélectionné, anciens éléments compris. Le texte et l'historique distinguent ce cas
 d'un déplacement restaurable. Le nettoyage planifié respecte également cette option.
 Le résultat distingue les éléments déplacés, ignorés et en échec. Les détails des
 éléments non nettoyés sont regroupés par motif, avec jusqu'à 50 exemples par motif
-dans le résultat immédiat. L'historique conserve localement jusqu'à 50 chemins et
-leurs motifs par nettoyage. Il permet de rouvrir les détails enregistrés.
+dans le résultat immédiat. L’historique conserve les 100 derniers nettoyages.
+Pour chaque nettoyage, chaque liste de détails (éléments déplacés, ignorés ou
+en échec) conserve jusqu’à 50 entrées.
 Le menu Corbeille permet d'ouvrir Windows, demander une restauration du périmètre,
 choisir individuellement dans Windows ou confirmer un vidage définitif.
 

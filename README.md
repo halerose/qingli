@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64%20%26%20ARM64)-6B4DE6?style=flat-square" alt="Platform: Windows 10/11">
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64%2C%20ARM64%2C%20x86)-6B4DE6?style=flat-square" alt="Platform: Windows 10/11">
   <img src="https://img.shields.io/badge/UI-WinUI%203%20%C2%B7%20.NET%2010-2E2D2B?style=flat-square" alt="UI: WinUI 3 .NET 10">
   <img src="https://img.shields.io/badge/Safety-Recycle%20Bin%20First-1F7A35?style=flat-square" alt="Safety: Recycle Bin First">
   <img src="https://img.shields.io/badge/Privacy-No%20Telemetry-2E2D2B?style=flat-square" alt="Privacy: No telemetry">
@@ -16,32 +16,25 @@
 
 ---
 
-## Real Interface Preview
+## Check disk usage
 
-<p align="center">
-  <img src="./Assets/readme/screenshot-overview-dark.png" width="100%" alt="Purge Overview in Dark Mode showing multi-drive storage breakdown and safe cleanup actions">
-</p>
+The screenshots use sample data.
 
-<p align="center">
-  <img src="./Assets/readme/screenshot-overview-light.png" width="49%" alt="Purge Overview in Light Mode">
-  <img src="./Assets/readme/screenshot-devtools-dark.png" width="49%" alt="Purge Dev Tools View showing npm, NuGet, and VS Code caches">
-</p>
+1. Select **Overview** to see used and free space. Choose a disk to narrow the scan.
 
-<p align="center">
-  <img src="./Assets/readme/screenshot-uninstaller-grid-dark.png" width="49%" alt="Purge Uninstaller in Grid View with native app icons and sorting">
-  <img src="./Assets/readme/screenshot-uninstaller-list-dark.png" width="49%" alt="Purge Uninstaller in List View with data size and action buttons">
-</p>
+   ![Purge Overview showing the selected disk and its used and free space](./Assets/readme/screenshot-overview-dark.png)
 
-<p align="center">
-  <img src="./Assets/readme/screenshot-treemap-dark.png" width="49%" alt="Purge Everything Else squarified treemap disk map">
-  <img src="./Assets/readme/screenshot-settings-dark.png" width="49%" alt="Purge Settings View with System, Light, Dark themes and bilingual switcher">
-</p>
+2. In the **Review** group in the sidebar, select **Disk Map**. Select a folder tile to see what takes up space inside it.
+
+   ![Purge Disk Map selected under Review, with the search field and category filter above the map](./Assets/readme/screenshot-treemap-dark.png)
+
+3. Select **Other items** when it appears to see the files and folders that are too small to show individually. Hover over the tile for a preview.
 
 ---
 
 ## What is Purge?
 
-**Purge** is a fast, open-source, native **WinUI 3** disk space analyzer, system cache cleaner, and developer artifact cleaner for **Windows 11 and Windows 10**. It inspects all your local drives (`C:`, `D:`, `E:`, or all drives combined) and breaks down candidate files into five categories—paired with an interactive squarified treemap of everything else on your PC.
+**Purge** is a fast, open-source, native **WinUI 3** disk space analyzer, system cache cleaner, and developer artifact cleaner for **Windows 11 and Windows 10**. It inspects all your local and removable drives (`C:`, `D:`, `E:`, or all drives combined), summarizes reclaimable space across app caches, developer tools, large files, OneDrive, installed apps and leftovers, and startup and maintenance items, and provides a separate interactive squarified **Disk Map** for browsing folder sizes across the selected drives.
 
 Every item displays a plain-language explanation of what it is and what happens after you clean it. **Cleaned files are sent to the Windows Recycle Bin by default.** Moving files to the Recycle Bin does not immediately free disk space. Optional permanent emptying requires explicit activation and also removes older Recycle Bin contents within the selected disk scope.
 
@@ -50,19 +43,19 @@ Every item displays a plain-language explanation of what it is and what happens 
 ## Why Purge is Different
 
 <p align="center">
-  <img src="./Assets/readme/architecture.svg" width="100%" alt="Purge 3-stage safety architecture: Multi-Drive Parallel Scan, Allowlist and Safety Guard, and Recycle Bin Shell API">
+  <img src="./Assets/readme/architecture.svg" width="100%" alt="Purge 3-stage safety architecture: Multi-Drive Scoped Scan, Allowlist and Safety Guard, and Recycle Bin Shell API">
 </p>
 
 | Principle | How Purge Enforces It |
 | :--- | :--- |
-| **Recycle Bin by Default** | Uses native Windows Shell `SHFileOperationW` (`FOF_ALLOWUNDO`) so cleaned caches, build folders, and leftovers can be restored at any time. |
-| **Strict Allowlist Policy** | Only verified cache locations in [`windows-cache-catalog.json`](./Resources/windows-cache-catalog.json) are eligible for one-click safe cleaning. Browser passwords, cookies, sessions, and SSH/GPG keys are never touched. |
-| **Multi-Drive Scanning & Bar** | Scan all fixed and removable volumes (`All drives`) at once or switch with single-click pills between individual drives (`C:`, `D:`, `E:`). |
-| **Developer-First Intelligence** | Finds global package caches (`npm`, `pnpm`, `Yarn`, `Bun`, `NuGet`, `Cargo`, `pip`, `uv`, `Gradle`, `Go`, `JetBrains`, `VS Code`, `Cursor`) and project build artifacts (`node_modules`, `target`, `.next`, `.nuxt`, `.venv`, Android AVDs, and AI worktree folders for review). Registered, modified, or unverifiable Git worktrees are protected. |
-| **App Uninstaller with Icons** | Native high-res app icon extraction (83+ branded apps catalogue + Windows Registry + Start Menu shims), Grid (`[ ⊞ ]`) and List (`[ ≡ ]`) view switcher, dynamic sorting (`Largest`, `Smallest`, `Name A-Z`), and a review sheet that launches the registered Windows uninstaller. |
-| **Background System Tray** | Minimizes smoothly to the Windows taskbar system notification tray (`Shell_NotifyIconW`) for quick access and background cleanup monitoring. |
+| **Recycle Bin by Default** | Uses the Windows Recycle Bin by default. When **Empty Recycle Bin after cleaning** is enabled, a cleanup that moves files permanently empties the bin for the selected disks. |
+| **Strict Allowlist Policy** | One-click safe cleaning only takes catalog entries marked `Safe` (never manual-only GPU/DirectX caches) plus Safe global developer caches. Review other supported cleanup targets before confirming. The cache catalog targets cache paths, and Purge blocks known credential vaults and SSH/GPG key folders. |
+| **Multi-Drive Scanning & Scope** | Scan all fixed and removable volumes (**All drives**) at once or switch to an individual drive (`C:`, `D:`, `E:`) in **Overview** or with the disk selector on scan pages such as **Disk Map**. The selected scope applies to scan results, cleanup, and Purge's Recycle Bin actions. |
+| **Developer-First Intelligence** | Finds global package caches (`npm`, `pnpm`, `Yarn`, `Bun`, `NuGet`, `Cargo`, `pip`, `uv`, `Gradle`, `Go`, `Composer`, `Playwright`, `JetBrains`, `VS Code`, `Cursor`) and project build artifacts (`node_modules`, `target`, `.next`, `.nuxt`, `.svelte-kit`, `.astro`, `.turbo`, `.venv`, `.gradle`, `.pytest_cache`), plus Android AVDs and AI worktree folders for review. Registered, modified, or unverifiable Git worktrees are protected. |
+| **App Uninstaller with Icons** | Native icon extraction from the Windows Registry, install folder, and Start Menu shortcuts, with a catalog of fallback brand icons. Choose a grid or list view, search installed apps, or sort by **Size (largest first)**, **Size (smallest first)**, or **Name (A to Z)**. A review sheet precedes single or batch uninstall. |
+| **Background System Tray** | Closing the window keeps Purge running in the Windows notification area (`Shell_NotifyIconW`) with quick access to scans, safe cleanup, Recycle Bin actions, and the main pages. Choose **Quit Purge** from the tray menu to exit. |
 | **Cloud & Reparse-Point Safe** | Never traverses NTFS junctions/symlinks during sizing and detects OneDrive cloud-only files (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`) with one-click local cache eviction (`attrib +U -P`). |
-| **Privacy & Language** | Local cleanup and no telemetry. Choose **English / Français / 简体中文** in Settings. Adaptive **Dark / Light / System** themes. |
+| **Privacy & Language** | Cleanup runs locally with no telemetry. Update checks and downloads use GitHub. Choose **English / Français / 简体中文** in Settings, plus **System / Light / Dark** themes. |
 
 ---
 
@@ -83,18 +76,27 @@ Every item displays a plain-language explanation of what it is and what happens 
 
 ---
 
-## Modules and Squarified Treemap
+## Modules and Disk Map
 
-1. **Overview and Disk Map** — The overview summarizes storage use with a high-contrast seven-segment bar. Open **Disk Map** under **Review** in the sidebar to see a read-only treemap with the categories *Managed in apps*, *Your files*, *App profiles and data*, and *Managed by Windows*.
-2. **App Caches** — Browser caches (Chrome, Edge, Brave, Opera, Firefox), DirectX & GPU shader caches (NVIDIA, AMD, Intel), Windows Temp & WER reports, Discord, Slack, Teams, Figma, Notion, Spotify, Steam, Adobe Media Cache, and staged Electron updaters.
-3. **Dev Tools** — Global toolchain caches, stale project build artifacts filterable by age (`All`, `> 30d`, `> 90d`, `> 180d`), Android Studio AVDs, and AI agent worktree folders (`.claude/worktrees`, `.cursor/worktrees`, `.codex/worktrees`) with Git registration and dirty-status protection.
-4. **Large Files, AI Models & Duplicates** — Multi-threaded scanner (`>= 5 MB`) with category filters (*Videos*, *Archives*, *Disk Images*, *Virtual Machines*, *AI Models* like Ollama/LM Studio/Hugging Face `.gguf`/`.safetensors`, *OneDrive*, and two-stage partial+SHA-256 *Duplicates* with **Keep One of Each**).
-5. **Uninstaller, Orphaned Leftovers & CLI Tools** — Inspects installed desktop apps with native icon extraction, offers Grid (`AppTile`) and List (`AppListRow`) view switching, dynamic sorting, detects orphaned `%APPDATA%` / `%LOCALAPPDATA%` folders, lists standalone CLI binaries in `.cargo\bin`, `go\bin`, `.dotnet\tools`, and `scoop\shims`, and features an interactive safety review sheet sending leftovers to the Recycle Bin.
-6. **Startup Apps & System Maintenance** — Inspect user and system startup entries, Startup-folder shortcuts, and packaged startup tasks. Toggle supported entries in place. Windows requests administrator permission for system-wide changes when needed. The scan skips Startup folders on UNC paths or mapped network drives. Registry entries that point to network targets stay listed with a generic icon, and the scanner skips reading those targets.
+1. **Overview and Disk Map** — **Overview** summarizes disk usage and estimates for each category. **Disk Map** shows scanned folders and files in a read-only map, with search and a category filter.
+2. **App Caches** — Browser caches (Chrome, Edge, Brave, Opera, Vivaldi, Arc, Zen, Firefox), DirectX and GPU driver shader caches (manual cleanup only), Windows Temp, Windows Update download cache, Internet cache, crash dumps and WER reports, plus caches for Discord, Slack, Teams, Figma, Notion, Spotify, Steam, Adobe Media Cache, Zoom, CapCut, DaVinci Resolve, Canva, Telegram, Postman, Insomnia, and staged Electron updaters. Filter by *All*, *Safe to clean*, *Check first*, or *Manual cleanup*.
+3. **Dev Tools** — Global toolchain caches (npm, pnpm, Yarn, Bun, NuGet, pip, uv, Cargo, Gradle, Go, Composer, Playwright, JetBrains, VS Code, Cursor), project build artifacts such as `node_modules`, `target`, `.next`, `.nuxt`, `.svelte-kit`, `.astro`, `.turbo`, `.venv`, `.gradle`, and `.pytest_cache`, Android Studio AVDs, and AI agent worktree folders (`.cursor/worktrees`, `.codex/worktrees`, `.claude/worktrees`) protected when Git reports them registered, dirty, or unverifiable. The minimum age for project artifacts is set in **Settings → Project Build Artifact Age** (*All projects*, *> 30 days*, *> 90 days*, *> 180 days*). Page filters: *All*, *Global Caches*, *Dev Projects*, *Android Emulators*, and *AI Worktrees*.
+4. **Large Files, AI Models & Duplicates** — Background scanner over common user folders and non-system drive folders (`>= 5 MB`, with `> 5 MB`, `> 50 MB`, `> 250 MB`, and `> 1 GB` thresholds plus *Any age*, *> 30 days*, *> 90 days*, and *> 1 year* age filters). Categories include *Videos*, *Audio*, *Images*, *Documents*, *Archives*, *Disk Images*, *Virtual Machines*, *AI Models* (Ollama, LM Studio, Hugging Face, GPT4All, Jan), *OneDrive*, and *Duplicates*. Duplicate detection groups by size, compares a partial fingerprint, then verifies full SHA-256; use **Keep One of Each**, and selected duplicates are rechecked against the keeper before moving.
+5. **Uninstaller, Orphaned Leftovers & CLI Tools** — Inspects installed desktop apps with native icon extraction, Grid and List views, sorting by **Size (largest first)**, **Size (smallest first)**, or **Name (A to Z)**, search, and single or batch uninstall. It detects possible orphaned `%LOCALAPPDATA%` / `%APPDATA%` folders, lists tools installed by **Scoop** (`~\scoop\apps`), **npm global** (`%APPDATA%\npm\node_modules`), **pipx** (`~\.local\pipx\venvs`), and **uv** (`%APPDATA%\uv\tools`), and uses a review sheet before launching registered uninstallers or moving selected leftovers and tools to the Recycle Bin.
+6. **Optimization: Startup Apps & System Maintenance** — The **Optimization** page has two tabs. *Startup Apps* inspects user and system startup entries, Startup-folder shortcuts, and packaged startup tasks; supported entries can be toggled in place, and Windows requests administrator permission for system-wide changes when needed. The scan skips Startup folders on UNC paths or mapped network drives; registry entries that point to network targets stay listed with a generic icon, and the scanner skips reading those targets. *System Maintenance* provides safe tasks: **Flush Windows DNS Cache**, **Refresh Explorer Thumbnail Cache**, **Clean Microsoft Store Local Cache**, and **Purge Stale App Update Packages**.
+7. **OneDrive** — Shown in the sidebar when a OneDrive folder is present. It lists OneDrive files of at least 1 MB as *On this PC*, *Online-only*, or *Pinned*, shows a local/pinned/cloud storage bar, makes selected local files online-only (`attrib +U -P`) to free disk space without deleting them from OneDrive, and can move selected files to the Recycle Bin.
+
+### Settings and automation
+
+- **Appearance & Language** — System, Light, or Dark theme; English, Français, or 简体中文. The sidebar also has quick theme and language toggle buttons.
+- **Automation & Projects** — Launch at Windows Startup, Scheduled Safe Cleaning (Off, Weekly, Monthly, or Quarterly; runs `--scheduled-clean` through the `PurgeSafeCleanup` scheduled task), Project Build Artifact Age (*All projects*, *> 30 days*, *> 90 days*, *> 180 days*), Check for updates on startup, and Custom Project Folders scanned by Dev Tools.
+- **Recycle Bin** — **Empty Recycle Bin after cleaning** is off by default and can also be toggled from the Recycle Bin menu and cleanup confirmation dialogs. When enabled, each manual or scheduled cleanup that moved items permanently empties the entire Recycle Bin for the selected drives, including older items.
+- **Cleaning History** — Keeps the latest 100 cleanups with recorded processed-size estimates and lets you reopen details for items that were left in place, skipped, or failed (up to 50 entries per detail list, such as moved, skipped, and failed items).
+- **Excluded Folders & Maintenance** — Manage excluded paths. **Uninstall Purge...** removes Purge’s startup entry and scheduled task and moves its local app data to the Recycle Bin. To remove the installed application, use Windows’ app uninstall feature.
 
 ### Cleanup review and results
 
-When you select personal temporary files (`%TEMP%`) for manual cleanup, the confirmation dialog checks files individually. It shows the scanned size, the estimated count and size of files to move to the Recycle Bin, and what is expected to stay. The progress panel shows the current stage and the number of targets processed. Cleanup results and history let you see why items were kept or skipped.
+When you select personal temporary files (`%TEMP%`) for manual cleanup, the confirmation dialog checks files individually. It shows the scanned size, the estimated count and size of files to move to the Recycle Bin, and what is expected to stay. The progress panel shows the current stage and the number of targets processed. The result dialog reports moved, skipped, and failed items separately; **View items not cleaned** groups retained items by reason, and history keeps the latest 100 cleanups.
 
 ---
 
@@ -137,7 +139,7 @@ dotnet run --project PurgeWin.csproj -p:Platform=x64
 | :--- | :--- |
 | *(none)* | Launches the full WinUI 3 desktop interface. |
 | `--scheduled-clean` | Background mode registered by Windows Task Scheduler (`PurgeSafeCleanup`). Respects the selected drives and exclusions. Eligible targets may include personal temporary files (`%TEMP%`) and global developer caches. Files go to the Recycle Bin by default. If automatic emptying is enabled and items were moved, it permanently empties the Recycle Bin in the selected scope, including older items. |
-| `--selftest` | Runs an automated end-to-end verification pass across all scanners, tabs, themes, and languages, then exits with code `0`. |
+| `--selftest` | Runs an automated smoke pass over the App Caches, Dev Tools, Uninstaller, and Disk Map scanners, visits every page, toggles light and dark themes, switches between English and French, then closes with exit code `0`. |
 
 ---
 
@@ -145,9 +147,9 @@ dotnet run --project PurgeWin.csproj -p:Platform=x64
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Ctrl + R` | Scan current category |
-| `Ctrl + Shift + R` | Scan all categories across active drives |
-| `Ctrl + 1` … `Ctrl + 5` | Jump between *Overview*, *App Caches*, *Dev Tools*, *Large Files*, and *Uninstaller* |
+| <kbd>Ctrl</kbd>+<kbd>R</kbd> | Scan the current page: App Caches, Dev Tools, Large Files, and Uninstaller rescan their category; Disk Map refreshes the current folder; other pages scan everything. |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | Scan all categories across active drives |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> through <kbd>Ctrl</kbd>+<kbd>5</kbd> | Jump between *Overview*, *App Caches*, *Dev Tools*, *Large Files*, and *Uninstaller* |
 
 ---
 

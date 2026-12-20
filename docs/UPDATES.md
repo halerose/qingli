@@ -133,9 +133,11 @@ Sur la page À propos, la bannière est masquée.
    si un fichier est verrouillé. Le nettoyage en cours bloque l'action de
    redémarrage.
 
-Un téléchargement vérifié est retrouvé à la prochaine ouverture. Il est
-revérifié avant toute exécution. Aucun lien de téléchargement n'ouvre le
-navigateur. Une erreur de lancement de l'installateur laisse Purge ouvert.
+Purge retrouve un téléchargement vérifié lors de la prochaine recherche de
+mises à jour. La recherche s’effectue au démarrage si l’option correspondante
+est activée. Pour la lancer manuellement, ouvrez **À propos**, puis sélectionnez
+**Vérifier les mises à jour**. Purge revérifie le fichier avant de lancer
+l’installateur. Si le lancement échoue, Purge reste ouvert.
 
 ## Validation du 9 novembre 2026
 
