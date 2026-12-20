@@ -7,8 +7,7 @@ using PurgeWin.Utilities;
 
 namespace PurgeWin.ViewModels;
 
-public enum AppTab { Overview, AppCaches, DevTools, LargeFiles, OneDrive, Uninstaller, Optimization, Settings, About }
-public enum OverviewSubPage { Summary, EverythingElse }
+public enum AppTab { Overview, AppCaches, DevTools, LargeFiles, OneDrive, Uninstaller, Optimization, Settings, About, DiskMap }
 public enum ScanPhase { NotScanned, Scanning, Done, Failed }
 
 public sealed partial class PurgeStore : ObservableObject
@@ -28,7 +27,6 @@ public sealed partial class PurgeStore : ObservableObject
     public ObservableCollection<EverythingElseFolder> EverythingElseFolders { get; } = new BulkObservableCollection<EverythingElseFolder>();
 
     [ObservableProperty] public partial AppTab SelectedTab { get; set; } = AppTab.Overview;
-    [ObservableProperty] public partial OverviewSubPage OverviewPage { get; set; }
     [ObservableProperty] public partial ScanPhase CachePhase { get; set; }
     [ObservableProperty] public partial ScanPhase DevPhase { get; set; }
     [ObservableProperty] public partial ScanPhase LargePhase { get; set; }

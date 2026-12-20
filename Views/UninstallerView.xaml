@@ -59,7 +59,7 @@
                     <ComboBoxItem x:Name="SortNameAZItem" Content="Nom (A à Z)" Tag="NameAZ"/>
                 </ComboBox>
 
-                <TextBox x:Name="SearchBox" PlaceholderText="Rechercher..." TextChanged="OnSearchChanged" FontSize="12" CornerRadius="8" Width="180"/>
+                <TextBox x:Name="SearchBox" PlaceholderText="Rechercher..." TextChanged="OnSearchChanged" Width="180"/>
 
                 <Border x:Name="ViewSwitcher" Background="{ThemeResource FillSecondary}" BorderBrush="{ThemeResource BorderSubtle}" BorderThickness="1" CornerRadius="16" Padding="2">
                     <StackPanel Orientation="Horizontal" Spacing="2">

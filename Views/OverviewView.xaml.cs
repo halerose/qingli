@@ -69,10 +69,6 @@ public sealed partial class OverviewView : UserControl
         TxtOneDriveTitle.Text = Loc.T("OneDrive (espace local)", "OneDrive (local space)");
         TxtUninstallTitle.Text = Loc.T("Applications & Restes orphelins", "Installed Apps & Leftovers");
         TxtOptTitle.Text = Loc.T("Optimisation & Démarrage", "Optimization & Startup");
-        TxtEverythingTitle.Text = Loc.T("Explorer l'espace disque", "Explore disk space");
-        TxtEverythingSubtitle.Text = Loc.T(
-            "Parcourir, rechercher et comparer les dossiers du périmètre",
-            "Browse, search and compare folders in this scope");
 
         TxtDiskUsed.Text = Loc.Format($"{ByteFormatter.Format(Store.DiskUsed)} utilisés", $"{ByteFormatter.Format(Store.DiskUsed)} used");
         TxtDiskTotal.Text = Loc.Format($"sur {ByteFormatter.Format(Store.DiskTotal)}", $"of {ByteFormatter.Format(Store.DiskTotal)}");
@@ -100,7 +96,6 @@ public sealed partial class OverviewView : UserControl
             TxtDevPercent.Text = ByteFormatter.Percent(Store.DevBytes, Store.DiskTotal);
             TxtLargePercent.Text = ByteFormatter.Percent(Store.LargeFileBytes, Store.DiskTotal);
             TxtUninstallPercent.Text = ByteFormatter.Percent(Store.InstalledAppBytes + Store.LeftoverBytes, Store.DiskTotal);
-            TxtRestOfDiskSize.Text = ByteFormatter.Format(Store.DiskUsed);
         }
 
         TxtDiskBarHint.Text = Loc.T("Espace utilisé / libre · Les estimations par catégorie peuvent se recouper.",
@@ -156,7 +151,4 @@ public sealed partial class OverviewView : UserControl
 
     private void RowOptimization_Click(object sender, RoutedEventArgs e) =>
         Store.SelectedTab = AppTab.Optimization;
-
-    private void RowEverythingElse_Click(object sender, RoutedEventArgs e) =>
-        Store.OverviewPage = OverviewSubPage.EverythingElse;
 }

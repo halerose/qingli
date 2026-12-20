@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.Theme;
@@ -19,8 +20,9 @@ public sealed partial class EverythingElseView
         var query = _entries.Where(i => _bucket == 0 || (int)i.Bucket == _bucket - 1)
             .Where(i => search.Length == 0 || i.DisplayName.Contains(search, StringComparison.OrdinalIgnoreCase)
                 || i.FullPath.Contains(search, StringComparison.OrdinalIgnoreCase));
+        CloseGroupDetails();
         _visible = query.OrderByDescending(i => i.Bytes).ToList();
-        if (_selected != null && !_visible.Any(i => i.Id == _selected.Id)) _selected = _visible.FirstOrDefault();
+        if (_selected != null && !_visible.Any(i => i.Id == _selected.Id)) _selected = null;
 
         if (Bucket1Size != null) Bucket1Size.Text = FormatBucketSize(EverythingElseBucket.ManagedInApps);
         if (Bucket2Size != null) Bucket2Size.Text = FormatBucketSize(EverythingElseBucket.YourFiles);
@@ -33,7 +35,7 @@ public sealed partial class EverythingElseView
         UpdateCoverage();
         if (MapCard != null && MapEmpty != null)
         {
-            bool hasTiles = _visible.Any(i => i.Bytes > 0);
+            bool hasTiles = _visible.Count > 0;
             MapCard.Visibility = hasTiles ? Visibility.Visible : Visibility.Collapsed;
             MapEmpty.Visibility = _hasResults && !hasTiles ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -74,8 +76,8 @@ public sealed partial class EverythingElseView
     private void BuildBreadcrumbs()
     {
         if (Breadcrumbs == null) return;
-        BackLabel.Text = _path == null ? Loc.T("Retour à la vue d’ensemble", "Back to overview")
-            : Loc.T("Dossier parent", "Up one level");
+        BackBtn.Visibility = _path == null ? Visibility.Collapsed : Visibility.Visible;
+        BackLabel.Text = Loc.T("Dossier parent", "Up one level");
         AutomationProperties.SetName(BackBtn, BackLabel.Text);
         Breadcrumbs.Children.Clear();
         AddCrumb(Store.ScopeTitle, null);
@@ -179,4 +181,29 @@ public sealed partial class EverythingElseView
             RefreshEntries();
         }
     }
+
+    private void CloseGroupDetails()
+    {
+        if (GroupDetails == null || GroupMembersList == null) return;
+        if (_selected != null && GroupMembersList.ItemsSource is IReadOnlyList<EverythingElseFolder> members
+            && members.Contains(_selected)) _selected = null;
+        if (GroupDetails.Visibility == Visibility.Visible && IsFocusWithin(GroupDetails, false))
+            FolderSearch.Focus(IsKeyboardFocusWithin(GroupDetails) ? FocusState.Keyboard : FocusState.Programmatic);
+        GroupDetails.Visibility = Visibility.Collapsed;
+        GroupMembersList.ItemsSource = null;
+        UpdateInspector();
+    }
+
+    private bool IsKeyboardFocusWithin(DependencyObject ancestor) => IsFocusWithin(ancestor, true);
+
+    private bool IsFocusWithin(DependencyObject ancestor, bool keyboardOnly)
+    {
+        if (XamlRoot == null || FocusManager.GetFocusedElement(XamlRoot) is not FrameworkElement focus
+            || (keyboardOnly && focus.FocusState != FocusState.Keyboard)) return false;
+        for (DependencyObject? current = focus; current != null; current = VisualTreeHelper.GetParent(current))
+            if (current == ancestor) return true;
+        return false;
+    }
+
+    private void OnCloseGroup(object sender, RoutedEventArgs e) => CloseGroupDetails();
 }

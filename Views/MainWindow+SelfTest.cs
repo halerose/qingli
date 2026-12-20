@@ -50,7 +50,7 @@ public sealed partial class MainWindow
         var s = PurgeStore.Shared;
         _ = s.SelectedTab switch
         {
-            AppTab.Overview when s.OverviewPage == OverviewSubPage.EverythingElse => _everythingElseView?.RefreshCurrentFolderAsync() ?? s.ScanEverythingElseAsync(),
+            AppTab.DiskMap => _everythingElseView?.RefreshCurrentFolderAsync() ?? s.ScanEverythingElseAsync(),
             AppTab.AppCaches => s.ScanAppCachesAsync(),
             AppTab.DevTools => s.ScanDevToolsAsync(),
             AppTab.LargeFiles => s.ScanLargeFilesAsync(),
@@ -117,9 +117,6 @@ public sealed partial class MainWindow
         }
 
         s.SelectedTab = AppTab.Overview;
-        s.OverviewPage = OverviewSubPage.EverythingElse;
-        await Task.Delay(150);
-        s.OverviewPage = OverviewSubPage.Summary;
         s.SetAppearance("light");
         await Task.Delay(200);
         s.SetAppearance("dark");

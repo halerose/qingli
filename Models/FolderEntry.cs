@@ -12,7 +12,10 @@ public sealed record EverythingElseFolder(string Id, string Name, string FullPat
     public string? ActionHintEn { get; init; }
     public bool IsDirectory { get; init; } = true;
     public bool IsEstimate { get; init; } = true;
-    public string DisplayName => NameEn is { } english ? Loc.T(Name, english) : Name;
+    public IReadOnlyList<EverythingElseFolder>? GroupMembers { get; init; }
+    public string DisplayName => GroupMembers is { } items
+        ? Loc.Format($"Autres éléments ({items.Count})", $"Other items ({items.Count})")
+        : NameEn is { } english ? Loc.T(Name, english) : Name;
     public string ActionAdvice => Loc.T(ActionHint, ActionHintEn ?? ActionHint);
     public string SizeText => ByteFormatter.FormatRoundedUp(Bytes);
     public string NameAndSize => DisplayName + " · " + SizeText;

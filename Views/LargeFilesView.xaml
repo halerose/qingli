@@ -57,7 +57,7 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
-            <TextBox x:Name="SearchBox" PlaceholderText="Rechercher un fichier..." TextChanged="OnSearchChanged" FontSize="12" CornerRadius="8"/>
+            <TextBox x:Name="SearchBox" PlaceholderText="Rechercher un fichier..." TextChanged="OnSearchChanged"/>
             <TextBlock Grid.Column="1" x:Name="SelectionSummary" Style="{StaticResource PurgeCaption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
 
             <ComboBox Grid.Column="2" x:Name="SizeCombo" SelectionChanged="OnSizeChanged" SelectedIndex="0" FontSize="12" CornerRadius="8">

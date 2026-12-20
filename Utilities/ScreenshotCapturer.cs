@@ -34,7 +34,6 @@ public static class ScreenshotCapturer
         await Task.Delay(400);
 
         // 1. Enriched Overview (Dark)
-        s.OverviewPage = OverviewSubPage.Summary;
         s.SelectedTab = AppTab.Overview;
         await Task.Delay(500);
         await CaptureMultiAsync(window, dirs, "screenshot-overview-v13-dark.png");
