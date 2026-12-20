@@ -28,7 +28,8 @@ $originalProfile = $env:PURGE_TEST_DATA_ROOT
 $root = $drive + '\'
 try {
     $env:PURGE_TEST_DATA_ROOT = $profile
-    $settings = @{ SelectedDrive = $root; Language = 'zh'; Appearance = 'dark'; HasCompletedOnboarding = $true }
+    # Keep the old size threshold in the fixture to verify that it is ignored.
+    $settings = @{ SelectedDrive = $root; Language = 'zh'; Appearance = 'dark'; HasCompletedOnboarding = $true; SmallFileThresholdBytes = 100000000 }
     [IO.File]::WriteAllText((Join-Path $profile 'settings.json'), ($settings | ConvertTo-Json))
     $exe = Join-Path $workspace "bin/x64/$Configuration/net10.0-windows10.0.19041.0/win-x64/Purge.exe"
     $launchArguments = @('--selftest', '--disk-map-probe')

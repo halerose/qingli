@@ -120,6 +120,17 @@
 
           <TextBlock x:Name="TxtSecReview" Text="Vérifier" Style="{StaticResource SidebarSectionText}"/>
 
+          <Button x:Name="NavDiskMap" Click="NavDiskMap_Click"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                  Padding="8,6" CornerRadius="{StaticResource RadiusMd}"
+                  Background="Transparent" BorderThickness="0">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+              <FontIcon Glyph="&#xE7C3;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+              <TextBlock Grid.Column="1" x:Name="TxtNavDiskMap" Text="Carte du disque"
+                         Style="{StaticResource BodyText}" FontWeight="Medium"/>
+            </Grid>
+          </Button>
+
           <Button x:Name="NavLargeFiles" Click="NavLargeFiles_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="8,6" CornerRadius="{StaticResource RadiusMd}" Background="Transparent" BorderThickness="0">
             <Grid ColumnSpacing="8">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

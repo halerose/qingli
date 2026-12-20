@@ -151,7 +151,7 @@
             <TextBlock Grid.Column="1" x:Name="SelectionSummary" Style="{StaticResource PurgeCaption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
 
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <TextBox x:Name="SearchBox" PlaceholderText="Rechercher un fichier..." TextChanged="OnSearchChanged" FontSize="12" CornerRadius="8" Width="210"/>
+                <TextBox x:Name="SearchBox" PlaceholderText="Rechercher un fichier..." TextChanged="OnSearchChanged" Width="210"/>
                 <ComboBox x:Name="SortCombo" SelectionChanged="OnSortChanged" SelectedIndex="0" FontSize="12" CornerRadius="8" MinWidth="160">
                     <ComboBoxItem x:Name="SortSizeItem" Content="Taille (décroissante)"/>
                     <ComboBoxItem x:Name="SortDateItem" Content="Date de modification"/>

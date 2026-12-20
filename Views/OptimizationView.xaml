@@ -44,7 +44,7 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="ToolbarHint" Style="{StaticResource PurgeCaption}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-            <TextBox Grid.Column="1" x:Name="SearchBox" PlaceholderText="Rechercher..." TextChanged="OnSearchChanged" FontSize="12" CornerRadius="8" Width="220"/>
+            <TextBox Grid.Column="1" x:Name="SearchBox" PlaceholderText="Rechercher..." TextChanged="OnSearchChanged" Width="220"/>
         </Grid>
 
         <!-- Content -->

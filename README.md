@@ -85,7 +85,7 @@ Every item displays a plain-language explanation of what it is and what happens 
 
 ## Modules and Squarified Treemap
 
-1. **Overview & Everything Else Treemap** — High-contrast Okabe-Ito 7-segment storage bar across your drives, paired with a read-only Bruls–Huizing–van Wijk squarified treemap that classifies the rest of your disk into *Managed in Apps*, *Your Files*, *Left Alone by Purge*, and *Managed by Windows*.
+1. **Overview and Disk Map** — The overview summarizes storage use. The **Disk Map** page under **Review** in the sidebar provides a read-only treemap with *Managed in apps*, *Your files*, *App profiles and data*, and *Managed by Windows* categories.
 2. **App Caches** — Browser caches (Chrome, Edge, Brave, Opera, Firefox), DirectX & GPU shader caches (NVIDIA, AMD, Intel), Windows Temp & WER reports, Discord, Slack, Teams, Figma, Notion, Spotify, Steam, Adobe Media Cache, and staged Electron updaters.
 3. **Dev Tools** — Global toolchain caches, stale project build artifacts filterable by age (`All`, `> 30d`, `> 90d`, `> 180d`), Android Studio AVDs, and AI agent worktree folders (`.claude/worktrees`, `.cursor/worktrees`, `.codex/worktrees`) with Git registration and dirty-status protection.
 4. **Large Files, AI Models & Duplicates** — Multi-threaded scanner (`>= 5 MB`) with category filters (*Videos*, *Archives*, *Disk Images*, *Virtual Machines*, *AI Models* like Ollama/LM Studio/Hugging Face `.gguf`/`.safetensors`, *OneDrive*, and two-stage partial+SHA-256 *Duplicates* with **Keep One of Each**).

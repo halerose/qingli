@@ -264,29 +264,6 @@
         </StackPanel>
       </Border>
 
-      <!-- Clickable Everything Else Card (opens Treemap) -->
-      <Border Style="{StaticResource Card}" Padding="0">
-        <Button Click="RowEverythingElse_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="16,14" Background="Transparent" BorderThickness="0">
-          <Grid ColumnSpacing="14">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto"/>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="Auto"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <Border Width="28" Height="28" CornerRadius="{StaticResource RadiusTile}" Background="{ThemeResource ChartEverythingElse}">
-              <FontIcon Glyph="&#xE7C3;" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
-            <StackPanel Grid.Column="1" Spacing="2">
-              <TextBlock x:Name="TxtEverythingTitle" Text="Tout le reste" Style="{StaticResource RowTitleText}"/>
-              <TextBlock x:Name="TxtEverythingSubtitle" Text="Windows, bibliothèques d'applications et dossiers personnels (cliquez pour ouvrir la carte)" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
-            </StackPanel>
-            <TextBlock Grid.Column="2" x:Name="TxtRestOfDiskSize" Style="{StaticResource NumbersText}" FontSize="14" VerticalAlignment="Center"/>
-            <FontIcon Grid.Column="3" Glyph="&#xE76C;" FontSize="12" Foreground="{ThemeResource TextTertiary}" VerticalAlignment="Center"/>
-          </Grid>
-        </Button>
-      </Border>
-
     </StackPanel>
   </ScrollViewer>
 </UserControl>

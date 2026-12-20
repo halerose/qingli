@@ -1,4 +1,4 @@
-﻿using PurgeWin.Utilities;
+using PurgeWin.Utilities;
 using Windows.Foundation;
 
 namespace PurgeWin.Models;
@@ -15,7 +15,7 @@ public static class TreemapLayout
 {
     public const double MinimumTileSide = 4.0;
 
-    public static List<TreemapTile> Squarify(IReadOnlyList<TreemapItem> rawItems, Rect rect, double spacing = 3.0)
+    public static List<TreemapTile> Squarify(IReadOnlyList<TreemapItem> rawItems, Rect rect, double spacing = 3.0, bool keepSmallTiles = false)
     {
         var items = rawItems.Where(i => i.Weight > 0).ToList();
         var total = items.Sum(i => i.Weight);
@@ -42,13 +42,15 @@ public static class TreemapLayout
             }
             else
             {
-                remaining = LayoutRow(row, remaining, scale, spacing, tiles);
+                remaining = LayoutRow(row, remaining, scale, spacing, keepSmallTiles, tiles);
                 row.Clear();
             }
         }
-        if (row.Count > 0) LayoutRow(row, remaining, scale, spacing, tiles);
+        if (row.Count > 0) LayoutRow(row, remaining, scale, spacing, keepSmallTiles, tiles);
 
-        return tiles.Where(t => t.Rect.Width >= MinimumTileSide && t.Rect.Height >= MinimumTileSide).ToList();
+        return keepSmallTiles
+            ? tiles.Where(tile => tile.Rect.Width > 0 && tile.Rect.Height > 0).ToList()
+            : tiles.Where(tile => tile.Rect.Width >= MinimumTileSide && tile.Rect.Height >= MinimumTileSide).ToList();
     }
 
     private static double WorstAspect(List<TreemapItem> row, double side, double scale)
@@ -69,13 +71,15 @@ public static class TreemapLayout
         return Math.Max((side2 * largest) / (sum * sum), (sum * sum) / (side2 * smallest));
     }
 
-    private static Rect LayoutRow(List<TreemapItem> row, Rect rect, double scale, double spacing, List<TreemapTile> tiles)
+    private static Rect LayoutRow(List<TreemapItem> row, Rect rect, double scale, double spacing,
+        bool keepSmallTiles, List<TreemapTile> tiles)
     {
         var rowArea = row.Sum(i => i.Weight * scale);
         var horizontal = rect.Width >= rect.Height;
-        var thickness = horizontal ? rowArea / Math.Max(1, rect.Height) : rowArea / Math.Max(1, rect.Width);
+        var side = horizontal ? rect.Height : rect.Width;
+        if (side <= 0) return rect;
+        var thickness = rowArea / side;
         var offset = 0.0;
-        var half = spacing / 2.0;
 
         foreach (var item in row)
         {
@@ -84,11 +88,13 @@ public static class TreemapLayout
             var rawRect = horizontal
                 ? new Rect(rect.X, rect.Y + offset, Math.Max(0, thickness), Math.Max(0, length))
                 : new Rect(rect.X + offset, rect.Y, Math.Max(0, length), Math.Max(0, thickness));
+            // Tighten the gap for very small entries so the gap cannot erase their tile.
+            var gap = keepSmallTiles ? Math.Min(spacing, Math.Min(rawRect.Width, rawRect.Height) / 2.0) : spacing;
             var insetRect = new Rect(
-                rawRect.X + half,
-                rawRect.Y + half,
-                Math.Max(0, rawRect.Width - spacing),
-                Math.Max(0, rawRect.Height - spacing));
+                rawRect.X + gap / 2.0,
+                rawRect.Y + gap / 2.0,
+                Math.Max(0, rawRect.Width - gap),
+                Math.Max(0, rawRect.Height - gap));
             tiles.Add(new TreemapTile(item.Id, insetRect, item.Weight));
             offset += length;
         }

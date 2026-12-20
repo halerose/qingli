@@ -21,9 +21,7 @@ public sealed partial class EverythingElseView
             .Where(i => search.Length == 0 || i.DisplayName.Contains(search, StringComparison.OrdinalIgnoreCase)
                 || i.FullPath.Contains(search, StringComparison.OrdinalIgnoreCase));
         CloseGroupDetails();
-        var matches = query.OrderByDescending(i => i.Bytes).ToArray();
-        _visible = SmallFileGrouping.Apply(matches, _path != null || !Store.IsAllDrives,
-            Store.Settings.GroupSmallFiles ? Store.Settings.SmallFileThresholdBytes : 0);
+        _visible = query.OrderByDescending(i => i.Bytes).ToList();
         if (_selected != null && !_visible.Any(i => i.Id == _selected.Id)) _selected = null;
 
         if (Bucket1Size != null) Bucket1Size.Text = FormatBucketSize(EverythingElseBucket.ManagedInApps);
@@ -37,7 +35,7 @@ public sealed partial class EverythingElseView
         UpdateCoverage();
         if (MapCard != null && MapEmpty != null)
         {
-            bool hasTiles = _visible.Any(i => i.Bytes > 0);
+            bool hasTiles = _visible.Count > 0;
             MapCard.Visibility = hasTiles ? Visibility.Visible : Visibility.Collapsed;
             MapEmpty.Visibility = _hasResults && !hasTiles ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -78,8 +76,8 @@ public sealed partial class EverythingElseView
     private void BuildBreadcrumbs()
     {
         if (Breadcrumbs == null) return;
-        BackLabel.Text = _path == null ? Loc.T("Retour à la vue d’ensemble", "Back to overview")
-            : Loc.T("Dossier parent", "Up one level");
+        BackBtn.Visibility = _path == null ? Visibility.Collapsed : Visibility.Visible;
+        BackLabel.Text = Loc.T("Dossier parent", "Up one level");
         AutomationProperties.SetName(BackBtn, BackLabel.Text);
         Breadcrumbs.Children.Clear();
         AddCrumb(Store.ScopeTitle, null);
@@ -182,42 +180,6 @@ public sealed partial class EverythingElseView
             _bucket = _bucket == bucket + 1 ? 0 : bucket + 1;
             RefreshEntries();
         }
-    }
-
-    private void OnGroupingChanged(object sender, RoutedEventArgs e)
-    {
-        if (_syncing || SmallFileThreshold == null || ApplyThresholdBtn == null) return;
-        bool enabled = GroupSmallFilesCheck.IsChecked == true;
-        Store.Settings.GroupSmallFiles = enabled;
-        SmallFileThreshold.IsEnabled = ApplyThresholdBtn.IsEnabled = enabled;
-        SmallFileThreshold.Text = (Store.Settings.SmallFileThresholdBytes / 1_000_000m).ToString(Loc.FormattingCulture);
-        ThresholdError.Visibility = Visibility.Collapsed;
-        Store.SaveSettings();
-        RefreshEntries();
-    }
-
-    private void OnApplyThreshold(object sender, RoutedEventArgs e) => ApplyThreshold();
-
-    private void OnThresholdKeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == VirtualKey.Enter) { ApplyThreshold(); e.Handled = true; }
-    }
-
-    private void ApplyThreshold()
-    {
-        if (!decimal.TryParse(SmallFileThreshold.Text, System.Globalization.NumberStyles.AllowDecimalPoint,
-                Loc.FormattingCulture, out var mb)
-            || mb <= 0 || mb > SmallFileGrouping.MaximumThreshold / 1_000_000m
-            || decimal.Truncate(mb * 1_000_000m) != mb * 1_000_000m)
-        {
-            ThresholdError.Visibility = Visibility.Visible;
-            SmallFileThreshold.Focus(FocusState.Programmatic);
-            return;
-        }
-        ThresholdError.Visibility = Visibility.Collapsed;
-        Store.Settings.SmallFileThresholdBytes = (long)(mb * 1_000_000m);
-        Store.SaveSettings();
-        RefreshEntries();
     }
 
     private void CloseGroupDetails()

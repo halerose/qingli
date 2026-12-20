@@ -45,8 +45,6 @@ public sealed partial class EverythingElseView : UserControl
     public EverythingElseView()
     {
         InitializeComponent();
-        if (Store.Settings.SmallFileThresholdBytes <= 0 || Store.Settings.SmallFileThresholdBytes > SmallFileGrouping.MaximumThreshold)
-            Store.Settings.SmallFileThresholdBytes = SmallFileGrouping.DefaultThreshold;
         BreadcrumbScroll.AddHandler(UIElement.PointerWheelChangedEvent,
             new PointerEventHandler(OnBreadcrumbWheelChanged), true);
         InitializeMapEntrance();
@@ -146,7 +144,6 @@ public sealed partial class EverythingElseView : UserControl
             if (!load.IsCancellationRequested)
             {
                 _loadFailed = true;
-                FolderStatus.Text = Loc.T("Dossier inaccessible. Revenez en arrière ou actualisez.", "Folder unavailable. Go back or refresh.");
                 App.LogCrash("Folder explorer", ex);
             }
         }
@@ -166,16 +163,14 @@ public sealed partial class EverythingElseView : UserControl
         _entries = entries.ToList();
         if (_path == null) _rootEntries = _entries;
         _selected = _entries.FirstOrDefault(i => i.IsDirectory && i.Bytes > 0) ?? _entries.FirstOrDefault();
-        FolderStatus.Text = FolderReadyText();
+        UpdateFolderStatus();
         RefreshEntries();
     }
 
     private void SyncTexts()
     {
         _syncing = true;
-        PageTitle.Text = Loc.T("Explorer l'espace disque", "Explore disk space");
-        PageSubtitle.Text = Loc.T("Carte, recherche et navigation dans les dossiers. Aucune suppression ici.",
-            "Map, search and folder navigation. Nothing is deleted here.");
+        PageTitle.Text = Loc.T("Carte du disque", "Disk Map");
         RefreshBtn.Content = Loc.T("Actualiser", "Refresh");
         Bucket1Title.Text = Loc.T("Géré dans les apps", "Managed in apps");
         Bucket2Title.Text = Loc.T("Vos fichiers", "Your files");
@@ -185,63 +180,52 @@ public sealed partial class EverythingElseView : UserControl
             Bucket3Title.Text, Bucket4Title.Text };
         BucketPicker.SelectedIndex = _bucket;
         FolderSearch.PlaceholderText = Loc.T("Rechercher un dossier ou un chemin", "Search folders or paths");
-        GroupSmallFilesCheck.Content = Loc.T("Regrouper les petits fichiers", "Group small files");
-        GroupSmallFilesCheck.IsChecked = Store.Settings.GroupSmallFiles;
-        SmallFileThreshold.Text = (Store.Settings.SmallFileThresholdBytes / 1_000_000m).ToString(Loc.FormattingCulture);
-        SmallFileThreshold.IsEnabled = ApplyThresholdBtn.IsEnabled = Store.Settings.GroupSmallFiles;
-        ApplyThresholdBtn.Content = Loc.T("Appliquer", "Apply");
-        ThresholdHelp.Text = Loc.T("Seuil en Mo (décimal) : fichiers strictement inférieurs. La vue de tous les disques n'est pas regroupée.",
-            "Threshold in MB (decimal): files strictly smaller. The all-drives view is not grouped.");
-        ThresholdError.Text = Loc.T("Entrez un nombre de 0,000001 à 1 000 000 Mo, précis à l'octet.",
-            "Enter a number from 0.000001 to 1,000,000 MB, precise to one byte.");
-        AutomationProperties.SetName(SmallFileThreshold, Loc.T("Seuil des petits fichiers en Mo", "Small file threshold in MB"));
         CloseGroupBtn.Content = Loc.T("Fermer la liste", "Close list");
         ExploreBtn.Content = Loc.T("Explorer le dossier", "Explore folder");
         RevealBtn.Content = Loc.T("Afficher dans Windows", "Show in Windows");
-        UnmappedEntries.Header = Loc.T("Éléments hors carte", "Items outside the map");
         AutomationProperties.SetName(BucketPicker, Loc.T("Catégorie de dossiers", "Folder category"));
         AutomationProperties.SetName(CopyPathBtn, Loc.T("Copier le chemin", "Copy path"));
         CoverageNote.Text = Loc.T(
             "L’écart peut inclure des fichiers ignorés et des métadonnées du disque.",
             "The difference can include skipped files and disk metadata.");
-        MapEmpty.Text = Loc.T("Aucun élément de taille positive à afficher sur la carte.", "No items with a size to show on the map.");
-        if (_loadFailed)
-            FolderStatus.Text = Loc.T("Dossier inaccessible. Revenez en arrière ou actualisez.", "Folder unavailable. Go back or refresh.");
-        else if (_busy)
-            FolderStatus.Text = Loc.T("Lecture des dossiers… Vous pouvez toujours faire défiler ou revenir en arrière.",
-                "Reading folders… You can still scroll or go back.");
-        else
-            FolderStatus.Text = FolderReadyText();
+        MapEmpty.Text = Loc.T("Aucun élément à afficher sur la carte.", "No items to show on the map.");
+        UpdateFolderStatus();
         _syncing = false;
         RefreshEntries(); BuildBreadcrumbs();
     }
 
-    private string FolderReadyText() =>
-        Loc.T("Lecture seule · L’analyse peut être partielle. Les tailles affichées sont arrondies au supérieur.",
-            "Read only · Scans can be partial. Displayed sizes are rounded up.")
-        + (_path != null && _entries.Count >= 2000 ? Loc.T(" · 2 000 premiers éléments.", " · First 2,000 items.") : "");
+    private void UpdateFolderStatus()
+    {
+        if (_loadFailed)
+            FolderStatus.Text = Loc.T("Dossier inaccessible. Revenez en arrière ou actualisez.", "Folder unavailable. Go back or refresh.");
+        else if (_busy)
+            FolderStatus.Text = Loc.T("Lecture des dossiers…", "Reading folders…");
+        else if (_path != null && _entries.Count >= 2000)
+            FolderStatus.Text = Loc.T("Seuls les 2 000 premiers éléments sont affichés.", "Showing the first 2,000 items.");
+        else
+            FolderStatus.Text = "";
+
+        FolderStatusRow.Visibility = FolderStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void UpdateBusy()
     {
         FolderBusy.Visibility = _busy ? Visibility.Visible : Visibility.Collapsed; FolderBusy.IsActive = _busy;
         RefreshBtn.IsEnabled = !_busy && Store.HasActiveDrives; RefreshBtn.IsBusy = _busy;
-        if (_busy) FolderStatus.Text = Loc.T("Lecture des dossiers… Vous pouvez toujours faire défiler ou revenir en arrière.",
-            "Reading folders… You can still scroll or go back.");
+        UpdateFolderStatus();
     }
 
     private async void OnBackClick(object sender, RoutedEventArgs e)
     {
-        if (_path == null)
-        {
-            Store.OverviewPage = OverviewSubPage.Summary;
-            return;
-        }
+        if (_path == null) return;
 
+        bool keyboard = BackBtn.FocusState == FocusState.Keyboard;
         string? parent = Path.GetDirectoryName(_path);
         var roots = Store.CurrentScanContext.Scope.Roots;
         if (roots.Count == 1 && string.Equals(roots[0], parent, StringComparison.OrdinalIgnoreCase))
             parent = null;
         await NavigateAsync(parent, restoreOffset: true);
+        if (keyboard && _path == null) FolderSearch.Focus(FocusState.Keyboard);
     }
     private async void OnRefreshClick(object sender, RoutedEventArgs e) => await RefreshCurrentFolderAsync();
     public Task RefreshCurrentFolderAsync()

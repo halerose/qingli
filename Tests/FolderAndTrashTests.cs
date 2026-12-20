@@ -26,7 +26,6 @@ internal static class FolderAndTrashTests
             && ByteFormatter.FormatRoundedUp(0) == "0 KB");
         check("Disk map rounding preserves integer byte precision at large sizes",
             ByteFormatter.FormatRoundedUp(9_000_000_000_000_000_001) == "9000001 TB");
-        SmallFileGroupingTests.Run(check);
         Loc.SetLanguage("fr");
         check("French language is restored without a rescan", updaterEntry.DisplayName == "Mises à jour d'applications téléchargées");
         check("French byte units follow UI language", ByteFormatter.Format(1_500_000) == "1,5 Mo");

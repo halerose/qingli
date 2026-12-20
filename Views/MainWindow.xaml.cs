@@ -168,6 +168,8 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(BtnLangToggle, switchLanguage);
         AutomationProperties.SetName(BtnOpenRecycleBin, Loc.T("Gérer la Corbeille Windows", "Manage Windows Recycle Bin"));
         TxtNavOverview.Text = Loc.T("Vue d'ensemble", "Overview");
+        TxtNavDiskMap.Text = Loc.T("Carte du disque", "Disk Map");
+        AutomationProperties.SetName(NavDiskMap, TxtNavDiskMap.Text);
         TxtSecClean.Text = Loc.T("Nettoyer", "Clean");
         TxtNavCaches.Text = Loc.T("Caches d'apps", "App Caches");
         TxtNavDev.Text = Loc.T("Outils de dev", "Dev Tools");
@@ -196,7 +198,7 @@ public sealed partial class MainWindow : Window
 
         if (e.PropertyName == nameof(PurgeStore.ActiveClean))
             CleanupProgress.SetProgress(PurgeStore.Shared.ActiveClean);
-        else if (e.PropertyName is nameof(PurgeStore.SelectedTab) or nameof(PurgeStore.OverviewPage))
+        else if (e.PropertyName == nameof(PurgeStore.SelectedTab))
             UpdateActiveTabUI();
         else if (e.PropertyName is nameof(PurgeStore.TrashBytes) or nameof(PurgeStore.TrashItemCount))
             UpdateTrashSummary();
@@ -242,7 +244,7 @@ public sealed partial class MainWindow : Window
         var tab = store.SelectedTab;
         UIElement target = tab switch
         {
-            AppTab.Overview when store.OverviewPage == OverviewSubPage.EverythingElse => _everythingElseView ??= new(),
+            AppTab.DiskMap => _everythingElseView ??= new(),
             AppTab.AppCaches => _appCachesView ??= new(),
             AppTab.DevTools => _devToolsView ??= new(),
             AppTab.LargeFiles => _largeFilesView ??= new(),
@@ -260,6 +262,7 @@ public sealed partial class MainWindow : Window
         }
 
         SetNavButtonActive(NavOverview, tab == AppTab.Overview);
+        SetNavButtonActive(NavDiskMap, tab == AppTab.DiskMap);
         SetNavButtonActive(NavAppCaches, tab == AppTab.AppCaches);
         SetNavButtonActive(NavDevTools, tab == AppTab.DevTools);
         SetNavButtonActive(NavLargeFiles, tab == AppTab.LargeFiles);
@@ -291,7 +294,8 @@ public sealed partial class MainWindow : Window
         // The native flyout exposes open, restore and empty actions.
     }
 
-    private void NavOverview_Click(object sender, RoutedEventArgs e) { PurgeStore.Shared.OverviewPage = OverviewSubPage.Summary; PurgeStore.Shared.SelectedTab = AppTab.Overview; }
+    private void NavOverview_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.Overview;
+    private void NavDiskMap_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.DiskMap;
     private void NavAppCaches_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.AppCaches;
     private void NavDevTools_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.DevTools;
     private void NavLargeFiles_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.LargeFiles;

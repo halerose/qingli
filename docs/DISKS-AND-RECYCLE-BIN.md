@@ -7,8 +7,9 @@ les résultats déjà disponibles. Une fin d'analyse tardive ne peut pas remplac
 le périmètre courant. Un disque déconnecté ne devient jamais implicitement « Tous ».
 Les exclusions sont également vérifiées avant déplacement vers la Corbeille.
 
-La vue d'exploration propose un défilement unique, une liste accessible même pour
-les petites tuiles, une recherche locale, un tri, des catégories, des boutons
+La page « Carte du disque » est accessible dans la section « Vérifier » de la barre latérale.
+Elle propose un défilement unique, une recherche locale, un tri,
+des catégories, des boutons
 d'entrée dans les dossiers, un fil de navigation et un retour à la position précédente.
 Elle reste en lecture seule. À la racine, le récapitulatif affiche la capacité du
 périmètre, l'espace disponible et l'espace utilisé indiqué par Windows. La carte
@@ -17,8 +18,13 @@ rapide. Les valeurs affichées sont arrondies au supérieur dans leur unité.
 La différence positive entre espace utilisé et tailles relevées figure au-dessus
 de la carte. La taille des tuiles et le tri utilisent les tailles en octets.
 Un clic ou une activation au clavier ouvre le dossier. L’infobulle indique le
-nom complet et la taille, y compris sur les petites tuiles. Les éléments sans
-tuile sont accessibles dans la liste sous la carte.
+nom complet et la taille, y compris sur les petites tuiles. Les éléments qui
+sont trop petits pour être affichés individuellement se retrouvent dans une
+tuile « Autres éléments » sur la même carte. Le regroupement suit l’espace
+disponible à l’écran. La tuile suit la taille réelle du groupe. Si sa surface
+est trop petite, elle prend une taille minimale pour rester activable, avec une
+surface inférieure à celle de chaque tuile ordinaire. Le détail permet de parcourir
+tous les éléments regroupés.
 Les limites de profondeur, de temps et de nombre d'entrées, les éléments ignorés
 et la comptabilisation du système de fichiers peuvent contribuer à cet écart.
 

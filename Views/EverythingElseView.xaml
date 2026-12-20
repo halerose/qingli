@@ -32,16 +32,14 @@
   <Grid RowDefinitions="Auto,*">
       <Grid ColumnSpacing="10" Margin="24,16,24,0">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <c:PurgeButton x:Name="BackBtn" Variant="Ghost" Size="Compact" Click="OnBackClick">
+        <c:PurgeButton x:Name="BackBtn" Variant="Ghost" Size="Compact" Click="OnBackClick" Visibility="Collapsed">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <FontIcon Glyph="&#xE72B;" FontSize="12"/>
             <TextBlock x:Name="BackLabel"/>
           </StackPanel>
         </c:PurgeButton>
-        <StackPanel Grid.Column="1" Spacing="3">
-          <TextBlock x:Name="PageTitle" Text="Explorer l'espace disque" Style="{StaticResource PageTitleText}" TextWrapping="Wrap"/>
-          <TextBlock x:Name="PageSubtitle" Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
-        </StackPanel>
+        <TextBlock x:Name="PageTitle" Grid.Column="1" Text="Carte du disque" Style="{StaticResource PageTitleText}"
+                   VerticalAlignment="Center" TextWrapping="Wrap"/>
         <c:PurgeButton x:Name="RefreshBtn" Grid.Column="2" Content="Actualiser" Size="Compact" Click="OnRefreshClick"/>
       </Grid>
     <ScrollViewer x:Name="ExplorerScroll" Grid.Row="1" VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Auto"
@@ -51,7 +49,7 @@
                     VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
         <StackPanel x:Name="Breadcrumbs" Orientation="Horizontal" Spacing="5"/>
       </ScrollViewer>
-      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+      <Grid x:Name="FolderStatusRow" ColumnDefinitions="Auto,*" ColumnSpacing="8" Visibility="Collapsed">
         <ProgressRing x:Name="FolderBusy" Width="16" Height="16" Visibility="Collapsed" IsActive="False"/>
         <TextBlock x:Name="FolderStatus" Grid.Column="1" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
       </Grid>
@@ -106,36 +104,10 @@
         <TextBlock x:Name="ScanCoverage" Style="{StaticResource CalloutText}" FontWeight="SemiBold" TextWrapping="Wrap"/>
         <TextBlock x:Name="CoverageNote" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
       </StackPanel>
-      <StackPanel Spacing="8">
-        <TextBox x:Name="FolderSearch" PlaceholderText="Rechercher un dossier ou un chemin" TextChanged="OnSearchChanged">
-          <TextBox.Resources>
-            <ResourceDictionary>
-              <ResourceDictionary.ThemeDictionaries>
-                <ResourceDictionary x:Key="Light">
-                  <SolidColorBrush x:Key="TextControlBorderBrush" Color="#D5D2CD"/>
-                  <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#D5D2CD"/>
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Dark">
-                  <SolidColorBrush x:Key="TextControlBorderBrush" Color="#3D3B38"/>
-                  <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#3D3B38"/>
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="HighContrast">
-                  <SolidColorBrush x:Key="TextControlBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
-                  <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="{ThemeResource SystemColorHighlightColor}"/>
-                </ResourceDictionary>
-              </ResourceDictionary.ThemeDictionaries>
-            </ResourceDictionary>
-          </TextBox.Resources>
-        </TextBox>
-        <ComboBox x:Name="BucketPicker" MinWidth="160" HorizontalAlignment="Left" SelectionChanged="OnBucketChanged" AutomationProperties.Name="Catégorie de dossiers"/>
-        <CheckBox x:Name="GroupSmallFilesCheck" Checked="OnGroupingChanged" Unchecked="OnGroupingChanged"/>
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-          <TextBox x:Name="SmallFileThreshold" InputScope="Number" KeyDown="OnThresholdKeyDown"/>
-          <Button x:Name="ApplyThresholdBtn" Grid.Column="1" Click="OnApplyThreshold"/>
-        </Grid>
-        <TextBlock x:Name="ThresholdHelp" TextWrapping="Wrap" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}"/>
-        <TextBlock x:Name="ThresholdError" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{ThemeResource StatusDangerText}"/>
-      </StackPanel>
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+        <TextBox x:Name="FolderSearch" PlaceholderText="Rechercher un dossier ou un chemin" TextChanged="OnSearchChanged"/>
+        <ComboBox x:Name="BucketPicker" Grid.Column="1" MinWidth="160" SelectionChanged="OnBucketChanged" AutomationProperties.Name="Catégorie de dossiers"/>
+      </Grid>
       <Border x:Name="MapCard" Style="{StaticResource PurgeCard}" Padding="8">
         <Canvas x:Name="TreemapCanvas" Height="380" SizeChanged="OnCanvasSizeChanged" RenderTransformOrigin="0.5,0.5">
           <Canvas.RenderTransform><ScaleTransform x:Name="MapEntranceScale"/></Canvas.RenderTransform>
@@ -143,19 +115,6 @@
       </Border>
       <TextBlock x:Name="MapEmpty" Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}"
                  TextWrapping="Wrap" Visibility="Collapsed"/>
-      <Expander x:Name="UnmappedEntries" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed">
-        <ListView x:Name="UnmappedList" IsItemClickEnabled="True" SelectionMode="None" ItemClick="OnUnmappedItemClick"
-                  ContainerContentChanging="OnUnmappedContainerChanged" MaxHeight="240">
-          <ListView.ItemTemplate>
-            <DataTemplate x:DataType="m:EverythingElseFolder">
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                <TextBlock Text="{x:Bind DisplayName}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind DisplayName}"/>
-                <TextBlock Grid.Column="1" Text="{x:Bind SizeText}" FontFamily="{StaticResource Numbers}"/>
-              </Grid>
-            </DataTemplate>
-          </ListView.ItemTemplate>
-        </ListView>
-      </Expander>
       <Border x:Name="GroupDetails" Style="{StaticResource PurgeCard}" Padding="14" Visibility="Collapsed">
         <StackPanel Spacing="8">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -163,7 +122,7 @@
             <Button x:Name="CloseGroupBtn" Grid.Column="1" Click="OnCloseGroup"/>
           </Grid>
           <ListView x:Name="GroupMembersList" IsItemClickEnabled="True" SelectionMode="None" ItemClick="OnGroupMemberClick"
-                    ContainerContentChanging="OnUnmappedContainerChanged" MaxHeight="240">
+                    ContainerContentChanging="OnGroupMemberContainerChanged" MaxHeight="240">
             <ListView.ItemTemplate>
               <DataTemplate x:DataType="m:EverythingElseFolder">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
