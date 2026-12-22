@@ -18,7 +18,7 @@
 
 ## Check disk usage
 
-The screenshots show Purge v2.1.0 with sample data.
+The screenshots use sample data.
 
 1. Select **Overview** to see used and free space. Choose a disk to narrow the scan.
 

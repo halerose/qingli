@@ -71,4 +71,5 @@ Filename: "{app}\Purge.exe"; Flags: nowait runasoriginaluser; Check: IsPurgeUpda
 Filename: "{app}\Purge.exe"; Parameters: "--uninstall-cleanup"; Flags: runhidden; RunOnceId: "CleanupPurgeTasks"
 
 #include "UpdateHandoff.iss"
+#include "IconCache.iss"
 #include "UpgradeFiles.iss"
