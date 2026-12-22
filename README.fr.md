@@ -18,7 +18,7 @@
 
 ## Consulter l’espace disque
 
-Les captures utilisent des données de démonstration.
+Les captures montrent Purge v2.1.0 avec des données de démonstration.
 
 1. Sélectionnez **Vue d'ensemble** pour voir l’espace utilisé et disponible. Choisissez un disque pour limiter l’analyse.
 
@@ -104,7 +104,7 @@ Pour un nettoyage manuel des fichiers temporaires personnels (`%TEMP%`), la conf
 
 ### Option 1 — Installateurs Windows (`Setup.exe`)
 
-Téléchargez l'installateur adapté à votre appareil depuis la [dernière version stable](https://github.com/halerose/qingli/releases/latest). Vérifiez le fichier à l'aide du document `SHA256SUMS.txt` fourni.
+Téléchargez l'installateur adapté à votre appareil depuis la [dernière version stable](https://github.com/halerose/qingli/releases/latest). Vérifiez le fichier à l'aide du document `SHA256SUMS.txt` fourni. Consultez les [notes de version](./docs/releases/) pour connaître les changements de chaque version.
 
 À partir de la v2.0.1, Purge vérifie et télécharge les mises à jour depuis le dépôt public `halerose/qingli` sans jeton GitHub. Par défaut, l'application vérifie la dernière version stable au démarrage. Vous choisissez quand télécharger et redémarrer pour l'installer. Si votre version actuelle demande un jeton GitHub, installez la dernière version manuellement pour bénéficier des mises à jour sans jeton.
 

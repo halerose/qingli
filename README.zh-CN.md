@@ -18,7 +18,7 @@
 
 ## 查看磁盘占用
 
-截图使用示例数据。
+截图来自 Purge v2.1.0，使用的是示例数据。
 
 1. 选择 **总览**，查看已用空间和可用空间。选择一个磁盘可缩小扫描范围。
 
@@ -104,7 +104,7 @@
 
 ### 方式一：Windows 安装程序（`Setup.exe`）
 
-从 [最新正式版](https://github.com/halerose/qingli/releases/latest) 下载适合设备架构的安装程序，并使用随附的 `SHA256SUMS.txt` 核对文件。
+从 [最新正式版](https://github.com/halerose/qingli/releases/latest) 下载适合设备架构的安装程序，并使用随附的 `SHA256SUMS.txt` 核对文件。各版本的改动见 [发行说明](./docs/releases/)。
 
 | 架构 | 安装程序文件名 | 适用设备 |
 | :--- | :--- | :--- |
