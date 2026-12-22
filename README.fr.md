@@ -18,7 +18,7 @@
 
 ## Consulter l’espace disque
 
-Les captures montrent Purge v2.1.0 avec des données de démonstration.
+Les captures utilisent des données de démonstration.
 
 1. Sélectionnez **Vue d'ensemble** pour voir l’espace utilisé et disponible. Choisissez un disque pour limiter l’analyse.
 

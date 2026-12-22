@@ -17,7 +17,7 @@ if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $dataDir)
 }
 
 function Invoke-Installer([string]$Path, [string]$Log, [string]$Directory) {
-    $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', '/NOICONS', "/LOG=`"$Log`"")
+    $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', '/TASKS=desktopicon', "/LOG=`"$Log`"")
     if ($Directory) { $arguments += "/DIR=`"$Directory`"" }
     $process = Start-Process -FilePath (Resolve-Path -LiteralPath $Path).Path -ArgumentList $arguments -Wait -PassThru
     if ($process.ExitCode -ne 0) {
@@ -54,4 +54,21 @@ foreach ($file in $profileHashes.Keys) {
     }
 }
 if ($PreviousInstaller) { Write-Output 'PASS: The x64 upgrade preserved the installation directory, settings and history.' }
-& (Join-Path $PSScriptRoot 'Test-Startup.ps1') -Executable (Join-Path $testDir 'Purge.exe') -ExpectedVersion "$ExpectedVersion.0"
+
+$executable = Join-Path $testDir 'Purge.exe'
+$installedIcon = Join-Path $testDir 'Assets/AppIcon.ico'
+$sourceIcon = Join-Path $PSScriptRoot '../Assets/AppIcon.ico'
+if ((Get-FileHash -LiteralPath $installedIcon).Hash -ne (Get-FileHash -LiteralPath $sourceIcon).Hash) {
+    throw 'The installed Purge icon differs from the repository icon.'
+}
+$shell = New-Object -ComObject WScript.Shell
+foreach ($folder in 'Programs', 'DesktopDirectory') {
+    $path = Join-Path ([Environment]::GetFolderPath($folder)) 'Purge.lnk'
+    if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing Purge shortcut: $path" }
+    $shortcut = $shell.CreateShortcut($path)
+    if ($shortcut.TargetPath -ne $executable -or $shortcut.IconLocation -ne "$installedIcon,0") {
+        throw "Wrong target or icon in Purge shortcut: $path"
+    }
+}
+Write-Output 'PASS: The Start menu and desktop shortcuts use the installed Purge icon.'
+& (Join-Path $PSScriptRoot 'Test-Startup.ps1') -Executable $executable -ExpectedVersion "$ExpectedVersion.0"

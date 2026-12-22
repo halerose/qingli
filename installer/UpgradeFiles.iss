@@ -162,7 +162,11 @@ begin
     LoadPreviousInventory;
   end
   else if CurStep = ssPostInstall then
+  begin
     UpdateInstalledFiles;
+    RefreshPurgeIcon(InstallRoot + 'Purge.exe');
+    RefreshPurgeIcon(InstallRoot + 'Assets\AppIcon.ico');
+  end;
 end;
 
 procedure DeinitializeSetup;
