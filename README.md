@@ -18,7 +18,7 @@
 
 ## Check disk usage
 
-The screenshots use sample data.
+The screenshots show Purge v2.1.0 with sample data.
 
 1. Select **Overview** to see used and free space. Choose a disk to narrow the scan.
 
@@ -104,7 +104,7 @@ When you select personal temporary files (`%TEMP%`) for manual cleanup, the conf
 
 ### Option 1 — Windows Installers (`Setup.exe`)
 
-Download the installer for your device from the [latest stable release](https://github.com/halerose/qingli/releases/latest). Use the accompanying `SHA256SUMS.txt` to verify the download.
+Download the installer for your device from the [latest stable release](https://github.com/halerose/qingli/releases/latest). Use the accompanying `SHA256SUMS.txt` to verify the download. See the [release notes](./docs/releases/) for changes by version.
 
 Purge v2.0.1 and later check and download updates from the public `halerose/qingli` repository without a GitHub token. By default, Purge checks for the latest stable release at startup. You choose when to download and restart to install. If your current version asks for a GitHub token, you can install the latest release manually to start using token-free updates.
 
