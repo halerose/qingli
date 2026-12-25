@@ -14,6 +14,80 @@ namespace PurgeWin.Views
 {
 public sealed partial class MainWindow
 {
+    private async Task RunBetaBadgeProbeAsync()
+    {
+        var results = new List<string>();
+        void Check(bool passed, string label) => results.Add((passed ? "PASS " : "FAIL ") + label);
+        try
+        {
+            await Task.Delay(500);
+            bool expectBeta = Environment.GetCommandLineArgs().Contains("--expect-beta");
+            Check((BadgePrerelease.Visibility == Visibility.Visible) == expectBeta, "Assembly version controls badge visibility");
+
+            var sidebar = (Grid)VisualTreeHelper.GetParent(BtnOpenRecycleBin);
+            var navigation = sidebar.Children.OfType<ScrollViewer>().Single();
+            foreach (int width in new[] { 1040, 860 })
+            {
+                AppWindow.Resize(new(width, 720));
+                BadgePrerelease.Visibility = Visibility.Collapsed;
+                await Task.Delay(250);
+                var titleBefore = TxtBrandTitle.TransformToVisual(RootGrid).TransformPoint(new());
+                var navBefore = navigation.TransformToVisual(RootGrid).TransformPoint(new());
+
+                BadgePrerelease.Visibility = Visibility.Visible;
+                await Task.Delay(250);
+                var title = TxtBrandTitle.TransformToVisual(RootGrid).TransformPoint(new());
+                var badge = BadgePrerelease.TransformToVisual(RootGrid).TransformPoint(new());
+                var nav = navigation.TransformToVisual(RootGrid).TransformPoint(new());
+                Check(Math.Abs(title.X - titleBefore.X) < 1 && Math.Abs(title.Y - titleBefore.Y) < 1
+                    && Math.Abs(nav.Y - navBefore.Y) < 1, $"Badge leaves title and navigation in place at {width}px");
+                Check(Math.Abs(badge.X - title.X) < 1 && badge.Y + BadgePrerelease.ActualHeight <= title.Y
+                    && title.Y - badge.Y - BadgePrerelease.ActualHeight <= 12,
+                    $"Badge sits directly above the title at {width}px");
+                Check(!BadgePrerelease.IsHitTestVisible && TitleBarDragRegion.IsHitTestVisible
+                    && badge.Y + BadgePrerelease.ActualHeight <= TitleBarDragRegion.ActualHeight
+                    && RootGrid.Children.IndexOf(TitleBarDragRegion) > RootGrid.Children.IndexOf(sidebar),
+                    $"Badge remains underneath the window drag region at {width}px");
+            }
+
+            foreach (var (language, expected) in new[] { ("zh", "测试版"), ("en", "BETA"), ("fr", "BETA") })
+            {
+                Loc.SetLanguage(language);
+                Check(TxtPrereleaseBadge.Text == expected && AutomationProperties.GetName(TxtPrereleaseBadge) == expected,
+                    $"Badge text and accessible name follow {language}");
+            }
+
+            Loc.SetLanguage("zh");
+            foreach (string theme in new[] { "light", "dark" })
+            {
+                Theme.ThemeBrushes.ApplyAppearance(theme, this);
+                await Task.Delay(250);
+                var background = ((SolidColorBrush)BadgePrerelease.Background).Color;
+                var foreground = ((SolidColorBrush)TxtPrereleaseBadge.Foreground).Color;
+                var border = ((SolidColorBrush)BadgePrerelease.BorderBrush).Color;
+                Check(Contrast(background, foreground) >= 4.5 && Contrast(background, border) >= 3,
+                    $"Badge text and border contrast in {theme}");
+                await SaveDiskMapImageAsync(RootGrid, Path.Combine(AppData.Folder, $"beta-badge-{theme}.png"));
+            }
+        }
+        catch (Exception ex) { results.Add("FAIL " + ex); }
+        File.WriteAllLines(Path.Combine(AppData.Folder, "beta-badge-probe.txt"), results);
+        Environment.ExitCode = results.Any(r => r.StartsWith("FAIL")) ? 1 : 0;
+        Close();
+    }
+
+    private static double Contrast(Windows.UI.Color first, Windows.UI.Color second)
+    {
+        static double Linear(byte component)
+        {
+            double value = component / 255.0;
+            return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+        }
+        static double Luminance(Windows.UI.Color color) => 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+        double a = Luminance(first), b = Luminance(second);
+        return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+    }
+
     private async Task RunOverviewVisualProbeAsync()
     {
         var store = PurgeStore.Shared;

@@ -49,7 +49,7 @@
         </Grid>
 
         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="0">
-          <TextBlock Text="Purge" Style="{StaticResource SectionTitleText}" FontSize="17" Foreground="{ThemeResource OverviewInk}"/>
+          <TextBlock x:Name="TxtBrandTitle" Text="Purge" Style="{StaticResource SectionTitleText}" FontSize="17" Foreground="{ThemeResource OverviewInk}"/>
           <TextBlock x:Name="TxtBrandCleaningStatus" Text="" FontSize="10" FontWeight="SemiBold"
                      Foreground="{ThemeResource ActionPrimary}" Visibility="Collapsed"
                      TextTrimming="CharacterEllipsis"/>
@@ -67,6 +67,15 @@
           <TextBlock x:Name="TxtLangBadge" Text="FR" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource OverviewInk}"/>
         </Button>
       </Grid>
+
+      <!-- Occupy the existing space above the title without changing sidebar layout or drag behavior. -->
+      <Border x:Name="BadgePrerelease" Grid.Row="0" Visibility="Collapsed" IsHitTestVisible="False"
+              HorizontalAlignment="Left" VerticalAlignment="Top" Margin="54,18,0,0"
+              Background="{ThemeResource OverviewTile}" BorderBrush="{ThemeResource OverviewMuted}"
+              BorderThickness="1" CornerRadius="8" Padding="5,0">
+        <TextBlock x:Name="TxtPrereleaseBadge" Text="BETA" FontSize="11" FontWeight="SemiBold"
+                   Foreground="{ThemeResource OverviewInk}"/>
+      </Border>
 
       <!-- Navigation Items -->
       <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
