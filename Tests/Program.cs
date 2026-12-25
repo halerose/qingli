@@ -92,7 +92,11 @@ Check("French retains the original translation", Loc.T("Vue d'ensemble", "Overvi
 Loc.SetLanguage("en");
 Check("English retains the original translation", Loc.T("Vue d'ensemble", "Overview") == "Overview");
 Loc.SetLanguage("fr");
-Check("Version comes from the running assembly", UpdateService.CurrentVersion == "1.0.3");
+var testAssemblyVersion = typeof(UpdateService).Assembly.GetName().Version;
+var expectedCurrentVersion = testAssemblyVersion?.ToString(testAssemblyVersion.Revision > 0 ? 4 : 3);
+Check("Version comes from the running test assembly metadata",
+    !string.IsNullOrWhiteSpace(expectedCurrentVersion) && UpdateService.CurrentVersion == expectedCurrentVersion);
+Check("Current version is a non-empty semantic version", Version.TryParse(UpdateService.CurrentVersion, out _));
 Check("Three and four part versions are equal", UpdateService.CompareVersions("1.0.3", "1.0.3.0") == 0);
 Check("Same version is never an update", UpdateService.CompareVersions("1.0.3", "1.0.3") == 0);
 Check("New patch is an update", UpdateService.CompareVersions("1.0.4", "1.0.3") > 0);
@@ -238,6 +242,7 @@ Check("Installer targets existing folder with correct scope", plan.ArgumentList.
 Check("Installer waits for parent and requests relaunch", plan.ArgumentList.Contains("/PURGEPID=123") && plan.ArgumentList.Contains("/PURGEUPDATE=1"));
 Check("Update never reboots Windows or force-closes applications", plan.ArgumentList.Contains("/NORESTART") && plan.ArgumentList.Contains("/NOCLOSEAPPLICATIONS"));
 await ScopeTests.Run(Check);
+LocalizationTests.Run(Check);
 await FolderAndTrashTests.Run(Check);
 StartupShortcutTests.Run(Check);
 await StartupApprovalTests.RunAsync(Check);

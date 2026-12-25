@@ -29,7 +29,7 @@ public sealed partial class PurgeStore
             $"{EnabledStartupCount} enabled at login · {DisabledStartupCount} disabled · {MaintenanceTasks.Count} system tasks");
 
     public Task ScanOptimizationAsync() => IsChangingStartup ? Task.CompletedTask : RunScanAsync(
-        Loc.T("Optimisation & démarrage", "Optimization & startup"),
+        Loc.T("Optimisation & démarrage", "Optimization & Startup"),
         p => OptimizationPhase = p,
         c => StartupManagerService.ScanAsync(c.Token),
         items =>

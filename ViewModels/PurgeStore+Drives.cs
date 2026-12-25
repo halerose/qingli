@@ -20,9 +20,9 @@ public sealed partial class PurgeStore
             ? Loc.T("Certaines analyses ont échoué. Actualisez pour réessayer.", "Some scans failed. Refresh to try again.")
         : !string.IsNullOrEmpty(ScanError) ? ScanError
         : Loc.Format($"{LastScanText} · Toutes les vues suivent ce choix.", $"{LastScanText} · All views follow this selection.");
-    private string LocalizedScanLabel => CachePhase == ScanPhase.Scanning ? Loc.T("Caches d'apps", "App caches")
-        : DevPhase == ScanPhase.Scanning ? Loc.T("Outils de dev", "Dev tools")
-        : LargePhase == ScanPhase.Scanning ? Loc.T("Fichiers volumineux", "Large files")
+    private string LocalizedScanLabel => CachePhase == ScanPhase.Scanning ? Loc.T("Caches d'apps", "App Caches")
+        : DevPhase == ScanPhase.Scanning ? Loc.T("Outils de dev", "Dev Tools")
+        : LargePhase == ScanPhase.Scanning ? Loc.T("Fichiers volumineux", "Large Files")
         : OneDrivePhase == ScanPhase.Scanning ? "OneDrive"
         : UninstallPhase == ScanPhase.Scanning ? Loc.T("Applications et restes", "Apps and leftovers")
         : OptimizationPhase == ScanPhase.Scanning ? Loc.T("Optimisation", "Optimization")
