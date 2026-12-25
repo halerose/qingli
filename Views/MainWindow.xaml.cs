@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -31,6 +32,8 @@ public sealed partial class MainWindow : Window
         var store = PurgeStore.Shared;
         store.Attach(DispatcherQueue);
         InitializeComponent();
+        var informationalVersion = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        BadgePrerelease.Visibility = ReleaseChannel.IsPrereleaseVersion(informationalVersion) ? Visibility.Visible : Visibility.Collapsed;
         RootGrid.Loaded += OnMotionSettingsLoaded;
         RootGrid.Unloaded += OnMotionSettingsUnloaded;
         Closed += (_, _) => Controls.LiquidMotion.PrepareForWindowClose();
@@ -61,6 +64,11 @@ public sealed partial class MainWindow : Window
         InitializeUpdateDetection();
 
 #if PURGE_UX_TEST
+        if (Environment.GetCommandLineArgs().Contains("--beta-badge-probe"))
+        {
+            _ = RunBetaBadgeProbeAsync();
+            return;
+        }
         if (Environment.GetCommandLineArgs().Contains("--refresh-performance-probe"))
         {
             _ = RunRefreshPerformanceProbeAsync();
@@ -188,6 +196,8 @@ public sealed partial class MainWindow : Window
 
     private void SyncSidebarTexts()
     {
+        TxtPrereleaseBadge.Text = Loc.T("BETA", "BETA");
+        AutomationProperties.SetName(TxtPrereleaseBadge, TxtPrereleaseBadge.Text);
         TxtLangBadge.Text = Loc.CurrentLanguage switch { "zh" => "中文", "fr" => "FR", _ => "EN" };
         var switchLanguage = Loc.T("Passer en anglais", "Switch to Simplified Chinese", "切换为法语");
         ToolTipService.SetToolTip(BtnThemeToggle, Loc.T("Changer le thème clair ou sombre", "Switch between light and dark themes"));

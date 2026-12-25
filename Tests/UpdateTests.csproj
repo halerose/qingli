@@ -34,6 +34,7 @@
     <Compile Include="..\Models\FolderEntry.cs" Link="Models\FolderEntry.cs" />
     <Compile Include="..\Utilities\ByteFormatter.cs" Link="Utilities\ByteFormatter.cs" />
     <Compile Include="..\Utilities\Loc.cs" Link="Utilities\Loc.cs" />
+    <Compile Include="..\Utilities\ReleaseChannel.cs" Link="Utilities\ReleaseChannel.cs" />
     <EmbeddedResource Include="..\Utilities\Strings.zh-Hans.json" WithCulture="false" LogicalName="PurgeWin.Utilities.Strings.zh-Hans.json" />
     <Compile Include="..\Utilities\BulkObservableCollection.cs" Link="Utilities\BulkObservableCollection.cs" />
     <Compile Include="..\Controls\LiquidEasing.cs" Link="Controls\LiquidEasing.cs" />
