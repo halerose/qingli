@@ -17,7 +17,7 @@ if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $dataDir)
 }
 
 function Invoke-Installer([string]$Path, [string]$Log, [string]$Directory) {
-    $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', '/TASKS=desktopicon', "/LOG=`"$Log`"")
+    $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', '/TASKS=desktopicon', '/LANG=english', "/LOG=`"$Log`"")
     if ($Directory) { $arguments += "/DIR=`"$Directory`"" }
     $process = Start-Process -FilePath (Resolve-Path -LiteralPath $Path).Path -ArgumentList $arguments -Wait -PassThru
     if ($process.ExitCode -ne 0) {
@@ -72,6 +72,13 @@ foreach ($folder in 'Programs', 'DesktopDirectory') {
     }
 }
 Write-Output 'PASS: The Start menu and desktop shortcuts use the installed Purge icon.'
+$repairPath = Join-Path ([Environment]::GetFolderPath('Programs')) 'Repair Purge.lnk'
+if (!(Test-Path -LiteralPath $repairPath -PathType Leaf)) { throw "Missing repair shortcut: $repairPath" }
+$repairShortcut = $shell.CreateShortcut($repairPath)
+if ($repairShortcut.TargetPath -ne $executable -or $repairShortcut.Arguments -ne '--recover' -or $repairShortcut.IconLocation -ne "$installedIcon,0") {
+    throw "Wrong target, arguments or icon in repair shortcut: $repairPath"
+}
+Write-Output 'PASS: The Start menu repair shortcut opens the recovery entry.'
 $logText = Get-Content -LiteralPath $installLog -Raw
 foreach ($name in @('Purge.exe', 'AppIcon.ico')) {
     if (!$logText.Contains("Requested Windows icon refresh for $name")) {

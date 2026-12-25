@@ -561,5 +561,15 @@
   "JetBrains IDE Caches": "JetBrains IDE 缓存",
   "Local indexes and caches for IntelliJ, Rider, WebStorm, or PyCharm.": "IntelliJ、Rider、WebStorm 或 PyCharm 的本地索引与缓存。",
   "Composer Cache (PHP)": "Composer 缓存（PHP）",
-  "PHP package archives cached by Composer.": "Composer 保存的 PHP 软件包缓存。"
+  "PHP package archives cached by Composer.": "Composer 保存的 PHP 软件包缓存。",
+  "Close Purge before opening recovery.": "请先关闭 Purge，再打开修复功能。",
+  "No verified previous installer is available. Open the download page?": "没有可用的已验证旧版安装包。是否打开下载页面？",
+  "Recovery could not be started. Your files and cleanup history are preserved.": "无法启动修复。您的文件和清理历史均已保留。",
+  "Reset settings and start in safe mode": "重置设置并以安全模式启动",
+  "Reinstall the previous working version": "重新安装上一可用版本",
+  "Open the latest stable download page": "打开最新稳定版下载页面",
+  "Choose a recovery option. Resetting backs up settings and keeps cleanup history.": "请选择修复方式。重置前会备份设置，并保留清理历史。",
+  "Repair Purge": "修复 Purge",
+  "Reset settings and start in safe mode? Choose No to see the other recovery options.": "是否重置设置并以安全模式启动？选择“否”可查看其他修复方式。",
+  "Reinstall the previous working version? Choose No to open the latest stable download page.": "是否重新安装上一可用版本？选择“否”可打开最新稳定版下载页面。"
 }

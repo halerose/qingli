@@ -27,7 +27,11 @@ public static class UpdateService
         var folder = Path.Combine(AppData.Folder, "Updates");
         PurgeStaleInstallers(folder, CurrentVersion);
         return new(GitHub, folder, CurrentVersion,
-            RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant());
+            RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
+#if !PURGE_CONSOLE_TEST
+            , isCurrentStable: () => Program.StartupStable
+#endif
+            );
 #endif
     }
 

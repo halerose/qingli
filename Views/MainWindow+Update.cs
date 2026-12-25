@@ -19,7 +19,7 @@ public sealed partial class MainWindow
             Loc.LanguageChanged -= RefreshUpdateUI;
         };
         RefreshUpdateUI();
-        if (PurgeStore.Shared.Settings.AutoCheckUpdates) _ = CheckUpdatesAfterLaunchAsync();
+        if (!Program.SafeMode && PurgeStore.Shared.Settings.AutoCheckUpdates) _ = CheckUpdatesAfterLaunchAsync();
     }
 
     private static async Task CheckUpdatesAfterLaunchAsync()
