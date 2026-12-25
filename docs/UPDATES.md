@@ -1,168 +1,52 @@
-# Mises à jour intégrées
+# 更新与发布
 
-Purge suit la dernière version stable indiquée par GitHub Releases pour
-`halerose/qingli`. Publiez la version en tant que release stable et marquez-la
-comme dernière version. Joignez les installateurs compilés par le workflow
-`release.yml` en conservant leurs noms, par exemple
-`Purge-<version>-win-x64-Setup.exe`. GitHub fournit leur empreinte SHA-256 dans
-les métadonnées de la release.
+Purge 只通过 GitHub Releases 检查 `halerose/qingli` 的最新稳定版。
+正式发布时将版本标记为稳定版并设为 latest。
+安装包由 `release.yml` 构建，保留工作流生成的架构和文件名。
+GitHub release 的文件摘要与签名后的安装包对应。
 
-L’installateur propose l’anglais, le français et le chinois simplifié. La
-[traduction chinoise d’Inno Setup 6.7.4](https://github.com/jrsoftware/issrc/blob/c2913c993858a781fcb455bac8b8949c1c366cb8/Files/Languages/Unofficial/ChineseSimplified.isl)
-est incluse dans `installer/Languages` avec sa licence.
+## 版本号
 
-### Choisir le numéro de version
+以 `halerose/qingli` 最近发布的正式版为基准，评估本批全部改动。
+同一批改动只按最高级别递增一次。
 
-Partez de la dernière version stable publiée sur GitHub dans `halerose/qingli`.
-Examinez tous les changements du lot et appliquez une seule hausse, celle du niveau
-le plus élevé.
+- 重大功能、架构调整或破坏兼容性：主版本 `X` 加一，`Y`、`Z` 归零。
+- 向下兼容的新功能或模块：次版本 `Y` 加一，`Z` 归零。
+- 兼容修复、小优化或细节调整：修订版本 `Z` 加一。
 
-| Changement | Version suivante |
-| --- | --- |
-| Fonctionnalité majeure, changement d'architecture ou rupture de compatibilité | Incrémenter `X` et remettre `Y` et `Z` à zéro |
-| Nouvelle fonctionnalité ou nouveau module rétrocompatible | Incrémenter `Y` et remettre `Z` à zéro |
-| Correctif, petite optimisation ou ajustement compatible | Incrémenter `Z` |
+将新版本 `X.Y.Z` 同步写入 `PurgeWin.csproj` 和安装器默认值 `MyAppVersion`。
+新增 `docs/releases/X.Y.Z.md`，标题为 `# Purge vX.Y.Z`，并使用标签 `vX.Y.Z`。
+日常开发和缺陷修复不改版本号，也不增改正式发行说明。
 
-Reportez le numéro `X.Y.Z` dans `PurgeWin.csproj` et dans la valeur par défaut
-`MyAppVersion` de `installer/PurgeSetup.iss`. Rédigez les notes du lot dans
-`docs/releases/X.Y.Z.md` et utilisez le tag `vX.Y.Z` pour la publication.
+## 签名与发布
 
-### Préparer les fichiers signés
+代码签名是人工发布步骤，只在受控的 Windows 签名设备上进行。
+只签署成功构建的 release workflow 产物，并确认其源提交与目标标签一致。
+签名证书须在当前用户的个人证书存储中；私钥不得提交到仓库或构建产物。
+签名时核对证书指纹、证书有效期、证书链和 RFC 3161 时间戳服务。
 
-Sur un poste Windows de signature, utilisez une exécution **réussie** de
-`Build Windows installers`, le certificat de signature dans le magasin personnel,
-Git et `gh` authentifié. Le numéro ci-dessous est l'identifiant de cette
-exécution, pas celui du workflow. Travaillez dans un nouveau dossier vide :
+使用 `scripts/Sign-Installer.ps1` 签名和验证安装包。
+时间戳 URL 必须使用 HTTPS；脚本会强制拒绝 HTTP，禁止静默降级。
+脚本先签临时副本，签名和验证都成功后才替换原文件。
+SignTool 返回非零码或警告都视为失败，原文件保持不变。
 
-```powershell
-$runId = '<identifiant-de-l-execution>'
-$repo = 'halerose/qingli'
-$run = gh run view $runId --repo $repo --json headSha,conclusion,workflowName | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.workflowName -ne 'Build Windows installers') { throw 'Exécution invalide ou incomplète.' }
-git clone "https://github.com/$repo.git" source
-if ($LASTEXITCODE -ne 0) { throw 'Clone impossible.' }
-Set-Location source
-git checkout --detach $run.headSha
-if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $run.headSha) { throw 'Révision source incorrecte.' }
-$version = ([xml](Get-Content -Raw PurgeWin.csproj)).Project.PropertyGroup.Version | Select-Object -First 1
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version incorrecte.' }
-$notes = "docs/releases/$version.md"
-if (!(Test-Path -LiteralPath $notes -PathType Leaf)) { throw 'Notes de version manquantes.' }
-$tagCommit = git rev-parse "refs/tags/v$version^{commit}"
-if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $run.headSha) { throw 'Le tag ne correspond pas à la révision compilée.' }
-$output = Join-Path (Get-Location) 'release-files'
-New-Item -ItemType Directory -Path $output | Out-Null
-foreach ($arch in @('x64', 'ARM64', 'x86')) {
-  $folder = Join-Path $output $arch
-  gh run download $runId --repo $repo --name "Purge-Setup-win-$arch" --dir $folder
-  if ($LASTEXITCODE -ne 0) { throw "Artifact manquant : $arch" }
-  $name = "Purge-$version-win-$($arch.ToLower())-Setup.exe"
-  $files = @(Get-ChildItem -LiteralPath $folder -File)
-  if ($files.Count -ne 1 -or $files[0].Name -ne $name) { throw "Artifact inattendu : $arch" }
-  Move-Item -LiteralPath $files[0].FullName -Destination (Join-Path $output $name)
-}
+遇到时间戳错误时，先核对 HTTPS 地址、网络连通性、证书和 SignTool 输出。
+可以改用已测试的 Windows SDK SignTool（`-SignToolPath`）。
+也可以显式选择证书机构批准的其他 HTTPS RFC 3161 服务。
+不得绕过 HTTPS 限制，也不得在未验证证书或服务时发布。
+有效签名用于识别发布者，但不保证 SmartScreen 已建立文件或证书信誉。
 
-$thumbprint = '<empreinte-du-certificat>'
-$timestamp = '<URL-RFC3161-approuvee>'
-$signTool = '<chemin-vers-signtool.exe-teste>'
-$installers = @(Get-ChildItem -LiteralPath $output -Filter 'Purge-*-Setup.exe' -File | Sort-Object Name)
-if ($installers.Count -ne 3) { throw 'Trois installateurs sont requis.' }
-foreach ($file in $installers) {
-  .\scripts\Sign-Installer.ps1 -Installer $file.FullName -CertificateThumbprint $thumbprint `
-    -TimestampUrl $timestamp -SignToolPath $signTool
-}
-# Après les trois signatures et leurs vérifications, jamais avant :
-$sums = foreach ($file in $installers) {
-  '{0}  {1}' -f (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $file.Name
-}
-Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Value $sums -Encoding ascii
+三种架构的安装包全部签名并验证后，再生成 `SHA256SUMS.txt`。
+发布前重新核对每个文件的摘要、签名、时间戳和标签指向的提交。
+只有核验完成后，才把 release 作为稳定版并设为 latest。
 
-# Créez une release brouillon pour le tag correspondant, si elle n'existe pas.
-gh release create "v$version" --repo $repo --draft --verify-tag --title "Purge v$version" --notes-file $notes
-if ($LASTEXITCODE -ne 0) { throw 'Création du brouillon impossible ; vérifiez si la release existe déjà.' }
-gh release upload "v$version" --repo $repo ($installers.FullName) (Join-Path $output 'SHA256SUMS.txt')
-if ($LASTEXITCODE -ne 0) { throw 'Chargement des fichiers impossible.' }
-```
+## 用户更新与安全边界
 
-Avant publication, confirmez que le tag `v$version` pointe sur `$run.headSha`,
-téléchargez les quatre fichiers du brouillon dans un dossier vide et comparez
-chaque empreinte de `SHA256SUMS.txt` à `Get-FileHash -Algorithm SHA256` pour le
-fichier nommé. Vérifiez aussi les signatures et horodatages avec le SignTool
-choisi (`signtool verify /pa /tw fichier.exe`, code de sortie 0). Publiez ensuite
-le brouillon comme release stable et dernière version. Les métadonnées digest
-de GitHub et `SHA256SUMS.txt` doivent correspondre aux fichiers **signés**.
+应用只提供稳定版更新；下载内容按当前架构和安装方式选择。
+下载后先校验文件大小和 SHA-256，准备安装前会再次验证文件。
+下载失败或启动安装器失败时，Purge 保持打开，用户可以重试。
 
-Le script ne remplace l'original qu'après signature et vérification réussies ;
-un avertissement SignTool est aussi traité comme un échec. Il ne modifie jamais
-l'URL d'horodatage. Certaines combinaisons de SDK et d'endpoint HTTPS peuvent
-être rejetées avec « Invalid Timestamp URL » : consultez la sortie et le chemin
-de l'outil, puis testez un autre SDK avec `-SignToolPath` ou choisissez
-explicitement un autre endpoint RFC 3161 approuvé par votre autorité. Ne
-remplacez pas silencieusement HTTPS par HTTP. Validez le certificat et le
-service d'horodatage réels avant une publication. Une signature valide permet
-à Windows d’identifier l’éditeur ; SmartScreen peut encore avertir tant que la
-réputation du fichier ou du certificat est insuffisante.
-
-À partir de la v2.0.1, Purge vérifie et télécharge les versions stables du dépôt
-public `halerose/qingli` sans jeton GitHub. Si votre version actuelle demande un
-jeton, téléchargez la [dernière version stable](https://github.com/halerose/qingli/releases/latest).
-Quittez Purge, puis lancez l'installateur de la même architecture et du même
-mode d'installation.
-
-La version utilisée par la détection et la page « À propos » provient désormais
-du binaire. Les formes `1.0.3` et `1.0.3.0` sont équivalentes ; une version
-identique ou antérieure ne déclenche pas de proposition de mise à jour.
-
-La bannière et la page À propos partagent le même composant de téléchargement.
-Sur la page À propos, la bannière est masquée.
-
-1. Télécharger dans Purge, avec le pourcentage et la quantité reçue.
-2. Annuler le téléchargement depuis la ligne de progression ou relancer
-   le téléchargement ensuite.
-3. Vérifier la taille et l'empreinte SHA-256 fournie par GitHub. La barre reste
-   pleine pendant la vérification.
-4. Proposer « Redémarrer pour mettre à jour », au choix de l'utilisateur.
-5. L'installateur attend que Purge se ferme, puis installe au même emplacement
-   et rouvre Purge. Si le délai d'attente est dépassé, l'installation s'arrête.
-   Le mode d'installation existant, les réglages et l'historique restent
-   conservés. Après une mise à niveau réussie, l'installateur retire uniquement
-   les anciens composants inscrits dans son inventaire dont le contenu est
-   intact et que la nouvelle version ne fournit plus. Sans inventaire antérieur,
-   seul l'ancien composant de diagnostic .NET x64 identifié est retiré si son
-   empreinte correspond. L'installateur réessaie à la prochaine installation
-   si un fichier est verrouillé. Le nettoyage en cours bloque l'action de
-   redémarrage.
-
-Purge retrouve un téléchargement vérifié lors de la prochaine recherche de
-mises à jour. La recherche s’effectue au démarrage si l’option correspondante
-est activée. Pour la lancer manuellement, ouvrez **À propos**, puis sélectionnez
-**Vérifier les mises à jour**. Purge revérifie le fichier avant de lancer
-l’installateur. Si le lancement échoue, Purge reste ouvert.
-
-## Validation du 9 novembre 2026
-
-- Deux tests de version échouaient avec le service d'origine ; ils passent
-  après correction. La suite complète comporte 37 contrôles réussis.
-- Tests HTTP simulés : versions identiques/anciennes, architecture absente,
-  préversion, URL non autorisée, checksum invalide, concurrence, progression,
-  cache, annulation, corruption, nouvelle tentative, perte réseau et refus
-  de lancement de l'installateur.
-- Téléchargement réel de l'installateur public 1.0.3 : 75 562 410 octets,
-  empreinte SHA-256 validée, aucune exécution du fichier téléchargé.
-- Test Inno Setup isolé : attente de sortie d'un processus, copie et relance
-  d'une application témoin ; aucune entrée de désinstallation ni modification
-  de Purge installé.
-- Interface native : progression synchronisée, bouton de redémarrage, retour
-  après échec simulé et version affichée contrôlés sur Windows x64.
-- Publication locale x64 et compilation de l'installateur 1.0.4 réussies.
-  ARM64/x86, UAC administratif réel et CI distante non exécutés dans cette tâche.
-
-```powershell
-dotnet run --project Tests/UpdateTests.csproj
-# Après compilation Tests/UpdateHandoff.Test.iss avec Inno Setup :
-.\scripts\Test-UpdateHandoff.ps1
-```
-
-Le paramètre MSBuild `UpdatePreview=true` inclut une simulation réservée aux
-contrôles visuels, avec une version fictive plus récente et un téléchargement inerte. Elle ne peut
-jamais installer de logiciel et n'est pas incluse dans la publication normale.
+重启安装由用户明确触发；清理进行时不允许交接或重启更新。
+安装器等待 Purge 正常退出，等待超时就终止本次安装。
+升级沿用原安装位置和安装模式，并保留现有设置与历史记录。
+安装器不会重启 Windows，也不会强制关闭其他应用。
