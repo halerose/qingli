@@ -57,6 +57,8 @@ public sealed partial class PurgeStore : ObservableObject
 
     private PurgeStore()
     {
+        CacheItems.CollectionChanged += (_, _) => _safeEstimate = null;
+        DevItems.CollectionChanged += (_, _) => _safeEstimate = null;
         Settings = AppData.Load<AppSettings>("settings.json");
         History = AppData.Load<HistoryLog>("history.json");
         Settings.ExcludedPaths ??= [];
@@ -107,9 +109,25 @@ public sealed partial class PurgeStore : ObservableObject
     public long LeftoverBytes => OrphanLeftovers.Sum(i => i.Bytes) + CliTools.Sum(i => i.Bytes);
     public long TotalReclaimableBytes => CacheBytes + DevBytes + LargeFileBytes + LeftoverBytes;
     private EdgeActivity _estimatedEdgeActivity = EdgeActivity.Unknown;
-    internal long SafeCacheBytes => CacheItems.Where(IsInAutomaticCleanupEstimate).Sum(i => i.Bytes);
-    internal long SafeDevBytes => DevItems.Where(i => i.IsInAutomaticCleanup).Sum(i => i.Bytes);
-    public long SafeBytes => SafeCacheBytes + SafeDevBytes;
+    private CleanupEstimateResult? _safeEstimate;
+    private CleanupEstimateResult SafeEstimate
+    {
+        get
+        {
+            if (_safeEstimate is { } cached) return cached;
+            var caches = CacheItems.Where(IsInAutomaticCleanupEstimate).ToArray();
+            var dev = DevItems.Where(item => item.IsInAutomaticCleanup).ToArray();
+            var result = caches.Any(item => item.CleanupTargets is null) || dev.Any(item => item.CleanupTargets is null)
+                ? default : CleanupEstimate.Calculate(caches.SelectMany(item => item.CleanupTargets!),
+                    dev.SelectMany(item => item.CleanupTargets!));
+            _safeEstimate = result;
+            return result;
+        }
+    }
+    internal bool SafeEstimateAvailable => SafeEstimate.Available;
+    internal long SafeCacheBytes => SafeEstimate.CacheBytes;
+    internal long SafeDevBytes => SafeEstimate.DevBytes;
+    public long SafeBytes => SafeEstimate.TotalBytes;
     public int SafeCount => CacheItems.Count(IsInAutomaticCleanupEstimate) + DevItems.Count(i => i.IsInAutomaticCleanup);
     internal bool HasAutomaticCleanupCandidates => CacheItems.Any(i => AutomaticCleanupPolicy.Includes(i.Entry))
         || DevItems.Any(i => i.IsInAutomaticCleanup);
@@ -123,6 +141,7 @@ public sealed partial class PurgeStore : ObservableObject
             ? AutomaticCleanupPolicy.CheckEdgeActivity() : EdgeActivity.Idle;
         if (_estimatedEdgeActivity == edgeActivity) return;
         _estimatedEdgeActivity = edgeActivity;
+        _safeEstimate = null;
         OnPropertyChanged(nameof(SafeBytes));
         OnPropertyChanged(nameof(SafeCount));
     }

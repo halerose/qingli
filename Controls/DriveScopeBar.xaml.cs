@@ -21,8 +21,8 @@ public sealed partial class DriveScopeBar : UserControl
         InitializeComponent();
         RefreshIcon.SizeChanged += (_, _) =>
             ElementCompositionPreview.GetElementVisual(RefreshIcon).CenterPoint = new(RefreshIcon.ActualSize / 2, 0);
-        Loaded += (_, _) => { Store.PropertyChanged += OnStoreChanged; Loc.LanguageChanged += Sync; Sync(); };
-        Unloaded += (_, _) => { Store.PropertyChanged -= OnStoreChanged; Loc.LanguageChanged -= Sync; Spin(false); };
+        Loaded += (_, _) => { Store.PropertyChanged += OnStoreChanged; Loc.LanguageChanged += Sync; LiquidMotion.SettingsChanged += OnMotionSettingsChanged; Sync(); };
+        Unloaded += (_, _) => { Store.PropertyChanged -= OnStoreChanged; Loc.LanguageChanged -= Sync; LiquidMotion.SettingsChanged -= OnMotionSettingsChanged; Spin(false); };
     }
 
     private void OnStoreChanged(object? sender, PropertyChangedEventArgs e)
@@ -40,6 +40,11 @@ public sealed partial class DriveScopeBar : UserControl
     }
 
     private bool _spinning;
+#if PURGE_UX_TEST
+    internal bool TestSpinning => _spinning;
+#endif
+
+    private void OnMotionSettingsChanged() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) Sync(); });
 
     private void Spin(bool active)
     {

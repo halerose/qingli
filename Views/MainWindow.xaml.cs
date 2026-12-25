@@ -31,6 +31,9 @@ public sealed partial class MainWindow : Window
         var store = PurgeStore.Shared;
         store.Attach(DispatcherQueue);
         InitializeComponent();
+        RootGrid.Loaded += OnMotionSettingsLoaded;
+        RootGrid.Unloaded += OnMotionSettingsUnloaded;
+        Closed += (_, _) => Controls.LiquidMotion.PrepareForWindowClose();
         ConfigureWindow();
         Controls.LiquidMenu.Connect(BtnOpenRecycleBin, TrashMenu, TrashScopeLabel);
 
@@ -154,11 +157,14 @@ public sealed partial class MainWindow : Window
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_trayIcon is { IsExiting: true }) return;
+        if (_trayIcon is { IsExiting: true }) { Controls.LiquidMotion.PrepareForWindowClose(); return; }
         var cmdArgs = Environment.GetCommandLineArgs();
         if (cmdArgs.Any(a => a.Equals("--selftest", StringComparison.OrdinalIgnoreCase)
             || a.Equals("--screenshots", StringComparison.OrdinalIgnoreCase)))
+        {
+            Controls.LiquidMotion.PrepareForWindowClose();
             return;
+        }
 
         args.Cancel = true;
         _appWindow?.Hide();

@@ -12,6 +12,23 @@ public sealed partial class MainWindow
 {
     private bool _pulsing;
 
+    private void OnMotionSettingsLoaded(object sender, RoutedEventArgs e)
+    {
+        Controls.LiquidMotion.SettingsChanged += OnMotionSettingsChanged;
+        UpdateLogoCleaningState();
+    }
+
+    private void OnMotionSettingsUnloaded(object sender, RoutedEventArgs e)
+    {
+        Controls.LiquidMotion.SettingsChanged -= OnMotionSettingsChanged;
+        PulseLogo(false);
+    }
+
+    private void OnMotionSettingsChanged() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (RootGrid.IsLoaded) UpdateLogoCleaningState();
+    });
+
     private void PulseLogo(bool active)
     {
         if (_pulsing == active) return;

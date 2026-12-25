@@ -82,7 +82,7 @@ public sealed partial class OverviewView : UserControl
     private void UpdateCleanup()
     {
         long safeBytes = Store.SafeBytes;
-        bool showEstimate = Store.HasActiveDrives &&
+        bool showEstimate = Store.SafeEstimateAvailable && Store.HasActiveDrives &&
             (safeBytes > 0 || (Store.CachePhase == ScanPhase.Done && Store.DevPhase == ScanPhase.Done));
         bool emptyBin = Store.AutoEmptyRecycleBin;
         string size = ByteFormatter.Format(safeBytes);
@@ -91,8 +91,8 @@ public sealed partial class OverviewView : UserControl
             : Loc.T("Nettoyage sûr estimé", "Estimated safe cleanup");
         TxtEstimate.Text = showEstimate ? size : "—";
         TxtEmptyWarning.Visibility = emptyBin ? Visibility.Visible : Visibility.Collapsed;
-        TxtEmptyWarning.Text = Loc.T("Les éléments déjà dans la Corbeille des disques sélectionnés seront aussi supprimés définitivement.",
-            "Existing Recycle Bin items on the selected drives will also be permanently deleted.");
+        TxtEmptyWarning.Text = Loc.T("L'estimation exclut les éléments déjà dans la Corbeille des disques sélectionnés, qui seront aussi supprimés définitivement.",
+            "The estimate excludes existing Recycle Bin items on the selected drives, which will also be permanently deleted.");
         BtnCleanSafe.IsBusy = Store.IsCleaning;
         BtnCleanSafe.IsEnabled = Store.HasAutomaticCleanupCandidates && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
         BtnCleanSafe.Role = emptyBin && BtnCleanSafe.IsEnabled ? ButtonRole.Destructive : ButtonRole.Safe;
@@ -162,14 +162,14 @@ public sealed partial class OverviewView : UserControl
         TxtUninstallTitle.Text = Loc.T("Applications & Restes orphelins", "Installed Apps & Leftovers");
         TxtOptTitle.Text = Loc.T("Optimisation & Démarrage", "Optimization & Startup");
         TxtCleanupScopeHint.Text = Loc.T(
-            "Les totaux comprennent des éléments à examiner. Seuls les montants indiqués sont inclus dans le nettoyage en un clic.",
-            "Category totals include items for review. Only the marked amounts count toward one-click cleanup.");
+            "Seuls les montants indiqués comptent pour le nettoyage en un clic. Les chemins communs ne sont comptés qu'une fois, dans une seule catégorie ; les autres éléments sont à examiner.",
+            "Only the marked amounts count toward one-click cleanup. Shared paths are counted once in one category; other items are for review.");
 
-        TxtCachesSubtitle.Text = Store.CacheItems.Count == 0
+        TxtCachesSubtitle.Text = Store.CacheItems.Count == 0 || !Store.SafeEstimateAvailable
             ? Store.CacheSubtitle : SafeEstimate(Store.CacheItems.Count, Store.SafeCacheBytes);
         ShowAmount(TxtCachesSize, TxtCachesPercent, Store.CacheBytes, Store.CachePhase);
 
-        TxtDevSubtitle.Text = Store.DevItems.Count == 0
+        TxtDevSubtitle.Text = Store.DevItems.Count == 0 || !Store.SafeEstimateAvailable
             ? Store.DevSubtitle : SafeEstimate(Store.DevItems.Count, Store.SafeDevBytes);
         ShowAmount(TxtDevSize, TxtDevPercent, Store.DevBytes, Store.DevPhase);
 
@@ -195,7 +195,7 @@ public sealed partial class OverviewView : UserControl
         static string SafeEstimate(int count, long bytes)
         {
             var size = ByteFormatter.Format(bytes);
-            return Loc.Format($"{count} éléments · {size} inclus dans le nettoyage en un clic", $"{count} items · {size} in one-click cleanup");
+            return Loc.Format($"{count} éléments · {size} comptés dans l'estimation", $"{count} items · {size} counted in the estimate");
         }
 
         void ShowAmount(TextBlock size, TextBlock percent, long bytes, ScanPhase phase)

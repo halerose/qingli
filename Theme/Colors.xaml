@@ -34,8 +34,12 @@
         <GradientStop Color="#07000000" Offset="0.68"/>
         <GradientStop Color="#A0FFFFFF" Offset="1"/>
       </LinearGradientBrush>
-      <SolidColorBrush x:Key="GlassSwitchOn" Color="#A0000000"/>
-      <SolidColorBrush x:Key="GlassSwitchOff" Color="#33000000"/>
+      <SolidColorBrush x:Key="GlassSwitchOn" Color="#303030"/>
+      <SolidColorBrush x:Key="GlassSwitchOff" Color="#6F6F6F"/>
+      <SolidColorBrush x:Key="GlassSwitchBorderOn" Color="#303030"/>
+      <SolidColorBrush x:Key="GlassSwitchBorderOff" Color="#6F6F6F"/>
+      <SolidColorBrush x:Key="GlassSwitchKnobOn" Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="GlassSwitchKnobOff" Color="#FFFFFF"/>
       <Color x:Key="GlassReflection">#65FFFFFF</Color>
       <SolidColorBrush x:Key="TextPrimary" Color="#2E2D2B"/>
       <SolidColorBrush x:Key="TextSecondary" Color="#64625E"/>
@@ -126,8 +130,12 @@
         <GradientStop Color="#08FFFFFF" Offset="0.68"/>
         <GradientStop Color="#49FFFFFF" Offset="1"/>
       </LinearGradientBrush>
-      <SolidColorBrush x:Key="GlassSwitchOn" Color="#8AFFFFFF"/>
-      <SolidColorBrush x:Key="GlassSwitchOff" Color="#30FFFFFF"/>
+      <SolidColorBrush x:Key="GlassSwitchOn" Color="#E6E6E6"/>
+      <SolidColorBrush x:Key="GlassSwitchOff" Color="#525252"/>
+      <SolidColorBrush x:Key="GlassSwitchBorderOn" Color="#E6E6E6"/>
+      <SolidColorBrush x:Key="GlassSwitchBorderOff" Color="#BEBEBE"/>
+      <SolidColorBrush x:Key="GlassSwitchKnobOn" Color="#202020"/>
+      <SolidColorBrush x:Key="GlassSwitchKnobOff" Color="#FFFFFF"/>
       <Color x:Key="GlassReflection">#2BFFFFFF</Color>
       <SolidColorBrush x:Key="TextPrimary" Color="#ECEAE6"/>
       <SolidColorBrush x:Key="TextSecondary" Color="#A6A39D"/>
@@ -204,7 +212,11 @@
       <SolidColorBrush x:Key="GlassSegment" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="GlassWell" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="GlassSwitchOn" Color="{ThemeResource SystemColorHighlightColor}"/>
-      <SolidColorBrush x:Key="GlassSwitchOff" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="GlassSwitchOff" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="GlassSwitchBorderOn" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="GlassSwitchBorderOff" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="GlassSwitchKnobOn" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+      <SolidColorBrush x:Key="GlassSwitchKnobOff" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <Color x:Key="GlassReflection">Transparent</Color>
     </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>

@@ -98,6 +98,8 @@
                 <VisualState x:Name="On">
                   <VisualState.Setters>
                     <Setter Target="SwitchKnobBounds.Fill" Value="{ThemeResource GlassSwitchOn}"/>
+                    <Setter Target="SwitchKnobBounds.Stroke" Value="{ThemeResource GlassSwitchBorderOn}"/>
+                    <Setter Target="Knob.Background" Value="{ThemeResource GlassSwitchKnobOn}"/>
                   </VisualState.Setters>
                   <Storyboard>
                     <DoubleAnimation Storyboard.TargetName="KnobTranslateTransform" Storyboard.TargetProperty="X" To="18" Duration="0"/>
@@ -108,22 +110,17 @@
             </VisualStateManager.VisualStateGroups>
             <Grid Width="40" Height="22" HorizontalAlignment="Left" IsHitTestVisible="False">
               <Rectangle x:Name="SwitchKnobBounds" Width="40" Height="22" RadiusX="11" RadiusY="11"
-                         Fill="{ThemeResource GlassSwitchOff}"/>
+                         Fill="{ThemeResource GlassSwitchOff}" Stroke="{ThemeResource GlassSwitchBorderOff}" StrokeThickness="1"/>
               <!-- The same knob handles taps, keyboard changes and dragging. -->
               <Grid x:Name="SwitchKnob" HorizontalAlignment="Left" Width="22" Height="22">
                 <Grid.RenderTransform>
                   <TranslateTransform x:Name="KnobTranslateTransform"/>
                 </Grid.RenderTransform>
-                <Border x:Name="Knob" Margin="2" CornerRadius="9" RenderTransformOrigin=".5,.5">
+                <Border x:Name="Knob" Margin="2" CornerRadius="9" RenderTransformOrigin=".5,.5"
+                        Background="{ThemeResource GlassSwitchKnobOff}">
                   <Border.RenderTransform>
                     <ScaleTransform x:Name="KnobScale"/>
                   </Border.RenderTransform>
-                  <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                      <GradientStop Color="White" Offset="0"/>
-                      <GradientStop Color="#DBFFFFFF" Offset="1"/>
-                    </LinearGradientBrush>
-                  </Border.Background>
                 </Border>
               </Grid>
             </Grid>

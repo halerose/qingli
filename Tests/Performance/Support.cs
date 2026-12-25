@@ -1,4 +1,5 @@
 using PurgeWin.Models;
+using PurgeWin.Services;
 
 namespace PurgeWin.Models
 {
@@ -8,6 +9,7 @@ namespace PurgeWin.Models
         public required IReadOnlyList<string> Paths { get; init; }
         public required long Bytes { get; init; }
         public required DateTime LastModified { get; init; }
+        internal IReadOnlyList<CleanupTargetSize>? CleanupTargets { get; init; }
         public string Title => Entry.DisplayName;
     }
 }

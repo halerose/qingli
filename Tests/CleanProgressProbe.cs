@@ -24,6 +24,8 @@ public sealed partial class MainWindow
             await Task.Delay(500);
             Loc.SetLanguage("zh");
             VerifySafeCleanEstimate(store, Check);
+            await VerifyLiquidSwitchAsync(Check);
+            await VerifyMotionSettingsAsync(store, Check);
 
             if (Environment.GetEnvironmentVariable("PURGE_GUIDE_TEST_DRIVE") is { Length: > 0 } guideDrive)
             {
@@ -69,11 +71,13 @@ public sealed partial class MainWindow
             store.TrashBytes = 640_000_000;
             store.LastScan = DateTime.Now;
             store.CacheItems.Add(new() { Entry = new() { Key = "fixture-safe", Tag = "safe" },
-                Paths = [], Bytes = 5_000_000_000, LastModified = DateTime.Now });
+                Paths = [], Bytes = 5_000_000_000, LastModified = DateTime.Now,
+                CleanupTargets = [new(@"C:\fixture-cache", 5_000_000_000)] });
             store.CacheItems.Add(new() { Entry = new() { Key = "fixture-manual", Tag = "safe", ManualOnly = true },
                 Paths = [], Bytes = 2_500_000_000, LastModified = DateTime.Now });
             store.DevItems.Add(new() { Id = "fixture-cache", Title = "Cache", Subtitle = "", Explanation = "", Paths = [],
-                Bytes = 4_800_000_000, LastModified = DateTime.Now, Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache });
+                Bytes = 4_800_000_000, LastModified = DateTime.Now, Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache,
+                CleanupTargets = [new(@"C:\fixture-dev", 4_800_000_000)] });
             store.DevItems.Add(new() { Id = "fixture-project", Title = "Project", Subtitle = "", Explanation = "", Paths = [],
                 Bytes = 6_400_000_000, LastModified = DateTime.Now, Level = SafetyLevel.Safe, Section = DevSectionKind.ProjectArtifact });
             for (int i = 0; i < 2; i++)
@@ -426,16 +430,22 @@ public sealed partial class MainWindow
         var warning = (TextBlock)overview.FindName("TxtEmptyWarning");
         var safeCache = new CacheItem
         {
-            Entry = new() { Tag = "safe" }, Paths = [], Bytes = 3_500_000_000, LastModified = DateTime.Now
+            Entry = new() { Tag = "safe" }, Paths = [], Bytes = 3_500_000_000, LastModified = DateTime.Now,
+            CleanupTargets = [new(@"C:\test-cache", 3_500_000_000)]
         };
         var shader = new CacheItem { Entry = CacheCatalog.Entries.Single(entry => entry.Key == "gpu-driver-cache"),
             Paths = [], Bytes = 800_000_000, LastModified = DateTime.Now };
         var safeDev = new DevItem { Id = "safe-dev", Title = "Safe dev cache", Subtitle = "", Explanation = "",
             Paths = [], Bytes = 400_000_000, LastModified = DateTime.Now,
-            Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache };
+            Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache,
+            CleanupTargets = [new(@"C:\test-dev", 400_000_000)] };
         var project = new DevItem { Id = "project", Title = "Project", Subtitle = "", Explanation = "",
             Paths = [], Bytes = 6_400_000_000, LastModified = DateTime.Now,
             Level = SafetyLevel.Safe, Section = DevSectionKind.ProjectArtifact };
+        var overlappingDev = new DevItem { Id = "overlap", Title = "Overlapping cache", Subtitle = "", Explanation = "",
+            Paths = [], Bytes = 900_000_000, LastModified = DateTime.Now,
+            Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache,
+            CleanupTargets = [new(@"C:\test-cache\NuGetScratch", 900_000_000)] };
         bool wasAutoEmpty = store.AutoEmptyRecycleBin;
         var cachePhase = store.CachePhase;
         var devPhase = store.DevPhase;
@@ -453,40 +463,54 @@ public sealed partial class MainWindow
                 "The cache row excludes manual shaders from its safe amount but preserves the category total");
             store.SetAutoEmptyRecycleBin(true);
             check(Equals(button.Content, "清理并清空回收站") && estimate.Text == "3.5 GB"
-                && warning.Visibility == Visibility.Visible && warning.Text.Contains("永久删除")
+                && warning.Visibility == Visibility.Visible && warning.Text.Contains("估算不含") && warning.Text.Contains("永久删除")
                 && AutomationProperties.GetName(button) == "清理并清空回收站（3.5 GB）",
                 "Auto-empty keeps the estimate and warns about permanent deletion in Chinese");
             Loc.SetLanguage("en");
             check(Equals(button.Content, "Clean + empty Recycle Bin") && estimate.Text == "3.5 GB"
-                && warning.Text.Contains("permanently deleted")
+                && warning.Text.Contains("estimate excludes") && warning.Text.Contains("permanently deleted")
                 && AutomationProperties.GetName(button) == "Clean + empty Recycle Bin (3.5 GB)", "Auto-empty estimate in English");
             Loc.SetLanguage("fr");
             check(Equals(button.Content, "Nettoyer + vider la Corbeille") && estimate.Text == "3,5 Go"
-                && warning.Text.Contains("définitivement")
+                && warning.Text.Contains("estimation exclut") && warning.Text.Contains("définitivement")
                 && AutomationProperties.GetName(button) == "Nettoyer + vider la Corbeille (3,5 Go)", "Auto-empty estimate in French");
             store.DevItems.Add(safeDev);
             store.DevItems.Add(project);
             store.RefreshAllFilteredViews();
             Loc.SetLanguage("zh");
             check(estimate.Text == "3.9 GB" && ((TextBlock)overview.FindName("TxtDevSize")).Text == "6.8 GB"
-                && ((TextBlock)overview.FindName("TxtDevSubtitle")).Text.Contains("400 MB 纳入一键清理")
-                && ((TextBlock)overview.FindName("TxtCleanupScopeHint")).Text.Contains("需要审阅"),
+                && ((TextBlock)overview.FindName("TxtDevSubtitle")).Text.Contains("400 MB 计入估算")
+                && ((TextBlock)overview.FindName("TxtCleanupScopeHint")).Text.Contains("重叠路径"),
                 "Overview separates a larger dev category from the amount in one-click cleanup");
             Loc.SetLanguage("en");
-            check(((TextBlock)overview.FindName("TxtDevSubtitle")).Text.Contains("in one-click cleanup")
-                && ((TextBlock)overview.FindName("TxtCleanupScopeHint")).Text.Contains("items for review"),
+            check(((TextBlock)overview.FindName("TxtDevSubtitle")).Text.Contains("counted in the estimate")
+                && ((TextBlock)overview.FindName("TxtCleanupScopeHint")).Text.Contains("items are for review"),
                 "The scope distinction is visible in English");
             Loc.SetLanguage("fr");
-            check(((TextBlock)overview.FindName("TxtDevSubtitle")).Text.Contains("nettoyage en un clic")
+            check(((TextBlock)overview.FindName("TxtDevSubtitle")).Text.Contains("comptés dans l'estimation")
                 && ((TextBlock)overview.FindName("TxtCleanupScopeHint")).Text.Contains("à examiner"),
                 "The scope distinction is visible in French");
+            store.DevItems.Add(overlappingDev);
+            store.RefreshAllFilteredViews();
+            Loc.SetLanguage("zh");
+            check(estimate.Text == "3.9 GB" && ((TextBlock)overview.FindName("TxtDevSize")).Text == "7.7 GB"
+                && ((TextBlock)overview.FindName("TxtDevSubtitle")).Text.Contains("400 MB 计入估算")
+                && ((TextBlock)overview.FindName("TxtCleanupScopeHint")).Text.Contains("重叠路径只在一个类别中计一次"),
+                "Shared paths are included once and the category contributions match the total");
             store.DevItems.Remove(safeDev);
             store.DevItems.Remove(project);
+            store.DevItems.Remove(overlappingDev);
             store.RefreshAllFilteredViews();
             store.CacheItems.Remove(safeCache);
+            store.RefreshAllFilteredViews();
             Loc.SetLanguage("zh");
             check(estimate.Text == "—" && !button.IsEnabled && AutomationProperties.GetName(button) == "清理并清空回收站",
                 "Estimate is unavailable before scanning");
+            var incomplete = new CacheItem { Entry = new() { Tag = "safe" }, Paths = [], Bytes = 100, LastModified = DateTime.Now };
+            store.CacheItems.Add(incomplete);
+            store.RefreshAllFilteredViews();
+            check(estimate.Text == "—", "Missing target measurements never produce a misleading estimate");
+            store.CacheItems.Remove(incomplete);
             store.CachePhase = ScanPhase.Done;
             store.DevPhase = ScanPhase.Done;
             check(estimate.Text == "0 KB" && !button.IsEnabled && AutomationProperties.GetName(button) == "清理并清空回收站（0 KB）",
@@ -498,10 +522,88 @@ public sealed partial class MainWindow
             store.CacheItems.Remove(shader);
             store.DevItems.Remove(safeDev);
             store.DevItems.Remove(project);
+            store.DevItems.Remove(overlappingDev);
             store.CachePhase = cachePhase;
             store.DevPhase = devPhase;
             store.SetAutoEmptyRecycleBin(wasAutoEmpty);
             Loc.SetLanguage("zh");
+        }
+    }
+
+    private async Task VerifyLiquidSwitchAsync(Action<bool, string> check)
+    {
+        var toggle = new ToggleSwitch { Style = (Style)Application.Current.Resources["LiquidSwitch"], OnContent = "", OffContent = "" };
+        RootGrid.Children.Add(toggle);
+        try
+        {
+            foreach (var theme in new[] { ElementTheme.Light, ElementTheme.Dark })
+            {
+                toggle.RequestedTheme = theme;
+                foreach (bool isOn in new[] { false, true })
+                {
+                    toggle.IsOn = isOn;
+                    await Task.Delay(400);
+                    var template = (FrameworkElement)VisualTreeHelper.GetChild(toggle, 0);
+                    var track = (Microsoft.UI.Xaml.Shapes.Rectangle)template.FindName("SwitchKnobBounds");
+                    var knob = (Border)template.FindName("Knob");
+                    uint trackColor = (theme, isOn) switch
+                    {
+                        (ElementTheme.Light, true) => 0x303030,
+                        (ElementTheme.Light, false) => 0x6F6F6F,
+                        (ElementTheme.Dark, true) => 0xE6E6E6,
+                        _ => 0x525252
+                    };
+                    uint knobColor = theme == ElementTheme.Dark && isOn ? 0x202020u : 0xFFFFFFu;
+                    check(((SolidColorBrush)track.Fill).Color == Theme.ThemeBrushes.FromHex(trackColor)
+                        && ((SolidColorBrush)knob.Background).Color == Theme.ThemeBrushes.FromHex(knobColor),
+                        $"{theme} liquid switch renders its {(isOn ? "on" : "off")} track and knob colors");
+                }
+            }
+        }
+        finally { RootGrid.Children.Remove(toggle); }
+    }
+
+    private async Task VerifyMotionSettingsAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var scopeBar = ((Grid)VisualTreeHelper.GetParent(DetailHost)).Children.OfType<Controls.DriveScopeBar>().Single();
+        var oldPhase = store.CachePhase;
+        var oldTab = store.SelectedTab;
+        try
+        {
+            check(Controls.LiquidMotion.TestHasAnimationNotifications && Controls.LiquidMotion.TestHasContrastNotifications,
+                "Windows animation and desktop high-contrast notifications are subscribed");
+            Controls.LiquidMotion.TestEnabledOverride = true;
+            store.CachePhase = ScanPhase.Scanning;
+            store.SelectedTab = AppTab.AppCaches;
+            UpdateLogoCleaningState();
+            await Task.Delay(150);
+            check(_pulsing && scopeBar.TestSpinning, "Scanning starts both motion effects when animations are enabled");
+            Controls.LiquidMotion.TestEnabledOverride = false;
+            Controls.LiquidMotion.TestNotifySettingsChanged();
+            await Task.Delay(150);
+            check(!_pulsing && !scopeBar.TestSpinning, "Changing motion settings stops both running effects");
+            Controls.LiquidMotion.TestEnabledOverride = true;
+            Controls.LiquidMotion.TestNotifySettingsChanged();
+            await Task.Delay(150);
+            check(_pulsing && scopeBar.TestSpinning, "Motion resumes during the same scan when settings allow it");
+
+            int listeners = Controls.LiquidMotion.TestSubscriberCount;
+            var extra = new Controls.DriveScopeBar();
+            RootGrid.Children.Add(extra);
+            await Task.Delay(150);
+            bool attached = Controls.LiquidMotion.TestSubscriberCount == listeners + 1;
+            RootGrid.Children.Remove(extra);
+            await Task.Delay(150);
+            check(attached && Controls.LiquidMotion.TestSubscriberCount == listeners,
+                "Unloading a scope bar removes its motion settings subscription");
+        }
+        finally
+        {
+            Controls.LiquidMotion.TestEnabledOverride = null;
+            store.CachePhase = oldPhase;
+            store.SelectedTab = oldTab;
+            Controls.LiquidMotion.TestNotifySettingsChanged();
+            UpdateLogoCleaningState();
         }
     }
 
@@ -1022,7 +1124,8 @@ public sealed partial class MainWindow
             store.CacheItems.Clear();
             store.DevItems.Clear();
             foreach (var entry in entries)
-                store.CacheItems.Add(new CacheItem { Entry = entry, Paths = entry.Paths, Bytes = 80_000, LastModified = DateTime.Now });
+                store.CacheItems.Add(new CacheItem { Entry = entry, Paths = entry.Paths, Bytes = 80_000, LastModified = DateTime.Now,
+                    CleanupTargets = [new(entry.Paths[0], 80_000)] });
             store.SetAutoEmptyRecycleBin(false);
             AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Running;
             store.RefreshAutomaticCleanupEstimate();

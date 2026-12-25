@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
+using PurgeWin.Services;
 
 namespace PurgeWin.Models;
 
@@ -15,6 +16,7 @@ public sealed partial class CacheItem : ObservableObject
     public required IReadOnlyList<string> Paths { get; init; }
     public required long Bytes { get; init; }
     public required DateTime LastModified { get; init; }
+    internal IReadOnlyList<CleanupTargetSize>? CleanupTargets { get; init; }
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
 
