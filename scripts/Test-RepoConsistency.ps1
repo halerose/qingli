@@ -179,8 +179,7 @@ if ($readmeCounts.Count -eq 3) {
 $markdownPaths = @(
     (Join-Path $repoRoot 'README.md'),
     (Join-Path $repoRoot 'README.zh-CN.md'),
-    (Join-Path $repoRoot 'README.fr.md'),
-    (Join-Path $repoRoot 'AGENTS.md')
+    (Join-Path $repoRoot 'README.fr.md')
 )
 $docsRoot = Join-Path $repoRoot 'docs'
 if (Test-Path -LiteralPath $docsRoot -PathType Container) {

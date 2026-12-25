@@ -39,3 +39,23 @@ $RECYCLE.BIN/
 
 #docs
 tasks/
+
+# Local AI assistant instructions and configuration
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+CODEX.md
+.cursorrules
+.cursor*
+.claude*
+.agents*
+.codex*
+.windsurf*
+.aider*
+.clinerules*
+.roomodes
+.roo/
+.github/copilot-instructions.md
+.github/instructions/
+.github/prompts/
+.github/agents/
