@@ -40,30 +40,9 @@ public static class CacheScanner
             .ToList();
         if (paths.Count == 0) return null;
 
-        long bytes = 0;
-        var newest = DateTime.MinValue;
-        foreach (var path in paths)
-        {
-            token.ThrowIfCancellationRequested();
-            if (entry.CleanMode == CleanMode.Contents)
-            {
-                foreach (var child in FolderSizing.AgedChildren(path, entry.MinAgeHours))
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (!scope.CanDelete(child.FullName)) continue;
-                    bytes += FolderSizing.MeasureEntry(child);
-                    if (child.LastWriteTime > newest) newest = child.LastWriteTime;
-                }
-            }
-            else
-            {
-                var (b, m) = FolderSizing.Measure(path, token);
-                bytes += b;
-                if (m > newest) newest = m;
-            }
-        }
+        var (bytes, newest, cleanupTargets) = CleanupEstimate.MeasureCacheTargets(entry, paths, scope, token);
         // Empty locations are not worth a row.
         if (bytes < 64 * 1024) return null;
-        return new CacheItem { Entry = entry, Paths = paths, Bytes = bytes, LastModified = newest };
+        return new CacheItem { Entry = entry, Paths = paths, Bytes = bytes, LastModified = newest, CleanupTargets = cleanupTargets };
     }
 }

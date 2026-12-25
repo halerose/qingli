@@ -119,11 +119,13 @@ public static class DevScanner
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 if (paths.Count == 0) continue;
                 long bytes = 0;
+                var cleanupTargets = new List<CleanupTargetSize>();
                 var newest = DateTime.MinValue;
                 foreach (var p in paths)
                 {
                     var (b, m) = FolderSizing.Measure(p, token);
                     bytes += b;
+                    cleanupTargets.Add(new(p, b));
                     if (m > newest) newest = m;
                 }
                 if (bytes < 64 * 1024) continue;
@@ -131,7 +133,7 @@ public static class DevScanner
                 {
                     Id = spec.Id, Title = spec.TitleFr, TitleEn = spec.TitleEn, Subtitle = paths[0],
                     Explanation = spec.ExplainFr, ExplanationEn = spec.ExplainEn,
-                    Paths = paths, Bytes = bytes, LastModified = newest, Level = spec.Level,
+                    Paths = paths, Bytes = bytes, LastModified = newest, CleanupTargets = cleanupTargets, Level = spec.Level,
                     Section = DevSectionKind.GlobalCache, Icon = spec.Icon,
                 });
             }

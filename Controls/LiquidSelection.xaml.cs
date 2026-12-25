@@ -1,0 +1,244 @@
+using System.Diagnostics;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
+using Microsoft.UI.Xaml.Controls.Primitives;
+
+namespace PurgeWin.Controls;
+
+public enum LiquidKind { Segment, Navigation }
+
+/// A single selection surface in the same scrolling space as the controls it follows.
+public sealed partial class LiquidSelection : UserControl
+{
+    private FrameworkElement? _target;
+    private Rect _from, _current, _end;
+    private (double Stretch, double Shift, double Extra) _shape, _initialShape;
+    private long _start;
+    private bool _moving;
+    private readonly BezierSegment[] _curves;
+    private long _pressToken;
+
+    public LiquidKind Kind { get; set; }
+
+    public LiquidSelection()
+    {
+        InitializeComponent();
+        _pressHandler = OnPointerDown;
+        _moveHandler = OnPointerMoved;
+        _curves = Outline.Segments.Cast<BezierSegment>().ToArray();
+        Loaded += OnLoaded;
+        SizeChanged += (_, _) => Align(false);
+        Unloaded += (_, _) =>
+        {
+            TrackItems(null);
+            ResetSurface();
+        };
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        Marker.Style = (Style)Resources[Kind == LiquidKind.Navigation ? "NavigationLens" : "SegmentLens"];
+        Align(false);
+    }
+
+    private void FollowPointer(object sender, PointerRoutedEventArgs args)
+    {
+        if (_moving || !LiquidMotion.Enabled || _end.Width <= 0) return;
+        var point = args.GetCurrentPoint(_target).Position;
+        Light.Center = Light.GradientOrigin = new Point(
+            Math.Clamp(point.X / _end.Width, 0, 1), Math.Clamp(point.Y / _end.Height, 0, 1));
+        Reflection.Opacity = .65;
+    }
+
+    private void ClearReflection(object sender, PointerRoutedEventArgs args) => Reflection.Opacity = 0;
+
+    public void Select(FrameworkElement? target)
+    {
+        if (_target == target) return;
+        if (_target is Button { Content: string } previous)
+            previous.FontWeight = Microsoft.UI.Text.FontWeights.Normal;
+        if (target is Button { Content: string } selected)
+            selected.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        if (_target != null)
+        {
+            if (_target is Button previousButton)
+                previousButton.UnregisterPropertyChangedCallback(ButtonBase.IsPressedProperty, _pressToken);
+            _target.Loaded -= TargetLoaded;
+            _target.SizeChanged -= TargetResized;
+            _target.PointerMoved -= FollowPointer;
+            _target.PointerExited -= ClearReflection;
+        }
+        Reflection.Opacity = 0;
+        HideHover();
+        _target = target;
+        if (target == null)
+        {
+            ResetSurface();
+            return;
+        }
+        if (target is Button button)
+            _pressToken = button.RegisterPropertyChangedCallback(ButtonBase.IsPressedProperty, PressChanged);
+        target.Loaded += TargetLoaded;
+        target.SizeChanged += TargetResized;
+        target.PointerMoved += FollowPointer;
+        target.PointerExited += ClearReflection;
+        Align(true);
+    }
+
+    private void PressChanged(DependencyObject sender, DependencyProperty property)
+    {
+        if (sender is not Button button || !IsLoaded) return;
+        LiquidMotion.Scale(Marker, button.IsPressed ? .96f : 1, button.IsPressed ? 115 : 220,
+            button.IsPressed ? 0 : 1.016f);
+    }
+
+    private void TargetLoaded(object sender, RoutedEventArgs e) => Align(true);
+    private void TargetResized(object sender, SizeChangedEventArgs e) => Align(e.PreviousSize.Width == 0);
+
+    private void Align(bool animate)
+    {
+        if (!IsLoaded || _target is not { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 }) return;
+        TrackItems(VisualTreeHelper.GetParent(_target) as Panel);
+        var p = _target.TransformToVisual(this).TransformPoint(default);
+        Move(new Rect(p.X, p.Y, _target.ActualWidth, _target.ActualHeight), animate);
+    }
+
+    private void Move(Rect box, bool animate)
+    {
+        if (_end.Equals(box)) return;
+        _end = box;
+        Marker.Width = box.Width;
+        Marker.Height = box.Height;
+        Marker.CornerRadius = new CornerRadius(Math.Min(box.Width, box.Height) / 2);
+        // A count or font-weight change can resize a tab during the transfer.
+        if (_moving && !animate) return;
+        _from = _current;
+        _initialShape = _shape;
+        if (!animate || _from.Width == 0 || !LiquidMotion.Enabled)
+        {
+            Settle();
+            return;
+        }
+
+        // Retarget an interrupted animation from the last displayed position.
+        if (Kind == LiquidKind.Segment)
+        {
+            Marker.Opacity = 0;
+            Transfer.Visibility = Visibility.Visible;
+        }
+        _start = Stopwatch.GetTimestamp();
+        if (!_moving) CompositionTarget.Rendering += Render;
+        _moving = true;
+        Render(null, null);
+    }
+
+    private void Render(object? sender, object? args)
+    {
+        if (!_moving) return;
+        double duration = Kind == LiquidKind.Navigation ? 360 : 440;
+        double t = Stopwatch.GetElapsedTime(_start).TotalMilliseconds / duration;
+        if (t >= 1 || !LiquidMotion.Enabled) Settle();
+        else if (Kind == LiquidKind.Navigation) Glide(t);
+        else Morph(t);
+    }
+
+    private void Stop()
+    {
+        if (_moving) CompositionTarget.Rendering -= Render;
+        _moving = false;
+        _shape = default;
+    }
+
+    private void ResetSurface()
+    {
+        Stop();
+        _current = _end = default;
+        Reflection.Opacity = 0;
+        Transfer.Visibility = Visibility.Collapsed;
+        Marker.Opacity = 0;
+    }
+
+    private void Settle()
+    {
+        Stop();
+        Transfer.Visibility = Visibility.Collapsed;
+        Place(_end);
+        Marker.Opacity = 1;
+    }
+
+    private void Place(Rect box)
+    {
+        _current = box;
+        Position.TranslateX = box.X;
+        Position.TranslateY = box.Y;
+        Position.ScaleX = box.Width / _end.Width;
+        Position.ScaleY = box.Height / _end.Height;
+    }
+
+    private static double CenterX(Rect r) => r.X + r.Width / 2;
+    private static double CenterY(Rect r) => r.Y + r.Height / 2;
+    private static double Mix(double a, double b, double f) => a + (b - a) * f;
+
+    private static double Smooth(double t) => LiquidEasing.Smooth(t);
+
+    // One small, distance-limited overshoot, with the lens kept intact.
+    private void Glide(double t)
+    {
+        double dx = CenterX(_end) - CenterX(_from), dy = CenterY(_end) - CenterY(_from);
+        double glide = 1 - Math.Pow(1 - Math.Min(1, t / .72), 3);
+        double bounce = Math.Sin(Math.PI * Smooth((t - .34) / .66));
+        double progress = glide + Math.Min(.055, 3 / Math.Max(1, Math.Sqrt(dx * dx + dy * dy))) * bounce;
+        double w = Mix(_from.Width, _end.Width, glide) * (1 + Math.Min(.052, 3 / _end.Width) * bounce);
+        double h = Mix(_from.Height, _end.Height, glide) * (1 + .065 * bounce);
+        Place(new Rect(CenterX(_from) + dx * progress - w / 2, CenterY(_from) + dy * progress - h / 2, w, h));
+    }
+
+    // The front edge leads, the tail catches up. A single unbroken perimeter
+    // keeps the translucent fill uniform, including during a rapid reversal.
+    private void Morph(double t)
+    {
+        double dx = CenterX(_end) - CenterX(_from);
+        double f = Smooth(t / .91);
+        double h = Mix(_from.Height, _end.Height, f);
+        // Preserve the waist and both end caps on reversal. Keep extra width
+        // separate so repeated clicks cannot stretch the surface indefinitely.
+        double lead = Smooth(t / .36);
+        double tail = 1 - Smooth((t - .55) / .43);
+        double stretch = Mix(_initialShape.Stretch, Math.Min(1, Math.Abs(dx) / h), lead) * tail;
+        double shift = Mix(_initialShape.Shift, Math.Clamp(dx / h, -1, 1) * (1 - 2 * f) * .23, lead) * tail;
+        double extra = Mix(_initialShape.Extra, Math.Min(h * 1.15, Math.Abs(dx) * .28), lead) * tail;
+        _shape = (stretch, shift, extra);
+        double w = Mix(_from.Width - _initialShape.Extra, _end.Width, f) + extra;
+        double x = CenterX(_from) + dx * f - w / 2;
+        double y = Mix(CenterY(_from), CenterY(_end), f);
+        _current = new Rect(x, y - h / 2, w, h);
+        TransferPosition.X = x + .5;
+        TransferPosition.Y = y;
+        double r = (h - 1) / 2;
+        double left = r * (1 - Math.Max(0, shift)), right = r * (1 + Math.Min(0, shift));
+        double waist = r * (1 - .36 * stretch);
+        double end = w - 1, mid = end / 2;
+        double a = (mid - left) * .48, b = (mid - right) * .48;
+        const double k = .55228475; // quarter-circle cubic handles
+        Outline.StartPoint = default;
+        Curve(0, 0, -k*left, (1-k)*left, -left, left, -left);
+        Curve(1, left+a, -left, mid-a, -waist, mid, -waist);
+        Curve(2, mid+b, -waist, end-right-b, -right, end-right, -right);
+        Curve(3, end-(1-k)*right, -right, end, -k*right, end, 0);
+        Curve(4, end, k*right, end-(1-k)*right, right, end-right, right);
+        Curve(5, end-right-b, right, mid+b, waist, mid, waist);
+        Curve(6, mid-a, waist, left+a, left, left, left);
+        Curve(7, (1-k)*left, left, 0, k*left, 0, 0);
+    }
+
+    private void Curve(int index, double x1, double y1, double x2, double y2, double x3, double y3)
+    {
+        var segment = _curves[index];
+        segment.Point1 = new Point(x1, y1);
+        segment.Point2 = new Point(x2, y2);
+        segment.Point3 = new Point(x3, y3);
+    }
+}

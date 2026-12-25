@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
@@ -17,8 +19,10 @@ public sealed partial class DriveScopeBar : UserControl
     public DriveScopeBar()
     {
         InitializeComponent();
-        Loaded += (_, _) => { Store.PropertyChanged += OnStoreChanged; Loc.LanguageChanged += Sync; Sync(); };
-        Unloaded += (_, _) => { Store.PropertyChanged -= OnStoreChanged; Loc.LanguageChanged -= Sync; };
+        RefreshIcon.SizeChanged += (_, _) =>
+            ElementCompositionPreview.GetElementVisual(RefreshIcon).CenterPoint = new(RefreshIcon.ActualSize / 2, 0);
+        Loaded += (_, _) => { Store.PropertyChanged += OnStoreChanged; Loc.LanguageChanged += Sync; LiquidMotion.SettingsChanged += OnMotionSettingsChanged; Sync(); };
+        Unloaded += (_, _) => { Store.PropertyChanged -= OnStoreChanged; Loc.LanguageChanged -= Sync; LiquidMotion.SettingsChanged -= OnMotionSettingsChanged; Spin(false); };
     }
 
     private void OnStoreChanged(object? sender, PropertyChangedEventArgs e)
@@ -33,6 +37,33 @@ public sealed partial class DriveScopeBar : UserControl
                 else q.TryEnqueue(Sync);
             }
         }
+    }
+
+    private bool _spinning;
+#if PURGE_UX_TEST
+    internal bool TestSpinning => _spinning;
+#endif
+
+    private void OnMotionSettingsChanged() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) Sync(); });
+
+    private void Spin(bool active)
+    {
+        if (active == _spinning) return;
+        _spinning = active;
+        var visual = ElementCompositionPreview.GetElementVisual(RefreshIcon);
+        if (!active)
+        {
+            visual.StopAnimation("RotationAngleInDegrees");
+            visual.RotationAngleInDegrees = 0;
+            return;
+        }
+
+        var turn = visual.Compositor.CreateScalarKeyFrameAnimation();
+        turn.Duration = TimeSpan.FromMilliseconds(750);
+        turn.IterationBehavior = AnimationIterationBehavior.Forever;
+        turn.InsertKeyFrame(0, 0);
+        turn.InsertKeyFrame(1, 360, visual.Compositor.CreateLinearEasingFunction());
+        visual.StartAnimation("RotationAngleInDegrees", turn);
     }
 
     private void Sync()
@@ -55,6 +86,7 @@ public sealed partial class DriveScopeBar : UserControl
             StopButton.Visibility = Store.IsScanning ? Visibility.Visible : Visibility.Collapsed;
             ScanRing.Visibility = Store.IsScanning ? Visibility.Visible : Visibility.Collapsed;
             ScanRing.IsActive = Store.IsScanning;
+            Spin(IsLoaded && Visibility == Visibility.Visible && Store.IsScanning && LiquidMotion.Enabled);
             AutomationProperties.SetName(DrivePicker, Loc.T("Disque affiché dans toutes les analyses", "Drive shown in all scans"));
             AutomationProperties.SetName(RefreshButton, Loc.T("Actualiser les disques et analyser ce périmètre", "Refresh drives and scan this scope"));
             ToolTipService.SetToolTip(RefreshButton, Loc.T("Actualiser les disques et les résultats", "Refresh drives and results"));

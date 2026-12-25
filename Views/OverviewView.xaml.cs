@@ -1,5 +1,9 @@
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
 using PurgeWin.Controls;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
@@ -9,10 +13,25 @@ namespace PurgeWin.Views;
 public sealed partial class OverviewView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
+    private readonly InsetClip _usedClip;
+    private float _lastInset;
 
     public OverviewView()
     {
         InitializeComponent();
+
+        // Clip a fixed set of ticks so their width and spacing never change with disk usage.
+        foreach (var path in new[] { FreeSpace, UsedSpace })
+        {
+            var ticks = new GeometryGroup();
+            for (int x = 5; x < CapacityScale.Width; x += 10)
+                ticks.Children.Add(new LineGeometry { StartPoint = new(x, 3), EndPoint = new(x, 23) });
+            path.Data = ticks;
+        }
+        var visual = ElementCompositionPreview.GetElementVisual(UsedSpace);
+        _usedClip = visual.Compositor.CreateInsetClip();
+        visual.Clip = _usedClip;
+
         Store.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(PurgeStore.ScopeTitle) or nameof(PurgeStore.IsAllDrives) or nameof(PurgeStore.DriveCatalogVersion) or nameof(PurgeStore.IsCleaning)) RebuildDriveButtons();
@@ -20,16 +39,34 @@ public sealed partial class OverviewView : UserControl
         };
         Store.Drives.CollectionChanged += (_, _) => RebuildDriveButtons();
         Loc.LanguageChanged += () => { RebuildDriveButtons(); UpdateUI(); };
-        Theme.ThemeBrushes.ThemeChanged += () => { RebuildDriveButtons(); UpdateUI(); };
+        Theme.ThemeBrushes.ThemeChanged += () =>
+        {
+            RebuildDriveButtons();
+            BtnScanAll.Refresh();
+            BtnCleanSafe.Refresh();
+            UpdateUI();
+        };
         Loaded += (_, _) => { Store.RefreshAutomaticCleanupEstimate(); RebuildDriveButtons(); UpdateUI(); };
+    }
+
+    private void Summary_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // Available content width can be much smaller than the window at high display scaling.
+        bool stacked = e.NewSize.Width < 540;
+        if (stacked == (Grid.GetRow(CleanupPanel) == 1)) return;
+        Grid.SetRow(CleanupPanel, stacked ? 1 : 0);
+        Grid.SetColumn(CleanupPanel, stacked ? 0 : 1);
+        CleanupDetails.MaxWidth = stacked ? double.PositiveInfinity : 296;
+        Summary.ColumnSpacing = stacked ? 0 : 16;
+        Summary.RowSpacing = stacked ? 14 : 0;
     }
 
     private void UpdateUI()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(UpdateUI); return; }
         TxtPageTitle.Text = Loc.T("Vue d'ensemble", "Overview") + (Store.IsAllDrives ? "" : " · " + Store.ScopeTitle);
-        TxtLastScan.Text = Store.LastScanText;
-        TxtDrivesLabel.Text = Loc.T("Disques :", "Drives:");
+        TxtLastScan.Text = Store.HasActiveDrives && !Store.IsScanning ? Store.LastScanText : Store.ScopeStatus;
+        AutomationProperties.SetName(DrivePillsPanel, Loc.T("Disques :", "Drives:"));
 
         BtnScanAll.IsBusy = Store.IsScanning;
         BtnScanAll.Content = Store.IsScanning
@@ -37,8 +74,28 @@ public sealed partial class OverviewView : UserControl
             : Loc.T("Tout analyser", "Scan Everything");
         BtnScanAll.IsEnabled = !Store.IsCleaning && !Store.IsScanning && Store.HasActiveDrives;
 
+        UpdateCleanup();
+        UpdateCapacity();
+        UpdateCategories();
+    }
+
+    private void UpdateCleanup()
+    {
         long safeBytes = Store.SafeBytes;
+        bool showEstimate = Store.SafeEstimateAvailable && Store.HasActiveDrives &&
+            (safeBytes > 0 || (Store.CachePhase == ScanPhase.Done && Store.DevPhase == ScanPhase.Done));
+        bool emptyBin = Store.AutoEmptyRecycleBin;
+        string size = ByteFormatter.Format(safeBytes);
+        TxtEstimateLabel.Text = emptyBin
+            ? Loc.T("Nettoyage estimé", "Estimated cleanup")
+            : Loc.T("Nettoyage sûr estimé", "Estimated safe cleanup");
+        TxtEstimate.Text = showEstimate ? size : "—";
+        TxtEmptyWarning.Visibility = emptyBin ? Visibility.Visible : Visibility.Collapsed;
+        TxtEmptyWarning.Text = Loc.T("L'estimation exclut les éléments déjà dans la Corbeille des disques sélectionnés, qui seront aussi supprimés définitivement.",
+            "The estimate excludes existing Recycle Bin items on the selected drives, which will also be permanently deleted.");
         BtnCleanSafe.IsBusy = Store.IsCleaning;
+        BtnCleanSafe.IsEnabled = Store.HasAutomaticCleanupCandidates && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
+        BtnCleanSafe.Role = emptyBin && BtnCleanSafe.IsEnabled ? ButtonRole.Destructive : ButtonRole.Safe;
         if (Store.IsCleaning)
         {
             BtnCleanSafe.Content = Loc.T("Nettoyage en cours", "Cleaning", "正在清理");
@@ -51,81 +108,102 @@ public sealed partial class OverviewView : UserControl
         else
         {
             CleaningBanner.Visibility = Visibility.Collapsed;
-            string size = ByteFormatter.Format(safeBytes);
-            bool showEstimate = safeBytes > 0 || (Store.CachePhase == ScanPhase.Done && Store.DevPhase == ScanPhase.Done);
-            BtnCleanSafe.Content = (Store.AutoEmptyRecycleBin, showEstimate) switch
-            {
-                (true, true) => Loc.Format($"Nettoyer + vider la Corbeille ({size})", $"Clean + empty Recycle Bin ({size})"),
-                (true, false) => Loc.T("Nettoyer + vider la Corbeille", "Clean + empty Recycle Bin"),
-                (false, true) => Loc.Format($"Nettoyer ce qui est sûr ({size})", $"Clean Safe Items ({size})"),
-                _ => Loc.T("Nettoyer les éléments sûrs", "Clean Safe Items")
-            };
+            BtnCleanSafe.Content = emptyBin
+                ? Loc.T("Nettoyer + vider la Corbeille", "Clean + empty Recycle Bin")
+                : Loc.T("Nettoyer les éléments sûrs", "Clean Safe Items");
         }
-        BtnCleanSafe.IsEnabled = Store.HasAutomaticCleanupCandidates && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
+        // Screen readers still announce the amount together with the action.
+        AutomationProperties.SetName(BtnCleanSafe, (emptyBin, showEstimate && !Store.IsCleaning) switch
+        {
+            (true, true) => Loc.Format($"Nettoyer + vider la Corbeille ({size})", $"Clean + empty Recycle Bin ({size})"),
+            (false, true) => Loc.Format($"Nettoyer les éléments sûrs ({size})", $"Clean Safe Items ({size})"),
+            _ => (string)BtnCleanSafe.Content
+        });
+        AutomationProperties.SetHelpText(BtnCleanSafe, emptyBin ? TxtEmptyWarning.Text : "");
+    }
 
+    private void UpdateCapacity()
+    {
+        var used = ByteFormatter.Format(Store.DiskUsed);
+        var total = ByteFormatter.Format(Store.DiskTotal);
+        var free = ByteFormatter.Format(Store.DiskFree);
+        var percent = ByteFormatter.Percent(Store.DiskUsed, Store.DiskTotal);
+        bool available = Store.HasActiveDrives && Store.DiskTotal > 0;
+        TxtDiskUsed.Text = available ? Loc.Format($"{used} utilisés", $"{used} used") : "—";
+        TxtDiskTotal.Text = available ? Loc.Format($"sur {total}", $"of {total}") : "";
+        TxtDiskFree.Text = available ? Loc.Format($"{free} libres", $"{free} free") : "";
+        TxtDiskPercent.Text = available ? Loc.Format($"{percent} utilisés", $"{percent} used") : "";
+        TxtDiskBarHint.Text = Loc.T("Les estimations par catégorie peuvent se recouper. Ne les additionnez pas.",
+            "Category estimates can overlap and should not be added together.");
+
+        // Only the filesystem's used/free split belongs on the scale.
+        double fraction = available ? Math.Clamp((double)Store.DiskUsed / Store.DiskTotal, 0, 1) : 0;
+        float inset = (float)(CapacityScale.Width * (1 - fraction));
+        if (_lastInset == inset) return;
+        float previous = _lastInset;
+        _lastInset = inset;
+        _usedClip.RightInset = inset;
+        if (IsLoaded && LiquidMotion.Enabled && available)
+        {
+            var slide = _usedClip.Compositor.CreateScalarKeyFrameAnimation();
+            slide.Duration = TimeSpan.FromMilliseconds(420);
+            slide.InsertKeyFrame(0, previous);
+            slide.InsertKeyFrame(1, inset);
+            _usedClip.StartAnimation(nameof(InsetClip.RightInset), slide);
+        }
+    }
+
+    private void UpdateCategories()
+    {
         TxtCachesTitle.Text = Loc.T("Caches d'applications", "App Caches");
         TxtDevTitle.Text = Loc.T("Outils de développement", "Dev Tools");
         TxtLargeTitle.Text = Loc.T("Fichiers volumineux", "Large Files");
         TxtOneDriveTitle.Text = Loc.T("OneDrive (espace local)", "OneDrive (local space)");
         TxtUninstallTitle.Text = Loc.T("Applications & Restes orphelins", "Installed Apps & Leftovers");
         TxtOptTitle.Text = Loc.T("Optimisation & Démarrage", "Optimization & Startup");
+        TxtCleanupScopeHint.Text = Loc.T(
+            "Seuls les montants indiqués comptent pour le nettoyage en un clic. Les chemins communs ne sont comptés qu'une fois, dans une seule catégorie ; les autres éléments sont à examiner.",
+            "Only the marked amounts count toward one-click cleanup. Shared paths are counted once in one category; other items are for review.");
 
-        TxtDiskUsed.Text = Loc.Format($"{ByteFormatter.Format(Store.DiskUsed)} utilisés", $"{ByteFormatter.Format(Store.DiskUsed)} used");
-        TxtDiskTotal.Text = Loc.Format($"sur {ByteFormatter.Format(Store.DiskTotal)}", $"of {ByteFormatter.Format(Store.DiskTotal)}");
-        TxtDiskFree.Text = Loc.Format($"{ByteFormatter.Format(Store.DiskFree)} libres", $"{ByteFormatter.Format(Store.DiskFree)} free");
-        if (Store.DiskTotal >= 0)
-        {
-            TxtDiskUsed.Text = Loc.Format($"{ByteFormatter.Format(Store.DiskUsed)} utilisés", $"{ByteFormatter.Format(Store.DiskUsed)} used");
-            TxtDiskTotal.Text = Loc.Format($"sur {ByteFormatter.Format(Store.DiskTotal)}", $"of {ByteFormatter.Format(Store.DiskTotal)}");
-            TxtDiskFree.Text = Loc.Format($"{ByteFormatter.Format(Store.DiskFree)} libres", $"{ByteFormatter.Format(Store.DiskFree)} free");
+        TxtCachesSubtitle.Text = Store.CacheItems.Count == 0 || !Store.SafeEstimateAvailable
+            ? Store.CacheSubtitle : SafeEstimate(Store.CacheItems.Count, Store.SafeCacheBytes);
+        ShowAmount(TxtCachesSize, TxtCachesPercent, Store.CacheBytes, Store.CachePhase);
 
-            double total = Math.Max(1.0, Store.DiskTotal);
-            // Scans overlap (e.g. developer caches also appear in app data).
-            // Adding their estimates double-counts bytes, so the disk bar
-            // shows only the accurate used/free split. Category estimates are
-            // presented separately below, without false stacked proportions.
-            ColCaches.Width = new GridLength(0);
-            ColDev.Width = new GridLength(0);
-            ColLarge.Width = new GridLength(0);
-            ColApps.Width = new GridLength(0);
-            ColLeftovers.Width = new GridLength(0);
-            ColRest.Width = new GridLength(Math.Max(0, Store.DiskUsed) / total, GridUnitType.Star);
-            ColFree.Width = new GridLength(Math.Max(0, Store.DiskFree) / total, GridUnitType.Star);
-
-            TxtCachesPercent.Text = ByteFormatter.Percent(Store.CacheBytes, Store.DiskTotal);
-            TxtDevPercent.Text = ByteFormatter.Percent(Store.DevBytes, Store.DiskTotal);
-            TxtLargePercent.Text = ByteFormatter.Percent(Store.LargeFileBytes, Store.DiskTotal);
-            TxtUninstallPercent.Text = ByteFormatter.Percent(Store.InstalledAppBytes + Store.LeftoverBytes, Store.DiskTotal);
-        }
-
-        TxtDiskBarHint.Text = Loc.T("Espace utilisé / libre · Les estimations par catégorie peuvent se recouper.",
-            "Used / free space · Category estimates may overlap.");
-
-        TxtCachesSubtitle.Text = Store.CacheSubtitle;
-        TxtCachesSize.Text = ByteFormatter.Format(Store.CacheBytes);
-
-        TxtDevSubtitle.Text = Store.DevSubtitle;
-        TxtDevSize.Text = ByteFormatter.Format(Store.DevBytes);
+        TxtDevSubtitle.Text = Store.DevItems.Count == 0 || !Store.SafeEstimateAvailable
+            ? Store.DevSubtitle : SafeEstimate(Store.DevItems.Count, Store.SafeDevBytes);
+        ShowAmount(TxtDevSize, TxtDevPercent, Store.DevBytes, Store.DevPhase);
 
         TxtLargeSubtitle.Text = Store.LargeSubtitle;
-        TxtLargeSize.Text = ByteFormatter.Format(Store.LargeFileBytes);
+        ShowAmount(TxtLargeSize, TxtLargePercent, Store.LargeFileBytes, Store.LargePhase);
 
         bool hasOneDrive = Store.IsOneDriveAvailable;
         RowOneDrive.Visibility = SepOneDrive.Visibility = hasOneDrive ? Visibility.Visible : Visibility.Collapsed;
         if (hasOneDrive)
         {
             TxtOneDriveSubtitle.Text = Store.OneDriveSubtitle;
-            TxtOneDriveSize.Text = ByteFormatter.Format(Store.OneDriveLocalBytes);
-            TxtOneDrivePercent.Text = ByteFormatter.Percent(Store.OneDriveLocalBytes, Store.DiskTotal);
+            ShowAmount(TxtOneDriveSize, TxtOneDrivePercent, Store.OneDriveLocalBytes, Store.OneDrivePhase);
         }
 
         TxtUninstallSubtitle.Text = Store.UninstallSubtitle;
-        TxtUninstallSize.Text = ByteFormatter.Format(Store.InstalledAppBytes + Store.LeftoverBytes);
+        ShowAmount(TxtUninstallSize, TxtUninstallPercent, Store.InstalledAppBytes + Store.LeftoverBytes, Store.UninstallPhase);
 
         TxtOptSubtitle.Text = Store.OptimizationSubtitle;
         TxtOptBadge.Text = Store.StartupItems.Count > 0
             ? Loc.Format($"{Store.EnabledStartupCount} actives", $"{Store.EnabledStartupCount} active")
             : Loc.T("Maintenance", "Maintenance");
+
+        static string SafeEstimate(int count, long bytes)
+        {
+            var size = ByteFormatter.Format(bytes);
+            return Loc.Format($"{count} éléments · {size} comptés dans l'estimation", $"{count} items · {size} counted in the estimate");
+        }
+
+        void ShowAmount(TextBlock size, TextBlock percent, long bytes, ScanPhase phase)
+        {
+            bool measured = Store.DiskTotal > 0 && (bytes > 0 || phase == ScanPhase.Done);
+            size.Text = measured ? ByteFormatter.Format(bytes) : "—";
+            percent.Text = measured ? ByteFormatter.Percent(bytes, Store.DiskTotal) : "";
+        }
     }
 
     private async void BtnScanAll_Click(object sender, RoutedEventArgs e) =>

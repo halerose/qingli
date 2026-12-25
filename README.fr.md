@@ -20,7 +20,7 @@
 
 Les captures utilisent des données de démonstration.
 
-1. Sélectionnez **Vue d'ensemble** pour voir l’espace utilisé et disponible. Choisissez un disque pour limiter l’analyse.
+1. Choisissez un disque dans **Vue d'ensemble**. La jauge indique l’espace utilisé et l’espace libre. Par défaut, **Nettoyage sûr estimé** indique la taille totale des fichiers pouvant être nettoyés en toute sécurité. Les fichiers placés dans la Corbeille occupent toujours de l’espace.
 
    ![Vue d'ensemble de Purge avec le disque sélectionné et son espace utilisé et disponible](./Assets/readme/screenshot-overview-fr.png)
 
@@ -88,7 +88,7 @@ Chaque élément est documenté en langage clair pour expliquer son rôle et l'e
 
 ### Réglages et automatisation
 
-- **Apparence & Langue** — Thème Système, Clair ou Sombre ; interface English, Français ou 简体中文. La barre latérale propose aussi des boutons rapides pour le thème et la langue.
+- **Apparence & Langue** — Thème Système, Clair ou Sombre ; interface English, Français ou 简体中文. La barre latérale propose aussi des boutons rapides pour le thème et la langue. L’effet de verre liquide s’applique à la barre latérale, au sélecteur de disque, aux onglets et aux interrupteurs. Les animations de sélection, d’appui et d’ouverture des menus suivent le réglage de Windows.
 - **Automatisation & Projets** — Lancer au démarrage de Windows, Nettoyage automatique sécurisé (Désactivé, Chaque semaine, Chaque mois ou Chaque trimestre ; exécute `--scheduled-clean` via la tâche planifiée `PurgeSafeCleanup`), Ancienneté des artefacts de projets (*Tous les projets*, *> 30 jours*, *> 90 jours*, *> 180 jours*), Vérifier les mises à jour au démarrage et Dossiers de projets personnalisés analysés par Outils de dev.
 - **Corbeille** — **Vider la Corbeille après nettoyage** est désactivé par défaut et peut aussi être activé depuis le menu Corbeille et les confirmations de nettoyage. Une fois activé, chaque nettoyage manuel ou planifié ayant déplacé des éléments vide définitivement toute la Corbeille des disques sélectionnés, anciens éléments compris.
 - **Historique des nettoyages** — Conserve les 100 derniers nettoyages avec une estimation de la taille traitée et permet de rouvrir le détail des éléments conservés, ignorés ou en échec (jusqu’à 50 entrées par liste de détails, par exemple les éléments déplacés, ignorés ou en échec).

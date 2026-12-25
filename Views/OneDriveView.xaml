@@ -46,7 +46,7 @@
                 <!-- Card 0: All OneDrive Files -->
                 <Border Grid.Column="0" x:Name="CardAll" CornerRadius="12" BorderThickness="1" Padding="0"
                         Background="{ThemeResource SurfaceElevated}" BorderBrush="{ThemeResource BorderStrong}">
-                    <Button Tag="All" Click="OnFilterCardClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                    <Button Tag="All" c:LiquidMotion.Animate="True" Click="OnFilterCardClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                             Background="Transparent" BorderThickness="0" Padding="13,11" CornerRadius="11">
                         <StackPanel Spacing="6">
@@ -66,7 +66,7 @@
                 <!-- Card 1: On This PC (Local) -->
                 <Border Grid.Column="1" x:Name="CardLocal" CornerRadius="12" BorderThickness="1" Padding="0"
                         Background="{ThemeResource SurfaceElevated}" BorderBrush="{ThemeResource Hairline}">
-                    <Button Tag="Local" Click="OnFilterCardClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                    <Button Tag="Local" c:LiquidMotion.Animate="True" Click="OnFilterCardClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                             Background="Transparent" BorderThickness="0" Padding="13,11" CornerRadius="11">
                         <StackPanel Spacing="6">
@@ -86,7 +86,7 @@
                 <!-- Card 2: Online-only (Cloud) -->
                 <Border Grid.Column="2" x:Name="CardCloud" CornerRadius="12" BorderThickness="1" Padding="0"
                         Background="{ThemeResource SurfaceElevated}" BorderBrush="{ThemeResource Hairline}">
-                    <Button Tag="CloudOnly" Click="OnFilterCardClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                    <Button Tag="CloudOnly" c:LiquidMotion.Animate="True" Click="OnFilterCardClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                             Background="Transparent" BorderThickness="0" Padding="13,11" CornerRadius="11">
                         <StackPanel Spacing="6">
@@ -106,7 +106,7 @@
                 <!-- Card 3: Always Kept (Pinned) -->
                 <Border Grid.Column="3" x:Name="CardPinned" CornerRadius="12" BorderThickness="1" Padding="0"
                         Background="{ThemeResource SurfaceElevated}" BorderBrush="{ThemeResource Hairline}">
-                    <Button Tag="Pinned" Click="OnFilterCardClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                    <Button Tag="Pinned" c:LiquidMotion.Animate="True" Click="OnFilterCardClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                             Background="Transparent" BorderThickness="0" Padding="13,11" CornerRadius="11">
                         <StackPanel Spacing="6">

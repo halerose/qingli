@@ -39,7 +39,7 @@
                 <ColumnDefinition Width="*"/>
               </Grid.ColumnDefinitions>
 
-              <Button Grid.Column="0" x:Name="BtnThemeAuto" Click="OnThemeCardClick" Tag="system"
+              <Button Grid.Column="0" x:Name="BtnThemeAuto" c:LiquidMotion.Animate="True" Click="OnThemeCardClick" Tag="system"
                       HorizontalAlignment="Stretch" Padding="8" CornerRadius="10" Background="Transparent" BorderThickness="2">
                 <StackPanel Spacing="6" HorizontalAlignment="Center">
                   <Border Height="52" Width="88" CornerRadius="6">
@@ -51,7 +51,7 @@
                 </StackPanel>
               </Button>
 
-              <Button Grid.Column="1" x:Name="BtnThemeLight" Click="OnThemeCardClick" Tag="light"
+              <Button Grid.Column="1" x:Name="BtnThemeLight" c:LiquidMotion.Animate="True" Click="OnThemeCardClick" Tag="light"
                       HorizontalAlignment="Stretch" Padding="8" CornerRadius="10" Background="Transparent" BorderThickness="2">
                 <StackPanel Spacing="6" HorizontalAlignment="Center">
                   <Border Height="52" Width="88" CornerRadius="6">
@@ -63,7 +63,7 @@
                 </StackPanel>
               </Button>
 
-              <Button Grid.Column="2" x:Name="BtnThemeDark" Click="OnThemeCardClick" Tag="dark"
+              <Button Grid.Column="2" x:Name="BtnThemeDark" c:LiquidMotion.Animate="True" Click="OnThemeCardClick" Tag="dark"
                       HorizontalAlignment="Stretch" Padding="8" CornerRadius="10" Background="Transparent" BorderThickness="2">
                 <StackPanel Spacing="6" HorizontalAlignment="Center">
                   <Border Height="52" Width="88" CornerRadius="6">
@@ -120,7 +120,7 @@
                 <TextBlock x:Name="TxtStartupTitle" Text="Lancer au démarrage de Windows" Style="{StaticResource RowTitleText}" TextWrapping="Wrap"/>
                 <TextBlock x:Name="TxtStartupSub" Text="Démarre Purge automatiquement à l'ouverture de session" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
               </StackPanel>
-              <ToggleSwitch Grid.Column="1" x:Name="TglStartup" Toggled="OnStartupToggled" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"/>
+              <ToggleSwitch Style="{StaticResource LiquidSwitch}" Grid.Column="1" x:Name="TglStartup" Toggled="OnStartupToggled" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"/>
             </Grid>
 
             <Border Height="1" Background="{ThemeResource BorderSubtle}"/>
@@ -174,7 +174,7 @@
                 <TextBlock x:Name="TxtAutoUpdateTitle" Text="Vérifier les mises à jour au démarrage" Style="{StaticResource RowTitleText}" TextWrapping="Wrap"/>
                 <TextBlock x:Name="TxtAutoUpdateSub" Text="Recherche discrètement si une nouvelle version est disponible sur GitHub" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
               </StackPanel>
-              <ToggleSwitch Grid.Column="1" x:Name="TglAutoUpdate" Toggled="OnAutoUpdateToggled" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"/>
+              <ToggleSwitch Style="{StaticResource LiquidSwitch}" Grid.Column="1" x:Name="TglAutoUpdate" Toggled="OnAutoUpdateToggled" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"/>
             </Grid>
 
             <Border Height="1" Background="{ThemeResource BorderSubtle}"/>

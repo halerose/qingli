@@ -40,7 +40,7 @@
         <StackPanel.Resources>
           <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
         </StackPanel.Resources>
-        <Button x:Name="ChipAll" Click="ChipAll_Click"
+        <Button x:Name="ChipAll" c:LiquidMotion.Animate="True" Click="ChipAll_Click"
                 CornerRadius="14" Height="28" Padding="12,0"
                 BorderThickness="1" BorderBrush="{ThemeResource BorderStrong}">
           <StackPanel Orientation="Horizontal" Spacing="6">
@@ -49,7 +49,7 @@
           </StackPanel>
         </Button>
 
-        <Button x:Name="ChipSafe" Click="ChipSafe_Click"
+        <Button x:Name="ChipSafe" c:LiquidMotion.Animate="True" Click="ChipSafe_Click"
                 CornerRadius="14" Height="28" Padding="12,0"
                 BorderThickness="1" BorderBrush="{ThemeResource BorderStrong}">
           <StackPanel Orientation="Horizontal" Spacing="6">
@@ -58,7 +58,7 @@
           </StackPanel>
         </Button>
 
-        <Button x:Name="ChipCheck" Click="ChipCheck_Click"
+        <Button x:Name="ChipCheck" c:LiquidMotion.Animate="True" Click="ChipCheck_Click"
                 CornerRadius="14" Height="28" Padding="12,0"
                 BorderThickness="1" BorderBrush="{ThemeResource BorderStrong}">
           <StackPanel Orientation="Horizontal" Spacing="6">
@@ -67,7 +67,7 @@
           </StackPanel>
         </Button>
 
-        <Button x:Name="ChipManual" Click="ChipManual_Click"
+        <Button x:Name="ChipManual" c:LiquidMotion.Animate="True" Click="ChipManual_Click"
                 CornerRadius="14" Height="28" Padding="12,0"
                 BorderThickness="1" BorderBrush="{ThemeResource BorderStrong}">
           <StackPanel Orientation="Horizontal" Spacing="6">

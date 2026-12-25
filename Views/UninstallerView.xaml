@@ -31,11 +31,17 @@
 
         <!-- Sub-tabs (Row 1) -->
         <Grid Grid.Row="1" Padding="28,0,28,8">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-                <c:PurgeButton x:Name="TabAppsBtn" Content="Applications installées" Size="Compact" Variant="Secondary" Click="OnTabAppsClick"/>
-                <c:PurgeButton x:Name="TabLeftoversBtn" Content="Restes d'applications" Size="Compact" Variant="Ghost" Click="OnTabLeftoversClick"/>
-                <c:PurgeButton x:Name="TabCliBtn" Content="Outils CLI" Size="Compact" Variant="Ghost" Click="OnTabCliClick"/>
-            </StackPanel>
+            <Grid Padding="3" HorizontalAlignment="Left" Background="{ThemeResource GlassWell}" CornerRadius="17">
+                <Grid.Resources>
+                    <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
+                </Grid.Resources>
+                <c:LiquidSelection x:Name="TabSelection"/>
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                    <Button x:Name="TabAppsBtn" Content="Applications installées" Style="{StaticResource LiquidSegmentButton}" Click="OnTabAppsClick"/>
+                    <Button x:Name="TabLeftoversBtn" Content="Restes d'applications" Style="{StaticResource LiquidSegmentButton}" Click="OnTabLeftoversClick"/>
+                    <Button x:Name="TabCliBtn" Content="Outils CLI" Style="{StaticResource LiquidSegmentButton}" Click="OnTabCliClick"/>
+                </StackPanel>
+            </Grid>
         </Grid>
 
         <!-- Toolbar: SelectAll + Summary on left; Sort + Search + ViewSwitcher on right (Row 2) -->
@@ -61,18 +67,21 @@
 
                 <TextBox x:Name="SearchBox" PlaceholderText="Rechercher..." TextChanged="OnSearchChanged" Width="180"/>
 
-                <Border x:Name="ViewSwitcher" Background="{ThemeResource FillSecondary}" BorderBrush="{ThemeResource BorderSubtle}" BorderThickness="1" CornerRadius="16" Padding="2">
-                    <StackPanel Orientation="Horizontal" Spacing="2">
-                        <StackPanel.Resources>
-                            <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
-                        </StackPanel.Resources>
-                        <Button x:Name="ViewGridBtn" Click="OnViewGridClick" Width="30" Height="26" Padding="0" CornerRadius="13" Background="{ThemeResource SurfaceElevated}" BorderThickness="0" ToolTipService.ToolTip="Affichage en grille">
-                            <FontIcon Glyph="&#xF0E2;" FontSize="12" Foreground="{ThemeResource TextPrimary}"/>
-                        </Button>
-                        <Button x:Name="ViewListBtn" Click="OnViewListClick" Width="30" Height="26" Padding="0" CornerRadius="13" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Affichage en liste">
-                            <FontIcon Glyph="&#xE8FD;" FontSize="12" Foreground="{ThemeResource TextSecondary}"/>
-                        </Button>
-                    </StackPanel>
+                <Border x:Name="ViewSwitcher" Background="{ThemeResource GlassWell}" CornerRadius="16" Padding="3">
+                    <Grid>
+                        <c:LiquidSelection x:Name="ViewSelection" Kind="Navigation"/>
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <StackPanel.Resources>
+                                <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
+                            </StackPanel.Resources>
+                            <Button x:Name="ViewGridBtn" Click="OnViewGridClick" Style="{StaticResource LiquidSegmentButton}" Width="30" Height="26" Padding="0" CornerRadius="13" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Affichage en grille">
+                                <FontIcon Glyph="&#xF0E2;" FontSize="12" Foreground="{ThemeResource TextPrimary}"/>
+                            </Button>
+                            <Button x:Name="ViewListBtn" Click="OnViewListClick" Style="{StaticResource LiquidSegmentButton}" Width="30" Height="26" Padding="0" CornerRadius="13" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Affichage en liste">
+                                <FontIcon Glyph="&#xE8FD;" FontSize="12" Foreground="{ThemeResource TextSecondary}"/>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
                 </Border>
             </StackPanel>
         </Grid>

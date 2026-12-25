@@ -36,6 +36,105 @@
   <CornerRadius x:Key="RadiusXl">18</CornerRadius>
   <CornerRadius x:Key="RadiusTile">7</CornerRadius>
 
+  <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+    <Setter Property="c:LiquidMotion.Animate" Value="True"/>
+  </Style>
+  <Style TargetType="CheckBox" BasedOn="{StaticResource DefaultCheckBoxStyle}">
+    <Setter Property="c:LiquidMotion.Animate" Value="True"/>
+  </Style>
+
+  <!-- These switches have external labels. Keep the native thumb and drag transform. -->
+  <Style x:Key="LiquidSwitch" TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ToggleSwitch">
+          <Grid x:Name="Root" Width="52" Height="32" Background="Transparent">
+            <VisualStateManager.VisualStateGroups>
+              <VisualStateGroup x:Name="CommonStates">
+                <VisualState x:Name="Normal"/>
+                <VisualState x:Name="PointerOver">
+                  <VisualState.Setters>
+                    <Setter Target="Knob.Margin" Value="1"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Pressed">
+                  <VisualState.Setters>
+                    <Setter Target="Knob.Margin" Value="0,2"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Disabled">
+                  <VisualState.Setters>
+                    <Setter Target="Root.Opacity" Value="0.45"/>
+                  </VisualState.Setters>
+                </VisualState>
+              </VisualStateGroup>
+              <VisualStateGroup x:Name="ToggleStates">
+                <VisualStateGroup.Transitions>
+                  <VisualTransition To="Dragging" GeneratedDuration="0"/>
+                  <VisualTransition GeneratedDuration="0:0:0.32">
+                    <VisualTransition.GeneratedEasingFunction>
+                      <CubicEase EasingMode="EaseInOut"/>
+                    </VisualTransition.GeneratedEasingFunction>
+                    <Storyboard>
+                      <!-- Stretch the existing thumb only while it is between the end caps. -->
+                      <DoubleAnimationUsingKeyFrames Storyboard.TargetName="KnobScale" Storyboard.TargetProperty="ScaleX">
+                        <SplineDoubleKeyFrame KeyTime="0:0:0.15" Value="1.32" KeySpline=".4,0,.6,1"/>
+                        <SplineDoubleKeyFrame KeyTime="0:0:0.26" Value="0.96" KeySpline=".2,.7,.4,1"/>
+                        <SplineDoubleKeyFrame KeyTime="0:0:0.32" Value="1" KeySpline=".2,.7,.4,1"/>
+                      </DoubleAnimationUsingKeyFrames>
+                      <DoubleAnimationUsingKeyFrames Storyboard.TargetName="KnobScale" Storyboard.TargetProperty="ScaleY">
+                        <SplineDoubleKeyFrame KeyTime="0:0:0.15" Value="0.88" KeySpline=".4,0,.6,1"/>
+                        <SplineDoubleKeyFrame KeyTime="0:0:0.26" Value="1.03" KeySpline=".2,.7,.4,1"/>
+                        <SplineDoubleKeyFrame KeyTime="0:0:0.32" Value="1" KeySpline=".2,.7,.4,1"/>
+                      </DoubleAnimationUsingKeyFrames>
+                    </Storyboard>
+                  </VisualTransition>
+                </VisualStateGroup.Transitions>
+                <VisualState x:Name="Off">
+                  <Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="KnobTranslateTransform" Storyboard.TargetProperty="X" To="0" Duration="0"/>
+                  </Storyboard>
+                </VisualState>
+                <VisualState x:Name="On">
+                  <VisualState.Setters>
+                    <Setter Target="SwitchKnobBounds.Fill" Value="{ThemeResource GlassSwitchOn}"/>
+                    <Setter Target="SwitchKnobBounds.Stroke" Value="{ThemeResource GlassSwitchBorderOn}"/>
+                    <Setter Target="Knob.Background" Value="{ThemeResource GlassSwitchKnobOn}"/>
+                  </VisualState.Setters>
+                  <Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="KnobTranslateTransform" Storyboard.TargetProperty="X" To="18" Duration="0"/>
+                  </Storyboard>
+                </VisualState>
+                <VisualState x:Name="Dragging"/>
+              </VisualStateGroup>
+            </VisualStateManager.VisualStateGroups>
+            <Grid Width="40" Height="22" HorizontalAlignment="Left" IsHitTestVisible="False">
+              <Rectangle x:Name="SwitchKnobBounds" Width="40" Height="22" RadiusX="11" RadiusY="11"
+                         Fill="{ThemeResource GlassSwitchOff}" Stroke="{ThemeResource GlassSwitchBorderOff}" StrokeThickness="1"/>
+              <!-- The same knob handles taps, keyboard changes and dragging. -->
+              <Grid x:Name="SwitchKnob" HorizontalAlignment="Left" Width="22" Height="22">
+                <Grid.RenderTransform>
+                  <TranslateTransform x:Name="KnobTranslateTransform"/>
+                </Grid.RenderTransform>
+                <Border x:Name="Knob" Margin="2" CornerRadius="9" RenderTransformOrigin=".5,.5"
+                        Background="{ThemeResource GlassSwitchKnobOff}">
+                  <Border.RenderTransform>
+                    <ScaleTransform x:Name="KnobScale"/>
+                  </Border.RenderTransform>
+                </Border>
+              </Grid>
+            </Grid>
+            <Thumb x:Name="SwitchThumb" AutomationProperties.AccessibilityView="Raw">
+              <Thumb.Template>
+                <ControlTemplate TargetType="Thumb"><Rectangle Fill="Transparent"/></ControlTemplate>
+              </Thumb.Template>
+            </Thumb>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <Style TargetType="TextBox">
     <Setter Property="FontSize" Value="14"/>
     <Setter Property="CornerRadius" Value="{StaticResource RadiusXs}"/>

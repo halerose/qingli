@@ -4,7 +4,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using PurgeWin.Services;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
@@ -32,7 +31,11 @@ public sealed partial class MainWindow : Window
         var store = PurgeStore.Shared;
         store.Attach(DispatcherQueue);
         InitializeComponent();
+        RootGrid.Loaded += OnMotionSettingsLoaded;
+        RootGrid.Unloaded += OnMotionSettingsUnloaded;
+        Closed += (_, _) => Controls.LiquidMotion.PrepareForWindowClose();
         ConfigureWindow();
+        Controls.LiquidMenu.Connect(BtnOpenRecycleBin, TrashMenu, TrashScopeLabel);
 
         store.RefreshDisk();
         store.PropertyChanged += OnStoreChanged;
@@ -42,11 +45,14 @@ public sealed partial class MainWindow : Window
         };
         Loc.LanguageChanged += SyncSidebarTexts;
         ThemeBrushes.ThemeChanged += OnThemeUpdated;
-        RootGrid.ActualThemeChanged += (_, _) => ThemeBrushes.UpdateWindowTitleBar(this);
+        RootGrid.ActualThemeChanged += (_, _) =>
+        {
+            ThemeBrushes.UpdateWindowTitleBar(this);
+            UpdateActiveTabUI();
+        };
         SettingsView.ReplayOnboardingRequested += () => OnboardingControl.ShowWelcome();
 
         ThemeBrushes.ApplyAppearance(store.Settings.Appearance, this);
-        InitLogoAnimation();
         CleanupProgress.SetProgress(store.ActiveClean);
         SyncSidebarTexts();
         UpdateActiveTabUI();
@@ -73,6 +79,11 @@ public sealed partial class MainWindow : Window
         if (Environment.GetCommandLineArgs().Contains("--clean-progress-probe"))
         {
             _ = RunCleanProgressProbeAsync();
+            return;
+        }
+        if (Environment.GetCommandLineArgs().Contains("--overview-visual-probe"))
+        {
+            _ = RunOverviewVisualProbeAsync();
             return;
         }
         if (Environment.GetCommandLineArgs().Contains("--scope-probe"))
@@ -146,11 +157,14 @@ public sealed partial class MainWindow : Window
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_trayIcon is { IsExiting: true }) return;
+        if (_trayIcon is { IsExiting: true }) { Controls.LiquidMotion.PrepareForWindowClose(); return; }
         var cmdArgs = Environment.GetCommandLineArgs();
         if (cmdArgs.Any(a => a.Equals("--selftest", StringComparison.OrdinalIgnoreCase)
             || a.Equals("--screenshots", StringComparison.OrdinalIgnoreCase)))
+        {
+            Controls.LiquidMotion.PrepareForWindowClose();
             return;
+        }
 
         args.Cancel = true;
         _appWindow?.Hide();
@@ -225,6 +239,8 @@ public sealed partial class MainWindow : Window
                  or nameof(PurgeStore.LeftoverBytes) or nameof(PurgeStore.InstalledAppBytes)
                  or nameof(PurgeStore.EnabledStartupCount) or nameof(PurgeStore.DiskFree))
             UpdateBadges();
+        else if (e.PropertyName == nameof(PurgeStore.IsScanning))
+            UpdateLogoCleaningState();
         else if (e.PropertyName is nameof(PurgeStore.IsCleaning) or nameof(PurgeStore.CleaningLabel))
         {
             UpdateLogoCleaningState();
@@ -260,42 +276,50 @@ public sealed partial class MainWindow : Window
     {
         var store = PurgeStore.Shared;
         var tab = store.SelectedTab;
-        UIElement target = tab switch
+        OverviewBackdrop.Visibility = tab == AppTab.Overview ? Visibility.Visible : Visibility.Collapsed;
+        (UIElement Page, Button Nav) active = tab switch
         {
-            AppTab.DiskMap => _everythingElseView ??= new(),
-            AppTab.AppCaches => _appCachesView ??= new(),
-            AppTab.DevTools => _devToolsView ??= new(),
-            AppTab.LargeFiles => _largeFilesView ??= new(),
-            AppTab.OneDrive => _oneDriveView ??= new(),
-            AppTab.Uninstaller => _uninstallerView ??= new(),
-            AppTab.Optimization => _optimizationView ??= new(),
-            AppTab.Settings => _settingsView ??= new(),
-            AppTab.About => _aboutView ??= new(),
-            _ => _overviewView ??= new()
+            AppTab.DiskMap => (_everythingElseView ??= new(), NavDiskMap),
+            AppTab.AppCaches => (_appCachesView ??= new(), NavAppCaches),
+            AppTab.DevTools => (_devToolsView ??= new(), NavDevTools),
+            AppTab.LargeFiles => (_largeFilesView ??= new(), NavLargeFiles),
+            AppTab.OneDrive => (_oneDriveView ??= new(), NavOneDrive),
+            AppTab.Uninstaller => (_uninstallerView ??= new(), NavUninstaller),
+            AppTab.Optimization => (_optimizationView ??= new(), NavOptimization),
+            AppTab.Settings => (_settingsView ??= new(), NavSettings),
+            AppTab.About => (_aboutView ??= new(), NavAbout),
+            _ => (_overviewView ??= new(), NavOverview)
         };
-        if (DetailHost.Children.Count != 1 || !ReferenceEquals(DetailHost.Children[0], target))
+        if (DetailHost.Children.Count != 1 || !ReferenceEquals(DetailHost.Children[0], active.Page))
         {
             DetailHost.Children.Clear();
-            DetailHost.Children.Add(target);
+            DetailHost.Children.Add(active.Page);
         }
 
-        SetNavButtonActive(NavOverview, tab == AppTab.Overview);
-        SetNavButtonActive(NavDiskMap, tab == AppTab.DiskMap);
-        SetNavButtonActive(NavAppCaches, tab == AppTab.AppCaches);
-        SetNavButtonActive(NavDevTools, tab == AppTab.DevTools);
-        SetNavButtonActive(NavLargeFiles, tab == AppTab.LargeFiles);
-        SetNavButtonActive(NavOneDrive, tab == AppTab.OneDrive);
-        SetNavButtonActive(NavUninstaller, tab == AppTab.Uninstaller);
-        SetNavButtonActive(NavOptimization, tab == AppTab.Optimization);
-        SetNavButtonActive(NavSettings, tab == AppTab.Settings);
-        SetNavButtonActive(NavAbout, tab == AppTab.About);
+        NavSelection.Select(active.Nav);
+        UpdateNavLabels(active.Nav);
     }
 
-    private void SetNavButtonActive(Button btn, bool isActive)
+    private void UpdateNavLabels(Button selected)
     {
-        var activeBrush = ThemeBrushes.Get(RootGrid, "FillSecondary");
-        var transparent = new SolidColorBrush(Colors.Transparent);
-        btn.Background = isActive ? activeBrush : transparent;
+        var title = ThemeBrushes.Get(RootGrid, "OverviewInk");
+        var glyph = ThemeBrushes.Get(RootGrid, "OverviewMuted");
+        foreach (var button in NavItems.Children.OfType<Button>())
+        {
+            if (button.Content is not Grid row) continue;
+            bool active = button == selected;
+            foreach (var child in row.Children)
+            {
+                if (child is FontIcon icon)
+                    icon.Foreground = active ? NavSelection.Foreground : glyph;
+                else if (child is TextBlock label)
+                {
+                    bool badge = Grid.GetColumn(label) == 2;
+                    label.Foreground = active ? NavSelection.Foreground : badge ? glyph : title;
+                    if (!badge) label.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Medium;
+                }
+            }
+        }
     }
 
     private void BtnThemeToggle_Click(object sender, RoutedEventArgs e)

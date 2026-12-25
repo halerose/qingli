@@ -75,9 +75,23 @@ public sealed partial class AppCachesView : UserControl
         UpdateChipStyles();
     }
 
+    private Button? _activeChip;
+
     private void UpdateChipStyles()
     {
         var filter = PurgeStore.Shared.CurrentFilter;
+        var selected = filter switch
+        {
+            SafetyFilter.Safe => ChipSafe,
+            SafetyFilter.CheckFirst => ChipCheck,
+            SafetyFilter.ManualOnly => ChipManual,
+            _ => ChipAll
+        };
+        if (_activeChip != selected)
+        {
+            if (_activeChip != null) Controls.LiquidMotion.Pop(selected);
+            _activeChip = selected;
+        }
         var activeBrush = ThemeBrushes.Get(this, "FillSecondary");
         var inactiveBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
 

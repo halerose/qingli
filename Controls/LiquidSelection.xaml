@@ -1,0 +1,50 @@
+<UserControl
+    x:Class="PurgeWin.Controls.LiquidSelection"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsHitTestVisible="False" IsTabStop="False" AutomationProperties.AccessibilityView="Raw"
+    Foreground="{ThemeResource GlassLabel}">
+  <UserControl.Resources>
+    <Style x:Key="NavigationLens" TargetType="Border">
+      <Setter Property="Background" Value="{ThemeResource GlassNavigation}"/>
+    </Style>
+    <Style x:Key="SegmentLens" TargetType="Border">
+      <Setter Property="Background" Value="{ThemeResource GlassSegment}"/>
+    </Style>
+  </UserControl.Resources>
+  <!-- This one vector outline moves with the selection. Buttons own focus and hit testing. -->
+  <Canvas>
+    <Border x:Name="Hover" CornerRadius="14" Background="{ThemeResource GlassWell}" Opacity="0">
+      <Border.RenderTransform>
+        <TranslateTransform x:Name="HoverPosition"/>
+      </Border.RenderTransform>
+    </Border>
+    <!-- During a horizontal transfer only this single closed contour is visible. -->
+    <Path x:Name="Transfer" Visibility="Collapsed" Fill="{ThemeResource GlassSegment}"
+          Stroke="{ThemeResource GlassEdge}" StrokeThickness="1">
+      <Path.RenderTransform><TranslateTransform x:Name="TransferPosition"/></Path.RenderTransform>
+      <Path.Data>
+        <PathGeometry>
+          <PathFigure x:Name="Outline" IsClosed="True">
+            <BezierSegment/><BezierSegment/><BezierSegment/><BezierSegment/>
+            <BezierSegment/><BezierSegment/><BezierSegment/><BezierSegment/>
+          </PathFigure>
+        </PathGeometry>
+      </Path.Data>
+    </Path>
+    <Border x:Name="Marker" Opacity="0" CornerRadius="14" BorderThickness="1"
+            BorderBrush="{ThemeResource GlassEdge}" BackgroundSizing="OuterBorderEdge">
+      <Border.RenderTransform>
+        <CompositeTransform x:Name="Position"/>
+      </Border.RenderTransform>
+      <Border x:Name="Reflection" CornerRadius="13" Opacity="0">
+        <Border.Background>
+          <RadialGradientBrush x:Name="Light" RadiusX="0.38" RadiusY="0.95">
+            <GradientStop Color="{ThemeResource GlassReflection}" Offset="0"/>
+            <GradientStop Color="#00FFFFFF" Offset="1"/>
+          </RadialGradientBrush>
+        </Border.Background>
+      </Border>
+    </Border>
+  </Canvas>
+</UserControl>

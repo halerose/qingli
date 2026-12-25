@@ -20,7 +20,7 @@
 
 The screenshots use sample data.
 
-1. Select **Overview** to see used and free space. Choose a disk to narrow the scan.
+1. Choose a drive in **Overview**. The meter shows used and free space. By default, **Estimated safe cleanup** shows the total size of files eligible for safe cleanup. Files moved to the Recycle Bin still take up disk space.
 
    ![Purge Overview showing the selected disk and its used and free space](./Assets/readme/screenshot-overview-dark.png)
 
@@ -88,7 +88,7 @@ Every item displays a plain-language explanation of what it is and what happens 
 
 ### Settings and automation
 
-- **Appearance & Language** — System, Light, or Dark theme; English, Français, or 简体中文. The sidebar also has quick theme and language toggle buttons.
+- **Appearance & Language** — System, Light, or Dark theme; English, Français, or 简体中文. The sidebar also has quick theme and language toggle buttons. The sidebar, drive selector, tabs and switches use liquid glass. Selection changes, button presses and menu animations follow the Windows animation setting.
 - **Automation & Projects** — Launch at Windows Startup, Scheduled Safe Cleaning (Off, Weekly, Monthly, or Quarterly; runs `--scheduled-clean` through the `PurgeSafeCleanup` scheduled task), Project Build Artifact Age (*All projects*, *> 30 days*, *> 90 days*, *> 180 days*), Check for updates on startup, and Custom Project Folders scanned by Dev Tools.
 - **Recycle Bin** — **Empty Recycle Bin after cleaning** is off by default and can also be toggled from the Recycle Bin menu and cleanup confirmation dialogs. When enabled, each manual or scheduled cleanup that moved items permanently empties the entire Recycle Bin for the selected drives, including older items.
 - **Cleaning History** — Keeps the latest 100 cleanups with recorded processed-size estimates and lets you reopen details for items that were left in place, skipped, or failed (up to 50 entries per detail list, such as moved, skipped, and failed items).

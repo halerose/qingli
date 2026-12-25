@@ -1,8 +1,6 @@
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using PurgeWin.Models;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
@@ -16,6 +14,7 @@ public sealed partial class OverviewView
         if (DrivePillsPanel == null) return;
         DrivePillsPanel.Children.Clear();
 
+        Button? selected = null;
         var drives = Store.Drives.ToArray();
         foreach (var drive in drives)
         {
@@ -23,34 +22,46 @@ public sealed partial class OverviewView
                 ? Store.IsAllDrives
                 : (!Store.IsAllDrives && string.Equals(Store.Settings.SelectedDrive, drive.Key, StringComparison.OrdinalIgnoreCase));
 
-            string label = drive.IsAllDrives
-                ? $"{drive.DisplayTitle} ({ByteFormatter.Format(drive.FreeBytes)} {Loc.T("libres", "free")})"
-                : $"{drive.DisplayTitle} · {ByteFormatter.Format(drive.UsedBytes)} / {ByteFormatter.Format(drive.TotalBytes)}";
+            string used = ByteFormatter.Format(drive.UsedBytes);
+            string free = ByteFormatter.Format(drive.FreeBytes);
+            string total = ByteFormatter.Format(drive.TotalBytes);
+            var label = drive.IsAllDrives || !drive.IsAvailable
+                ? drive.DisplayTitle
+                : $"{drive.DisplayTitle} · {total}";
+            var details = drive.IsAvailable
+                ? drive.DisplayTitle + " · " + Loc.Format($"{used} utilisés · {free} disponibles · {total} au total",
+                    $"{used} used · {free} available · {total} total")
+                : drive.DisplayTitle;
 
+            var foreground = ThemeBrushes.Get(this, isActive ? "OverviewInk" : "OverviewMuted");
             var textBlock = new TextBlock
             {
                 Text = label,
+                MaxWidth = 156,
+                TextTrimming = TextTrimming.CharacterEllipsis,
                 FontSize = 12,
                 FontWeight = isActive ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-                Foreground = ThemeBrushes.Get(isActive ? "TextPrimary" : "TextSecondary"),
+                Foreground = foreground,
                 VerticalAlignment = VerticalAlignment.Center
             };
 
             var pill = new Button
             {
-                Content = textBlock,
-                Padding = new Thickness(12, 5, 12, 5),
-                CornerRadius = new CornerRadius(14),
-                Background = ThemeBrushes.Get(isActive ? "FillSecondary" : "Transparent"),
-                BorderBrush = isActive ? ThemeBrushes.Get("BorderSubtle") : new SolidColorBrush(Colors.Transparent),
-                BorderThickness = new Thickness(1),
+                Content = drive.IsAllDrives ? new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 7,
+                    Children = { new FontIcon { Glyph = "\uEDA2", FontSize = 14, Foreground = foreground }, textBlock }
+                } : textBlock,
+                Style = (Style)DrivePillsPanel.Resources["LiquidSegmentButton"],
                 IsEnabled = !Store.IsCleaning && drive.IsAvailable
             };
 
-            AutomationProperties.SetName(pill, label);
-            ToolTipService.SetToolTip(pill, drive.IsAllDrives
+            AutomationProperties.SetName(pill, details);
+            var action = drive.IsAllDrives
                 ? Loc.T("Analyser et afficher tous les disques", "Scan and show all drives")
-                : Loc.T("Afficher uniquement ce disque dans toutes les vues", "Show only this drive in all views"));
+                : Loc.T("Afficher uniquement ce disque dans toutes les vues", "Show only this drive in all views");
+            ToolTipService.SetToolTip(pill, $"{details}\n{action}");
 
             pill.Click += (_, _) =>
             {
@@ -59,6 +70,8 @@ public sealed partial class OverviewView
             };
 
             DrivePillsPanel.Children.Add(pill);
+            if (isActive) selected = pill;
         }
+        DriveSelection.Select(selected);
     }
 }

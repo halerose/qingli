@@ -13,8 +13,11 @@
       <ColumnDefinition Width="*"/>
     </Grid.ColumnDefinitions>
 
+    <Border Background="{ThemeResource SurfaceCard}"/>
+    <Border x:Name="OverviewBackdrop" Grid.ColumnSpan="3" Background="{ThemeResource OverviewCanvas}" IsHitTestVisible="False"/>
+
     <!-- Sidebar Column -->
-    <Grid Grid.Column="0" Background="{ThemeResource SurfaceCard}">
+    <Grid Grid.Column="0">
       <Grid.Resources>
         <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
       </Grid.Resources>
@@ -46,151 +49,179 @@
         </Grid>
 
         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="0">
-          <TextBlock Text="Purge" Style="{StaticResource SectionTitleText}"/>
+          <TextBlock Text="Purge" Style="{StaticResource SectionTitleText}" FontSize="17" Foreground="{ThemeResource OverviewInk}"/>
           <TextBlock x:Name="TxtBrandCleaningStatus" Text="" FontSize="10" FontWeight="SemiBold"
                      Foreground="{ThemeResource ActionPrimary}" Visibility="Collapsed"
                      TextTrimming="CharacterEllipsis"/>
         </StackPanel>
-        <Button Grid.Column="2" x:Name="BtnThemeToggle" Click="BtnThemeToggle_Click"
+        <Button Grid.Column="2" x:Name="BtnThemeToggle" c:LiquidMotion.Animate="True" Click="BtnThemeToggle_Click"
                 CornerRadius="12" Padding="7,2" Height="24" MinWidth="0" Margin="0,0,4,0"
-                Background="{ThemeResource FillSecondary}" BorderThickness="0"
+                Background="{ThemeResource OverviewRule}" BorderThickness="0"
                 ToolTipService.ToolTip="Changer de thème">
-          <FontIcon x:Name="IconThemeToggle" Glyph="&#xE706;" FontSize="11"/>
+          <FontIcon x:Name="IconThemeToggle" Glyph="&#xE706;" FontSize="11" Foreground="{ThemeResource OverviewInk}"/>
         </Button>
-        <Button Grid.Column="3" x:Name="BtnLangToggle" Click="BtnLangToggle_Click"
+        <Button Grid.Column="3" x:Name="BtnLangToggle" c:LiquidMotion.Animate="True" Click="BtnLangToggle_Click"
                 CornerRadius="12" Padding="8,2" Height="24" MinWidth="0"
-                Background="{ThemeResource FillSecondary}" BorderThickness="0"
+                Background="{ThemeResource OverviewRule}" BorderThickness="0"
                 ToolTipService.ToolTip="Changer de langue">
-          <TextBlock x:Name="TxtLangBadge" Text="FR" FontSize="11" FontWeight="SemiBold"/>
+          <TextBlock x:Name="TxtLangBadge" Text="FR" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource OverviewInk}"/>
         </Button>
       </Grid>
 
       <!-- Navigation Items -->
       <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-        <StackPanel Spacing="2" Padding="8,0,8,8">
-          <Button x:Name="NavOverview" Click="NavOverview_Click" Style="{StaticResource SidebarNavigationButton}">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE80F;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
-              <TextBlock Grid.Column="1" x:Name="TxtNavOverview" Text="Vue d'ensemble" Style="{StaticResource BodyText}" FontWeight="Medium"/>
-            </Grid>
-          </Button>
+        <Grid>
+          <Grid.Resources>
+            <!-- Restrict the dark lens to the sidebar. The view toggles use the standard glass. -->
+            <ResourceDictionary>
+              <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                  <LinearGradientBrush x:Key="GlassNavigation" StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#F22A353C" Offset="0"/>
+                    <GradientStop Color="#FA192126" Offset="1"/>
+                  </LinearGradientBrush>
+                  <SolidColorBrush x:Key="GlassLabel" Color="#FFFFFF"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                  <LinearGradientBrush x:Key="GlassNavigation" StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#4A4A4A" Offset="0"/>
+                    <GradientStop Color="#3B3B3B" Offset="1"/>
+                  </LinearGradientBrush>
+                  <SolidColorBrush x:Key="GlassLabel" Color="#FFFFFF"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                  <SolidColorBrush x:Key="GlassNavigation" Color="{ThemeResource SystemColorHighlightColor}"/>
+                  <SolidColorBrush x:Key="GlassLabel" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+                </ResourceDictionary>
+              </ResourceDictionary.ThemeDictionaries>
+            </ResourceDictionary>
+          </Grid.Resources>
+          <c:LiquidSelection x:Name="NavSelection" Kind="Navigation" Foreground="{ThemeResource GlassLabel}"/>
+          <StackPanel x:Name="NavItems" Spacing="3" Padding="12,0,12,8">
+            <Button x:Name="NavOverview" Click="NavOverview_Click" Style="{StaticResource SidebarNavigationButton}">
+              <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <FontIcon Grid.Column="0" Glyph="&#xE80F;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+                <TextBlock Grid.Column="1" x:Name="TxtNavOverview" Text="Vue d'ensemble" Style="{StaticResource BodyText}" FontWeight="Medium"/>
+              </Grid>
+            </Button>
 
-          <TextBlock x:Name="TxtSecClean" Text="Nettoyer" Style="{StaticResource SidebarSectionText}"/>
+            <TextBlock x:Name="TxtSecClean" Text="Nettoyer" Style="{StaticResource SidebarSectionText}" Foreground="{ThemeResource OverviewMuted}"/>
 
-          <Button x:Name="NavAppCaches" Click="NavAppCaches_Click" Style="{StaticResource SidebarNavigationButton}">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE7B8;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
-              <TextBlock Grid.Column="1" x:Name="TxtNavCaches" Text="Caches d'apps" Style="{StaticResource BodyText}" FontWeight="Medium"/>
-              <TextBlock Grid.Column="2" x:Name="TxtAppCachesBadge" Text="" Style="{StaticResource MetadataText}"
-                         FontWeight="SemiBold" Foreground="{ThemeResource TextTertiary}"/>
-            </Grid>
-          </Button>
+            <Button x:Name="NavAppCaches" Click="NavAppCaches_Click" Style="{StaticResource SidebarNavigationButton}">
+              <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <FontIcon Grid.Column="0" Glyph="&#xE7B8;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+                <TextBlock Grid.Column="1" x:Name="TxtNavCaches" Text="Caches d'apps" Style="{StaticResource BodyText}" FontWeight="Medium"/>
+                <TextBlock Grid.Column="2" x:Name="TxtAppCachesBadge" Text="" Style="{StaticResource MetadataText}"
+                           FontWeight="SemiBold" Foreground="{ThemeResource TextTertiary}"/>
+              </Grid>
+            </Button>
 
-          <Button x:Name="NavDevTools" Click="NavDevTools_Click" Style="{StaticResource SidebarNavigationButton}">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE943;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
-              <TextBlock Grid.Column="1" x:Name="TxtNavDev" Text="Outils de dev" Style="{StaticResource BodyText}" FontWeight="Medium"/>
-              <TextBlock Grid.Column="2" x:Name="TxtDevToolsBadge" Text="" Style="{StaticResource MetadataText}"
-                         FontWeight="SemiBold" Foreground="{ThemeResource TextTertiary}"/>
-            </Grid>
-          </Button>
+            <Button x:Name="NavDevTools" Click="NavDevTools_Click" Style="{StaticResource SidebarNavigationButton}">
+              <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <FontIcon Grid.Column="0" Glyph="&#xE943;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+                <TextBlock Grid.Column="1" x:Name="TxtNavDev" Text="Outils de dev" Style="{StaticResource BodyText}" FontWeight="Medium"/>
+                <TextBlock Grid.Column="2" x:Name="TxtDevToolsBadge" Text="" Style="{StaticResource MetadataText}"
+                           FontWeight="SemiBold" Foreground="{ThemeResource TextTertiary}"/>
+              </Grid>
+            </Button>
 
-          <TextBlock x:Name="TxtSecReview" Text="Vérifier" Style="{StaticResource SidebarSectionText}"/>
+            <TextBlock x:Name="TxtSecReview" Text="Vérifier" Style="{StaticResource SidebarSectionText}" Foreground="{ThemeResource OverviewMuted}"/>
 
-          <Button x:Name="NavDiskMap" Click="NavDiskMap_Click" Style="{StaticResource SidebarNavigationButton}">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-              <FontIcon Glyph="&#xE7C3;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
-              <TextBlock Grid.Column="1" x:Name="TxtNavDiskMap" Text="Carte du disque"
-                         Style="{StaticResource BodyText}" FontWeight="Medium"/>
-            </Grid>
-          </Button>
+            <Button x:Name="NavDiskMap" Click="NavDiskMap_Click" Style="{StaticResource SidebarNavigationButton}">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                <FontIcon Glyph="&#xE7C3;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+                <TextBlock Grid.Column="1" x:Name="TxtNavDiskMap" Text="Carte du disque"
+                           Style="{StaticResource BodyText}" FontWeight="Medium"/>
+              </Grid>
+            </Button>
 
-          <Button x:Name="NavLargeFiles" Click="NavLargeFiles_Click" Style="{StaticResource SidebarNavigationButton}">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE8B7;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
-              <TextBlock Grid.Column="1" x:Name="TxtNavLarge" Text="Fichiers volumineux" Style="{StaticResource BodyText}" FontWeight="Medium"/>
-              <TextBlock Grid.Column="2" x:Name="TxtLargeFilesBadge" Text="" Style="{StaticResource MetadataText}" FontWeight="SemiBold" Foreground="{ThemeResource TextTertiary}"/>
-            </Grid>
-          </Button>
+            <Button x:Name="NavLargeFiles" Click="NavLargeFiles_Click" Style="{StaticResource SidebarNavigationButton}">
+              <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <FontIcon Grid.Column="0" Glyph="&#xE8B7;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+                <TextBlock Grid.Column="1" x:Name="TxtNavLarge" Text="Fichiers volumineux" Style="{StaticResource BodyText}" FontWeight="Medium"/>
+                <TextBlock Grid.Column="2" x:Name="TxtLargeFilesBadge" Text="" Style="{StaticResource MetadataText}" FontWeight="SemiBold" Foreground="{ThemeResource TextTertiary}"/>
+              </Grid>
+            </Button>
 
-          <Button x:Name="NavOneDrive" Click="NavOneDrive_Click" Style="{StaticResource SidebarNavigationButton}">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE753;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
-              <TextBlock Grid.Column="1" x:Name="TxtNavOneDrive" Text="OneDrive" Style="{StaticResource BodyText}" FontWeight="Medium"/>
-              <TextBlock Grid.Column="2" x:Name="TxtOneDriveBadge" Text="" Style="{StaticResource MetadataText}" FontWeight="SemiBold" Foreground="{ThemeResource TextTertiary}"/>
-            </Grid>
-          </Button>
+            <Button x:Name="NavOneDrive" Click="NavOneDrive_Click" Style="{StaticResource SidebarNavigationButton}">
+              <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <FontIcon Grid.Column="0" Glyph="&#xE753;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+                <TextBlock Grid.Column="1" x:Name="TxtNavOneDrive" Text="OneDrive" Style="{StaticResource BodyText}" FontWeight="Medium"/>
+                <TextBlock Grid.Column="2" x:Name="TxtOneDriveBadge" Text="" Style="{StaticResource MetadataText}" FontWeight="SemiBold" Foreground="{ThemeResource TextTertiary}"/>
+              </Grid>
+            </Button>
 
-          <Button x:Name="NavUninstaller" Click="NavUninstaller_Click" Style="{StaticResource SidebarNavigationButton}">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE74D;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
-              <TextBlock Grid.Column="1" x:Name="TxtNavUninstall" Text="Désinstalleur" Style="{StaticResource BodyText}" FontWeight="Medium"/>
-              <TextBlock Grid.Column="2" x:Name="TxtUninstallBadge" Text="" Style="{StaticResource MetadataText}" FontWeight="SemiBold" Foreground="{ThemeResource TextTertiary}"/>
-            </Grid>
-          </Button>
+            <Button x:Name="NavUninstaller" Click="NavUninstaller_Click" Style="{StaticResource SidebarNavigationButton}">
+              <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <FontIcon Grid.Column="0" Glyph="&#xE74D;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+                <TextBlock Grid.Column="1" x:Name="TxtNavUninstall" Text="Désinstalleur" Style="{StaticResource BodyText}" FontWeight="Medium"/>
+                <TextBlock Grid.Column="2" x:Name="TxtUninstallBadge" Text="" Style="{StaticResource MetadataText}" FontWeight="SemiBold" Foreground="{ThemeResource TextTertiary}"/>
+              </Grid>
+            </Button>
 
-          <Button x:Name="NavOptimization" Click="NavOptimization_Click" Style="{StaticResource SidebarNavigationButton}">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xEC4A;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
-              <TextBlock Grid.Column="1" x:Name="TxtNavOptimization" Text="Optimisation" Style="{StaticResource BodyText}" FontWeight="Medium"/>
-              <TextBlock Grid.Column="2" x:Name="TxtOptimizationBadge" Text="" Style="{StaticResource MetadataText}" FontWeight="SemiBold" Foreground="{ThemeResource TextTertiary}"/>
-            </Grid>
-          </Button>
+            <Button x:Name="NavOptimization" Click="NavOptimization_Click" Style="{StaticResource SidebarNavigationButton}">
+              <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <FontIcon Grid.Column="0" Glyph="&#xEC4A;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+                <TextBlock Grid.Column="1" x:Name="TxtNavOptimization" Text="Optimisation" Style="{StaticResource BodyText}" FontWeight="Medium"/>
+                <TextBlock Grid.Column="2" x:Name="TxtOptimizationBadge" Text="" Style="{StaticResource MetadataText}" FontWeight="SemiBold" Foreground="{ThemeResource TextTertiary}"/>
+              </Grid>
+            </Button>
 
-          <Border Height="1" Background="{ThemeResource BorderSubtle}" Margin="8,8,8,8"/>
+            <Border Height="1" Background="{ThemeResource OverviewRule}" Margin="8,8,8,8"/>
 
-          <Button x:Name="NavSettings" Click="NavSettings_Click" Style="{StaticResource SidebarNavigationButton}">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE713;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
-              <TextBlock Grid.Column="1" x:Name="TxtNavSettings" Text="Réglages" Style="{StaticResource BodyText}" FontWeight="Medium"/>
-            </Grid>
-          </Button>
+            <Button x:Name="NavSettings" Click="NavSettings_Click" Style="{StaticResource SidebarNavigationButton}">
+              <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <FontIcon Grid.Column="0" Glyph="&#xE713;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+                <TextBlock Grid.Column="1" x:Name="TxtNavSettings" Text="Réglages" Style="{StaticResource BodyText}" FontWeight="Medium"/>
+              </Grid>
+            </Button>
 
-          <Button x:Name="NavAbout" Click="NavAbout_Click" Style="{StaticResource SidebarNavigationButton}">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE946;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
-              <TextBlock Grid.Column="1" x:Name="TxtNavAbout" Text="À propos" Style="{StaticResource BodyText}" FontWeight="Medium"/>
-              <Border Grid.Column="2" x:Name="BadgeNavAboutUpdate" Visibility="Collapsed"
-                      CornerRadius="8" Padding="5,1" Background="{ThemeResource ActionPrimary}" VerticalAlignment="Center">
-                <TextBlock Text="1" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource OnActionPrimary}"/>
-              </Border>
-            </Grid>
-          </Button>
-        </StackPanel>
+            <Button x:Name="NavAbout" Click="NavAbout_Click" Style="{StaticResource SidebarNavigationButton}">
+              <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <FontIcon Grid.Column="0" Glyph="&#xE946;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+                <TextBlock Grid.Column="1" x:Name="TxtNavAbout" Text="À propos" Style="{StaticResource BodyText}" FontWeight="Medium"/>
+                <Border Grid.Column="2" x:Name="BadgeNavAboutUpdate" Visibility="Collapsed"
+                        CornerRadius="8" Padding="5,1" Background="{ThemeResource ActionPrimary}" VerticalAlignment="Center">
+                  <TextBlock Text="1" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource OnActionPrimary}"/>
+                </Border>
+              </Grid>
+            </Button>
+          </StackPanel>
+        </Grid>
       </ScrollViewer>
 
       <!-- Bottom Card: Recycle Bin Summary (click to open Windows Recycle Bin) -->
-      <Button Grid.Row="2" x:Name="BtnOpenRecycleBin" Click="BtnOpenRecycleBin_Click"
+      <Button Grid.Row="2" x:Name="BtnOpenRecycleBin" c:LiquidMotion.Animate="True" Click="BtnOpenRecycleBin_Click"
               Margin="12,8,12,14" Padding="12,10"
               HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-              Background="{ThemeResource FillSecondary}" BorderThickness="0"
+              Background="{ThemeResource OverviewRule}" BorderThickness="0"
               CornerRadius="{StaticResource RadiusLg}"
               ToolTipService.ToolTip="Gérer la Corbeille Windows">
         <Button.Resources>
@@ -201,8 +232,8 @@
                 <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="FillSecondaryPressed"/>
               </ResourceDictionary>
               <ResourceDictionary x:Key="Dark">
-                <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="FillSecondaryHover"/>
-                <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="FillSecondaryPressed"/>
+                <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="OverviewFree"/>
+                <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="OverviewTile"/>
               </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
           </ResourceDictionary>
@@ -223,19 +254,19 @@
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
-          <FontIcon Grid.Column="0" Glyph="&#xE74D;" FontSize="13" Foreground="{ThemeResource TextSecondary}"/>
+          <FontIcon Grid.Column="0" Glyph="&#xE74D;" FontSize="13" Foreground="{ThemeResource OverviewMuted}"/>
           <TextBlock Grid.Column="1" x:Name="TxtTrashSummary" Text="Corbeille..."
-                     Style="{StaticResource CalloutText}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
-          <FontIcon Grid.Column="2" Glyph="&#xE8A7;" FontSize="11" Foreground="{ThemeResource TextTertiary}"/>
+                     Style="{StaticResource CalloutText}" FontWeight="Medium" Foreground="{ThemeResource OverviewMuted}" TextTrimming="CharacterEllipsis"/>
+          <FontIcon Grid.Column="2" Glyph="&#xE8A7;" FontSize="11" Foreground="{ThemeResource OverviewMuted}"/>
         </Grid>
       </Button>
     </Grid>
 
     <!-- Hairline Divider -->
-    <Rectangle Grid.Column="1" Fill="{ThemeResource BorderSubtle}"/>
+    <Rectangle Grid.Column="1" Fill="{ThemeResource OverviewRule}"/>
 
     <!-- Main Detail Content Area -->
-    <Grid Grid.Column="2" Background="{ThemeResource SurfaceBase}">
+    <Grid Grid.Column="2">
       <Grid.RowDefinitions>
         <RowDefinition x:Name="TitleBarRow" Height="38"/>
         <RowDefinition Height="Auto"/>

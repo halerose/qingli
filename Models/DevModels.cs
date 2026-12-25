@@ -25,6 +25,7 @@ public sealed partial class DevItem : ObservableObject
     public required IReadOnlyList<string> Paths { get; init; }
     public required long Bytes { get; init; }
     public required DateTime LastModified { get; init; }
+    internal IReadOnlyList<CleanupTargetSize>? CleanupTargets { get; init; }
     public required SafetyLevel Level { get; init; }
     public required DevSectionKind Section { get; init; }
     public string? Icon { get; init; }
