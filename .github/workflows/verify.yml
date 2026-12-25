@@ -65,6 +65,10 @@ jobs:
         shell: pwsh
         run: .\scripts\Test-PublishRelease.ps1
 
+      - name: Verify release rollback protection
+        shell: pwsh
+        run: .\scripts\Test-RollbackRelease.ps1
+
       - name: Restore Windows app dependencies
         run: dotnet restore PurgeWin.csproj -r win-x64 -p:Platform=x64
 
