@@ -69,9 +69,12 @@ public sealed partial class UninstallerView : UserControl
         TabLeftoversBtn.Content = $"{Loc.T("Restes possibles", "Possible Leftovers")} ({Store.OrphanLeftovers.Count})";
         TabCliBtn.Content = $"{Loc.T("Outils CLI", "CLI Tools")} ({Store.CliTools.Count})";
 
-        TabAppsBtn.Variant = Store.UninstallSubTab == UninstallerSubTab.InstalledApps ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
-        TabLeftoversBtn.Variant = Store.UninstallSubTab == UninstallerSubTab.Leftovers ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
-        TabCliBtn.Variant = Store.UninstallSubTab == UninstallerSubTab.CliTools ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
+        TabSelection.Select(Store.UninstallSubTab switch
+        {
+            UninstallerSubTab.InstalledApps => TabAppsBtn,
+            UninstallerSubTab.Leftovers => TabLeftoversBtn,
+            _ => TabCliBtn
+        });
 
         SearchBox.PlaceholderText = Loc.T("Rechercher...", "Search...");
         SelectionSummary.Text = Store.SelectedUninstallSummaryText;
@@ -99,8 +102,7 @@ public sealed partial class UninstallerView : UserControl
             LeftoversListView.Visibility = Visibility.Collapsed;
             CliListView.Visibility = Visibility.Collapsed;
 
-            ViewGridBtn.Background = Store.IsUninstallGridView ? ThemeBrushes.Get("SurfaceRaised") : new SolidColorBrush(Colors.Transparent);
-            ViewListBtn.Background = !Store.IsUninstallGridView ? ThemeBrushes.Get("SurfaceRaised") : new SolidColorBrush(Colors.Transparent);
+            ViewSelection.Select(Store.IsUninstallGridView ? ViewGridBtn : ViewListBtn);
             if (ViewGridBtn.Content is FontIcon gi) gi.Foreground = ThemeBrushes.Get(Store.IsUninstallGridView ? "TextPrimary" : "TextSecondary");
             if (ViewListBtn.Content is FontIcon li) li.Foreground = ThemeBrushes.Get(!Store.IsUninstallGridView ? "TextPrimary" : "TextSecondary");
         }

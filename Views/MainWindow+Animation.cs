@@ -1,6 +1,8 @@
 using System;
+using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Hosting;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
 
@@ -8,27 +10,37 @@ namespace PurgeWin.Views;
 
 public sealed partial class MainWindow
 {
-    private DispatcherTimer? _cleaningAnimTimer;
-    private double _animPhase;
-    private readonly RotateTransform _logoRotate = new();
-    private readonly ScaleTransform _logoScale = new();
+    private bool _pulsing;
 
-    private void InitLogoAnimation()
+    private void PulseLogo(bool active)
     {
-        var group = new TransformGroup();
-        group.Children.Add(_logoScale);
-        group.Children.Add(_logoRotate);
-        BrandLogoImage.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
-        BrandLogoImage.RenderTransform = group;
+        if (_pulsing == active) return;
+        _pulsing = active;
+        var visual = ElementCompositionPreview.GetElementVisual(BrandLogoImage);
+        if (!active)
+        {
+            visual.StopAnimation("Scale");
+            visual.Scale = Vector3.One;
+            return;
+        }
 
-        _cleaningAnimTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
-        _cleaningAnimTimer.Tick += OnCleaningAnimTick;
+        visual.CenterPoint = new Vector3(12, 12, 0);
+        var compositor = visual.Compositor;
+        var ease = compositor.CreateCubicBezierEasingFunction(new(.42f, 0), new(.58f, 1));
+        var pulse = compositor.CreateVector3KeyFrameAnimation();
+        pulse.IterationBehavior = AnimationIterationBehavior.Forever;
+        pulse.Duration = TimeSpan.FromSeconds(1.8);
+        pulse.InsertKeyFrame(0, Vector3.One);
+        pulse.InsertKeyFrame(.5f, new(.93f, .93f, 1), ease);
+        pulse.InsertKeyFrame(1, Vector3.One, ease);
+        visual.StartAnimation("Scale", pulse);
     }
 
     private void UpdateLogoCleaningState()
     {
         var store = PurgeStore.Shared;
         bool cleaning = store.IsCleaning;
+        PulseLogo((cleaning || store.IsScanning) && Controls.LiquidMotion.Enabled);
 
         if (cleaning)
         {
@@ -39,37 +51,13 @@ public sealed partial class MainWindow
             TxtBrandCleaningStatus.Text = string.IsNullOrWhiteSpace(store.CleaningLabel)
                 ? Loc.T("Nettoyage...", "Cleaning...")
                 : store.CleaningLabel;
-
-            if (_cleaningAnimTimer is { IsEnabled: false })
-            {
-                _animPhase = 0;
-                _cleaningAnimTimer.Start();
-            }
         }
         else
         {
-            if (_cleaningAnimTimer is { IsEnabled: true })
-            {
-                _cleaningAnimTimer.Stop();
-            }
-
             LogoCleaningRing.IsActive = false;
             LogoCleaningRing.Visibility = Visibility.Collapsed;
             BrandCleanSparkle.Visibility = Visibility.Collapsed;
             TxtBrandCleaningStatus.Visibility = Visibility.Collapsed;
-
-            _logoRotate.Angle = 0;
-            _logoScale.ScaleX = 1;
-            _logoScale.ScaleY = 1;
         }
-    }
-
-    private void OnCleaningAnimTick(object? sender, object e)
-    {
-        _animPhase += 0.14;
-        _logoRotate.Angle = Math.Sin(_animPhase) * 12.0;
-        var scale = 1.0 + (Math.Sin(_animPhase * 2.0) * 0.08);
-        _logoScale.ScaleX = scale;
-        _logoScale.ScaleY = scale;
     }
 }

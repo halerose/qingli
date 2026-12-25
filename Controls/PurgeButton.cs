@@ -7,7 +7,7 @@ using PurgeWin.Theme;
 
 namespace PurgeWin.Controls;
 
-public enum ButtonRole { Primary, Secondary, Destructive, Quiet, Soft, Ghost }
+public enum ButtonRole { Primary, Secondary, Destructive, Quiet, Soft, Ghost, Safe, Ink }
 public enum ButtonSize { Small, Compact, Regular, Large }
 
 public enum PurgeButtonVariant { Primary, Secondary, Destructive, Ghost, Soft }
@@ -26,6 +26,9 @@ public sealed class PurgeButton : Button
                   BorderThickness="{TemplateBinding BorderThickness}"
                   CornerRadius="{TemplateBinding CornerRadius}"
                   Padding="{TemplateBinding Padding}">
+            <Border.BackgroundTransition>
+              <BrushTransition Duration="0:0:0.14"/>
+            </Border.BackgroundTransition>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6">
               <ProgressRing x:Name="BusySpinner" Width="13" Height="13"
                             IsActive="False" Visibility="Collapsed"
@@ -83,6 +86,7 @@ public sealed class PurgeButton : Button
         Template = _pillTemplate ??= (ControlTemplate)XamlReader.Load(PillTemplateXaml);
         FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         ApplySize();
+        RegisterPropertyChangedCallback(IsPressedProperty, LiquidMotion.OnPress);
         Loaded += (_, _) => Refresh();
         ActualThemeChanged += (_, _) => Refresh();
         IsEnabledChanged += (_, _) => Refresh();
@@ -128,7 +132,7 @@ public sealed class PurgeButton : Button
 
     public void Refresh()
     {
-        Opacity = IsBusy ? 0.95 : (IsEnabled ? 1.0 : 0.45);
+        Opacity = IsBusy ? 0.95 : (IsEnabled || Role == ButtonRole.Safe ? 1.0 : 0.45);
         var state = _pressed ? "Pressed" : _hover ? "Hover" : "";
         string fill, label;
         string? border = null;
@@ -136,6 +140,12 @@ public sealed class PurgeButton : Button
         {
             case ButtonRole.Primary:
                 fill = "ActionPrimary" + state; label = "OnActionPrimary"; break;
+            case ButtonRole.Ink:
+                fill = "ActionInk" + state; label = "OnActionInk"; break;
+            case ButtonRole.Safe when !IsEnabled:
+                fill = "ActionSafeDisabled"; label = "OnActionSafeDisabled"; break;
+            case ButtonRole.Safe:
+                fill = "ActionSafe" + state; label = "OnActionSafe"; break;
             case ButtonRole.Destructive:
                 fill = "ActionDestructive" + state; label = "OnActionPrimary"; break;
             case ButtonRole.Quiet or ButtonRole.Ghost:

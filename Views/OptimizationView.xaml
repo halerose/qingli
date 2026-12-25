@@ -31,10 +31,16 @@
 
         <!-- Sub-tabs -->
         <Grid Grid.Row="1" Padding="28,0,28,10">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-                <c:PurgeButton x:Name="TabStartupBtn" Content="Applications au démarrage" Size="Compact" Variant="Secondary" Click="OnTabStartupClick"/>
-                <c:PurgeButton x:Name="TabMaintenanceBtn" Content="Maintenance système" Size="Compact" Variant="Ghost" Click="OnTabMaintenanceClick"/>
-            </StackPanel>
+            <Grid Padding="3" HorizontalAlignment="Left" Background="{ThemeResource GlassWell}" CornerRadius="17">
+                <Grid.Resources>
+                    <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
+                </Grid.Resources>
+                <c:LiquidSelection x:Name="TabSelection"/>
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                    <Button x:Name="TabStartupBtn" Content="Applications au démarrage" Style="{StaticResource LiquidSegmentButton}" Click="OnTabStartupClick"/>
+                    <Button x:Name="TabMaintenanceBtn" Content="Maintenance système" Style="{StaticResource LiquidSegmentButton}" Click="OnTabMaintenanceClick"/>
+                </StackPanel>
+            </Grid>
         </Grid>
 
         <!-- Toolbar -->
@@ -95,7 +101,7 @@
                                         <Button Tag="{x:Bind RevealPath}" Visibility="{x:Bind RevealVisibility}" Click="OnRevealClick" Background="Transparent" BorderThickness="0" Padding="6" ToolTipService.ToolTip="Afficher dans l'Explorateur">
                                             <FontIcon Glyph="&#xE8DA;" FontSize="13" Foreground="{ThemeResource TextSecondary}"/>
                                         </Button>
-                                        <ToggleSwitch x:Name="StartupToggle" IsEnabled="{x:Bind CanToggle}" AutomationProperties.Name="{x:Bind DisplayName}"
+                                        <ToggleSwitch Style="{StaticResource LiquidSwitch}" x:Name="StartupToggle" IsEnabled="{x:Bind CanToggle}" AutomationProperties.Name="{x:Bind DisplayName}"
                                                       Loaded="OnStartupToggleLoaded" DataContextChanged="OnStartupToggleContextChanged"
                                                       Toggled="OnStartupItemToggled" OnContent="" OffContent="" MinWidth="0"
                                                       VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind ToggleTooltip, Mode=OneWay}"/>

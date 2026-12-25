@@ -4,28 +4,78 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:c="using:PurgeWin.Controls">
 
+  <UserControl.Resources>
+    <Style x:Key="OverviewCard" TargetType="Border">
+      <Setter Property="Background" Value="{ThemeResource OverviewPaper}"/>
+      <Setter Property="CornerRadius" Value="16"/>
+    </Style>
+    <Style x:Key="OverviewCaption" TargetType="TextBlock" BasedOn="{StaticResource CalloutText}">
+      <Setter Property="Foreground" Value="{ThemeResource OverviewMuted}"/>
+      <Setter Property="CharacterSpacing" Value="0"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="MaxLines" Value="2"/>
+    </Style>
+    <Style x:Key="CategoryRow" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="14,9"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="CornerRadius" Value="12"/>
+    </Style>
+    <Style x:Key="CategoryName" TargetType="TextBlock" BasedOn="{StaticResource RowTitleText}">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Foreground" Value="{ThemeResource OverviewInk}"/>
+    </Style>
+    <Style x:Key="CategorySize" TargetType="TextBlock" BasedOn="{StaticResource NumbersText}">
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="MinWidth" Value="74"/>
+      <Setter Property="TextAlignment" Value="Right"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Foreground" Value="{ThemeResource OverviewInk}"/>
+    </Style>
+    <Style x:Key="CategoryTile" TargetType="Border">
+      <Setter Property="Width" Value="36"/>
+      <Setter Property="Height" Value="36"/>
+      <Setter Property="CornerRadius" Value="11"/>
+      <Setter Property="Background" Value="{ThemeResource OverviewTile}"/>
+    </Style>
+    <Style x:Key="CategoryRule" TargetType="Border">
+      <Setter Property="Height" Value="1"/>
+      <Setter Property="Margin" Value="14,0"/>
+      <Setter Property="Background" Value="{ThemeResource OverviewRule}"/>
+    </Style>
+    <Style x:Key="Orbit" TargetType="Ellipse">
+      <Setter Property="Stroke" Value="{ThemeResource OverviewOrbit}"/>
+      <Setter Property="StrokeThickness" Value="1"/>
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+  </UserControl.Resources>
+
   <ScrollViewer VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Auto"
                 HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-    <StackPanel Spacing="20" Padding="28,16,28,32" HorizontalAlignment="Stretch">
+    <StackPanel Spacing="16" Padding="22,0,22,16">
+      <StackPanel Spacing="2">
+        <TextBlock x:Name="TxtPageTitle" Style="{StaticResource PageTitleText}" FontSize="23" Foreground="{ThemeResource OverviewInk}"/>
+        <TextBlock x:Name="TxtLastScan" Style="{StaticResource OverviewCaption}"/>
+      </StackPanel>
 
-      <!-- Header Section -->
-      <Grid ColumnSpacing="16">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="*"/>
-          <ColumnDefinition Width="Auto"/>
-        </Grid.ColumnDefinitions>
-
-        <StackPanel Grid.Column="0" Spacing="2">
-          <TextBlock x:Name="TxtPageTitle" Text="Vue d'ensemble" Style="{StaticResource PageTitleText}" TextTrimming="CharacterEllipsis"/>
-          <TextBlock x:Name="TxtLastScan" Text="Pas encore analysé"
-                     Style="{StaticResource CalloutText}"
-                     Foreground="{ThemeResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
-        </StackPanel>
-
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <c:PurgeButton x:Name="BtnScanAll" Content="Tout analyser" Role="Secondary" Size="Regular" Click="BtnScanAll_Click"/>
-          <c:PurgeButton x:Name="BtnCleanSafe" Content="Nettoyer les éléments sûrs" Role="Primary" Size="Regular" Click="BtnCleanSafe_Click"/>
-        </StackPanel>
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,-4,0,0">
+        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                      HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" VerticalAlignment="Center">
+          <Grid Padding="3" CornerRadius="17" Background="{ThemeResource GlassWell}" HorizontalAlignment="Left">
+            <c:LiquidSelection x:Name="DriveSelection"/>
+            <StackPanel x:Name="DrivePillsPanel" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+              <StackPanel.Resources>
+                <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
+              </StackPanel.Resources>
+            </StackPanel>
+          </Grid>
+        </ScrollViewer>
+        <c:PurgeButton x:Name="BtnScanAll" Grid.Column="1" Role="Ink" Height="34" CornerRadius="17"
+                       Padding="18,0" Click="BtnScanAll_Click"/>
       </Grid>
 
       <!-- Active Cleaning Banner with live progress feedback -->
@@ -46,200 +96,158 @@
         </Grid>
       </Border>
 
-
-      <!-- Multi-Drive Selector Bar -->
-      <Border Style="{StaticResource Card}" Padding="14,8">
-        <Grid ColumnSpacing="12">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="*"/>
-          </Grid.ColumnDefinitions>
-          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-            <FontIcon Glyph="&#xEDA2;" FontSize="13" Foreground="{ThemeResource TextSecondary}"/>
-            <TextBlock x:Name="TxtDrivesLabel" Text="Disques :" Style="{StaticResource MetadataText}" FontWeight="SemiBold" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
-          </StackPanel>
-          <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled">
-            <StackPanel x:Name="DrivePillsPanel" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-              <StackPanel.Resources>
-                <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
-              </StackPanel.Resources>
-            </StackPanel>
-          </ScrollViewer>
-        </Grid>
-      </Border>
-      <StackPanel Spacing="10">
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
-          </Grid.ColumnDefinitions>
-
-          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
-            <TextBlock x:Name="TxtDiskUsed" Text="0 Go utilisés" Style="{StaticResource TitleText}" FontFamily="{StaticResource Numbers}"/>
-            <TextBlock x:Name="TxtDiskTotal" Text="sur 0 Go" Style="{StaticResource BodyText}" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Bottom" Margin="0,0,0,4"/>
-          </StackPanel>
-
-          <TextBlock Grid.Column="2" x:Name="TxtDiskFree" Text="0 Go libres"
-                     Style="{StaticResource BodyText}" FontWeight="SemiBold"
-                     Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Bottom" Margin="0,0,0,4"/>
-        </Grid>
-
-        <Border Height="14" CornerRadius="7" Background="{ThemeResource ChartFreeSpace}">
-          <Grid x:Name="DiskBarGrid">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition x:Name="ColCaches" Width="0"/>
-              <ColumnDefinition x:Name="ColDev" Width="0"/>
-              <ColumnDefinition x:Name="ColLarge" Width="0"/>
-              <ColumnDefinition x:Name="ColApps" Width="0"/>
-              <ColumnDefinition x:Name="ColLeftovers" Width="0"/>
-              <ColumnDefinition x:Name="ColRest" Width="*"/>
-              <ColumnDefinition x:Name="ColFree" Width="0"/>
-            </Grid.ColumnDefinitions>
-            <Rectangle Grid.Column="0" Fill="{ThemeResource ChartAppCaches}"/>
-            <Rectangle Grid.Column="1" Fill="{ThemeResource ChartDevTools}"/>
-            <Rectangle Grid.Column="2" Fill="{ThemeResource ChartLargeFiles}"/>
-            <Rectangle Grid.Column="3" Fill="{ThemeResource ChartInstalledApps}"/>
-            <Rectangle Grid.Column="4" Fill="{ThemeResource ChartAppLeftovers}"/>
-            <Rectangle Grid.Column="5" Fill="{ThemeResource ChartEverythingElse}"/>
-            <Rectangle Grid.Column="6" Fill="{ThemeResource ChartFreeSpace}"/>
+      <Grid x:Name="Summary" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto"
+            ColumnSpacing="16" SizeChanged="Summary_SizeChanged">
+        <Border Style="{StaticResource OverviewCard}" Padding="22,18" MinHeight="148">
+          <Grid x:Name="CapacityDetails" RowDefinitions="Auto,Auto,Auto" VerticalAlignment="Center">
+            <Viewbox HorizontalAlignment="Left" Stretch="Uniform" StretchDirection="DownOnly">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <TextBlock x:Name="TxtDiskUsed" Style="{StaticResource TitleText}" FontFamily="{StaticResource Numbers}"
+                           FontSize="28" FontWeight="SemiBold" Foreground="{ThemeResource OverviewInk}"/>
+                <TextBlock x:Name="TxtDiskTotal" Style="{StaticResource OverviewCaption}" FontSize="14"
+                           VerticalAlignment="Bottom" Margin="0,0,0,4"/>
+              </StackPanel>
+            </Viewbox>
+            <Viewbox Grid.Row="1" Stretch="Fill" Height="26" VerticalAlignment="Center" Margin="0,10">
+              <Grid x:Name="CapacityScale" Width="400" Height="26" IsHitTestVisible="False">
+                <Path x:Name="FreeSpace" Stroke="{ThemeResource OverviewFree}" StrokeThickness="5.5"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                <Path x:Name="UsedSpace" Stroke="{ThemeResource OverviewInk}" StrokeThickness="5.5"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+              </Grid>
+            </Viewbox>
+            <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBlock x:Name="TxtDiskPercent" Style="{StaticResource OverviewCaption}" FontSize="13"/>
+              <TextBlock x:Name="TxtDiskFree" Grid.Column="1" Style="{StaticResource OverviewCaption}" FontSize="13"/>
+            </Grid>
           </Grid>
         </Border>
-        <TextBlock x:Name="TxtDiskBarHint" Text="Espace utilisé / libre"
-                   FontSize="10" Foreground="{ThemeResource TextTertiary}" TextWrapping="Wrap"/>
-      </StackPanel>
 
-      <!-- Category Breakdown Card (5 Purge Categories) -->
-      <Border Style="{StaticResource Card}" Padding="0">
-        <StackPanel Spacing="0">
+        <Border x:Name="CleanupPanel" Grid.Column="1" Background="{ThemeResource OverviewPanel}"
+                CornerRadius="16" MinWidth="236">
+          <Grid>
+            <Canvas HorizontalAlignment="Right" Width="0" IsHitTestVisible="False">
+              <Grid Width="240" Height="240" Canvas.Top="-34" Canvas.Left="-156">
+                <Ellipse Style="{StaticResource Orbit}" Height="238" Width="238"/>
+                <Ellipse Style="{StaticResource Orbit}" Height="214" Width="214"/>
+                <Ellipse Style="{StaticResource Orbit}" Height="190" Width="190"/>
+                <Ellipse Style="{StaticResource Orbit}" Height="166" Width="166"/>
+                <Ellipse Style="{StaticResource Orbit}" Height="142" Width="142"/>
+                <Ellipse Style="{StaticResource Orbit}" Height="118" Width="118"/>
+                <Ellipse Style="{StaticResource Orbit}" Height="94" Width="94"/>
+              </Grid>
+            </Canvas>
+            <Grid x:Name="CleanupDetails" Padding="20,17" RowDefinitions="Auto,*,Auto,Auto" MaxWidth="296">
+              <TextBlock x:Name="TxtEstimateLabel" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource OverviewOnPanel}"/>
+              <TextBlock x:Name="TxtEstimate" Grid.Row="1" FontFamily="{StaticResource Numbers}" FontSize="29"
+                         FontWeight="SemiBold" Foreground="{ThemeResource OverviewOnPanel}" Margin="0,2,0,10"/>
+              <TextBlock x:Name="TxtEmptyWarning" Grid.Row="2" TextWrapping="Wrap" Margin="0,0,0,12"
+                         Foreground="{ThemeResource OverviewOnPanel}" FontSize="12" Visibility="Collapsed"/>
+              <c:PurgeButton x:Name="BtnCleanSafe" Grid.Row="3" Role="Safe" Height="38" CornerRadius="19"
+                             HorizontalAlignment="Stretch" Padding="12,0" Click="BtnCleanSafe_Click">
+                <c:PurgeButton.ContentTemplate>
+                  <DataTemplate>
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                      <FontIcon Glyph="&#xEA99;" FontSize="15" AutomationProperties.AccessibilityView="Raw"/>
+                      <TextBlock Text="{Binding}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </c:PurgeButton.ContentTemplate>
+              </c:PurgeButton>
+            </Grid>
+          </Grid>
+        </Border>
+      </Grid>
 
-          <!-- 1. App Caches -->
-          <Button Click="RowAppCaches_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="16,13" Background="Transparent" BorderThickness="0">
-            <Grid ColumnSpacing="14">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <Border Width="28" Height="28" CornerRadius="{StaticResource RadiusTile}" Background="{ThemeResource ChartAppCachesTile}">
-                <FontIcon Glyph="&#xE7B8;" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      <TextBlock x:Name="TxtCleanupScopeHint" Style="{StaticResource OverviewCaption}"
+                 Margin="4,-4,4,-6" MaxLines="0"/>
+      <Border Style="{StaticResource OverviewCard}" Padding="6,4">
+        <StackPanel>
+          <Button Click="RowAppCaches_Click" Style="{StaticResource CategoryRow}">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="14">
+              <Border Style="{StaticResource CategoryTile}">
+                <FontIcon Glyph="&#xE7B8;" FontSize="16" Foreground="{ThemeResource OverviewInk}"/>
               </Border>
-              <StackPanel Grid.Column="1" Spacing="2">
-                <TextBlock x:Name="TxtCachesTitle" Text="Caches d'applications" Style="{StaticResource RowTitleText}"/>
-                <TextBlock x:Name="TxtCachesSubtitle" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}"/>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                <TextBlock x:Name="TxtCachesTitle" Style="{StaticResource CategoryName}"/>
+                <TextBlock x:Name="TxtCachesSubtitle" Style="{StaticResource OverviewCaption}"/>
               </StackPanel>
-              <TextBlock Grid.Column="2" x:Name="TxtCachesPercent" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextTertiary}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-              <TextBlock Grid.Column="3" x:Name="TxtCachesSize" Style="{StaticResource NumbersText}" FontSize="14" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="2" x:Name="TxtCachesPercent" Style="{StaticResource OverviewCaption}" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="3" x:Name="TxtCachesSize" Style="{StaticResource CategorySize}"/>
             </Grid>
           </Button>
-          <Border Height="1" Background="{ThemeResource BorderSubtle}"/>
-
-          <!-- 2. Dev Tools -->
-          <Button Click="RowDevTools_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="16,13" Background="Transparent" BorderThickness="0">
-            <Grid ColumnSpacing="14">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <Border Width="28" Height="28" CornerRadius="{StaticResource RadiusTile}" Background="{ThemeResource ChartDevToolsTile}">
-                <FontIcon Glyph="&#xE943;" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Border Style="{StaticResource CategoryRule}"/>
+          <Button Click="RowDevTools_Click" Style="{StaticResource CategoryRow}">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="14">
+              <Border Style="{StaticResource CategoryTile}">
+                <FontIcon Glyph="&#xE943;" FontSize="16" Foreground="{ThemeResource OverviewInk}"/>
               </Border>
-              <StackPanel Grid.Column="1" Spacing="2">
-                <TextBlock x:Name="TxtDevTitle" Text="Outils de développement" Style="{StaticResource RowTitleText}"/>
-                <TextBlock x:Name="TxtDevSubtitle" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}"/>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                <TextBlock x:Name="TxtDevTitle" Style="{StaticResource CategoryName}"/>
+                <TextBlock x:Name="TxtDevSubtitle" Style="{StaticResource OverviewCaption}"/>
               </StackPanel>
-              <TextBlock Grid.Column="2" x:Name="TxtDevPercent" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextTertiary}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-              <TextBlock Grid.Column="3" x:Name="TxtDevSize" Style="{StaticResource NumbersText}" FontSize="14" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="2" x:Name="TxtDevPercent" Style="{StaticResource OverviewCaption}" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="3" x:Name="TxtDevSize" Style="{StaticResource CategorySize}"/>
             </Grid>
           </Button>
-          <Border Height="1" Background="{ThemeResource BorderSubtle}"/>
-
-          <!-- 3. Large Files -->
-          <Button Click="RowLargeFiles_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="16,13" Background="Transparent" BorderThickness="0">
-            <Grid ColumnSpacing="14">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <Border Width="28" Height="28" CornerRadius="{StaticResource RadiusTile}" Background="{ThemeResource ChartLargeFiles}">
-                <FontIcon Glyph="&#xE8B7;" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Border Style="{StaticResource CategoryRule}"/>
+          <Button Click="RowLargeFiles_Click" Style="{StaticResource CategoryRow}">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="14">
+              <Border Style="{StaticResource CategoryTile}">
+                <FontIcon Glyph="&#xE8B7;" FontSize="16" Foreground="{ThemeResource OverviewInk}"/>
               </Border>
-              <StackPanel Grid.Column="1" Spacing="2">
-                <TextBlock x:Name="TxtLargeTitle" Text="Fichiers volumineux" Style="{StaticResource RowTitleText}"/>
-                <TextBlock x:Name="TxtLargeSubtitle" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}"/>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                <TextBlock x:Name="TxtLargeTitle" Style="{StaticResource CategoryName}"/>
+                <TextBlock x:Name="TxtLargeSubtitle" Style="{StaticResource OverviewCaption}"/>
               </StackPanel>
-              <TextBlock Grid.Column="2" x:Name="TxtLargePercent" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextTertiary}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-              <TextBlock Grid.Column="3" x:Name="TxtLargeSize" Style="{StaticResource NumbersText}" FontSize="14" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="2" x:Name="TxtLargePercent" Style="{StaticResource OverviewCaption}" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="3" x:Name="TxtLargeSize" Style="{StaticResource CategorySize}"/>
             </Grid>
           </Button>
-          <Border Height="1" Background="{ThemeResource BorderSubtle}"/>
-
-          <!-- 4. OneDrive (visible when OneDrive exists) -->
-          <Button x:Name="RowOneDrive" Click="RowOneDrive_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="16,13" Background="Transparent" BorderThickness="0">
-            <Grid ColumnSpacing="14">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <Border Width="28" Height="28" CornerRadius="{StaticResource RadiusTile}" Background="{ThemeResource ChartAppCaches}">
-                <FontIcon Glyph="&#xE753;" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Border Style="{StaticResource CategoryRule}"/>
+          <Button x:Name="RowOneDrive" Click="RowOneDrive_Click" Style="{StaticResource CategoryRow}">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="14">
+              <Border Style="{StaticResource CategoryTile}">
+                <FontIcon Glyph="&#xE753;" FontSize="16" Foreground="{ThemeResource OverviewInk}"/>
               </Border>
-              <StackPanel Grid.Column="1" Spacing="2">
-                <TextBlock x:Name="TxtOneDriveTitle" Text="OneDrive (espace local)" Style="{StaticResource RowTitleText}"/>
-                <TextBlock x:Name="TxtOneDriveSubtitle" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}"/>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                <TextBlock x:Name="TxtOneDriveTitle" Style="{StaticResource CategoryName}"/>
+                <TextBlock x:Name="TxtOneDriveSubtitle" Style="{StaticResource OverviewCaption}"/>
               </StackPanel>
-              <TextBlock Grid.Column="2" x:Name="TxtOneDrivePercent" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextTertiary}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-              <TextBlock Grid.Column="3" x:Name="TxtOneDriveSize" Style="{StaticResource NumbersText}" FontSize="14" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="2" x:Name="TxtOneDrivePercent" Style="{StaticResource OverviewCaption}" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="3" x:Name="TxtOneDriveSize" Style="{StaticResource CategorySize}"/>
             </Grid>
           </Button>
-          <Border x:Name="SepOneDrive" Height="1" Background="{ThemeResource BorderSubtle}"/>
-
-          <!-- 5. Installed Apps & Leftovers -->
-          <Button Click="RowUninstaller_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="16,13" Background="Transparent" BorderThickness="0">
-            <Grid ColumnSpacing="14">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <Border Width="28" Height="28" CornerRadius="{StaticResource RadiusTile}" Background="{ThemeResource ChartInstalledApps}">
-                <FontIcon Glyph="&#xE74D;" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Border x:Name="SepOneDrive" Style="{StaticResource CategoryRule}"/>
+          <Button Click="RowUninstaller_Click" Style="{StaticResource CategoryRow}">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="14">
+              <Border Style="{StaticResource CategoryTile}">
+                <FontIcon Glyph="&#xE74D;" FontSize="16" Foreground="{ThemeResource OverviewInk}"/>
               </Border>
-              <StackPanel Grid.Column="1" Spacing="2">
-                <TextBlock x:Name="TxtUninstallTitle" Text="Applications &amp; Restes orphelins" Style="{StaticResource RowTitleText}"/>
-                <TextBlock x:Name="TxtUninstallSubtitle" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}"/>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                <TextBlock x:Name="TxtUninstallTitle" Style="{StaticResource CategoryName}"/>
+                <TextBlock x:Name="TxtUninstallSubtitle" Style="{StaticResource OverviewCaption}"/>
               </StackPanel>
-              <TextBlock Grid.Column="2" x:Name="TxtUninstallPercent" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextTertiary}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-              <TextBlock Grid.Column="3" x:Name="TxtUninstallSize" Style="{StaticResource NumbersText}" FontSize="14" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="2" x:Name="TxtUninstallPercent" Style="{StaticResource OverviewCaption}" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="3" x:Name="TxtUninstallSize" Style="{StaticResource CategorySize}"/>
             </Grid>
           </Button>
-          <Border Height="1" Background="{ThemeResource BorderSubtle}"/>
-
-          <!-- 6. Optimization & Startup -->
-          <Button Click="RowOptimization_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="16,13" Background="Transparent" BorderThickness="0">
-            <Grid ColumnSpacing="14">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <Border Width="28" Height="28" CornerRadius="{StaticResource RadiusTile}" Background="{ThemeResource StatusSafeText}">
-                <FontIcon Glyph="&#xEC4A;" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Border Style="{StaticResource CategoryRule}"/>
+          <Button Click="RowOptimization_Click" Style="{StaticResource CategoryRow}">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="14">
+              <Border Style="{StaticResource CategoryTile}">
+                <FontIcon Glyph="&#xEC4A;" FontSize="16" Foreground="{ThemeResource OverviewInk}"/>
               </Border>
-              <StackPanel Grid.Column="1" Spacing="2">
-                <TextBlock x:Name="TxtOptTitle" Text="Optimisation &amp; Démarrage" Style="{StaticResource RowTitleText}"/>
-                <TextBlock x:Name="TxtOptSubtitle" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextSecondary}"/>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                <TextBlock x:Name="TxtOptTitle" Style="{StaticResource CategoryName}"/>
+                <TextBlock x:Name="TxtOptSubtitle" Style="{StaticResource OverviewCaption}"/>
               </StackPanel>
-              <TextBlock Grid.Column="2" x:Name="TxtOptBadge" Style="{StaticResource NumbersText}" FontSize="14" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="3" x:Name="TxtOptBadge" Style="{StaticResource CategorySize}"/>
             </Grid>
           </Button>
-
         </StackPanel>
       </Border>
-
+      <TextBlock x:Name="TxtDiskBarHint" Style="{StaticResource OverviewCaption}" Margin="4,-6,4,0" TextWrapping="Wrap"/>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

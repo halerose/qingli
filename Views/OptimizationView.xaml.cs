@@ -56,8 +56,7 @@ public sealed partial class OptimizationView : UserControl
         bool isStartup = Store.OptimizationSubTab == OptimizationSubTab.StartupApps;
         TabStartupBtn.Content = $"{Loc.T("Applications au démarrage", "Startup Apps")} ({Store.StartupItems.Count})";
         TabMaintenanceBtn.Content = $"{Loc.T("Maintenance système", "System Maintenance")} ({Store.MaintenanceTasks.Count})";
-        TabStartupBtn.Variant = isStartup ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
-        TabMaintenanceBtn.Variant = !isStartup ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
+        TabSelection.Select(isStartup ? TabStartupBtn : TabMaintenanceBtn);
 
         SearchBox.Visibility = isStartup ? Visibility.Visible : Visibility.Collapsed;
         SearchBox.PlaceholderText = Loc.T("Rechercher une application…", "Search startup apps…");

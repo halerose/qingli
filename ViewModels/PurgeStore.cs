@@ -107,8 +107,9 @@ public sealed partial class PurgeStore : ObservableObject
     public long LeftoverBytes => OrphanLeftovers.Sum(i => i.Bytes) + CliTools.Sum(i => i.Bytes);
     public long TotalReclaimableBytes => CacheBytes + DevBytes + LargeFileBytes + LeftoverBytes;
     private EdgeActivity _estimatedEdgeActivity = EdgeActivity.Unknown;
-    public long SafeBytes => CacheItems.Where(IsInAutomaticCleanupEstimate).Sum(i => i.Bytes)
-        + DevItems.Where(i => i.IsInAutomaticCleanup).Sum(i => i.Bytes);
+    internal long SafeCacheBytes => CacheItems.Where(IsInAutomaticCleanupEstimate).Sum(i => i.Bytes);
+    internal long SafeDevBytes => DevItems.Where(i => i.IsInAutomaticCleanup).Sum(i => i.Bytes);
+    public long SafeBytes => SafeCacheBytes + SafeDevBytes;
     public int SafeCount => CacheItems.Count(IsInAutomaticCleanupEstimate) + DevItems.Count(i => i.IsInAutomaticCleanup);
     internal bool HasAutomaticCleanupCandidates => CacheItems.Any(i => AutomaticCleanupPolicy.Includes(i.Entry))
         || DevItems.Any(i => i.IsInAutomaticCleanup);

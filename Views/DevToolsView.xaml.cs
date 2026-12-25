@@ -53,6 +53,15 @@ public sealed partial class DevToolsView : UserControl
         FilterAvdBtn.Content = Loc.T("Émulateurs Android", "Android Emulators");
         FilterWorktreesBtn.Content = Loc.T("Worktrees IA", "AI Worktrees");
 
+        var activeFilter = Store.DevFilter switch
+        {
+            DevSectionFilter.GlobalCache => FilterGlobalBtn,
+            DevSectionFilter.ProjectArtifact => FilterProjectsBtn,
+            DevSectionFilter.AndroidAvd => FilterAvdBtn,
+            DevSectionFilter.OrphanWorktree => FilterWorktreesBtn,
+            _ => FilterAllBtn
+        };
+        if (activeFilter.Variant != PurgeButtonVariant.Secondary) LiquidMotion.Pop(activeFilter);
         FilterAllBtn.Variant = Store.DevFilter == DevSectionFilter.All ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
         FilterGlobalBtn.Variant = Store.DevFilter == DevSectionFilter.GlobalCache ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
         FilterProjectsBtn.Variant = Store.DevFilter == DevSectionFilter.ProjectArtifact ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
