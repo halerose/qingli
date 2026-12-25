@@ -171,6 +171,9 @@ try {
 
     if (@($global:QingliPublishTest.GhCalls | Where-Object { $_ -like 'release *' }).Count) { throw 'A release command was attempted.' }
     Write-Output 'PASS: no GitHub release command was invoked.'
+    # The missing-tag case intentionally leaves git's exit code nonzero. GitHub
+    # Actions propagates LASTEXITCODE even after the expected error was caught.
+    $global:LASTEXITCODE = 0
 } finally {
     if (Test-Path -LiteralPath $testRoot) { Remove-Item -LiteralPath $testRoot -Recurse -Force }
     Remove-Variable -Name QingliPublishTest -Scope Global -ErrorAction SilentlyContinue
