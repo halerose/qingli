@@ -26,6 +26,27 @@ try {
     $fakeTool = Join-Path $buildRoot 'bin\FakeSignTool\release\signtool.exe'
     if (!(Test-Path -LiteralPath $fakeTool -PathType Leaf)) { throw "Fake SignTool missing: $fakeTool" }
 
+    $httpDir = Join-Path $testRoot 'http-timestamp'
+    New-Item -ItemType Directory -Path $httpDir | Out-Null
+    $httpInstaller = Join-Path $httpDir 'test installer.exe'
+    $httpLog = Join-Path $httpDir 'calls.log'
+    [IO.File]::WriteAllBytes($httpInstaller, $originalBytes)
+    $env:QINGLI_FAKE_SIGN_SCENARIO = 'success'
+    $env:QINGLI_FAKE_SIGN_LOG = $httpLog
+    $httpFailure = $null
+    try {
+        & $signScript -Installer $httpInstaller -CertificateThumbprint $thumbprint -TimestampUrl 'http://timestamp.example.invalid/' -SignToolPath $fakeTool | Out-Null
+    } catch { $httpFailure = $_ }
+    if (!$httpFailure -or $httpFailure.ToString() -notlike '*TimestampUrl must be an absolute HTTPS URL.*') {
+        throw "An HTTP timestamp URL was not explicitly rejected: $httpFailure"
+    }
+    Assert-Bytes $httpInstaller $originalBytes 'HTTP timestamp rejection changed the installer.'
+    if (Test-Path -LiteralPath $httpLog) { throw 'HTTP timestamp rejection invoked SignTool.' }
+    if (Get-ChildItem -LiteralPath $httpDir -Filter '.qingli-signing-*.exe' -Force) {
+        throw 'HTTP timestamp rejection left a temporary signing copy.'
+    }
+    Write-Output 'PASS: HTTP timestamp URLs are explicitly rejected before SignTool runs.'
+
     foreach ($scenario in @('sign-failure', 'sign-warning', 'verify-failure', 'verify-warning', 'success')) {
         $caseDir = Join-Path $testRoot $scenario
         New-Item -ItemType Directory -Path $caseDir | Out-Null

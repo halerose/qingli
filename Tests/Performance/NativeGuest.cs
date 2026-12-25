@@ -9,6 +9,7 @@ internal static class NativeGuest
 {
     public static async Task RunAsync(string label, string marker, string output)
     {
+        RequireWindowsSandboxGuest();
         const string root = @"C:\Purge62-GuestOnly";
         string markerPath = Path.Combine(root, "marker.txt");
         if (!File.Exists(markerPath) || File.ReadAllText(markerPath).Trim() != marker)
@@ -101,6 +102,16 @@ internal static class NativeGuest
         {
             FileDeleter.TestMoveDetailed = null;
             if (Directory.Exists(data)) Directory.Delete(data, true);
+        }
+    }
+
+    private static void RequireWindowsSandboxGuest()
+    {
+        if (!OperatingSystem.IsWindows()
+            || !string.Equals(Environment.UserName, "WDAGUtilityAccount", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "The native Recycle Bin probe is restricted to the default Windows Sandbox guest account (WDAGUtilityAccount).");
         }
     }
 }

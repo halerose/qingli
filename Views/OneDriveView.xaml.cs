@@ -82,13 +82,13 @@ public sealed partial class OneDriveView : UserControl
         UpdateFilterCardsVisualState();
         UpdateStorageBar();
 
-        SelectAllCheck.Content = Loc.T("Tout sélectionner", "Select all");
+        SelectAllCheck.Content = Loc.T("Tout sélectionner", "Select All");
         SelectAllCheck.IsChecked = Store.IsAllOneDriveSelected;
         SearchBox.PlaceholderText = Loc.T("Rechercher un fichier...", "Search files...");
         SelectionSummary.Text = Store.SelectedOneDriveSummaryText;
 
         SortSizeItem.Content = Loc.T("Taille (décroissante)", "Size (largest)");
-        SortDateItem.Content = Loc.T("Date de modification", "Date modified");
+        SortDateItem.Content = Loc.T("Date de modification", "Date Modified");
         SortNameItem.Content = Loc.T("Nom (A–Z)", "Name (A–Z)");
 
         EmptyTitle.Text = Loc.T("Aucun fichier OneDrive dans cette vue", "No OneDrive files in this view");

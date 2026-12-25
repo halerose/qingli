@@ -41,6 +41,10 @@ jobs:
       - name: Run non-destructive regression tests
         run: dotnet run --project Tests/UpdateTests.csproj -v quiet
 
+      - name: Verify repository consistency
+        shell: pwsh
+        run: .\scripts\Test-RepoConsistency.ps1
+
       - name: Verify installer update handoff
         shell: pwsh
         run: |
