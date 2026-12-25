@@ -1,0 +1,184 @@
+name: Build and publish Beta installers
+
+on:
+  push:
+    branches: [beta]
+  workflow_dispatch:
+
+concurrency:
+  group: beta-release
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/beta'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            rid: win-x64
+          - arch: ARM64
+            rid: win-arm64
+          - arch: x86
+            rid: win-x86
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET 10
+        id: dotnet
+        uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Select the installed SDK
+        env:
+          CI_DOTNET_SDK: ${{ steps.dotnet.outputs.dotnet-version }}
+        run: |
+          if (!(Test-Path -LiteralPath global.json)) {
+            @{ sdk = @{ version = $env:CI_DOTNET_SDK; rollForward = 'disable' } } |
+              ConvertTo-Json | Set-Content -LiteralPath global.json
+          }
+          dotnet --info
+
+      - name: Read the project and Beta versions
+        run: |
+          $version = ([xml](Get-Content -Raw PurgeWin.csproj)).Project.PropertyGroup.Version | Select-Object -First 1
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid project version: $version" }
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          "PURGE_VERSION=$version" >> $env:GITHUB_ENV
+          "PURGE_BETA_VERSION=$version-beta.$($env:GITHUB_RUN_NUMBER)+$shortSha" >> $env:GITHUB_ENV
+
+      - name: Restore dependencies (${{ matrix.rid }})
+        run: dotnet restore PurgeWin.csproj -r ${{ matrix.rid }} -p:Platform=${{ matrix.arch }}
+
+      - name: Test update handling
+        if: matrix.arch == 'x64'
+        run: dotnet run --project Tests/UpdateTests.csproj -v quiet
+
+      - name: Publish Beta (${{ matrix.rid }})
+        shell: pwsh
+        run: |
+          dotnet publish PurgeWin.csproj -c Release -r ${{ matrix.rid }} -p:Platform=${{ matrix.arch }} "-p:InformationalVersion=$env:PURGE_BETA_VERSION" -p:IncludeSourceRevisionInInformationalVersion=false --self-contained true --no-restore -o "artifacts/${{ matrix.rid }}"
+          if ($LASTEXITCODE -ne 0) { throw 'Publish failed' }
+          foreach ($file in @('Purge.exe', 'Purge.dll', 'Purge.pri', 'Microsoft.UI.Xaml.dll', 'Resources/windows-cache-catalog.json')) {
+            if (!(Test-Path -LiteralPath "artifacts/${{ matrix.rid }}/$file" -PathType Leaf)) { throw "Missing publish file: $file" }
+          }
+          $exe = Get-Item -LiteralPath "artifacts/${{ matrix.rid }}/Purge.exe"
+          if ($exe.VersionInfo.FileVersion -ne "$env:PURGE_VERSION.0") { throw "Unexpected executable version: $($exe.VersionInfo.FileVersion)" }
+          if ($exe.VersionInfo.ProductVersion -ne $env:PURGE_BETA_VERSION) { throw "Unexpected product version: $($exe.VersionInfo.ProductVersion)" }
+          $dll = (Resolve-Path "artifacts/${{ matrix.rid }}/Purge.dll").Path
+          $assemblyVersion = [Reflection.AssemblyName]::GetAssemblyName($dll).Version.ToString()
+          if ($assemblyVersion -ne "$env:PURGE_VERSION.0") { throw "Unexpected assembly version: $assemblyVersion" }
+
+      - name: Build Beta installer (${{ matrix.rid }})
+        shell: pwsh
+        run: |
+          $outDir = (Resolve-Path "artifacts/${{ matrix.rid }}").Path
+          $archLower = '${{ matrix.arch }}'.ToLower()
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (!$iscc) { $iscc = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" }
+          & $iscc "/DMyAppVersion=$env:PURGE_VERSION" "/DMyArch=$archLower" "/DSourceDir=$outDir" "/FPurgeSetup-beta-${{ matrix.rid }}" 'installer/PurgeSetup.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+          $setupPath = 'dist/PurgeSetup-beta-${{ matrix.rid }}.exe'
+          if (!(Test-Path -LiteralPath $setupPath -PathType Leaf)) { throw "Installer was not created: $setupPath" }
+          $setupInfo = (Get-Item -LiteralPath $setupPath).VersionInfo
+          Write-Output ('Installer numeric file version: {0}.{1}.{2}.{3}' -f $setupInfo.FileMajorPart, $setupInfo.FileMinorPart, $setupInfo.FileBuildPart, $setupInfo.FilePrivatePart)
+          "SETUP_PATH=$setupPath" >> $env:GITHUB_ENV
+
+      - name: Test the installed x64 app
+        if: matrix.arch == 'x64'
+        run: ./scripts/Test-Installer.ps1 -Installer $env:SETUP_PATH -ExpectedVersion $env:PURGE_VERSION
+
+      - name: Upload Beta installer (${{ matrix.rid }})
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: Purge-Beta-Setup-${{ matrix.rid }}
+          path: ${{ env.SETUP_PATH }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/beta'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout release notes
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Download installers
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: Purge-Beta-Setup-*
+          path: beta-artifacts
+          merge-multiple: true
+
+      - name: Prepare release files and notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python3 -c "import xml.etree.ElementTree as ET; print(ET.parse('PurgeWin.csproj').findtext('./PropertyGroup/Version'))")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid project version' >&2; exit 1; }
+          beta_version="$version-beta.$GITHUB_RUN_NUMBER+${GITHUB_SHA:0:7}"
+          echo "BETA_VERSION=$beta_version" >> "$GITHUB_ENV"
+          {
+            printf '# Purge Beta %s\n\n' "$beta_version"
+            printf -- '- 提交：%s\n- 构建时间（UTC）：%s\n' "$GITHUB_SHA" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+            printf '%s\n\n' '- 请下载与 Windows 架构对应的 beta 安装包，并使用 SHA256SUMS.txt 核对文件。测试版会覆盖现有 Purge，应用内更新仍只检查正式版。'
+            cat docs/releases/next.md
+          } > beta-release-notes.md
+          cd beta-artifacts
+          installers=(PurgeSetup-beta-win-x64.exe PurgeSetup-beta-win-arm64.exe PurgeSetup-beta-win-x86.exe)
+          for installer in "${installers[@]}"; do test -s "$installer"; done
+          sha256sum "${installers[@]}" > SHA256SUMS.txt
+
+      - name: Publish rolling Beta prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          tip=$(gh api "repos/$repo/git/ref/heads/beta" --jq .object.sha)
+          [[ "$tip" == "$GITHUB_SHA" ]] || { echo 'Beta has moved; refusing to publish an older build.' >&2; exit 1; }
+
+          # Hide an existing prerelease while its fixed-name assets are replaced.
+          if gh release view beta --repo "$repo" --json isPrerelease > "$RUNNER_TEMP/beta-release.json" 2> "$RUNNER_TEMP/beta-release-error"; then
+            [[ "$(jq -r .isPrerelease "$RUNNER_TEMP/beta-release.json")" == true ]] || { echo 'The beta release is not a prerelease; refusing to change it.' >&2; exit 1; }
+            gh release edit beta --repo "$repo" --draft --prerelease --latest=false
+            existing=true
+          else
+            if ! grep -Fq 'release not found' "$RUNNER_TEMP/beta-release-error"; then cat "$RUNNER_TEMP/beta-release-error" >&2; exit 1; fi
+            existing=false
+          fi
+
+          # Release tags do not move when release notes are edited.
+          if gh api "repos/$repo/git/ref/tags/beta" > /dev/null 2> "$RUNNER_TEMP/beta-tag-error"; then
+            gh api --method PATCH "repos/$repo/git/refs/tags/beta" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          else
+            if ! grep -Fq '(HTTP 404)' "$RUNNER_TEMP/beta-tag-error"; then cat "$RUNNER_TEMP/beta-tag-error" >&2; exit 1; fi
+            gh api --method POST "repos/$repo/git/refs" -f ref=refs/tags/beta -f sha="$GITHUB_SHA" > /dev/null
+          fi
+
+          files=(beta-artifacts/PurgeSetup-beta-win-x64.exe beta-artifacts/PurgeSetup-beta-win-arm64.exe beta-artifacts/PurgeSetup-beta-win-x86.exe beta-artifacts/SHA256SUMS.txt)
+          if [[ "$existing" == true ]]; then
+            gh release upload beta "${files[@]}" --repo "$repo" --clobber
+            tip=$(gh api "repos/$repo/git/ref/heads/beta" --jq .object.sha)
+            [[ "$tip" == "$GITHUB_SHA" ]] || { echo 'Beta has moved; refusing to publish an older build.' >&2; exit 1; }
+            gh release edit beta --repo "$repo" --draft=false --prerelease --latest=false --title "Purge $BETA_VERSION" --notes-file beta-release-notes.md
+          else
+            tip=$(gh api "repos/$repo/git/ref/heads/beta" --jq .object.sha)
+            [[ "$tip" == "$GITHUB_SHA" ]] || { echo 'Beta has moved; refusing to publish an older build.' >&2; exit 1; }
+            gh release create beta "${files[@]}" --repo "$repo" --verify-tag --prerelease --latest=false --title "Purge $BETA_VERSION" --notes-file beta-release-notes.md
+          fi
