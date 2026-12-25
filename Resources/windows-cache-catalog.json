@@ -39,12 +39,20 @@
     "key": "directx-shader-cache", "display_name": "Cache de shaders DirectX", "display_name_en": "DirectX shader cache", "tag": "safe", "kind": "system", "mode": "contents", "manual_only": true,
     "explanation": "Nettoyage manuel. Les jeux et applications 3D reconstruisent ces shaders au besoin, ce qui peut ralentir le prochain lancement.",
     "explanation_en": "Manual cleanup. Games and 3D apps rebuild these shaders as needed, which can slow down the next launch.",
+    "manual_steps": "Fermez les jeux et applications 3D. Ouvrez ensuite Paramètres > Système > Stockage > Fichiers temporaires pour nettoyer les caches, ou ouvrez le dossier D3DSCache dans l'Explorateur et supprimez son contenu.",
+    "manual_steps_en": "Close games and 3D apps. Then open Settings > System > Storage > Temporary files to clean caches, or open the D3DSCache folder in File Explorer and remove its contents.",
+    "manual_impact": "Au prochain lancement d'un jeu ou d'une application 3D, les shaders seront recompilés ; ce premier lancement peut être un peu plus lent.",
+    "manual_impact_en": "The next time a game or 3D app starts, its shaders will be compiled again; that first launch may be a little slower.",
     "paths": ["%LOCALAPPDATA%\\D3DSCache"]
   },
   {
     "key": "gpu-driver-cache", "display_name": "Cache du pilote graphique", "display_name_en": "Graphics driver cache", "tag": "safe", "kind": "system", "mode": "contents", "icon": null, "manual_only": true,
     "explanation": "Nettoyage manuel. Le pilote graphique NVIDIA, AMD ou Intel recrée ces shaders au besoin, ce qui peut ralentir le prochain lancement d'un jeu.",
     "explanation_en": "Manual cleanup. NVIDIA, AMD or Intel graphics drivers rebuild these shaders as needed, which can slow down the next game launch.",
+    "manual_steps": "Fermez les jeux et les programmes graphiques, puis utilisez le panneau de configuration NVIDIA, AMD ou Intel (ou leur outil de nettoyage) pour effacer les caches de shaders.",
+    "manual_steps_en": "Close games and graphics programs, then use the NVIDIA, AMD or Intel control panel (or its cleanup tool) to clear the shader caches.",
+    "manual_impact": "Les pilotes graphiques reconstruiront ces shaders au besoin ; le prochain chargement peut être un peu plus lent. En cas de doute, vous pouvez les conserver.",
+    "manual_impact_en": "The graphics driver will rebuild these shaders as needed, so the next load may be slower. If you are unsure, you can leave them in place.",
     "paths": ["%LOCALAPPDATA%\\NVIDIA\\DXCache", "%LOCALAPPDATA%\\NVIDIA\\GLCache", "%LOCALAPPDATA%\\AMD\\DxCache", "%LOCALAPPDATA%\\AMD\\GLCache", "%LOCALAPPDATA%\\Intel\\ShaderCache"]
   },
   {

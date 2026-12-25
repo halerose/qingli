@@ -441,6 +441,8 @@ internal static class LocalizationTests
             "DescriptionEn ?? Description" or
             "string.IsNullOrWhiteSpace(DisplayNameEn) ? DisplayNameFr : DisplayNameEn" or
             "string.IsNullOrWhiteSpace(ExplanationEn) ? ExplanationFr : ExplanationEn" or
+            "string.IsNullOrWhiteSpace(ManualStepsEn) ? ManualStepsFr : ManualStepsEn" or
+            "string.IsNullOrWhiteSpace(ManualImpactEn) ? ManualImpactFr : ManualImpactEn" or
             "TitleEn" or "DescriptionEn" or "LastResultEn";
     }
 }

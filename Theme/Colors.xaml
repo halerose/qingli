@@ -218,6 +218,21 @@
       <SolidColorBrush x:Key="GlassSwitchKnobOn" Color="{ThemeResource SystemColorHighlightTextColor}"/>
       <SolidColorBrush x:Key="GlassSwitchKnobOff" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <Color x:Key="GlassReflection">Transparent</Color>
+      <SolidColorBrush x:Key="TextPrimary" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="TextSecondary" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="TextTertiary" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="SurfaceCard" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="FillSecondary" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="BorderSubtle" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="Hairline" Color="{ThemeResource SystemColorGrayTextColor}"/>
+      <SolidColorBrush x:Key="StatusSafeFill" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="StatusSafeText" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="StatusCheckFill" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="StatusCheckText" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="StatusManualFill" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="StatusManualText" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="StatusDangerFill" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="StatusDangerText" Color="{ThemeResource SystemColorWindowTextColor}"/>
     </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>
 </ResourceDictionary>

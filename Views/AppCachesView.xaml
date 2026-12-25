@@ -10,21 +10,23 @@
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
     </Grid.RowDefinitions>
 
     <!-- Header: Title & Actions -->
-    <Grid Grid.Row="0" Margin="0,0,0,16" ColumnSpacing="12">
+    <Grid Grid.Row="0" Margin="0,0,0,14" ColumnSpacing="12">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
 
-      <StackPanel Grid.Column="0" Spacing="2">
-        <TextBlock x:Name="TxtPageTitle" Text="Caches d'applications" Style="{StaticResource PageTitleText}"/>
+      <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+        <TextBlock x:Name="TxtPageTitle" Text="Caches d'applications" Style="{StaticResource PageTitleText}" TextTrimming="CharacterEllipsis"/>
         <TextBlock x:Name="TxtSubtitle" Text="0 élément"
                    Style="{StaticResource CalloutText}"
-                   Foreground="{ThemeResource TextSecondary}"/>
+                   Foreground="{ThemeResource TextSecondary}"
+                   TextTrimming="CharacterEllipsis"/>
       </StackPanel>
 
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -33,67 +35,86 @@
       </StackPanel>
     </Grid>
 
-    <!-- Filter Chips Bar -->
-    <ScrollViewer Grid.Row="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
-                  VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,12">
-      <StackPanel Orientation="Horizontal" Spacing="8">
-        <StackPanel.Resources>
+    <!-- Layered filter tabs -->
+    <ScrollViewer x:Name="TabScroller" Grid.Row="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                  VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,10">
+      <Grid x:Name="TabWell" Padding="3" HorizontalAlignment="Left" Background="{ThemeResource GlassWell}" CornerRadius="17">
+        <Grid.Resources>
           <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
-        </StackPanel.Resources>
-        <Button x:Name="ChipAll" c:LiquidMotion.Animate="True" Click="ChipAll_Click"
-                CornerRadius="14" Height="28" Padding="12,0"
-                BorderThickness="1" BorderBrush="{ThemeResource BorderStrong}">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <FontIcon Glyph="&#xE80F;" FontSize="11"/>
-            <TextBlock x:Name="TxtFilterAll" Text="Tout (0)" Style="{StaticResource CalloutText}" FontWeight="SemiBold"/>
-          </StackPanel>
-        </Button>
-
-        <Button x:Name="ChipSafe" c:LiquidMotion.Animate="True" Click="ChipSafe_Click"
-                CornerRadius="14" Height="28" Padding="12,0"
-                BorderThickness="1" BorderBrush="{ThemeResource BorderStrong}">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <FontIcon Glyph="&#xE73E;" FontSize="11" Foreground="{ThemeResource StatusSafeText}"/>
-            <TextBlock x:Name="TxtFilterSafe" Text="Sûr à nettoyer (0)" Style="{StaticResource CalloutText}" FontWeight="SemiBold"/>
-          </StackPanel>
-        </Button>
-
-        <Button x:Name="ChipCheck" c:LiquidMotion.Animate="True" Click="ChipCheck_Click"
-                CornerRadius="14" Height="28" Padding="12,0"
-                BorderThickness="1" BorderBrush="{ThemeResource BorderStrong}">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <FontIcon Glyph="&#xE897;" FontSize="11" Foreground="{ThemeResource StatusCheckText}"/>
-            <TextBlock x:Name="TxtFilterCheck" Text="À vérifier (0)" Style="{StaticResource CalloutText}" FontWeight="SemiBold"/>
-          </StackPanel>
-        </Button>
-
-        <Button x:Name="ChipManual" c:LiquidMotion.Animate="True" Click="ChipManual_Click"
-                CornerRadius="14" Height="28" Padding="12,0"
-                BorderThickness="1" BorderBrush="{ThemeResource BorderStrong}">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <FontIcon Glyph="&#xE70F;" FontSize="11" Foreground="{ThemeResource StatusManualText}"/>
-            <TextBlock x:Name="TxtFilterManual" Text="Nettoyage manuel (0)" Style="{StaticResource CalloutText}" FontWeight="SemiBold"
-                       Foreground="{ThemeResource StatusManualText}"/>
-          </StackPanel>
-        </Button>
-      </StackPanel>
+        </Grid.Resources>
+        <c:LiquidSelection x:Name="TabSelection"/>
+        <StackPanel Orientation="Horizontal" Spacing="2">
+          <Button x:Name="TabSafeBtn" Style="{StaticResource LiquidSegmentButton}" Click="TabSafe_Click"/>
+          <Button x:Name="TabCheckBtn" Style="{StaticResource LiquidSegmentButton}" Click="TabCheck_Click"/>
+          <Button x:Name="TabManualBtn" Style="{StaticResource LiquidSegmentButton}" Click="TabManual_Click"/>
+        </StackPanel>
+      </Grid>
     </ScrollViewer>
 
-    <!-- Toolbar: Select All Checkbox & Sort Selector -->
-    <Grid Grid.Row="2" Margin="4,0,4,8">
+    <!-- Layer guidance -->
+    <Grid Grid.Row="2" Margin="0,0,0,10">
+      <Border x:Name="HintSafe" Background="{ThemeResource StatusSafeFill}" BorderBrush="{ThemeResource BorderSubtle}"
+              BorderThickness="1" CornerRadius="{StaticResource RadiusMd}" Padding="12,8">
+        <Grid ColumnSpacing="8">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <FontIcon Glyph="&#xE73E;" FontSize="12" Foreground="{ThemeResource StatusSafeText}" VerticalAlignment="Center"/>
+          <TextBlock x:Name="TxtHintSafe" Grid.Column="1" Style="{StaticResource CalloutText}"
+                     Foreground="{ThemeResource StatusSafeText}" TextWrapping="Wrap" TextTrimming="None" VerticalAlignment="Center"/>
+        </Grid>
+      </Border>
+
+      <Border x:Name="HintCheck" Background="{ThemeResource StatusCheckFill}" BorderBrush="{ThemeResource BorderSubtle}"
+              BorderThickness="1" CornerRadius="{StaticResource RadiusMd}" Padding="12,8" Visibility="Collapsed">
+        <Grid ColumnSpacing="8">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <FontIcon Glyph="&#xE897;" FontSize="12" Foreground="{ThemeResource StatusCheckText}" VerticalAlignment="Center"/>
+          <TextBlock x:Name="TxtHintCheck" Grid.Column="1" Style="{StaticResource CalloutText}"
+                     Foreground="{ThemeResource StatusCheckText}" TextWrapping="Wrap" TextTrimming="None" VerticalAlignment="Center"/>
+        </Grid>
+      </Border>
+
+      <Border x:Name="HintManual" Background="{ThemeResource StatusManualFill}" BorderBrush="{ThemeResource BorderSubtle}"
+              BorderThickness="1" CornerRadius="{StaticResource RadiusMd}" Padding="12,8" Visibility="Collapsed">
+        <Grid ColumnSpacing="8">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <FontIcon Glyph="&#xE70F;" FontSize="12" Foreground="{ThemeResource StatusManualText}" VerticalAlignment="Center"/>
+          <TextBlock x:Name="TxtHintManual" Grid.Column="1" Style="{StaticResource CalloutText}"
+                     Foreground="{ThemeResource StatusManualText}" TextWrapping="Wrap" TextTrimming="None" VerticalAlignment="Center"/>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- Toolbar: Select All, Selection Summary & Sort Selector -->
+    <Grid Grid.Row="3" Margin="4,0,4,8" ColumnSpacing="12">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
 
-      <CheckBox x:Name="ChkSelectAll" Grid.Column="0" Content="Tout sélectionner"
-                IsThreeState="True" Click="ChkSelectAll_Click"
-                FontFamily="{StaticResource Onest}" FontSize="13" FontWeight="Medium"/>
+      <Grid Grid.Column="0" ColumnSpacing="12" VerticalAlignment="Center">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <CheckBox x:Name="ChkSelectAll" Grid.Column="0" Content="Tout sélectionner"
+                  IsThreeState="True" Click="ChkSelectAll_Click"
+                  FontFamily="{StaticResource Onest}" FontSize="13" FontWeight="Medium" MinWidth="0"/>
+        <TextBlock x:Name="TxtSelectionSummary" Grid.Column="1" Style="{StaticResource PurgeCaption}"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      </Grid>
 
-      <ComboBox x:Name="CmbSort" Grid.Column="2" SelectionChanged="CmbSort_SelectionChanged"
+      <ComboBox x:Name="CmbSort" Grid.Column="1" SelectionChanged="CmbSort_SelectionChanged"
                 SelectedIndex="0" Height="28" Padding="10,0" CornerRadius="{StaticResource RadiusMd}"
-                FontFamily="{StaticResource Onest}" FontSize="12">
+                FontFamily="{StaticResource Onest}" FontSize="12" AutomationProperties.Name="Trier par :">
         <ComboBoxItem x:Name="SortLargestItem" Content="Plus volumineux"/>
         <ComboBoxItem x:Name="SortNameItem" Content="Nom"/>
         <ComboBoxItem x:Name="SortDateItem" Content="Date de modification"/>
@@ -101,13 +122,14 @@
     </Grid>
 
     <!-- Results List -->
-    <ListView x:Name="ItemsList" Grid.Row="3"
+    <ListView x:Name="ItemsList" Grid.Row="4"
               SelectionMode="None"
               Padding="0,0,0,24">
       <ListView.ItemContainerStyle>
         <Style TargetType="ListViewItem">
           <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
           <Setter Property="Padding" Value="0,3"/>
+          <Setter Property="MinHeight" Value="0"/>
         </Style>
       </ListView.ItemContainerStyle>
       <ListView.ItemTemplate>
@@ -121,12 +143,14 @@
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
 
-              <CheckBox Grid.Column="0" IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
+              <CheckBox x:Name="RowCheckBox" Grid.Column="0" x:Load="{x:Bind CanSelect}"
+                        IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
+                        AutomationProperties.Name="{x:Bind SelectLabel, Mode=OneWay}"
                         MinWidth="0" VerticalAlignment="Center" Margin="0,0,4,0"/>
 
-              <Border Grid.Column="1" Width="32" Height="32" CornerRadius="8"
+              <Border Grid.Column="1" Width="32" Height="32" CornerRadius="{StaticResource RadiusMd}"
                       Background="{ThemeResource FillSecondary}"
-                      VerticalAlignment="Center">
+                      VerticalAlignment="Top" Margin="0,2,0,0">
                 <Grid>
                   <Image Source="{x:Bind IconSource}" Width="20" Height="20"
                          Visibility="{x:Bind IconVisibility}"
@@ -138,33 +162,91 @@
                 </Grid>
               </Border>
 
-              <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource RowTitleText}"/>
-                  <Grid>
-                    <Border x:Name="StatusBadge" x:Load="{x:Bind HasStandardBadge}" CornerRadius="4" Padding="6,2" VerticalAlignment="Center"
-                            Background="{x:Bind BadgeBgBrush}">
-                      <TextBlock Text="{x:Bind SafetyText, Mode=OneWay}" Style="{StaticResource MicroText}" Foreground="{x:Bind BadgeFgBrush}"/>
+              <StackPanel Grid.Column="2" Spacing="4" VerticalAlignment="Top" MinWidth="0">
+                <Grid ColumnSpacing="8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource RowTitleText}"
+                             TextWrapping="Wrap" TextTrimming="None" VerticalAlignment="Center"/>
+                  <Grid Grid.Column="1" VerticalAlignment="Center">
+                    <Border x:Name="SafeStatusBadge" x:Load="{x:Bind IsSafeBadge}" CornerRadius="{StaticResource RadiusXs}" Padding="6,2"
+                            Background="{ThemeResource StatusSafeFill}">
+                      <TextBlock Text="{x:Bind SafetyText, Mode=OneWay}" Style="{StaticResource MicroText}"
+                                 Foreground="{ThemeResource StatusSafeText}"/>
                     </Border>
-                    <Border x:Name="ManualStatusBadge" x:Load="{x:Bind Entry.ManualOnly}" CornerRadius="4" Padding="6,2" VerticalAlignment="Center"
+                    <Border x:Name="CheckStatusBadge" x:Load="{x:Bind IsCheckBadge}" CornerRadius="{StaticResource RadiusXs}" Padding="6,2"
+                            Background="{ThemeResource StatusCheckFill}">
+                      <TextBlock Text="{x:Bind SafetyText, Mode=OneWay}" Style="{StaticResource MicroText}"
+                                 Foreground="{ThemeResource StatusCheckText}"/>
+                    </Border>
+                    <Border x:Name="ManualStatusBadge" x:Load="{x:Bind Entry.ManualOnly}" CornerRadius="{StaticResource RadiusXs}" Padding="6,2"
                             Background="{ThemeResource StatusManualFill}">
-                      <TextBlock Text="{x:Bind SafetyText, Mode=OneWay}" Style="{StaticResource MicroText}" Foreground="{ThemeResource StatusManualText}"/>
+                      <TextBlock Text="{x:Bind SafetyText, Mode=OneWay}" Style="{StaticResource MicroText}"
+                                 Foreground="{ThemeResource StatusManualText}"/>
                     </Border>
                   </Grid>
-                </StackPanel>
-                <TextBlock Text="{x:Bind Explanation, Mode=OneWay}" Style="{StaticResource CalloutText}"
-                           Foreground="{ThemeResource TextSecondary}"
-                           MaxLines="2" TextWrapping="Wrap"/>
-                <TextBlock Text="{x:Bind PathSummary}" FontSize="11" Foreground="{ThemeResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
+                </Grid>
+
+                <TextBlock x:Name="TxtExplanation" x:Load="{x:Bind ShowStandardExplanation}"
+                           Text="{x:Bind Explanation, Mode=OneWay}" Style="{StaticResource CalloutText}"
+                           Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap" TextTrimming="None"/>
+
+                <Border x:Name="ManualGuidance" x:Load="{x:Bind IsManual}"
+                        CornerRadius="{StaticResource RadiusMd}" Background="{ThemeResource FillSecondary}"
+                        BorderBrush="{ThemeResource BorderSubtle}" BorderThickness="1" Padding="12,10" Margin="0,2,0,0">
+                  <StackPanel Spacing="8">
+                    <StackPanel Spacing="2">
+                      <TextBlock x:Name="LblManualWhat" Text="{x:Bind ManualWhatLabel, Mode=OneWay}" Style="{StaticResource MicroText}"
+                                 Foreground="{ThemeResource StatusManualText}"/>
+                      <TextBlock x:Name="TxtManualWhat" Text="{x:Bind Explanation, Mode=OneWay}" Style="{StaticResource CalloutText}"
+                                 Foreground="{ThemeResource TextPrimary}" TextWrapping="Wrap" TextTrimming="None"/>
+                    </StackPanel>
+                    <StackPanel Spacing="2">
+                      <TextBlock x:Name="LblManualSteps" Text="{x:Bind ManualStepsLabel, Mode=OneWay}" Style="{StaticResource MicroText}"
+                                 Foreground="{ThemeResource StatusManualText}"/>
+                      <TextBlock x:Name="TxtManualSteps" Text="{x:Bind ManualSteps, Mode=OneWay}" Style="{StaticResource CalloutText}"
+                                 Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap" TextTrimming="None"/>
+                    </StackPanel>
+                    <StackPanel Spacing="2">
+                      <TextBlock x:Name="LblManualImpact" Text="{x:Bind ManualImpactLabel, Mode=OneWay}" Style="{StaticResource MicroText}"
+                                 Foreground="{ThemeResource StatusManualText}"/>
+                      <TextBlock x:Name="TxtManualImpact" Text="{x:Bind ManualImpact, Mode=OneWay}" Style="{StaticResource CalloutText}"
+                                 Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap" TextTrimming="None"/>
+                    </StackPanel>
+                    <Button x:Name="BtnManualReveal" Click="OnRevealClick" HorizontalAlignment="Left" Padding="10,4"
+                            CornerRadius="{StaticResource RadiusLg}" Background="{ThemeResource SurfaceCard}"
+                            BorderBrush="{ThemeResource BorderSubtle}" BorderThickness="1"
+                            Foreground="{ThemeResource StatusManualText}"
+                            AutomationProperties.Name="{x:Bind RevealLabel, Mode=OneWay}"
+                            ToolTipService.ToolTip="{x:Bind RevealLabel, Mode=OneWay}">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE8DA;" FontSize="12"/>
+                        <TextBlock Text="{x:Bind RevealLabel, Mode=OneWay}" FontFamily="{StaticResource Onest}"
+                                   FontSize="11" CharacterSpacing="27" TextTrimming="CharacterEllipsis"/>
+                      </StackPanel>
+                    </Button>
+                  </StackPanel>
+                </Border>
+
+                <TextBlock Text="{x:Bind PathSummary}" Style="{StaticResource MetadataText}"
+                           Foreground="{ThemeResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
 
-              <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top" Margin="0,2,0,0">
                 <TextBlock Text="{x:Bind SizeText, Mode=OneWay}" Style="{StaticResource NumbersText}" VerticalAlignment="Center"/>
-                <Button Click="OnRevealClick" Background="Transparent" BorderThickness="0" Padding="6">
-                  <FontIcon Glyph="&#xE8DA;" FontSize="13" Foreground="{ThemeResource TextSecondary}"/>
+                <Button x:Name="BtnReveal" x:Load="{x:Bind ShowStandardExplanation}" Click="OnRevealClick"
+                        Background="Transparent" BorderThickness="0" Padding="6"
+                        Foreground="{ThemeResource TextSecondary}"
+                        AutomationProperties.Name="{x:Bind RevealLabel, Mode=OneWay}"
+                        ToolTipService.ToolTip="{x:Bind RevealLabel, Mode=OneWay}">
+                  <FontIcon Glyph="&#xE8DA;" FontSize="13"/>
                 </Button>
-                <Button Click="OnExcludeClick" Background="Transparent" BorderThickness="0" Padding="6">
-                  <FontIcon Glyph="&#xECC9;" FontSize="13" Foreground="{ThemeResource TextTertiary}"/>
+                <Button x:Name="BtnExclude" Click="OnExcludeClick" Background="Transparent" BorderThickness="0" Padding="6"
+                        Foreground="{ThemeResource TextTertiary}"
+                        AutomationProperties.Name="{x:Bind ExcludeLabel, Mode=OneWay}">
+                  <FontIcon Glyph="&#xECC9;" FontSize="13"/>
                 </Button>
               </StackPanel>
             </Grid>

@@ -34,7 +34,8 @@ public sealed partial class PurgeStore
         }
     }
 
-    public Task<CleanOutcome?> CleanSelectedAsync() => RunCleanAsync(CacheItems.Where(i => i.IsSelected).ToList(), [], "manual");
+    public Task<CleanOutcome?> CleanSelectedAsync() => RunCleanAsync(
+        CacheItems.Where(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry)).ToList(), [], "manual");
 
     internal async Task<FileDeleter.TemporaryCleanupPlan?> PreviewTemporaryAsync(CacheItem item, ScanContext context,
         CancellationToken token)
@@ -51,7 +52,7 @@ public sealed partial class PurgeStore
 
     internal Task<CleanOutcome?> CleanSelectedAsync(FileDeleter.TemporaryCleanupPlan temporary, ScanContext context)
     {
-        var selected = CacheItems.Where(i => i.IsSelected).ToList();
+        var selected = CacheItems.Where(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry)).ToList();
         if (!ReferenceEquals(CurrentScanContext, context) || context.Token.IsCancellationRequested ||
             !selected.Contains(temporary.Item)) return Task.FromResult<CleanOutcome?>(null);
         return RunCleanAsync(selected, [], "manual", temporary: temporary);

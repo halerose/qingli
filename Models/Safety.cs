@@ -49,6 +49,10 @@ public sealed class CatalogEntry
     [JsonPropertyName("tag")] public string Tag { get; set; } = "unknown";
     [JsonPropertyName("explanation")] public string ExplanationFr { get; set; } = "";
     [JsonPropertyName("explanation_en")] public string ExplanationEn { get; set; } = "";
+    [JsonPropertyName("manual_steps")] public string ManualStepsFr { get; set; } = "";
+    [JsonPropertyName("manual_steps_en")] public string ManualStepsEn { get; set; } = "";
+    [JsonPropertyName("manual_impact")] public string ManualImpactFr { get; set; } = "";
+    [JsonPropertyName("manual_impact_en")] public string ManualImpactEn { get; set; } = "";
     [JsonPropertyName("kind")] public string Kind { get; set; } = "app";
     [JsonPropertyName("icon")] public string? Icon { get; set; }
     [JsonPropertyName("mode")] public string Mode { get; set; } = "folder";
@@ -61,6 +65,23 @@ public sealed class CatalogEntry
         string.IsNullOrWhiteSpace(DisplayNameEn) ? DisplayNameFr : DisplayNameEn);
     [JsonIgnore] public string Explanation => Loc.T(ExplanationFr,
         string.IsNullOrWhiteSpace(ExplanationEn) ? ExplanationFr : ExplanationEn);
+    [JsonIgnore] public string ManualSteps => Loc.T(ManualStepsFr,
+        string.IsNullOrWhiteSpace(ManualStepsEn) ? ManualStepsFr : ManualStepsEn);
+    [JsonIgnore] public string ManualImpact => Loc.T(ManualImpactFr,
+        string.IsNullOrWhiteSpace(ManualImpactEn) ? ManualImpactFr : ManualImpactEn);
     [JsonIgnore] public SafetyLevel Level => SafetyLevelExtensions.Parse(Tag);
     [JsonIgnore] public CleanMode CleanMode => Mode == "contents" ? CleanMode.Contents : CleanMode.Folder;
+}
+
+public enum CacheLayer { Safe, CheckFirst, ManualOnly }
+
+public static class CacheLayerPolicy
+{
+    public static CacheLayer LayerOf(CatalogEntry entry) => entry.ManualOnly
+        ? CacheLayer.ManualOnly
+        : entry.Level == SafetyLevel.Safe ? CacheLayer.Safe : CacheLayer.CheckFirst;
+
+    public static bool Matches(CatalogEntry entry, CacheLayer layer) => LayerOf(entry) == layer;
+
+    public static bool CanBatchSelect(CatalogEntry entry) => !entry.ManualOnly;
 }

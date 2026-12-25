@@ -2,7 +2,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using PurgeWin.Theme;
 using PurgeWin.Utilities;
 using PurgeWin.Services;
 
@@ -12,7 +11,17 @@ namespace PurgeWin.Models;
 /// catalog entry (several browser profiles, for instance) merge into one row.
 public sealed partial class CacheItem : ObservableObject
 {
-    public required CatalogEntry Entry { get; init; }
+    private CatalogEntry? _entry;
+    public required CatalogEntry Entry
+    {
+        get => _entry!;
+        init
+        {
+            _entry = value;
+            if (IsSelected && value is { ManualOnly: true })
+                IsSelected = false;
+        }
+    }
     public required IReadOnlyList<string> Paths { get; init; }
     public required long Bytes { get; init; }
     public required DateTime LastModified { get; init; }
@@ -20,23 +29,49 @@ public sealed partial class CacheItem : ObservableObject
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
 
+    partial void OnIsSelectedChanged(bool value)
+    {
+        if (value && Entry is { ManualOnly: true })
+            IsSelected = false;
+    }
+
     public string Id => Entry.Key;
     public string Title => Entry.DisplayName;
     public string Explanation => Entry.Explanation;
     public SafetyLevel Level => Entry.Level;
     public bool IsSafe => Level == SafetyLevel.Safe;
-    public bool HasStandardBadge => !Entry.ManualOnly;
+    public bool IsManual => Entry.ManualOnly;
+    public bool CanSelect => CacheLayerPolicy.CanBatchSelect(Entry);
+    public bool IsSafeBadge => !Entry.ManualOnly && IsSafe;
+    public bool IsCheckBadge => !Entry.ManualOnly && !IsSafe;
+    public bool ShowStandardExplanation => !Entry.ManualOnly;
+    public string ManualSteps => Entry.ManualSteps;
+    public string ManualImpact => Entry.ManualImpact;
+    public string ManualWhatLabel => Loc.T("De quoi s'agit-il", "What is this");
+    public string ManualStepsLabel => Loc.T("Comment nettoyer", "How to clean");
+    public string ManualImpactLabel => Loc.T("Ce que cela affecte", "What it affects");
+    public string RevealLabel => Loc.T("Ouvrir l'emplacement", "Open location");
+    public string ExcludeLabel => Loc.T("Exclure des analyses", "Exclude from scans");
+    public string SelectLabel => Loc.Format($"Sélectionner {Title}", $"Select {Title}");
     public string SizeText => Entry.Key == "user-temp"
         ? Loc.T($"{ByteFormatter.Format(Bytes)} détectés", $"{ByteFormatter.Format(Bytes)} scanned", $"扫描到 {ByteFormatter.Format(Bytes)}")
         : ByteFormatter.Format(Bytes);
     public string SafetyText => Entry.ManualOnly
-        ? Loc.T("Nettoyage manuel uniquement", "Manual cleanup only", "仅手动清理") : Level.DisplayName();
+        ? Loc.T("Nettoyage manuel uniquement", "Manual cleanup only") : Level.DisplayName();
     public string PathSummary => Paths.Count == 1 ? Paths[0] : $"{Paths[0]}  (+{Paths.Count - 1})";
 
     public void RefreshLocalizedText()
     {
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Explanation));
+        OnPropertyChanged(nameof(ManualSteps));
+        OnPropertyChanged(nameof(ManualImpact));
+        OnPropertyChanged(nameof(ManualWhatLabel));
+        OnPropertyChanged(nameof(ManualStepsLabel));
+        OnPropertyChanged(nameof(ManualImpactLabel));
+        OnPropertyChanged(nameof(RevealLabel));
+        OnPropertyChanged(nameof(ExcludeLabel));
+        OnPropertyChanged(nameof(SelectLabel));
         OnPropertyChanged(nameof(SafetyText));
         OnPropertyChanged(nameof(SizeText));
     }
@@ -50,6 +85,4 @@ public sealed partial class CacheItem : ObservableObject
 
     public Visibility IconVisibility => HasIcon ? Visibility.Visible : Visibility.Collapsed;
     public Visibility FallbackIconVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;
-    public Brush BadgeBgBrush => ThemeBrushes.Get(IsSafe ? "StatusSafeFill" : "StatusCheckFill");
-    public Brush BadgeFgBrush => ThemeBrushes.Get(IsSafe ? "StatusSafeText" : "StatusCheckText");
 }
