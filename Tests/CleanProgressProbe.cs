@@ -1285,6 +1285,7 @@ public sealed partial class MainWindow
         var originalFilter = store.CurrentFilter;
         var originalTheme = RootGrid.RequestedTheme;
         var originalLanguage = Loc.CurrentLanguage;
+        var originalSize = AppWindow.Size;
         CacheItem Item(string key, string path, long bytes) => new()
         {
             Entry = CacheCatalog.Entries.Single(entry => entry.Key == key), Paths = [path], Bytes = bytes, LastModified = DateTime.Now
@@ -1293,12 +1294,32 @@ public sealed partial class MainWindow
         var manual = Item("directx-shader-cache", @"C:\fixture\D3DSCache", 202_000_000);
         var checkFirst = Item("windows-update-download", @"C:\fixture\WindowsUpdate\Download", 50_000_000);
         static Windows.UI.Color ColorOf(Brush brush) => ((SolidColorBrush)brush).Color;
+        static bool ContrastAtLeast(Brush foreground, Brush background, double minimum = 4.5) =>
+            foreground is SolidColorBrush fg && background is SolidColorBrush bg
+            && Contrast(ColorOf(fg), ColorOf(bg)) >= minimum;
+        static T? FindDescendant<T>(DependencyObject? parent) where T : DependencyObject
+        {
+            if (parent is null) return null;
+            if (parent is T match) return match;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                if (FindDescendant<T>(VisualTreeHelper.GetChild(parent, i)) is { } found) return found;
+            return null;
+        }
+        static T? FindNamed<T>(DependencyObject? parent, string name) where T : FrameworkElement
+        {
+            if (parent is null) return null;
+            if (parent is T match && match.Name == name) return match;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                if (FindNamed<T>(VisualTreeHelper.GetChild(parent, i), name) is { } found) return found;
+            return null;
+        }
         try
         {
-            Loc.SetLanguage("zh");
+            store.SetLanguage("zh");
+            RootGrid.RequestedTheme = ElementTheme.Light;
             store.CacheItems.Clear();
             foreach (var item in new[] { safe, manual, checkFirst }) store.CacheItems.Add(item);
-            store.SetFilter(SafetyFilter.All);
+            store.SetFilter(SafetyFilter.Safe);
 
             void Invoke(Button button)
             {
@@ -1307,61 +1328,276 @@ public sealed partial class MainWindow
             }
 
             Invoke(NavAppCaches);
-            await Task.Delay(200);
+            await Task.Delay(220);
             var view = DetailHost.Children.OfType<AppCachesView>().Single();
-            var manualChip = view.FindName("ChipManual") as Button;
             var list = (ListView)view.FindName("ItemsList");
-            Border? Badge(CacheItem item, string name) =>
-                ((list.ContainerFromItem(item) as ListViewItem)?.ContentTemplateRoot as FrameworkElement)?.FindName(name) as Border;
-            check(TxtNavCaches.Text == "应用缓存" && manualChip is { IsEnabled: true, Visibility: Visibility.Visible },
-                "Chinese App Caches has a visible, enabled manual cleanup filter");
-            var manualBadge = Badge(manual, "ManualStatusBadge");
-            check(manualBadge?.Background is SolidColorBrush bg && bg.Color != ColorOf(safe.BadgeBgBrush)
-                && manualBadge.Child is TextBlock { Foreground: SolidColorBrush fg } && fg.Color != ColorOf(safe.BadgeFgBrush),
-                "Manual cleanup badges have distinct colors from safe cleanup badges");
+            var tabSafe = (Button)view.FindName("TabSafeBtn");
+            var tabCheck = (Button)view.FindName("TabCheckBtn");
+            var tabManual = (Button)view.FindName("TabManualBtn");
+            var tabWell = (Grid)view.FindName("TabWell");
+            var tabScroller = (ScrollViewer)view.FindName("TabScroller");
+            var tabSelection = view.FindName("TabSelection") as PurgeWin.Controls.LiquidSelection;
+            var btnClean = (Button)view.FindName("BtnCleanSelected");
+            var chkSelectAll = (CheckBox)view.FindName("ChkSelectAll");
+            var hintSafe = (Border)view.FindName("HintSafe");
+            var hintCheck = (Border)view.FindName("HintCheck");
+            var hintManual = (Border)view.FindName("HintManual");
+            var txtHintSafe = (TextBlock)view.FindName("TxtHintSafe");
+            var txtHintCheck = (TextBlock)view.FindName("TxtHintCheck");
+            var txtHintManual = (TextBlock)view.FindName("TxtHintManual");
 
-            Invoke((Button)view.FindName("ChipSafe"));
-            await Task.Delay(70);
-            check(store.FilteredCacheItems.SequenceEqual([safe]), "The safe cleanup filter excludes manual-only items");
-            if (manualChip is null) return;
-
-            Invoke(manualChip);
-            await Task.Delay(70);
-            check(store.FilteredCacheItems.SequenceEqual([manual]) && ((TextBlock)view.FindName("TxtFilterManual")).Text == "仅手动清理 (1)",
-                "The manual cleanup filter shows just its matching item and count");
-            Invoke((Button)view.FindName("ChipCheck"));
-            await Task.Delay(70);
-            check(store.FilteredCacheItems.SequenceEqual([checkFirst]), "The review filter remains separate from manual cleanup");
-            Invoke((Button)view.FindName("ChipAll"));
-            await Task.Delay(70);
-            check(store.FilteredCacheItems.Count == 3, "The all filter includes the three groups");
-            foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
+            FrameworkElement? Row(CacheItem item) =>
+                ((list.ContainerFromItem(item) as ListViewItem)?.ContentTemplateRoot as FrameworkElement);
+            Border? Badge(CacheItem item, string name) => Row(item)?.FindName(name) as Border;
+            void RefreshLayout()
             {
-                RootGrid.RequestedTheme = theme;
-                await Task.Delay(180);
-                manualBadge = Badge(manual, "ManualStatusBadge");
-                var expected = PurgeWin.Theme.ThemeBrushes.Get("StatusManualFill", theme == ElementTheme.Dark).Color;
-                check(manualBadge?.Background is SolidColorBrush brush && brush.Color == expected,
-                    $"The rendered manual cleanup badge uses its {theme} color after switching themes");
-                check(expected != ColorOf(safe.BadgeBgBrush) && expected != ColorOf(checkFirst.BadgeBgBrush),
-                    $"Manual cleanup color is distinct from both statuses in {theme}");
+                view.UpdateLayout();
+                list.UpdateLayout();
+            }
+            async Task SaveScreenshotAsync(string name)
+            {
                 var bitmap = new RenderTargetBitmap();
                 await bitmap.RenderAsync(view);
-                using var stream = new FileStream(Path.Combine(AppData.Folder, $"manual-cleanup-{theme}.png"), FileMode.Create);
+                using var stream = new FileStream(Path.Combine(AppData.Folder, name), FileMode.Create);
                 using var random = stream.AsRandomAccessStream();
                 var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, random);
                 encoder.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
                     (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, (await bitmap.GetPixelsAsync()).ToArray());
                 await encoder.FlushAsync();
             }
+
+            check(tabSafe is { IsEnabled: true, Visibility: Visibility.Visible }
+                && tabCheck is { IsEnabled: true, Visibility: Visibility.Visible }
+                && tabManual is { IsEnabled: true, Visibility: Visibility.Visible }
+                && tabWell?.Background is not null && tabSelection is not null,
+                "App Caches exposes three enabled liquid-glass segmented tabs");
+            check(store.CurrentFilter == SafetyFilter.Safe && store.FilteredCacheItems.SequenceEqual([safe])
+                && Equals(tabSafe.Content, $"可放心清理 (1) · {ByteFormatter.Format(safe.Bytes)}")
+                && Equals(tabCheck.Content, $"清理前确认 (1) · {ByteFormatter.Format(checkFirst.Bytes)}")
+                && Equals(tabManual.Content, $"需要手动处理 (1) · {ByteFormatter.Format(manual.Bytes)}")
+                && hintSafe.Visibility == Visibility.Visible && txtHintSafe.Text.Contains("自动重建"),
+                "Safe to clean is the default tab with per-layer counts, capacity and guidance");
+
+            await Task.Delay(120);
+            RefreshLayout();
+            var safeRoot = Row(safe);
+            var safeCheckBox = FindDescendant<CheckBox>(safeRoot);
+            var safeBadge = Badge(safe, "SafeStatusBadge");
+            var expectedSafeFill = PurgeWin.Theme.ThemeBrushes.Get("StatusSafeFill", false);
+            var expectedSafeText = PurgeWin.Theme.ThemeBrushes.Get("StatusSafeText", false);
+            check(safeRoot is not null && safeCheckBox is not null,
+                "Safe items render a selection checkbox");
+            check(safeBadge is not null
+                && safeBadge.Background is SolidColorBrush sbg && sbg.Color == expectedSafeFill.Color
+                && safeBadge.Child is TextBlock { Foreground: SolidColorBrush sfg } && sfg.Color == expectedSafeText.Color,
+                "Safe items keep green semantic badges");
+            var safeManualBadge = FindNamed<Border>(safeRoot, "ManualStatusBadge");
+            check(safeManualBadge is null || !safeManualBadge.IsLoaded || safeManualBadge.Visibility != Visibility.Visible,
+                "Safe items do not load the manual cleanup badge");
+            check(btnClean.Visibility == Visibility.Visible && chkSelectAll.Visibility == Visibility.Visible,
+                "Safe tab keeps batch controls visible");
+
+            store.SelectAll(true);
+            check(safe.IsSelected && !manual.IsSelected && store.SelectedCount == 1,
+                "Select all on the safe tab selects only safe items");
+
+            Invoke(tabCheck);
+            await Task.Delay(140);
+            RefreshLayout();
+            check(store.FilteredCacheItems.SequenceEqual([checkFirst])
+                && hintCheck.Visibility == Visibility.Visible && txtHintCheck.Text.Contains("确认")
+                && btnClean.Visibility == Visibility.Visible && chkSelectAll.Visibility == Visibility.Visible,
+                "Check first tab filters its layer, explains the confirmation, and keeps batch controls");
+            var checkRoot = Row(checkFirst);
+            var checkCheckBox = FindDescendant<CheckBox>(checkRoot);
+            var checkBadge = Badge(checkFirst, "CheckStatusBadge");
+            var checkExplanation = checkRoot?.FindName("TxtExplanation") as TextBlock;
+            var expectedCheckFill = PurgeWin.Theme.ThemeBrushes.Get("StatusCheckFill", false);
+            var expectedCheckText = PurgeWin.Theme.ThemeBrushes.Get("StatusCheckText", false);
+            check(checkCheckBox is not null && checkBadge?.Background is SolidColorBrush cbg && cbg.Color == expectedCheckFill.Color
+                && checkBadge.Child is TextBlock { Foreground: SolidColorBrush cfg } && cfg.Color == expectedCheckText.Color
+                && ContrastAtLeast(cfg, cbg) && checkExplanation is { Visibility: Visibility.Visible }
+                && !string.IsNullOrWhiteSpace(checkExplanation.Text),
+                "Check first items render amber confirmation badges, checkboxes and their reason");
+            store.SelectAll(true);
+            check(safe.IsSelected && checkFirst.IsSelected && !manual.IsSelected && store.SelectedCount == 2,
+                "Select all on the check-first tab adds only selectable items");
+            int confirmDialogs = 0;
+            var priorOutcome = store.LastCleanOutcome;
+            DeletionConfirmDialog.TestFindRunning = _ => new RunningAppDetector.Snapshot();
+            DeletionConfirmDialog.TestShow = _ => { confirmDialogs++; return Task.FromResult(ContentDialogResult.None); };
+            try
+            {
+                await Task.Delay(60);
+                check(btnClean.IsEnabled, "Check first selection enables the existing confirmation action");
+                Invoke(btnClean);
+                await Task.Delay(140);
+                check(confirmDialogs == 1 && !store.IsCleaning && ReferenceEquals(store.LastCleanOutcome, priorOutcome),
+                    "Check first uses the existing confirmation dialog and cancelling cleans nothing");
+            }
+            finally
+            {
+                DeletionConfirmDialog.TestFindRunning = null;
+                DeletionConfirmDialog.TestShow = null;
+            }
+
+            manual.IsSelected = true;
+            check(!manual.IsSelected && store.SelectedCount == 2,
+                "Manual-only items reject programmatic selection");
+            foreach (var item in store.CacheItems) item.IsSelected = false;
+
+            Invoke(tabManual);
+            await Task.Delay(160);
+            RefreshLayout();
+            check(store.FilteredCacheItems.SequenceEqual([manual])
+                && hintManual.Visibility == Visibility.Visible
+                && txtHintManual.Text == "以下项目不参与一键/批量清理，请按步骤手动处理。"
+                && btnClean.Visibility == Visibility.Collapsed && chkSelectAll.Visibility == Visibility.Collapsed,
+                "Manual cleanup tab hides bulk cleaning controls and explains Option A");
+            store.SelectAll(true);
+            check(!manual.IsSelected && store.SelectedCount == 0 && store.IsAllSelected != true,
+                "Select all on the manual tab selects no manual items");
+
+            var manualRoot = Row(manual);
+            var manualCheckBox = FindDescendant<CheckBox>(manualRoot);
+            var manualBadge = Badge(manual, "ManualStatusBadge");
+            var guidance = manualRoot?.FindName("ManualGuidance") as Border;
+            var lblWhat = manualRoot?.FindName("LblManualWhat") as TextBlock;
+            var lblSteps = manualRoot?.FindName("LblManualSteps") as TextBlock;
+            var lblImpact = manualRoot?.FindName("LblManualImpact") as TextBlock;
+            var txtWhat = manualRoot?.FindName("TxtManualWhat") as TextBlock;
+            var txtSteps = manualRoot?.FindName("TxtManualSteps") as TextBlock;
+            var txtImpact = manualRoot?.FindName("TxtManualImpact") as TextBlock;
+            var btnReveal = manualRoot?.FindName("BtnManualReveal") as Button;
+            var expectedManualFill = PurgeWin.Theme.ThemeBrushes.Get("StatusManualFill", false);
+            var expectedManualText = PurgeWin.Theme.ThemeBrushes.Get("StatusManualText", false);
+            check(manualRoot is not null && manualCheckBox is null,
+                "Manual-only items render without a selection checkbox");
+            check(manualBadge?.Background is SolidColorBrush mbg && mbg.Color == expectedManualFill.Color
+                && manualBadge.Child is TextBlock { Foreground: SolidColorBrush mfg } && mfg.Color == expectedManualText.Color
+                && ContrastAtLeast(mfg, mbg),
+                "Manual cleanup badge uses blue semantic tokens with readable contrast");
+            check(guidance is { Visibility: Visibility.Visible } && btnReveal is not null
+                && lblWhat?.Text == "这是什么" && lblSteps?.Text == "怎么清理" && lblImpact?.Text == "会影响什么"
+                && txtWhat?.Text.Contains("着色器") == true && txtSteps?.Text.Contains("设置") == true
+                && txtSteps?.Text.Contains("D3DSCache") == true && txtImpact?.Text.Contains("重新编译") == true
+                && txtWhat?.TextWrapping == TextWrapping.Wrap && txtSteps?.TextWrapping == TextWrapping.Wrap
+                && txtImpact?.TextWrapping == TextWrapping.Wrap,
+                "Manual cleanup card shows the three-step guidance in Chinese");
+            check(btnReveal?.Content is StackPanel revealPanel
+                && revealPanel.Children.OfType<TextBlock>().Any(text => text.Text == "打开所在位置"),
+                "Manual cleanup open-location button is labeled");
+
+            foreach (var (language, labelWhat, labelSteps, labelImpact, labelOpen, tabPrefix, hintPart) in new[]
+            {
+                ("en", "What is this", "How to clean", "What it affects", "Open location", "Manual cleanup (1)", "not included in one-click or batch cleaning"),
+                ("fr", "De quoi s'agit-il", "Comment nettoyer", "Ce que cela affecte", "Ouvrir l'emplacement", "Nettoyage manuel (1)", "nettoyage en un clic"),
+                ("zh", "这是什么", "怎么清理", "会影响什么", "打开所在位置", "需要手动处理 (1)", "不参与一键/批量清理")
+            })
+            {
+                store.SetLanguage(language);
+                await Task.Delay(160);
+                RefreshLayout();
+                var localizedRoot = Row(manual);
+                var stepsText = localizedRoot?.FindName("TxtManualSteps") as TextBlock;
+                var impactText = localizedRoot?.FindName("TxtManualImpact") as TextBlock;
+                var whatText = localizedRoot?.FindName("TxtManualWhat") as TextBlock;
+                var open = localizedRoot?.FindName("BtnManualReveal") as Button;
+                var tabContent = tabManual.Content?.ToString() ?? "";
+                check(localizedRoot?.FindName("LblManualWhat") is TextBlock lw && lw.Text == labelWhat
+                    && localizedRoot.FindName("LblManualSteps") is TextBlock ls && ls.Text == labelSteps
+                    && localizedRoot.FindName("LblManualImpact") is TextBlock li && li.Text == labelImpact
+                    && open?.Content is StackPanel panel && panel.Children.OfType<TextBlock>().Any(t => t.Text == labelOpen)
+                    && tabContent.StartsWith(tabPrefix) && tabContent.Contains(ByteFormatter.Format(manual.Bytes))
+                    && txtHintManual.Text.Contains(hintPart)
+                    && !string.IsNullOrWhiteSpace(whatText?.Text) && !string.IsNullOrWhiteSpace(stepsText?.Text)
+                    && !string.IsNullOrWhiteSpace(impactText?.Text) && stepsText.Text.Contains("D3DSCache"),
+                    $"Manual guidance, tab labels and hint refresh live in {language}");
+            }
+
+            store.SetLanguage("zh");
+            await Task.Delay(140);
+            foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
+            {
+                RootGrid.RequestedTheme = theme;
+                await Task.Delay(240);
+                RefreshLayout();
+                var isDark = theme == ElementTheme.Dark;
+                var themeManualRoot = Row(manual);
+                var themeBadge = themeManualRoot?.FindName("ManualStatusBadge") as Border;
+                var themeGuidance = themeManualRoot?.FindName("ManualGuidance") as Border;
+                var themeSteps = themeManualRoot?.FindName("TxtManualSteps") as TextBlock;
+                var themeLabel = themeManualRoot?.FindName("LblManualSteps") as TextBlock;
+                var expectedFill = PurgeWin.Theme.ThemeBrushes.Get("StatusManualFill", isDark);
+                var expectedText = PurgeWin.Theme.ThemeBrushes.Get("StatusManualText", isDark);
+                var expectedBody = PurgeWin.Theme.ThemeBrushes.Get("TextSecondary", isDark);
+                var expectedSurface = PurgeWin.Theme.ThemeBrushes.Get("FillSecondary", isDark);
+                var expectedBase = PurgeWin.Theme.ThemeBrushes.Get("SurfaceBase", isDark);
+                check(themeBadge?.Background is SolidColorBrush tbg && tbg.Color == expectedFill.Color
+                    && themeBadge.Child is TextBlock { Foreground: SolidColorBrush tfg } && tfg.Color == expectedText.Color
+                    && ContrastAtLeast(tfg, tbg),
+                    $"Manual cleanup badge uses its {theme} color with readable contrast");
+                check(hintManual.Background is SolidColorBrush hbg && hbg.Color == expectedFill.Color
+                    && txtHintManual.Foreground is SolidColorBrush hfg && hfg.Color == expectedText.Color
+                    && ContrastAtLeast(hfg, hbg),
+                    $"Manual cleanup hint uses its {theme} color with readable contrast");
+                check(tabSafe.Foreground is SolidColorBrush tsafe && tsafe.Color == PurgeWin.Theme.ThemeBrushes.Get("StatusSafeText", isDark).Color
+                    && tabCheck.Foreground is SolidColorBrush tcheck && tcheck.Color == PurgeWin.Theme.ThemeBrushes.Get("StatusCheckText", isDark).Color
+                    && tabManual.Foreground is SolidColorBrush tmanual && tmanual.Color == expectedText.Color
+                    && ContrastAtLeast(tsafe, expectedBase) && ContrastAtLeast(tcheck, expectedBase) && ContrastAtLeast(tmanual, expectedBase),
+                    $"Layered tabs keep readable status colors in {theme}");
+                check(themeGuidance?.Background is SolidColorBrush gbg && gbg.Color == expectedSurface.Color
+                    && themeSteps?.Foreground is SolidColorBrush stepsFg && stepsFg.Color == expectedBody.Color
+                    && themeLabel?.Foreground is SolidColorBrush labelFg && labelFg.Color == expectedText.Color
+                    && ContrastAtLeast(stepsFg, gbg) && ContrastAtLeast(labelFg, gbg),
+                    $"Manual guidance body remains readable in {theme}");
+                await SaveScreenshotAsync($"manual-cleanup-{theme}.png");
+            }
+
+            foreach (int width in new[] { 1040, 860 })
+            {
+                AppWindow.Resize(new(width, 800));
+                await Task.Delay(320);
+                RefreshLayout();
+                var tabsIntrinsic = tabSafe.ActualWidth >= tabSafe.DesiredSize.Width - 1
+                    && tabCheck.ActualWidth >= tabCheck.DesiredSize.Width - 1
+                    && tabManual.ActualWidth >= tabManual.DesiredSize.Width - 1
+                    && tabSafe.ActualWidth > 0 && tabCheck.ActualWidth > 0 && tabManual.ActualWidth > 0;
+                check(tabsIntrinsic && (tabScroller.ExtentWidth <= tabScroller.ViewportWidth + 1 || tabScroller.ScrollableWidth > 0),
+                    $"Layered tabs retain full labels without squeezing at {width}px");
+                var widthRoot = Row(manual);
+                var widthSteps = widthRoot?.FindName("TxtManualSteps") as TextBlock;
+                var widthImpact = widthRoot?.FindName("TxtManualImpact") as TextBlock;
+                var widthGuidance = widthRoot?.FindName("ManualGuidance") as Border;
+                double RightEdge(FrameworkElement element) =>
+                    element.TransformToVisual(view).TransformPoint(new Windows.Foundation.Point(element.ActualWidth, 0)).X;
+                check(widthSteps is { ActualWidth: > 80, ActualHeight: > 0 } && widthImpact is { ActualWidth: > 80, ActualHeight: > 0 }
+                    && RightEdge(widthSteps) <= view.ActualWidth + 1 && RightEdge(widthImpact) <= view.ActualWidth + 1
+                    && widthGuidance is { ActualWidth: > 0 } && RightEdge(widthGuidance) <= view.ActualWidth + 1,
+                    $"Manual cleanup guidance stays inside the card without clipping at {width}px");
+                await SaveScreenshotAsync($"manual-cleanup-{width}.png");
+            }
+
+            store.SetLanguage("fr");
+            await Task.Delay(180);
+            AppWindow.Resize(new(860, 800));
+            await Task.Delay(320);
+            RefreshLayout();
+            var frenchWidths = tabSafe.ActualWidth >= tabSafe.DesiredSize.Width - 1
+                && tabCheck.ActualWidth >= tabCheck.DesiredSize.Width - 1
+                && tabManual.ActualWidth >= tabManual.DesiredSize.Width - 1;
+            check(frenchWidths && (tabScroller.ExtentWidth <= tabScroller.ViewportWidth + 1 || tabScroller.ScrollableWidth > 0),
+                "French layered tabs remain unsqueezed at 860px");
+            await SaveScreenshotAsync("manual-cleanup-fr-860.png");
         }
         finally
         {
+            AppWindow.Resize(originalSize);
             RootGrid.RequestedTheme = originalTheme;
-            Loc.SetLanguage(originalLanguage);
             store.CacheItems.Clear();
             foreach (var item in original) store.CacheItems.Add(item);
             store.SetFilter(originalFilter);
+            store.SetLanguage(originalLanguage);
             store.SelectedTab = AppTab.Overview;
         }
     }

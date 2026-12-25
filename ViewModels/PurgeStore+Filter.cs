@@ -5,13 +5,13 @@ using PurgeWin.Utilities;
 
 namespace PurgeWin.ViewModels;
 
-public enum SafetyFilter { All, Safe, CheckFirst, ManualOnly }
+public enum SafetyFilter { Safe, CheckFirst, ManualOnly }
 public enum SortOrder { Largest, Name, DateModified }
 public enum DevSectionFilter { All, GlobalCache, AndroidAvd, ProjectArtifact, OrphanWorktree }
 
 public sealed partial class PurgeStore
 {
-    [ObservableProperty] public partial SafetyFilter CurrentFilter { get; set; } = SafetyFilter.All;
+    [ObservableProperty] public partial SafetyFilter CurrentFilter { get; set; } = SafetyFilter.Safe;
     [ObservableProperty] public partial SortOrder CurrentSort { get; set; } = SortOrder.Largest;
     [ObservableProperty] public partial bool? IsAllSelected { get; set; } = false;
 
@@ -41,8 +41,11 @@ public sealed partial class PurgeStore
     public int SafeCacheFilterCount => CacheItems.Count(item => MatchesCacheFilter(item, SafetyFilter.Safe));
     public int CheckFirstCount => CacheItems.Count(item => MatchesCacheFilter(item, SafetyFilter.CheckFirst));
     public int ManualCleanupCount => CacheItems.Count(item => MatchesCacheFilter(item, SafetyFilter.ManualOnly));
-    public int SelectedCount => CacheItems.Count(i => i.IsSelected);
-    public long SelectedBytes => CacheItems.Where(i => i.IsSelected).Sum(i => i.Bytes);
+    public long SafeCacheFilterBytes => CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.Safe)).Sum(item => item.Bytes);
+    public long CheckFirstBytes => CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.CheckFirst)).Sum(item => item.Bytes);
+    public long ManualCleanupBytes => CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.ManualOnly)).Sum(item => item.Bytes);
+    public int SelectedCount => CacheItems.Count(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry));
+    public long SelectedBytes => CacheItems.Where(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry)).Sum(i => i.Bytes);
 
     public int SelectedDevCount => DevItems.Count(i => i.IsSelected);
     public long SelectedDevBytes => DevItems.Where(i => i.IsSelected).Sum(i => i.Bytes);
@@ -109,10 +112,9 @@ public sealed partial class PurgeStore
 
     private static bool MatchesCacheFilter(CacheItem item, SafetyFilter filter) => filter switch
     {
-        SafetyFilter.Safe => !item.Entry.ManualOnly && item.IsSafe,
-        SafetyFilter.CheckFirst => !item.Entry.ManualOnly && item.Level == SafetyLevel.Medium,
-        SafetyFilter.ManualOnly => item.Entry.ManualOnly,
-        _ => true,
+        SafetyFilter.Safe => CacheLayerPolicy.Matches(item.Entry, CacheLayer.Safe),
+        SafetyFilter.CheckFirst => CacheLayerPolicy.Matches(item.Entry, CacheLayer.CheckFirst),
+        _ => CacheLayerPolicy.Matches(item.Entry, CacheLayer.ManualOnly),
     };
 
     public void ApplyFilter()
@@ -204,7 +206,8 @@ public sealed partial class PurgeStore
 
     public void SelectAll(bool select)
     {
-        foreach (var item in FilteredCacheItems) item.IsSelected = select;
+        foreach (var item in FilteredCacheItems)
+            item.IsSelected = select && CacheLayerPolicy.CanBatchSelect(item.Entry);
         UpdateSelectAllState();
         NotifySelection();
     }
@@ -259,6 +262,9 @@ public sealed partial class PurgeStore
         OnPropertyChanged(nameof(SafeCacheFilterCount));
         OnPropertyChanged(nameof(CheckFirstCount));
         OnPropertyChanged(nameof(ManualCleanupCount));
+        OnPropertyChanged(nameof(SafeCacheFilterBytes));
+        OnPropertyChanged(nameof(CheckFirstBytes));
+        OnPropertyChanged(nameof(ManualCleanupBytes));
         OnPropertyChanged(nameof(CacheSubtitle));
         OnPropertyChanged(nameof(DevSubtitle));
         OnPropertyChanged(nameof(LargeSubtitle));
@@ -272,11 +278,12 @@ public sealed partial class PurgeStore
 
     private void UpdateSelectAllState()
     {
-        if (FilteredCacheItems.Count == 0) IsAllSelected = false;
+        var selectable = FilteredCacheItems.Where(i => CacheLayerPolicy.CanBatchSelect(i.Entry)).ToList();
+        if (selectable.Count == 0) IsAllSelected = false;
         else
         {
-            var sel = FilteredCacheItems.Count(i => i.IsSelected);
-            IsAllSelected = sel == FilteredCacheItems.Count ? true : sel == 0 ? false : null;
+            var sel = selectable.Count(i => i.IsSelected);
+            IsAllSelected = sel == selectable.Count ? true : sel == 0 ? false : null;
         }
     }
 }

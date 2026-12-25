@@ -53,6 +53,7 @@ public static class ThemeBrushes
         ["StatusSafeFill"] = (0xE6F4EA, 0x1B2E22),
         ["StatusCheckText"] = (0x8A5300, 0xF2B84B),
         ["StatusCheckFill"] = (0xFAEEDA, 0x332910),
+        ["StatusManualText"] = (0x24559A, 0xA8C8FF),
         ["StatusManualFill"] = (0xE7F0FF, 0x213652),
         ["StatusDangerText"] = (0xB4302A, 0xF47468),
         ["StatusDangerFill"] = (0xFBE8E5, 0x321B19),
