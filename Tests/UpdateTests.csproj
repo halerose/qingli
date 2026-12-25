@@ -5,10 +5,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <DefineConstants>$(DefineConstants);PURGE_CONSOLE_TEST</DefineConstants>
-    <Version>1.0.3</Version>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Performance\**\*.cs" />
+    <Compile Remove="LocalizationTests.cs" />
+    <Compile Include="LocalizationTests.cs" />
     <None Include="..\Resources\windows-cache-catalog.json" Link="windows-cache-catalog.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\Services\Update*.cs" Link="Services\%(Filename)%(Extension)" />
     <Compile Include="..\Services\PathScope.cs" Link="Services\PathScope.cs" />

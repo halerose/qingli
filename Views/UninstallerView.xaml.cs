@@ -62,7 +62,7 @@ public sealed partial class UninstallerView : UserControl
         }
         CleanSelectedBtn.IsEnabled = Store.SelectedUninstallCount > 0 && !Store.IsScanning && !Store.IsCleaning;
 
-        SelectAllCheck.Content = Loc.T("Tout sélectionner", "Select all");
+        SelectAllCheck.Content = Loc.T("Tout sélectionner", "Select All");
         SelectAllCheck.IsChecked = Store.IsAllUninstallSelected;
 
         TabAppsBtn.Content = $"{Loc.T("Applications installées", "Installed Apps")} ({Store.InstalledApps.Count})";

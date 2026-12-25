@@ -157,7 +157,7 @@ public sealed class HistoryEntry
                 "safe" => Loc.T("Nettoyage rapide sécurisé", "Quick safe clean"),
                 "scheduled" => Loc.T("Nettoyage planifié", "Scheduled clean"),
                 "uninstall" => Loc.T("Désinstallation & nettoyage", "Uninstall & clean"),
-                "optimization" => Loc.T("Maintenance système", "System maintenance"),
+                "optimization" => Loc.T("Maintenance système", "System Maintenance"),
                 _ => Loc.T("Nettoyage manuel", "Manual clean")
             };
             if (Trigger == "optimization") return Loc.T($"{ItemCount} tâche(s) de maintenance · {mode}",

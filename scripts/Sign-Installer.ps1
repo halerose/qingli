@@ -8,7 +8,6 @@ param(
     [string]$CertificateThumbprint,
 
     [Parameter(Mandatory)]
-    [ValidateScript({ $_.IsAbsoluteUri -and $_.Scheme -in @('http', 'https') })]
     [uri]$TimestampUrl,
 
     # Select an SDK version explicitly when the default SignTool cannot use
@@ -17,6 +16,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if (!$TimestampUrl.IsAbsoluteUri -or $TimestampUrl.Scheme -ine 'https') {
+    throw 'TimestampUrl must be an absolute HTTPS URL.'
+}
+
 $file = Get-Item -LiteralPath $Installer
 if ($file -isnot [IO.FileInfo] -or $file.Extension -ne '.exe') {
     throw 'Installer must be a Windows executable file.'
