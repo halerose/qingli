@@ -37,6 +37,8 @@ SignTool 返回非零码或警告都视为失败，原文件保持不变。
 有效签名用于识别发布者，但不保证 SmartScreen 已建立文件或证书信誉。
 
 三种架构的安装包全部签名并验证后，再生成 `SHA256SUMS.txt`。
+使用 `scripts/Publish-Release.ps1` 校验版本、准备安装包和摘要并创建草稿；先用 `-DryRun` 预览。
+运行 `Get-Help ./scripts/Publish-Release.ps1 -Full` 查看本地文件、CI 产物和签名参数。
 发布前重新核对每个文件的摘要、签名、时间戳和标签指向的提交。
 只有核验完成后，才把 release 作为稳定版并设为 latest。
 

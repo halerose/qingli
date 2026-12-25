@@ -43,7 +43,8 @@ if ($PreviousInstaller) {
     $installArguments.Clear()
 }
 
-Invoke-Installer -Path $Installer -Log (Join-Path $env:RUNNER_TEMP 'purge-install.log') @installArguments
+$installLog = Join-Path $env:RUNNER_TEMP 'purge-install.log'
+Invoke-Installer -Path $Installer -Log $installLog @installArguments
 $installed = Get-ItemProperty -LiteralPath $uninstallKey
 if ($installed.DisplayVersion -ne $ExpectedVersion -or $installed.InstallLocation.TrimEnd('\') -ne $testDir) {
     throw 'The installer did not register the expected version and directory.'
@@ -71,4 +72,11 @@ foreach ($folder in 'Programs', 'DesktopDirectory') {
     }
 }
 Write-Output 'PASS: The Start menu and desktop shortcuts use the installed Purge icon.'
+$logText = Get-Content -LiteralPath $installLog -Raw
+foreach ($name in @('Purge.exe', 'AppIcon.ico')) {
+    if (!$logText.Contains("Requested Windows icon refresh for $name")) {
+        throw "The installer did not request a Windows icon refresh for $name."
+    }
+}
+Write-Output 'PASS: The installer requested Windows icon refreshes for the application and icon file.'
 & (Join-Path $PSScriptRoot 'Test-Startup.ps1') -Executable $executable -ExpectedVersion "$ExpectedVersion.0"

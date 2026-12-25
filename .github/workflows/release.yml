@@ -6,7 +6,7 @@ on:
       verify_upgrade:
         description: Verify in-place upgrade from upstream Purge 1.0.14 (x64)
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
