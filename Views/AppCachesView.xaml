@@ -44,12 +44,9 @@
         </Grid.Resources>
         <c:LiquidSelection x:Name="TabSelection"/>
         <StackPanel Orientation="Horizontal" Spacing="2">
-          <Button x:Name="TabSafeBtn" Style="{StaticResource LiquidSegmentButton}"
-                  Foreground="{ThemeResource StatusSafeText}" Click="TabSafe_Click"/>
-          <Button x:Name="TabCheckBtn" Style="{StaticResource LiquidSegmentButton}"
-                  Foreground="{ThemeResource StatusCheckText}" Click="TabCheck_Click"/>
-          <Button x:Name="TabManualBtn" Style="{StaticResource LiquidSegmentButton}"
-                  Foreground="{ThemeResource StatusManualText}" Click="TabManual_Click"/>
+          <Button x:Name="TabSafeBtn" Style="{StaticResource LiquidSegmentButton}" Click="TabSafe_Click"/>
+          <Button x:Name="TabCheckBtn" Style="{StaticResource LiquidSegmentButton}" Click="TabCheck_Click"/>
+          <Button x:Name="TabManualBtn" Style="{StaticResource LiquidSegmentButton}" Click="TabManual_Click"/>
         </StackPanel>
       </Grid>
     </ScrollViewer>
@@ -117,7 +114,7 @@
 
       <ComboBox x:Name="CmbSort" Grid.Column="1" SelectionChanged="CmbSort_SelectionChanged"
                 SelectedIndex="0" Height="28" Padding="10,0" CornerRadius="{StaticResource RadiusMd}"
-                FontFamily="{StaticResource Onest}" FontSize="12">
+                FontFamily="{StaticResource Onest}" FontSize="12" AutomationProperties.Name="Trier par :">
         <ComboBoxItem x:Name="SortLargestItem" Content="Plus volumineux"/>
         <ComboBoxItem x:Name="SortNameItem" Content="Nom"/>
         <ComboBoxItem x:Name="SortDateItem" Content="Date de modification"/>
@@ -148,6 +145,7 @@
 
               <CheckBox x:Name="RowCheckBox" Grid.Column="0" x:Load="{x:Bind CanSelect}"
                         IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
+                        AutomationProperties.Name="{x:Bind SelectLabel, Mode=OneWay}"
                         MinWidth="0" VerticalAlignment="Center" Margin="0,0,4,0"/>
 
               <Border Grid.Column="1" Width="32" Height="32" CornerRadius="{StaticResource RadiusMd}"
@@ -220,11 +218,13 @@
                     <Button x:Name="BtnManualReveal" Click="OnRevealClick" HorizontalAlignment="Left" Padding="10,4"
                             CornerRadius="{StaticResource RadiusLg}" Background="{ThemeResource SurfaceCard}"
                             BorderBrush="{ThemeResource BorderSubtle}" BorderThickness="1"
+                            Foreground="{ThemeResource StatusManualText}"
+                            AutomationProperties.Name="{x:Bind RevealLabel, Mode=OneWay}"
                             ToolTipService.ToolTip="{x:Bind RevealLabel, Mode=OneWay}">
                       <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8DA;" FontSize="12" Foreground="{ThemeResource StatusManualText}"/>
-                        <TextBlock Text="{x:Bind RevealLabel, Mode=OneWay}" Style="{StaticResource MetadataText}"
-                                   Foreground="{ThemeResource StatusManualText}"/>
+                        <FontIcon Glyph="&#xE8DA;" FontSize="12"/>
+                        <TextBlock Text="{x:Bind RevealLabel, Mode=OneWay}" FontFamily="{StaticResource Onest}"
+                                   FontSize="11" CharacterSpacing="27" TextTrimming="CharacterEllipsis"/>
                       </StackPanel>
                     </Button>
                   </StackPanel>
@@ -238,11 +238,15 @@
                 <TextBlock Text="{x:Bind SizeText, Mode=OneWay}" Style="{StaticResource NumbersText}" VerticalAlignment="Center"/>
                 <Button x:Name="BtnReveal" x:Load="{x:Bind ShowStandardExplanation}" Click="OnRevealClick"
                         Background="Transparent" BorderThickness="0" Padding="6"
+                        Foreground="{ThemeResource TextSecondary}"
+                        AutomationProperties.Name="{x:Bind RevealLabel, Mode=OneWay}"
                         ToolTipService.ToolTip="{x:Bind RevealLabel, Mode=OneWay}">
-                  <FontIcon Glyph="&#xE8DA;" FontSize="13" Foreground="{ThemeResource TextSecondary}"/>
+                  <FontIcon Glyph="&#xE8DA;" FontSize="13"/>
                 </Button>
-                <Button x:Name="BtnExclude" Click="OnExcludeClick" Background="Transparent" BorderThickness="0" Padding="6">
-                  <FontIcon Glyph="&#xECC9;" FontSize="13" Foreground="{ThemeResource TextTertiary}"/>
+                <Button x:Name="BtnExclude" Click="OnExcludeClick" Background="Transparent" BorderThickness="0" Padding="6"
+                        Foreground="{ThemeResource TextTertiary}"
+                        AutomationProperties.Name="{x:Bind ExcludeLabel, Mode=OneWay}">
+                  <FontIcon Glyph="&#xECC9;" FontSize="13"/>
                 </Button>
               </StackPanel>
             </Grid>

@@ -11,7 +11,17 @@ namespace PurgeWin.Models;
 /// catalog entry (several browser profiles, for instance) merge into one row.
 public sealed partial class CacheItem : ObservableObject
 {
-    public required CatalogEntry Entry { get; init; }
+    private CatalogEntry? _entry;
+    public required CatalogEntry Entry
+    {
+        get => _entry!;
+        init
+        {
+            _entry = value;
+            if (IsSelected && value is { ManualOnly: true })
+                IsSelected = false;
+        }
+    }
     public required IReadOnlyList<string> Paths { get; init; }
     public required long Bytes { get; init; }
     public required DateTime LastModified { get; init; }
@@ -41,6 +51,8 @@ public sealed partial class CacheItem : ObservableObject
     public string ManualStepsLabel => Loc.T("Comment nettoyer", "How to clean");
     public string ManualImpactLabel => Loc.T("Ce que cela affecte", "What it affects");
     public string RevealLabel => Loc.T("Ouvrir l'emplacement", "Open location");
+    public string ExcludeLabel => Loc.T("Exclure des analyses", "Exclude from scans");
+    public string SelectLabel => Loc.Format($"Sélectionner {Title}", $"Select {Title}");
     public string SizeText => Entry.Key == "user-temp"
         ? Loc.T($"{ByteFormatter.Format(Bytes)} détectés", $"{ByteFormatter.Format(Bytes)} scanned", $"扫描到 {ByteFormatter.Format(Bytes)}")
         : ByteFormatter.Format(Bytes);
@@ -58,6 +70,8 @@ public sealed partial class CacheItem : ObservableObject
         OnPropertyChanged(nameof(ManualStepsLabel));
         OnPropertyChanged(nameof(ManualImpactLabel));
         OnPropertyChanged(nameof(RevealLabel));
+        OnPropertyChanged(nameof(ExcludeLabel));
+        OnPropertyChanged(nameof(SelectLabel));
         OnPropertyChanged(nameof(SafetyText));
         OnPropertyChanged(nameof(SizeText));
     }

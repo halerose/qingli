@@ -11,6 +11,26 @@ namespace PurgeWin.Views;
 
 public sealed partial class AppCachesView : UserControl
 {
+    private static readonly HashSet<string> RelevantStoreProperties = new(StringComparer.Ordinal)
+    {
+        nameof(PurgeStore.CurrentFilter),
+        nameof(PurgeStore.CacheSubtitle),
+        nameof(PurgeStore.SafeCacheFilterCount),
+        nameof(PurgeStore.CheckFirstCount),
+        nameof(PurgeStore.ManualCleanupCount),
+        nameof(PurgeStore.SafeCacheFilterBytes),
+        nameof(PurgeStore.CheckFirstBytes),
+        nameof(PurgeStore.ManualCleanupBytes),
+        nameof(PurgeStore.CachePhase),
+        nameof(PurgeStore.IsCleaning),
+        nameof(PurgeStore.IsScanning),
+        nameof(PurgeStore.HasActiveDrives),
+        nameof(PurgeStore.SelectedCount),
+        nameof(PurgeStore.SelectedBytes),
+        nameof(PurgeStore.SelectedSummaryText),
+        nameof(PurgeStore.IsAllSelected),
+    };
+
     private bool _isUpdatingSelectAll;
     private bool _confirmingClean;
 
@@ -18,15 +38,37 @@ public sealed partial class AppCachesView : UserControl
     {
         InitializeComponent();
         ItemsList.ItemsSource = PurgeStore.Shared.FilteredCacheItems;
-        PurgeStore.Shared.PropertyChanged += OnStoreChanged;
-        Loc.LanguageChanged += UpdateUI;
-        ThemeBrushes.ThemeChanged += UpdateUI;
-        ActualThemeChanged += (_, _) => UpdateUI();
-        Loaded += (_, _) => UpdateUI();
+        ActualThemeChanged += (_, _) => { if (IsLoaded) UpdateUI(); };
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
 
-    private void OnStoreChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) =>
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        var store = PurgeStore.Shared;
+        store.PropertyChanged -= OnStoreChanged;
+        store.PropertyChanged += OnStoreChanged;
+        Loc.LanguageChanged -= UpdateUI;
+        Loc.LanguageChanged += UpdateUI;
+        ThemeBrushes.ThemeChanged -= UpdateUI;
+        ThemeBrushes.ThemeChanged += UpdateUI;
         UpdateUI();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        var store = PurgeStore.Shared;
+        store.PropertyChanged -= OnStoreChanged;
+        Loc.LanguageChanged -= UpdateUI;
+        ThemeBrushes.ThemeChanged -= UpdateUI;
+    }
+
+    private void OnStoreChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        if (e.PropertyName is { Length: > 0 } name && !RelevantStoreProperties.Contains(name)) return;
+        UpdateUI();
+    }
 
     private void UpdateUI()
     {
@@ -99,6 +141,7 @@ public sealed partial class AppCachesView : UserControl
         SortLargestItem.Content = Loc.T("Plus volumineux", "Largest");
         SortNameItem.Content = Loc.T("Nom", "Name");
         SortDateItem.Content = Loc.T("Date de modification", "Date Modified");
+        AutomationProperties.SetName(CmbSort, Loc.T("Trier par :", "Sort by:"));
 
         _isUpdatingSelectAll = true;
         ChkSelectAll.IsChecked = store.IsAllSelected;
@@ -167,8 +210,11 @@ public sealed partial class AppCachesView : UserControl
 
     private void OnRevealClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { DataContext: CacheItem item } && item.Paths.Count > 0)
-            ExplorerReveal.Show(item.Paths[0]);
+        if (sender is not Button { DataContext: CacheItem item } || item.Paths.Count == 0) return;
+        var target = item.Paths.FirstOrDefault(Directory.Exists)
+            ?? item.Paths.FirstOrDefault(path => Path.GetDirectoryName(path) is { } parent && Directory.Exists(parent))
+            ?? item.Paths[0];
+        ExplorerReveal.Show(target);
     }
 
     private void OnExcludeClick(object sender, RoutedEventArgs e)

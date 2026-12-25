@@ -1297,6 +1297,20 @@ public sealed partial class MainWindow
         static bool ContrastAtLeast(Brush foreground, Brush background, double minimum = 4.5) =>
             foreground is SolidColorBrush fg && background is SolidColorBrush bg
             && Contrast(ColorOf(fg), ColorOf(bg)) >= minimum;
+        static Windows.UI.Color Composite(Windows.UI.Color top, Windows.UI.Color bottom)
+        {
+            double alpha = top.A / 255.0;
+            byte Channel(byte upper, byte lower) => (byte)Math.Round(upper * alpha + lower * (1 - alpha));
+            return Windows.UI.Color.FromArgb(255, Channel(top.R, bottom.R), Channel(top.G, bottom.G), Channel(top.B, bottom.B));
+        }
+        static IReadOnlyList<Windows.UI.Color> BrushColors(Brush? brush) => brush switch
+        {
+            SolidColorBrush solid => [solid.Color],
+            LinearGradientBrush gradient => gradient.GradientStops.Select(stop => stop.Color).ToArray(),
+            _ => []
+        };
+        static double WorstContrast(Windows.UI.Color foreground, IReadOnlyList<Windows.UI.Color> backgrounds) =>
+            backgrounds.Count == 0 ? 0 : backgrounds.Min(background => Contrast(foreground, background));
         static T? FindDescendant<T>(DependencyObject? parent) where T : DependencyObject
         {
             if (parent is null) return null;
@@ -1345,6 +1359,8 @@ public sealed partial class MainWindow
             var txtHintSafe = (TextBlock)view.FindName("TxtHintSafe");
             var txtHintCheck = (TextBlock)view.FindName("TxtHintCheck");
             var txtHintManual = (TextBlock)view.FindName("TxtHintManual");
+            var txtSelectionSummary = (TextBlock)view.FindName("TxtSelectionSummary");
+            var cmbSort = (ComboBox)view.FindName("CmbSort");
 
             FrameworkElement? Row(CacheItem item) =>
                 ((list.ContainerFromItem(item) as ListViewItem)?.ContentTemplateRoot as FrameworkElement);
@@ -1375,7 +1391,9 @@ public sealed partial class MainWindow
                 && Equals(tabSafe.Content, $"可放心清理 (1) · {ByteFormatter.Format(safe.Bytes)}")
                 && Equals(tabCheck.Content, $"清理前确认 (1) · {ByteFormatter.Format(checkFirst.Bytes)}")
                 && Equals(tabManual.Content, $"需要手动处理 (1) · {ByteFormatter.Format(manual.Bytes)}")
-                && hintSafe.Visibility == Visibility.Visible && txtHintSafe.Text.Contains("自动重建"),
+                && hintSafe.Visibility == Visibility.Visible && txtHintSafe.Text.Contains("自动重建")
+                && txtSelectionSummary.Visibility == Visibility.Visible
+                && AutomationProperties.GetName(cmbSort) == "排序方式",
                 "Safe to clean is the default tab with per-layer counts, capacity and guidance");
 
             await Task.Delay(120);
@@ -1444,6 +1462,14 @@ public sealed partial class MainWindow
             manual.IsSelected = true;
             check(!manual.IsSelected && store.SelectedCount == 2,
                 "Manual-only items reject programmatic selection");
+            var earlySelected = new CacheItem
+            {
+                IsSelected = true,
+                Entry = new() { Key = "directx-shader-cache", ManualOnly = true },
+                Paths = [], Bytes = 0, LastModified = DateTime.Now
+            };
+            check(!earlySelected.IsSelected,
+                "Manual-only items reject selection even when IsSelected is initialized before Entry");
             foreach (var item in store.CacheItems) item.IsSelected = false;
 
             Invoke(tabManual);
@@ -1452,7 +1478,8 @@ public sealed partial class MainWindow
             check(store.FilteredCacheItems.SequenceEqual([manual])
                 && hintManual.Visibility == Visibility.Visible
                 && txtHintManual.Text == "以下项目不参与一键/批量清理，请按步骤手动处理。"
-                && btnClean.Visibility == Visibility.Collapsed && chkSelectAll.Visibility == Visibility.Collapsed,
+                && btnClean.Visibility == Visibility.Collapsed && chkSelectAll.Visibility == Visibility.Collapsed
+                && txtSelectionSummary.Visibility == Visibility.Collapsed,
                 "Manual cleanup tab hides bulk cleaning controls and explains Option A");
             store.SelectAll(true);
             check(!manual.IsSelected && store.SelectedCount == 0 && store.IsAllSelected != true,
@@ -1488,11 +1515,11 @@ public sealed partial class MainWindow
                 && revealPanel.Children.OfType<TextBlock>().Any(text => text.Text == "打开所在位置"),
                 "Manual cleanup open-location button is labeled");
 
-            foreach (var (language, labelWhat, labelSteps, labelImpact, labelOpen, tabPrefix, hintPart) in new[]
+            foreach (var (language, labelWhat, labelSteps, labelImpact, labelOpen, tabPrefix, hintPart, labelExclude, labelSort) in new[]
             {
-                ("en", "What is this", "How to clean", "What it affects", "Open location", "Manual cleanup (1)", "not included in one-click or batch cleaning"),
-                ("fr", "De quoi s'agit-il", "Comment nettoyer", "Ce que cela affecte", "Ouvrir l'emplacement", "Nettoyage manuel (1)", "nettoyage en un clic"),
-                ("zh", "这是什么", "怎么清理", "会影响什么", "打开所在位置", "需要手动处理 (1)", "不参与一键/批量清理")
+                ("en", "What is this", "How to clean", "What it affects", "Open location", "Manual cleanup (1)", "not included in one-click or batch cleaning", "Exclude from scans", "Sort by:"),
+                ("fr", "De quoi s'agit-il", "Comment nettoyer", "Ce que cela affecte", "Ouvrir l'emplacement", "Nettoyage manuel (1)", "nettoyage en un clic", "Exclure des analyses", "Trier par :"),
+                ("zh", "这是什么", "怎么清理", "会影响什么", "打开所在位置", "需要手动处理 (1)", "不参与一键/批量清理", "从扫描中排除", "排序方式")
             })
             {
                 store.SetLanguage(language);
@@ -1503,16 +1530,20 @@ public sealed partial class MainWindow
                 var impactText = localizedRoot?.FindName("TxtManualImpact") as TextBlock;
                 var whatText = localizedRoot?.FindName("TxtManualWhat") as TextBlock;
                 var open = localizedRoot?.FindName("BtnManualReveal") as Button;
+                var exclude = localizedRoot?.FindName("BtnExclude") as Button;
                 var tabContent = tabManual.Content?.ToString() ?? "";
                 check(localizedRoot?.FindName("LblManualWhat") is TextBlock lw && lw.Text == labelWhat
                     && localizedRoot.FindName("LblManualSteps") is TextBlock ls && ls.Text == labelSteps
                     && localizedRoot.FindName("LblManualImpact") is TextBlock li && li.Text == labelImpact
-                    && open?.Content is StackPanel panel && panel.Children.OfType<TextBlock>().Any(t => t.Text == labelOpen)
+                    && open is not null && open.Content is StackPanel panel && panel.Children.OfType<TextBlock>().Any(t => t.Text == labelOpen)
+                    && AutomationProperties.GetName(open) == labelOpen
+                    && exclude is not null && AutomationProperties.GetName(exclude) == labelExclude
+                    && AutomationProperties.GetName(cmbSort) == labelSort
                     && tabContent.StartsWith(tabPrefix) && tabContent.Contains(ByteFormatter.Format(manual.Bytes))
                     && txtHintManual.Text.Contains(hintPart)
                     && !string.IsNullOrWhiteSpace(whatText?.Text) && !string.IsNullOrWhiteSpace(stepsText?.Text)
                     && !string.IsNullOrWhiteSpace(impactText?.Text) && stepsText.Text.Contains("D3DSCache"),
-                    $"Manual guidance, tab labels and hint refresh live in {language}");
+                    $"Manual guidance, tab labels, automation names and hint refresh live in {language}");
             }
 
             store.SetLanguage("zh");
@@ -1532,7 +1563,12 @@ public sealed partial class MainWindow
                 var expectedText = PurgeWin.Theme.ThemeBrushes.Get("StatusManualText", isDark);
                 var expectedBody = PurgeWin.Theme.ThemeBrushes.Get("TextSecondary", isDark);
                 var expectedSurface = PurgeWin.Theme.ThemeBrushes.Get("FillSecondary", isDark);
-                var expectedBase = PurgeWin.Theme.ThemeBrushes.Get("SurfaceBase", isDark);
+                var expectedTabForeground = PurgeWin.Theme.ThemeBrushes.Get("TextPrimary", isDark);
+                var surfaceColor = PurgeWin.Theme.ThemeBrushes.Get("SurfaceBase", isDark).Color;
+                var wellBackgrounds = BrushColors(tabWell?.Background)
+                    .Select(well => Composite(well, surfaceColor)).ToArray();
+                var selectedBackgrounds = BrushColors(FindNamed<Border>(tabSelection, "Marker")?.Background)
+                    .SelectMany(segment => wellBackgrounds.Select(well => Composite(segment, well))).ToArray();
                 check(themeBadge?.Background is SolidColorBrush tbg && tbg.Color == expectedFill.Color
                     && themeBadge.Child is TextBlock { Foreground: SolidColorBrush tfg } && tfg.Color == expectedText.Color
                     && ContrastAtLeast(tfg, tbg),
@@ -1541,16 +1577,30 @@ public sealed partial class MainWindow
                     && txtHintManual.Foreground is SolidColorBrush hfg && hfg.Color == expectedText.Color
                     && ContrastAtLeast(hfg, hbg),
                     $"Manual cleanup hint uses its {theme} color with readable contrast");
-                check(tabSafe.Foreground is SolidColorBrush tsafe && tsafe.Color == PurgeWin.Theme.ThemeBrushes.Get("StatusSafeText", isDark).Color
-                    && tabCheck.Foreground is SolidColorBrush tcheck && tcheck.Color == PurgeWin.Theme.ThemeBrushes.Get("StatusCheckText", isDark).Color
-                    && tabManual.Foreground is SolidColorBrush tmanual && tmanual.Color == expectedText.Color
-                    && ContrastAtLeast(tsafe, expectedBase) && ContrastAtLeast(tcheck, expectedBase) && ContrastAtLeast(tmanual, expectedBase),
-                    $"Layered tabs keep readable status colors in {theme}");
+                check(tabSafe.Foreground is SolidColorBrush tsafe && tsafe.Color == expectedTabForeground.Color
+                    && tabCheck.Foreground is SolidColorBrush tcheck && tcheck.Color == expectedTabForeground.Color
+                    && tabManual.Foreground is SolidColorBrush tmanual && tmanual.Color == expectedTabForeground.Color
+                    && wellBackgrounds.Length > 0 && selectedBackgrounds.Length > 0
+                    && new[] { tsafe.Color, tcheck.Color, tmanual.Color }.All(foreground =>
+                        WorstContrast(foreground, wellBackgrounds) >= 4.5
+                        && WorstContrast(foreground, selectedBackgrounds) >= 4.5),
+                    $"Layered tabs keep readable TextPrimary contrast over composited glass in {theme}");
                 check(themeGuidance?.Background is SolidColorBrush gbg && gbg.Color == expectedSurface.Color
                     && themeSteps?.Foreground is SolidColorBrush stepsFg && stepsFg.Color == expectedBody.Color
                     && themeLabel?.Foreground is SolidColorBrush labelFg && labelFg.Color == expectedText.Color
                     && ContrastAtLeast(stepsFg, gbg) && ContrastAtLeast(labelFg, gbg),
                     $"Manual guidance body remains readable in {theme}");
+                var themeRevealButton = themeManualRoot?.FindName("BtnManualReveal") as Button;
+                var themeRevealIcon = themeRevealButton is null ? null : FindDescendant<FontIcon>(themeRevealButton);
+                var themeRevealText = themeRevealButton is null ? null : FindDescendant<TextBlock>(themeRevealButton);
+                check(themeRevealButton?.Foreground is SolidColorBrush revealFg && revealFg.Color == expectedText.Color
+                    && themeRevealIcon is not null
+                    && themeRevealIcon.ReadLocalValue(IconElement.ForegroundProperty) == DependencyProperty.UnsetValue
+                    && themeRevealIcon.Foreground is SolidColorBrush revealIconFg && revealIconFg.Color == expectedText.Color
+                    && themeRevealText is not null
+                    && themeRevealText.ReadLocalValue(TextBlock.ForegroundProperty) == DependencyProperty.UnsetValue
+                    && themeRevealText.Foreground is SolidColorBrush revealTextFg && revealTextFg.Color == expectedText.Color,
+                    $"Manual cleanup button children inherit the semantic button foreground in {theme}");
                 await SaveScreenshotAsync($"manual-cleanup-{theme}.png");
             }
 
@@ -1589,6 +1639,94 @@ public sealed partial class MainWindow
             check(frenchWidths && (tabScroller.ExtentWidth <= tabScroller.ViewportWidth + 1 || tabScroller.ScrollableWidth > 0),
                 "French layered tabs remain unsqueezed at 860px");
             await SaveScreenshotAsync("manual-cleanup-fr-860.png");
+
+            foreach (var (language, revealLabel, excludeLabel, sortLabel, selectPrefix) in new[]
+            {
+                ("zh", "打开所在位置", "从扫描中排除", "排序方式", "选择 "),
+                ("en", "Open location", "Exclude from scans", "Sort by:", "Select "),
+                ("fr", "Ouvrir l'emplacement", "Exclure des analyses", "Trier par :", "Sélectionner ")
+            })
+            {
+                store.SetLanguage(language);
+                await Task.Delay(160);
+                if (store.CurrentFilter != SafetyFilter.ManualOnly)
+                {
+                    Invoke(tabManual);
+                    await Task.Delay(220);
+                }
+                RefreshLayout();
+                var manualContainer = list.ContainerFromItem(manual) as ListViewItem;
+                var switchingManualRoot = Row(manual);
+                var switchingReveal = switchingManualRoot?.FindName("BtnManualReveal") as Button;
+                var switchingExclude = switchingManualRoot?.FindName("BtnExclude") as Button;
+                check(switchingManualRoot is not null && switchingReveal is not null
+                    && AutomationProperties.GetName(switchingReveal) == revealLabel
+                    && switchingReveal.Content is StackPanel switchingPanel
+                    && switchingPanel.Children.OfType<TextBlock>().Any(text => text.Text == revealLabel)
+                    && switchingExclude is not null && AutomationProperties.GetName(switchingExclude) == excludeLabel
+                    && AutomationProperties.GetName(cmbSort) == sortLabel
+                    && txtSelectionSummary.Visibility == Visibility.Collapsed,
+                    $"Manual cleanup row actions and sort expose localized automation names in {language}");
+
+                Invoke(tabSafe);
+                await Task.Delay(240);
+                RefreshLayout();
+                var reusedSafeRoot = Row(safe);
+                var reusedSafeContainer = list.ContainerFromItem(safe) as ListViewItem;
+                var reusedSafeCheckBox = FindDescendant<CheckBox>(reusedSafeRoot);
+                var reusedSafeBadge = reusedSafeRoot?.FindName("SafeStatusBadge") as Border;
+                var reusedManualBadge = FindNamed<Border>(reusedSafeRoot, "ManualStatusBadge");
+                var reusedManualGuidance = FindNamed<Border>(reusedSafeRoot, "ManualGuidance");
+                var reusedReveal = reusedSafeRoot?.FindName("BtnReveal") as Button;
+                var reusedExclude = reusedSafeRoot?.FindName("BtnExclude") as Button;
+                var reusedRevealIcon = reusedReveal is null ? null : FindDescendant<FontIcon>(reusedReveal);
+                var reusedExcludeIcon = reusedExclude is null ? null : FindDescendant<FontIcon>(reusedExclude);
+                check(store.CurrentFilter == SafetyFilter.Safe
+                    && store.FilteredCacheItems.SequenceEqual([safe])
+                    && reusedSafeContainer is not null && ReferenceEquals(reusedSafeContainer, manualContainer)
+                    && reusedSafeRoot is not null
+                    && reusedSafeCheckBox is { IsLoaded: true }
+                    && AutomationProperties.GetName(reusedSafeCheckBox).StartsWith(selectPrefix, StringComparison.Ordinal)
+                    && reusedSafeBadge is { Visibility: Visibility.Visible }
+                    && (reusedManualBadge is null || !reusedManualBadge.IsLoaded || reusedManualBadge.Visibility != Visibility.Visible)
+                    && (reusedManualGuidance is null || !reusedManualGuidance.IsLoaded || reusedManualGuidance.Visibility != Visibility.Visible)
+                    && reusedReveal is not null && AutomationProperties.GetName(reusedReveal) == revealLabel
+                    && reusedReveal.Foreground is SolidColorBrush reusedRevealFg
+                    && reusedRevealIcon is not null
+                    && reusedRevealIcon.ReadLocalValue(IconElement.ForegroundProperty) == DependencyProperty.UnsetValue
+                    && reusedRevealIcon.Foreground is SolidColorBrush reusedRevealIconFg
+                    && reusedRevealIconFg.Color == reusedRevealFg.Color
+                    && reusedExclude is not null && AutomationProperties.GetName(reusedExclude) == excludeLabel
+                    && reusedExclude.Foreground is SolidColorBrush reusedExcludeFg
+                    && reusedExcludeIcon is not null
+                    && reusedExcludeIcon.ReadLocalValue(IconElement.ForegroundProperty) == DependencyProperty.UnsetValue
+                    && reusedExcludeIcon.Foreground is SolidColorBrush reusedExcludeIconFg
+                    && reusedExcludeIconFg.Color == reusedExcludeFg.Color
+                    && txtSelectionSummary.Visibility == Visibility.Visible
+                    && btnClean.Visibility == Visibility.Visible && chkSelectAll.Visibility == Visibility.Visible,
+                    $"ManualOnly to Safe reuses the ListView container and refreshes localized names in {language}");
+
+                Invoke(tabCheck);
+                await Task.Delay(240);
+                RefreshLayout();
+                var reusedCheckRoot = Row(checkFirst);
+                var reusedCheckContainer = list.ContainerFromItem(checkFirst) as ListViewItem;
+                var reusedCheckBox = FindDescendant<CheckBox>(reusedCheckRoot);
+                var reusedCheckBadge = reusedCheckRoot?.FindName("CheckStatusBadge") as Border;
+                var reusedCheckGuidance = FindNamed<Border>(reusedCheckRoot, "ManualGuidance");
+                check(store.CurrentFilter == SafetyFilter.CheckFirst
+                    && store.FilteredCacheItems.SequenceEqual([checkFirst])
+                    && reusedCheckContainer is not null && ReferenceEquals(reusedCheckContainer, reusedSafeContainer)
+                    && reusedCheckRoot is not null
+                    && reusedCheckBox is { IsLoaded: true }
+                    && AutomationProperties.GetName(reusedCheckBox).StartsWith(selectPrefix, StringComparison.Ordinal)
+                    && reusedCheckBadge is { Visibility: Visibility.Visible }
+                    && (reusedCheckGuidance is null || !reusedCheckGuidance.IsLoaded
+                        || reusedCheckGuidance.Visibility != Visibility.Visible)
+                    && hintCheck.Visibility == Visibility.Visible
+                    && txtSelectionSummary.Visibility == Visibility.Visible,
+                    $"Safe to CheckFirst keeps reusing the ListView container in {language}");
+            }
         }
         finally
         {
