@@ -1,10 +1,11 @@
 namespace PurgeWin.Services;
 
 internal sealed class UpdateCoordinator(UpdateGitHub github, string folder, string currentVersion, string architecture,
-    Action<string, string, int>? startInstaller = null)
+    Action<string, string, int>? startInstaller = null, Func<bool>? isCurrentStable = null)
 {
     private readonly SemaphoreSlim _operation = new(1, 1);
     private readonly UpdateDownloader _downloader = new(github, folder);
+    private readonly UpdateRollbackCache _rollback = new(folder);
     private CancellationTokenSource? _downloadCts;
     private UpdateState _state = new();
     public UpdateState State => Volatile.Read(ref _state);
@@ -84,6 +85,11 @@ internal sealed class UpdateCoordinator(UpdateGitHub github, string folder, stri
             if (!await _downloader.IsVerifiedAsync(state.InstallerPath, state.Info.Asset, timeout.Token))
                 throw new UpdateException(UpdateError.Integrity);
             if (canRestart?.Invoke() == false) { Set(state); return false; }
+            await PrepareRecoveryAsync(state, timeout.Token);
+            // Preparing recovery may take time; do not run a changed installer.
+            if (!await _downloader.IsVerifiedAsync(state.InstallerPath, state.Info.Asset, timeout.Token))
+                throw new UpdateException(UpdateError.Integrity);
+            if (canRestart?.Invoke() == false) { Set(state); return false; }
             (startInstaller ?? UpdateInstaller.Start)(state.InstallerPath, installationFolder, processId);
             return true;
         }
@@ -91,5 +97,35 @@ internal sealed class UpdateCoordinator(UpdateGitHub github, string folder, stri
         catch (Exception) { Set(state with { Stage = UpdateStage.Ready, Error = UpdateError.Install }); }
         finally { _operation.Release(); }
         return false;
+    }
+
+    private async Task PrepareRecoveryAsync(UpdateState state, CancellationToken token)
+    {
+        try
+        {
+            // Preserve the current, previously verified package before staging the new one.
+            bool stable = isCurrentStable?.Invoke() != false;
+            bool hasCurrent = stable && await Task.Run(() => _rollback.CopyVerified("current", "rollback", currentVersion), token);
+            if (stable && !hasCurrent)
+            {
+                // First upgrade after this feature: seed the current release from its fixed GitHub tag.
+                using var seedTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                seedTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+                string? json = await github.GetReleaseByTagAsync(currentVersion, seedTimeout.Token);
+                var previous = json is null ? null : UpdateRelease.Parse(json, "0.0.0", architecture);
+                if (previous?.Asset is { } asset && UpdateRelease.CompareVersions(previous.LatestVersion, currentVersion) == 0)
+                {
+                    string path = await _downloader.DownloadAsync(asset, _ => { }, () => { }, seedTimeout.Token);
+                    await Task.Run(() => _rollback.Save("rollback", path, previous.LatestVersion, asset), seedTimeout.Token);
+                }
+            }
+        }
+        catch (Exception) { /* An unavailable cache must not prevent a verified update. */ }
+
+        try
+        {
+            await Task.Run(() => _rollback.Save("candidate", state.InstallerPath!, state.Info!.LatestVersion, state.Info.Asset!), token);
+        }
+        catch (Exception) { /* Recovery remains available through the download page. */ }
     }
 }

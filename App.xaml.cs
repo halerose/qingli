@@ -92,11 +92,28 @@ public partial class App : Application
 
             CurrentWindow = new MainWindow();
             CurrentWindow.Activate();
+            if (Program.Recovery is { } recovery)
+            {
+                CurrentWindow.Closed += (_, _) => recovery.MarkStable();
+                _ = MarkStartupStableAsync(CurrentWindow, recovery);
+            }
         }
         catch (Exception ex)
         {
             FatalError.Exit("Application.OnLaunched", ex, showDialog: !headless);
         }
+    }
+
+    private static async Task MarkStartupStableAsync(Window window, StartupRecovery recovery)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(10));
+        window.DispatcherQueue.TryEnqueue(() =>
+        {
+            recovery.MarkStable();
+            Program.StartupStable = true;
+            var cache = new UpdateRollbackCache(Path.Combine(StartupRecovery.DefaultDataFolder, "Updates"));
+            _ = Task.Run(() => cache.PromoteCandidate(UpdateService.CurrentVersion));
+        });
     }
 
     private static void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)

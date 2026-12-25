@@ -57,9 +57,11 @@ public static class Loc
 
     private static Dictionary<string, string> LoadChinese()
     {
-        using var stream = typeof(Loc).Assembly.GetManifestResourceStream("PurgeWin.Utilities.Strings.zh-Hans.json");
-        if (stream is null) throw new InvalidOperationException("Missing Simplified Chinese resources.");
-        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream)
-            ?? throw new InvalidOperationException("Invalid Simplified Chinese resources.");
+        try
+        {
+            using var stream = typeof(Loc).Assembly.GetManifestResourceStream("PurgeWin.Utilities.Strings.zh-Hans.json");
+            return stream is null ? [] : JsonSerializer.Deserialize<Dictionary<string, string>>(stream) ?? [];
+        }
+        catch { return []; } // Native recovery must remain usable even if the catalog is damaged.
     }
 }

@@ -19,6 +19,16 @@ internal sealed class UpdateGitHub(HttpClient http)
         return await response.Content.ReadAsStringAsync(token);
     }
 
+    internal async Task<string?> GetReleaseByTagAsync(string version, CancellationToken token)
+    {
+        if (!Version.TryParse(version, out _)) return null;
+        using var response = await GetAsync($"https://api.github.com/repos/halerose/qingli/releases/tags/v{version}",
+            "application/vnd.github+json", token);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync(token);
+    }
+
     internal async Task<HttpResponseMessage> OpenAssetAsync(long id, CancellationToken token)
     {
         var response = await GetAsync(UpdateRelease.AssetEndpoint(id), "application/octet-stream", token);

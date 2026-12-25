@@ -99,14 +99,14 @@ public sealed partial class MainWindow : Window
 
         bool isSelfTest = Environment.GetCommandLineArgs().Any(a => string.Equals(a, "--selftest", StringComparison.OrdinalIgnoreCase));
         bool isScreenshots = Environment.GetCommandLineArgs().Any(a => string.Equals(a, "--screenshots", StringComparison.OrdinalIgnoreCase));
-        if (!store.Settings.HasCompletedOnboarding && !isSelfTest && !isScreenshots)
+        if (!store.Settings.HasCompletedOnboarding && !isSelfTest && !isScreenshots && !Program.SafeMode)
             OnboardingControl.ShowWelcome();
 
         if (isSelfTest)
             _ = RunSelfTestAsync();
         else if (isScreenshots)
             _ = ScreenshotCapturer.RunAsync(this);
-        else
+        else if (!Program.SafeMode)
             _ = store.ScanEverythingAsync();
 #endif
     }

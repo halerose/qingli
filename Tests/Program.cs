@@ -60,6 +60,7 @@ void Check(string name, bool result)
     if (!result) failed++;
 }
 RunningAppTests.Run(Check);
+await StartupRecoveryTests.RunAsync(Check);
 var cleanRun = new CleanProgress(5);
 Check("Latest release comes from the Qingli repository",
     UpdateRelease.Endpoint == "https://api.github.com/repos/halerose/qingli/releases/latest");

@@ -18,6 +18,7 @@ internal sealed class UpdateScenarios
     public bool PreRelease;
     public bool Draft;
     public bool MissingAsset;
+    public bool SeedCurrent;
     public bool LatestRequestVerified;
     public bool AssetRequestVerified;
     public bool RedirectRequestVerified;
@@ -56,6 +57,14 @@ internal sealed class UpdateScenarios
                     && request.Headers.Accept.SingleOrDefault()?.MediaType == "application/vnd.github+json";
                 return new(LatestStatus) { Content = new StringContent(Release(), Encoding.UTF8, "application/json") };
             }
+            if (request.RequestUri.AbsolutePath.EndsWith("/releases/tags/v1.0.3", StringComparison.Ordinal))
+            {
+                if (!SeedCurrent) return new(HttpStatusCode.NotFound);
+                var original = Version;
+                Version = "1.0.3";
+                try { return new(HttpStatusCode.OK) { Content = new StringContent(Release(id: 124), Encoding.UTF8, "application/json") }; }
+                finally { Version = original; }
+            }
             if (request.RequestUri.AbsolutePath == "/repos/halerose/qingli/releases")
             {
                 ReleaseListRequestVerified = request.RequestUri.AbsoluteUri == "https://api.github.com/repos/halerose/qingli/releases?per_page=1"
@@ -65,9 +74,9 @@ internal sealed class UpdateScenarios
             }
             if (request.RequestUri.Host == "api.github.com")
             {
-                AssetRequestVerified = request.RequestUri.AbsoluteUri == "https://api.github.com/repos/halerose/qingli/releases/assets/123"
+                AssetRequestVerified |= (request.RequestUri.AbsoluteUri == "https://api.github.com/repos/halerose/qingli/releases/assets/123"
                     && request.Headers.Authorization == null
-                    && request.Headers.Accept.SingleOrDefault()?.MediaType == "application/octet-stream";
+                    && request.Headers.Accept.SingleOrDefault()?.MediaType == "application/octet-stream");
                 if (AssetRedirect != null)
                     return new(HttpStatusCode.Found) { Headers = { Location = AssetRedirect } };
             }
