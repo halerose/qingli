@@ -24,17 +24,15 @@ public static class UninstallReviewDialog
     {
         if (xamlRoot is null || apps.Count == 0) return false;
 
-        var selectedKeys = apps.Select(app => app.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var selectedPlans = apps.Select(app => ToPlanApp(app, willUninstall: app.CanUninstall)).ToList();
-        var otherInstalledPlans = store.InstalledApps
-            .Where(app => !selectedKeys.Contains(app.Key))
-            .Select(app => ToPlanApp(app, willUninstall: false))
-            .ToList();
-        var cleanupPlan = UninstallLeftoverRules.PlanCleanup(selectedPlans, otherInstalledPlans);
+        var selectedPlans = apps.Select(app => app.ToPlanApp(willUninstall: app.CanUninstall)).ToList();
+        var cleanupPlan = store.BuildUninstallCleanupPlan(apps, app => app.CanUninstall);
         var entries = apps.Select((app, index) => (App: app, Plan: cleanupPlan.Apps[index])).ToList();
         long totalBytes = apps.Sum(a => a.TotalBytes);
-        int exactFolders = cleanupPlan.CleanableExactLeftoverCount;
-        long exactBytes = cleanupPlan.CleanableExactLeftoverBytes;
+        int plannedItemCount = cleanupPlan.CleanableExactLeftoverCount
+            + cleanupPlan.CleanableCacheCount
+            + cleanupPlan.Apps.Count(app => app.CleanableInstallLocation is not null);
+        long plannedBytes = cleanupPlan.CleanableExactLeftoverBytes + cleanupPlan.CleanableCacheBytes
+            + entries.Where(entry => entry.Plan.CleanableInstallLocation is not null).Sum(entry => entry.App.AppBytes);
 
         var panel = new StackPanel { Spacing = 12, MinWidth = 380, MaxWidth = 420 };
 
@@ -132,6 +130,8 @@ public static class UninstallReviewDialog
         }
 
         var exactHeadings = new List<(TextBlock Heading, int Count, long Bytes)>();
+        var installHeadings = new List<TextBlock>();
+        var cacheHeadings = new List<(TextBlock Heading, int Count, long Bytes)>();
         var listStack = new StackPanel { Spacing = 8 };
         foreach (var (app, plan) in entries)
         {
@@ -171,6 +171,80 @@ public static class UninstallReviewDialog
                 exactHeadings.Add((heading, plan.CleanableExactLeftovers.Count, groupBytes));
             }
 
+            var cleanableInstallLocation = plan.CleanableInstallLocation;
+            if (!string.IsNullOrWhiteSpace(cleanableInstallLocation))
+            {
+                var group = new StackPanel { Spacing = 3 };
+                var headingText = new TextBlock
+                {
+                    Text = UninstallLeftoverRules.InstallDirectoryGroupHeading(cleanLeftovers: true),
+                    FontSize = 11,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = ThemeBrushes.Get("StatusSafeText"),
+                    TextWrapping = TextWrapping.Wrap,
+                };
+                group.Children.Add(headingText);
+                var pathText = new TextBlock
+                {
+                    Text = cleanableInstallLocation,
+                    FontSize = 11,
+                    Foreground = ThemeBrushes.Get("TextSecondary"),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                ToolTipService.SetToolTip(pathText, cleanableInstallLocation);
+                group.Children.Add(pathText);
+                card.Children.Add(group);
+                installHeadings.Add(headingText);
+            }
+
+            if (plan.CleanableCaches.Count > 0)
+            {
+                long groupBytes = plan.CleanableCaches.Sum(cache => cache.Bytes);
+                var group = new StackPanel { Spacing = 3 };
+                var headingText = new TextBlock
+                {
+                    Text = UninstallLeftoverRules.CacheGroupHeading(cleanLeftovers: true, plan.CleanableCaches.Count, groupBytes),
+                    FontSize = 11,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = ThemeBrushes.Get("StatusSafeText"),
+                    TextWrapping = TextWrapping.Wrap,
+                };
+                group.Children.Add(headingText);
+                foreach (var cache in plan.CleanableCaches)
+                {
+                    var row = new Grid { ColumnSpacing = 8 };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    string pathSummary = cache.Paths.Count == 0 ? ""
+                        : cache.Paths.Count == 1 ? cache.Paths[0]
+                        : $"{cache.Paths[0]}  (+{cache.Paths.Count - 1})";
+                    var text = new TextBlock
+                    {
+                        Text = pathSummary.Length == 0 ? cache.Title : $"{cache.Title} · {pathSummary}",
+                        FontSize = 11,
+                        Foreground = ThemeBrushes.Get("TextSecondary"),
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    ToolTipService.SetToolTip(text, cache.Paths.Count == 0 ? cache.Title : $"{cache.Title}\n{string.Join("\n", cache.Paths)}");
+                    Grid.SetColumn(text, 0);
+                    row.Children.Add(text);
+                    var sizeText = new TextBlock
+                    {
+                        Text = ByteFormatter.Format(cache.Bytes),
+                        FontSize = 11,
+                        Foreground = ThemeBrushes.Get("TextTertiary"),
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    Grid.SetColumn(sizeText, 1);
+                    row.Children.Add(sizeText);
+                    group.Children.Add(row);
+                }
+                card.Children.Add(group);
+                cacheHeadings.Add((headingText, plan.CleanableCaches.Count, groupBytes));
+            }
+
             if (plan.ManualLeftovers.Count > 0)
             {
                 long groupBytes = plan.ManualLeftovers.Sum(l => l.Bytes);
@@ -202,13 +276,13 @@ public static class UninstallReviewDialog
         var cleanLeftoversCheck = new CheckBox
         {
             IsChecked = true,
-            Content = exactFolders > 0
+            Content = plannedItemCount > 0
                 ? Loc.Format(
-                    $"Nettoyer aussi les dossiers de données en correspondance exacte et les caches correspondants ({exactFolders} dossier(s) · {ByteFormatter.Format(exactBytes)})",
-                    $"Also clean eligible exact-match data folders and matching caches ({exactFolders} folder(s) · {ByteFormatter.Format(exactBytes)})")
+                    $"Nettoyer aussi les dossiers de données en correspondance exacte, les dossiers d’installation résiduels et les caches correspondants répertoriés ({plannedItemCount} élément(s) · {ByteFormatter.Format(plannedBytes)})",
+                    $"Also clean the listed exact-match data folders, residual install directories, and matching caches ({plannedItemCount} item(s) · {ByteFormatter.Format(plannedBytes)})")
                 : Loc.T(
-                    "Nettoyer aussi les caches correspondants après la désinstallation",
-                    "Also clean matching caches after uninstall"),
+                    "Nettoyer aussi les dossiers de données en correspondance exacte, les dossiers d’installation résiduels et les caches correspondants",
+                    "Also clean the listed exact-match data folders, residual install directories, and matching caches"),
             FontSize = 12,
         };
         AutomationProperties.SetName(cleanLeftoversCheck, cleanLeftoversCheck.Content?.ToString() ?? "");
@@ -238,7 +312,7 @@ public static class UninstallReviewDialog
             : Loc.Format($"Désinstaller {apps.Count} applications ({ByteFormatter.Format(totalBytes)}) ?",
                     $"Uninstall {apps.Count} applications ({ByteFormatter.Format(totalBytes)})?");
 
-        var initialPlan = UninstallLeftoverRules.PlanDialog(selectedPlans, otherInstalledPlans, cleanLeftovers: true);
+        var initialPlan = UninstallLeftoverRules.PlanDialog(cleanupPlan, selectedPlans, cleanLeftovers: true);
         var dialog = new ContentDialog
         {
             XamlRoot = xamlRoot,
@@ -256,9 +330,13 @@ public static class UninstallReviewDialog
         void ApplyDialogState()
         {
             bool cleanLeftovers = cleanLeftoversCheck.IsChecked == true;
-            var plan = UninstallLeftoverRules.PlanDialog(selectedPlans, otherInstalledPlans, cleanLeftovers);
+            var plan = UninstallLeftoverRules.PlanDialog(cleanupPlan, selectedPlans, cleanLeftovers);
             foreach (var (heading, count, bytes) in exactHeadings)
                 heading.Text = UninstallLeftoverRules.ExactGroupHeading(cleanLeftovers, count, bytes);
+            foreach (var heading in installHeadings)
+                heading.Text = UninstallLeftoverRules.InstallDirectoryGroupHeading(cleanLeftovers);
+            foreach (var (heading, count, bytes) in cacheHeadings)
+                heading.Text = UninstallLeftoverRules.CacheGroupHeading(cleanLeftovers, count, bytes);
             dialog.IsPrimaryButtonEnabled = plan.PrimaryButtonEnabled;
             if (plan.DisabledReason == UninstallDialogDisabledReason.None)
             {
@@ -267,7 +345,7 @@ public static class UninstallReviewDialog
             }
             else
             {
-                disabledReasonText.Text = UninstallLeftoverRules.DisabledReasonText(plan.DisabledReason);
+                disabledReasonText.Text = UninstallLeftoverRules.DisabledReasonText(plan);
                 disabledReasonText.Visibility = Visibility.Visible;
             }
         }
@@ -287,11 +365,4 @@ public static class UninstallReviewDialog
             preferUnattended: silentCheck.IsChecked == true);
         return true;
     }
-
-    private static UninstallPlanApp ToPlanApp(InstalledAppItem app, bool willUninstall) => new(
-        app.Key,
-        app.InstallLocation,
-        willUninstall,
-        app.Leftovers.Select(leftover =>
-            new UninstallLeftoverCandidate(leftover.Path, leftover.IsExactMatch, leftover.Bytes)).ToList());
 }

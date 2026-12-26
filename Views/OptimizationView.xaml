@@ -129,7 +129,7 @@
                                         <c:PurgeButton Tag="{x:Bind RevealPath}" Visibility="{x:Bind RevealVisibility}" Click="OnRevealClick"
                                                        Variant="Ghost" Size="Compact" VerticalAlignment="Center"
                                                        ToolTipService.ToolTip="{x:Bind RevealLabel, Mode=OneWay}"
-                                                       AutomationProperties.Name="{x:Bind RevealLabel, Mode=OneWay}">
+                                                       AutomationProperties.Name="{x:Bind RevealAccessibleName, Mode=OneWay}">
                                             <FontIcon Glyph="&#xE8DA;" FontSize="13"/>
                                         </c:PurgeButton>
                                         <ToggleSwitch Style="{StaticResource LiquidSwitch}" x:Name="StartupToggle" IsEnabled="{x:Bind CanToggle}" AutomationProperties.Name="{x:Bind DisplayName}"

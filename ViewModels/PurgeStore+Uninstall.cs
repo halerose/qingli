@@ -53,10 +53,9 @@ public sealed partial class PurgeStore
         int uninstalledApps = 0;
         var movedPaths = new List<string>();
         var failures = new List<CleanFailure>();
-        var matchingCaches = new List<CacheItem>();
         var uninstalledKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var cleanupCandidates = new List<InstalledAppItem>();
-        var cleanupKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool cleanedMatchingCaches = false;
 
         try
         {
@@ -73,34 +72,15 @@ public sealed partial class PurgeStore
                     appRemoved = await Task.Run(() => RunSingleUninstallAsync(app, preferUnattended));
                 }
 
-                if (appRemoved || !app.CanUninstall)
+                if (appRemoved)
                 {
-                    if (appRemoved)
-                    {
-                        uninstalledApps++;
-                        freedAppBytes += app.AppBytes;
-                        movedPaths.Add(app.DisplayName);
-                        uninstalledKeys.Add(app.Key);
-                    }
-
+                    uninstalledApps++;
+                    freedAppBytes += app.AppBytes;
+                    movedPaths.Add(app.DisplayName);
+                    uninstalledKeys.Add(app.Key);
                     cleanupCandidates.Add(app);
-                    cleanupKeys.Add(app.Key);
-
-                    if (cleanLeftovers)
-                    {
-                        var normApp = new string(app.DisplayName.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
-                        if (normApp.Length >= 4)
-                        {
-                            foreach (var cache in CacheItems)
-                            {
-                                var normCache = new string(cache.Title.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
-                                if (normCache.Contains(normApp, StringComparison.OrdinalIgnoreCase) && !matchingCaches.Contains(cache))
-                                    matchingCaches.Add(cache);
-                            }
-                        }
-                    }
                 }
-                else
+                else if (app.CanUninstall)
                 {
                     failures.Add(new CleanFailure(app.DisplayName,
                         Loc.T("Désinstallation annulée ou non terminée", "Uninstallation cancelled or incomplete")));
@@ -111,46 +91,34 @@ public sealed partial class PurgeStore
             int cleanedCount = 0;
             if (cleanLeftovers && cleanupCandidates.Count > 0)
             {
-                var cleanupApps = cleanupCandidates
-                    .Select(app => ToPlanApp(app, willUninstall: uninstalledKeys.Contains(app.Key)))
-                    .ToList();
-                var otherInstalledApps = InstalledApps
-                    .Where(other => !cleanupKeys.Contains(other.Key))
-                    .Select(other => ToPlanApp(other, willUninstall: false))
-                    .ToList();
-                var cleanupPlan = UninstallLeftoverRules.PlanCleanup(cleanupApps, otherInstalledApps);
-
-                var titlesByKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var app in cleanupCandidates) titlesByKey.TryAdd(app.Key, app.DisplayName);
+                var cleanupPlan = BuildUninstallCleanupPlan(cleanupCandidates, app => uninstalledKeys.Contains(app.Key));
+                var titlesByKey = cleanupCandidates
+                    .GroupBy(app => app.Key, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(group => group.Key, group => group.First().DisplayName, StringComparer.OrdinalIgnoreCase);
 
                 var plannedTargets = new List<(string Title, string Path)>();
                 foreach (var appPlan in cleanupPlan.Apps)
                 {
                     string title = titlesByKey.TryGetValue(appPlan.AppKey, out var displayName) ? displayName : appPlan.AppKey;
                     foreach (var leftover in appPlan.CleanableExactLeftovers)
-                    {
-                        if (Directory.Exists(leftover.Path) || File.Exists(leftover.Path))
-                            plannedTargets.Add((title, leftover.Path));
-                    }
-                    if (!string.IsNullOrWhiteSpace(appPlan.CleanableInstallLocation)
-                        && Directory.Exists(appPlan.CleanableInstallLocation)
-                        && scope.CanDelete(appPlan.CleanableInstallLocation)
-                        && !DeletionSafetyPolicy.IsProtected(appPlan.CleanableInstallLocation)
-                        && !DeletionSafetyPolicy.IsSystemPath(appPlan.CleanableInstallLocation))
-                    {
+                        plannedTargets.Add((title, leftover.Path));
+                    if (!string.IsNullOrWhiteSpace(appPlan.CleanableInstallLocation))
                         plannedTargets.Add((title, appPlan.CleanableInstallLocation));
-                    }
                 }
 
                 var uniqueTargets = plannedTargets
                     .GroupBy(t => t.Path, StringComparer.OrdinalIgnoreCase)
                     .Select(g => g.First())
                     .ToList();
-                var eligibleCaches = matchingCaches
-                    .Where(cache => !UninstallLeftoverRules.OverlapsAny(
-                        cache.Paths.Concat(cache.CleanupTargets?.Select(target => target.Path) ?? []),
-                        cleanupPlan.ProtectedPaths))
+                var plannedCacheKeys = cleanupPlan.CleanableCaches
+                    .Select(cache => cache.Key)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var eligibleCaches = CacheItems
+                    .Where(cache => plannedCacheKeys.Contains(cache.Id))
+                    .GroupBy(cache => cache.Id, StringComparer.OrdinalIgnoreCase)
+                    .Select(group => group.First())
                     .ToList();
+                cleanedMatchingCaches = eligibleCaches.Count > 0;
 
                 if (uniqueTargets.Count > 0 || eligibleCaches.Count > 0)
                 {
@@ -211,7 +179,7 @@ public sealed partial class PurgeStore
             if (_scopeSession.IsCurrent(context))
             {
                 await ScanUninstallerAsync();
-                if (matchingCaches.Count > 0) await ScanAppCachesAsync();
+                if (cleanedMatchingCaches) await ScanAppCachesAsync();
                 RefreshDisk();
                 SaveScopeSnapshot();
                 SaveScanCache();
@@ -227,12 +195,33 @@ public sealed partial class PurgeStore
         }
     }
 
-    private static UninstallPlanApp ToPlanApp(InstalledAppItem app, bool willUninstall) => new(
-        app.Key,
-        app.InstallLocation,
-        willUninstall,
-        app.Leftovers.Select(leftover =>
-            new UninstallLeftoverCandidate(leftover.Path, leftover.IsExactMatch, leftover.Bytes)).ToList());
+    internal UninstallCleanupPlan BuildUninstallCleanupPlan(
+        IReadOnlyList<InstalledAppItem> selectedApps,
+        Func<InstalledAppItem, bool> willUninstall)
+    {
+        var scope = CreateScope();
+        var selectedKeys = selectedApps.Select(app => app.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var selectedPlans = selectedApps.Select(app => app.ToPlanApp(willUninstall(app))).ToList();
+        var otherInstalledPlans = InstalledApps
+            .Where(app => !selectedKeys.Contains(app.Key))
+            .Select(app => app.ToPlanApp(willUninstall: false))
+            .ToList();
+        bool IsInstallLocationCleanable(string path) =>
+            (Directory.Exists(path) || File.Exists(path))
+            && scope.CanDelete(path)
+            && !DeletionSafetyPolicy.IsProtected(path)
+            && !DeletionSafetyPolicy.IsSystemPath(path);
+        return UninstallLeftoverRules.PlanCleanup(selectedPlans, otherInstalledPlans,
+            UninstallCacheCandidates(), IsInstallLocationCleanable);
+    }
+
+    internal IReadOnlyList<UninstallCacheCandidate> UninstallCacheCandidates() =>
+        CacheItems.Select(cache => new UninstallCacheCandidate(
+            cache.Id,
+            cache.Title,
+            cache.Paths,
+            cache.Bytes,
+            cache.CleanupTargets?.Select(target => target.Path).ToList())).ToList();
 
     private static async Task<bool> RunSingleUninstallAsync(InstalledAppItem app, bool preferUnattended)
     {
@@ -258,8 +247,7 @@ public sealed partial class PurgeStore
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         try { await proc.WaitForExitAsync(cts.Token); } catch { }
 
-        bool EntryGone() => !UninstallScanner.IsRegistryEntryPresent(app.Key)
-            || (!string.IsNullOrWhiteSpace(app.InstallLocation) && !Directory.Exists(app.InstallLocation));
+        bool EntryGone() => UninstallLeftoverRules.IsUninstallConfirmed(UninstallScanner.IsRegistryEntryPresent(app.Key));
 
         if (EntryGone()) return true;
 

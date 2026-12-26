@@ -107,7 +107,7 @@ internal static class OptimizationAndUninstallTests
             (installRoot + @"\data", true, 2048),
             (@"C:\Users\Test\AppData\Local\StillInUse", false, 1024));
         var stillInUsePlan = UninstallLeftoverRules.PlanCleanup([stillInUseApp], []).Apps[0];
-        check("A non-uninstallable app's own directory is excluded from automatic cleanup",
+        check("A non-uninstallable app's own directory and associated data are excluded from automatic cleanup",
             stillInUsePlan.CleanableExactLeftovers.Count == 0
             && stillInUsePlan.CleanableInstallLocation is null
             && stillInUsePlan.ManualLeftovers.Any(l => l.IsExactMatch && l.Path == installRoot + @"\data"));
@@ -127,19 +127,143 @@ internal static class OptimizationAndUninstallTests
             !sharedDialog.PrimaryButtonEnabled
             && sharedDialog.DisabledReason == UninstallDialogDisabledReason.NoCleanableTargets);
 
-        var cleanableApp = PlanApp("cleanable", null, false,
-            (@"C:\Users\Test\AppData\Local\Cleanable", true, 4096));
-        var cleanupCheckedDialog = UninstallLeftoverRules.PlanDialog([cleanableApp], [], cleanLeftovers: true);
-        var cleanupUncheckedDialog = UninstallLeftoverRules.PlanDialog([cleanableApp], [], cleanLeftovers: false);
-        check("Checking the cleanup option enables cleanup-only execution for eligible exact leftovers",
-            cleanupCheckedDialog.PrimaryButtonEnabled
-            && cleanupCheckedDialog.DisabledReason == UninstallDialogDisabledReason.None
-            && cleanupCheckedDialog.ExactMatchesAutoCleaned
-            && cleanupCheckedDialog.Cleanup.CleanableExactLeftoverCount == 1);
+        const string dDriveInstall = @"D:\Program Files\DDriveApp";
+        const string dDriveExactData = @"C:\Users\Test\AppData\Local\DDriveApp";
+        var dDriveApp = PlanApp("LocalMachine:Registry64:DDriveApp", dDriveInstall, false,
+            (dDriveExactData, true, 4096)) with
+        {
+            DisplayName = "DDriveApp",
+            BlockReason = UninstallBlockReason.OutsideSelectedScope,
+        };
+        var dDrivePlan = UninstallLeftoverRules.PlanCleanup([dDriveApp], []).Apps[0];
+        var dDriveDialog = UninstallLeftoverRules.PlanDialog([dDriveApp], [], cleanLeftovers: true);
+        check("A D-drive app outside the C-drive scope never auto-cleans its exact C-drive AppData folder",
+            UninstallLeftoverRules.ClassifyBlockReason(hasUninstallCommand: true, installedInScope: false)
+                == UninstallBlockReason.OutsideSelectedScope
+            && dDrivePlan.CleanableExactLeftovers.Count == 0
+            && dDrivePlan.CleanableInstallLocation is null
+            && dDrivePlan.ManualLeftovers.Any(l => l.IsExactMatch && l.Path == dDriveExactData)
+            && !dDriveDialog.PrimaryButtonEnabled
+            && dDriveDialog.DisabledReason == UninstallDialogDisabledReason.NoCleanableTargets);
+        var otherSelectedSharingBlockedAppData = PlanApp("LocalMachine:Registry64:OtherSelected", @"C:\Program Files\OtherSelected", true,
+            (dDriveExactData, true, 4096)) with { DisplayName = "OtherSelected" };
+        var blockedOwnerPlan = UninstallLeftoverRules.PlanCleanup([otherSelectedSharingBlockedAppData], [dDriveApp]).Apps[0];
+        check("Another installed app's exact folder stays protected when its still-installed owner is not uninstalled",
+            blockedOwnerPlan.CleanableExactLeftovers.Count == 0
+            && blockedOwnerPlan.ManualLeftovers.Any(l => l.IsExactMatch && l.Path == dDriveExactData));
+
+        var firstSharedSubKey = UninstallLeftoverRules.RegistryAppKey("LocalMachine", "Registry64", "SharedSubKey");
+        var secondSharedSubKey = UninstallLeftoverRules.RegistryAppKey("CurrentUser", "Default", "SharedSubKey");
+        const string sharedSubKeyInstall = @"C:\Program Files\SharedSubKey";
+        const string sharedSubKeyExact = @"C:\Users\Test\AppData\Roaming\SharedSubKeyData";
+        const string sharedSubKeyPartial = @"C:\Users\Test\AppData\Roaming\SharedSubKeyPartial";
+        var sameSubKeySelected = PlanApp(firstSharedSubKey, sharedSubKeyInstall, true,
+            (sharedSubKeyExact, true, 4096)) with { DisplayName = "Shared SubKey App" };
+        var sameSubKeyOther = PlanApp(secondSharedSubKey, sharedSubKeyInstall, false,
+            (sharedSubKeyExact, true, 4096),
+            (sharedSubKeyPartial, false, 1024)) with { DisplayName = "Shared SubKey App" };
+        var sameSubKeyPlan = UninstallLeftoverRules.PlanCleanup([sameSubKeySelected], [sameSubKeyOther]);
+        check("Same registry subkey name under another hive/view is a distinct app and protects all its paths",
+            firstSharedSubKey != secondSharedSubKey
+            && sameSubKeyPlan.Apps[0].CleanableExactLeftovers.Count == 0
+            && sameSubKeyPlan.Apps[0].CleanableInstallLocation is null
+            && sameSubKeyPlan.ProtectedPaths.Contains(sharedSubKeyInstall, StringComparer.OrdinalIgnoreCase)
+            && sameSubKeyPlan.ProtectedPaths.Contains(sharedSubKeyExact, StringComparer.OrdinalIgnoreCase)
+            && sameSubKeyPlan.ProtectedPaths.Contains(sharedSubKeyPartial, StringComparer.OrdinalIgnoreCase));
+        var sameSubKeyOtherAlias = PlanApp(firstSharedSubKey, sharedSubKeyInstall, true,
+            (sharedSubKeyExact, true, 4096)) with { DisplayName = "Shared SubKey App" };
+        var sameSubKeyNotSelected = PlanApp(secondSharedSubKey, sharedSubKeyInstall, false,
+            (sharedSubKeyExact, true, 4096)) with { DisplayName = "Shared SubKey App" };
+        var sameSubKeyAliasPlan = UninstallLeftoverRules.PlanCleanup([sameSubKeyOtherAlias], [sameSubKeyNotSelected]).Apps[0];
+        check("A different registry root with the same subkey name is not mistaken for the selected app",
+            sameSubKeyAliasPlan.CleanableExactLeftovers.Count == 0
+            && sameSubKeyAliasPlan.CleanableInstallLocation is null);
+        var nonExactSelected = PlanApp(firstSharedSubKey, null, true, (sharedSubKeyPartial, true, 512)) with
+        { DisplayName = "Partial Owner" };
+        var nonExactOther = PlanApp(secondSharedSubKey, null, false, (sharedSubKeyPartial, false, 512)) with
+        { DisplayName = "Partial Other" };
+        var nonExactSharedPlan = UninstallLeftoverRules.PlanCleanup([nonExactSelected], [nonExactOther]).Apps[0];
+        check("A non-exact association from another installed app protects the shared folder from exact-match cleanup",
+            nonExactSharedPlan.CleanableExactLeftovers.Count == 0
+            && nonExactSharedPlan.ManualLeftovers.Any(l => l.IsExactMatch && l.Path == sharedSubKeyPartial));
+
+        const string missingInstallLocation = @"C:\Program Files\MissingInstallApp";
+        const string cancelledExactData = @"C:\Users\Test\AppData\Local\MissingInstallApp";
+        var cancelledUninstallApp = PlanApp(
+            UninstallLeftoverRules.RegistryAppKey("LocalMachine", "Registry64", "CancelledApp"),
+            missingInstallLocation, false, (cancelledExactData, true, 4096)) with { DisplayName = "CancelledApp" };
+        var cancelledUninstallPlan = UninstallLeftoverRules.PlanCleanup([cancelledUninstallApp], []).Apps[0];
+        check("A still-present registry entry keeps an uninstall incomplete even when InstallLocation was already missing",
+            !UninstallLeftoverRules.IsUninstallConfirmed(registryEntryPresent: true)
+            && UninstallLeftoverRules.IsUninstallConfirmed(registryEntryPresent: false)
+            && cancelledUninstallPlan.CleanableExactLeftovers.Count == 0
+            && cancelledUninstallPlan.CleanableInstallLocation is null
+            && cancelledUninstallPlan.ManualLeftovers.Any(l => l.IsExactMatch && l.Path == cancelledExactData));
+
+        const string previewInstall = @"C:\Program Files\PreviewApp";
+        const string previewExactData = @"C:\Users\Test\AppData\Local\PreviewApp";
+        const string previewPartialData = @"C:\Users\Test\AppData\Local\PreviewAppOther";
+        var previewApp = PlanApp("LocalMachine:Registry64:PreviewApp", previewInstall, true,
+            (previewExactData, true, 4096),
+            (previewPartialData, false, 1024)) with { DisplayName = "PreviewApp" };
+        UninstallCacheCandidate[] previewCaches =
+        [
+            new("preview-cache", "PreviewApp Cache", [@"C:\Users\Test\AppData\Local\PreviewApp\Cache"], 2048),
+            new("unrelated-cache", "Unrelated Cache", [@"C:\Users\Test\AppData\Local\Unrelated\Cache"], 2048),
+        ];
+        var previewPlan = UninstallLeftoverRules.PlanCleanup([previewApp], [], previewCaches, isInstallLocationCleanable: _ => true);
+        var previewAppPlan = previewPlan.Apps[0];
+        var previewPaths = previewPlan.Apps
+            .SelectMany(appPlan => appPlan.CleanableExactLeftovers.Select(leftover => leftover.Path)
+                .Concat(appPlan.CleanableInstallLocation is null ? [] : [appPlan.CleanableInstallLocation]))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var executedPaths = previewPlan.CleanablePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var previewCacheKeys = previewPlan.Apps
+            .SelectMany(appPlan => appPlan.CleanableCaches.Select(cache => cache.Key))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var executedCacheKeys = previewPlan.CleanableCaches.Select(cache => cache.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        check("Preview lists exact leftovers, residual install directory, and matching caches matching execution targets",
+            previewPaths.SetEquals(executedPaths)
+            && previewPaths.SetEquals(new[] { previewExactData, previewInstall })
+            && previewCacheKeys.SetEquals(executedCacheKeys)
+            && executedCacheKeys.SetEquals(new[] { "preview-cache" })
+            && previewAppPlan.ManualLeftovers.Any(l => !l.IsExactMatch && l.Path == previewPartialData));
+        var unsafeInstallPlan = UninstallLeftoverRules.PlanCleanup([previewApp], [], previewCaches, isInstallLocationCleanable: _ => false);
+        check("Residual install directory is planned only when it exists and is safe to clean",
+            unsafeInstallPlan.Apps[0].CleanableInstallLocation is null
+            && !unsafeInstallPlan.CleanablePaths.Contains(previewInstall, StringComparer.OrdinalIgnoreCase)
+            && unsafeInstallPlan.Apps[0].CleanableExactLeftovers.Count == 1);
+        var stillInstalledPreviewApp = PlanApp("LocalMachine:Registry64:PreviewApp", previewInstall, false,
+            (previewExactData, true, 4096)) with { DisplayName = "PreviewApp" };
+        var stillInstalledCachePlan = UninstallLeftoverRules.PlanCleanup(
+            [stillInstalledPreviewApp], [], previewCaches, isInstallLocationCleanable: _ => true);
+        check("Matching caches are never cleaned when their application remains installed",
+            stillInstalledCachePlan.CleanableCaches.Count == 0
+            && stillInstalledCachePlan.Apps[0].CleanableCaches.Count == 0
+            && stillInstalledCachePlan.Apps[0].CleanableExactLeftovers.Count == 0
+            && stillInstalledCachePlan.Apps[0].CleanableInstallLocation is null);
+
+        var stillInstalledExactApp = PlanApp("still-installed-exact", null, false,
+            (@"C:\Users\Test\AppData\Local\Cleanable", true, 4096)) with
+        { DisplayName = "Still Installed", BlockReason = UninstallBlockReason.OutsideSelectedScope };
+        var cleanupCheckedDialog = UninstallLeftoverRules.PlanDialog([stillInstalledExactApp], [], cleanLeftovers: true);
+        var cleanupUncheckedDialog = UninstallLeftoverRules.PlanDialog([stillInstalledExactApp], [], cleanLeftovers: false);
+        check("Exact leftovers of an app that will not be uninstalled never enable automatic cleanup",
+            !cleanupCheckedDialog.PrimaryButtonEnabled
+            && cleanupCheckedDialog.DisabledReason == UninstallDialogDisabledReason.NoCleanableTargets
+            && cleanupCheckedDialog.Cleanup.CleanableExactLeftoverCount == 0);
         check("Unchecking the cleanup option disables cleanup-only execution with an objective reason",
             !cleanupUncheckedDialog.PrimaryButtonEnabled
             && cleanupUncheckedDialog.DisabledReason == UninstallDialogDisabledReason.CleanupUnchecked
             && !cleanupUncheckedDialog.ExactMatchesAutoCleaned);
+        var uninstallableWithLeftover = PlanApp("uninstallable", installRoot, true,
+            (@"C:\Users\Test\AppData\Local\Cleanable", true, 4096));
+        var uninstallableDialog = UninstallLeftoverRules.PlanDialog([uninstallableWithLeftover], [], cleanLeftovers: true);
+        check("Checking cleanup allows cleaning eligible exact leftovers of an app being uninstalled",
+            uninstallableDialog.PrimaryButtonEnabled
+            && uninstallableDialog.DisabledReason == UninstallDialogDisabledReason.None
+            && uninstallableDialog.ExactMatchesAutoCleaned
+            && uninstallableDialog.Cleanup.CleanableExactLeftoverCount == 1);
         var uninstallableApp = PlanApp("uninstallable", installRoot, true);
         check("Uninstalling stays enabled when the cleanup option is unchecked",
             UninstallLeftoverRules.PlanDialog([uninstallableApp], [], cleanLeftovers: false).PrimaryButtonEnabled);
@@ -155,15 +279,82 @@ internal static class OptimizationAndUninstallTests
                 && uncheckedHeading.Contains("will not be cleaned automatically", StringComparison.Ordinal)
                 && uncheckedHeading.Contains("unchecked", StringComparison.Ordinal)
                 && autoHeading != uncheckedHeading);
-            check("Disabled primary-action reasons explain the objective cause",
-                UninstallLeftoverRules.DisabledReasonText(UninstallDialogDisabledReason.CleanupUnchecked)
-                    .Contains("unchecked", StringComparison.Ordinal)
-                && UninstallLeftoverRules.DisabledReasonText(UninstallDialogDisabledReason.NoCleanableTargets)
-                    .Contains("shared with another installed app", StringComparison.Ordinal));
+            string installAutoHeading = UninstallLeftoverRules.InstallDirectoryGroupHeading(cleanLeftovers: true);
+            string installUncheckedHeading = UninstallLeftoverRules.InstallDirectoryGroupHeading(cleanLeftovers: false);
+            check("Install-directory heading switches to unchecked wording when cleanup is turned off",
+                installAutoHeading.Contains("will be cleaned automatically", StringComparison.Ordinal)
+                && installUncheckedHeading.Contains("will not be cleaned automatically", StringComparison.Ordinal)
+                && installAutoHeading != installUncheckedHeading);
+            string cacheAutoHeading = UninstallLeftoverRules.CacheGroupHeading(cleanLeftovers: true, 1, 2048);
+            string cacheUncheckedHeading = UninstallLeftoverRules.CacheGroupHeading(cleanLeftovers: false, 1, 2048);
+            check("Matching-cache heading switches to unchecked wording when cleanup is turned off",
+                cacheAutoHeading.Contains("will be cleaned automatically", StringComparison.Ordinal)
+                && cacheUncheckedHeading.Contains("will not be cleaned automatically", StringComparison.Ordinal)
+                && cacheAutoHeading != cacheUncheckedHeading);
+
+            string noUninstallerHint = UninstallLeftoverRules.UninstallHintText(UninstallBlockReason.NoUninstaller);
+            string outsideScopeHint = UninstallLeftoverRules.UninstallHintText(UninstallBlockReason.OutsideSelectedScope);
+            check("Uninstall hints distinguish a missing uninstaller from an out-of-scope drive",
+                noUninstallerHint.Contains("No uninstaller was found", StringComparison.Ordinal)
+                && outsideScopeHint.Contains("outside the currently selected drive scope", StringComparison.Ordinal)
+                && noUninstallerHint != outsideScopeHint);
+            var noUninstallerDialog = UninstallLeftoverRules.PlanDialog(
+                [PlanApp("no-uninstaller", installRoot, false) with { BlockReason = UninstallBlockReason.NoUninstaller }],
+                [], cleanLeftovers: true);
+            var outsideScopeDialog = UninstallLeftoverRules.PlanDialog(
+                [PlanApp("outside-scope", installRoot, false) with { BlockReason = UninstallBlockReason.OutsideSelectedScope }],
+                [], cleanLeftovers: true);
+            var uncheckedNoUninstallerDialog = UninstallLeftoverRules.PlanDialog(
+                [PlanApp("no-uninstaller", installRoot, false) with { BlockReason = UninstallBlockReason.NoUninstaller }],
+                [], cleanLeftovers: false);
+            string excludedReasonText = UninstallLeftoverRules.DisabledReasonText(noTargetsDialog);
+            check("Disabled primary-action reasons identify the objective cause without mixing them up",
+                noUninstallerDialog.DisabledReason == UninstallDialogDisabledReason.NoCandidateFolders
+                && UninstallLeftoverRules.DisabledReasonText(noUninstallerDialog)
+                    .Contains("No uninstaller was found for these applications", StringComparison.Ordinal)
+                && UninstallLeftoverRules.DisabledReasonText(noUninstallerDialog)
+                    .Contains("no candidate data folders", StringComparison.Ordinal)
+                && outsideScopeDialog.DisabledReason == UninstallDialogDisabledReason.NoCandidateFolders
+                && UninstallLeftoverRules.DisabledReasonText(outsideScopeDialog)
+                    .Contains("outside the currently selected drive scope", StringComparison.Ordinal)
+                && UninstallLeftoverRules.DisabledReasonText(outsideScopeDialog)
+                    .Contains("no candidate data folders", StringComparison.Ordinal)
+                && !UninstallLeftoverRules.DisabledReasonText(noUninstallerDialog)
+                    .Contains("candidate data folders exist", StringComparison.Ordinal)
+                && excludedReasonText.Contains("candidate data folders exist", StringComparison.Ordinal)
+                && excludedReasonText.Contains("shared with another installed app", StringComparison.Ordinal)
+                && !excludedReasonText.Contains("no candidate data folders", StringComparison.Ordinal)
+                && uncheckedNoUninstallerDialog.DisabledReason == UninstallDialogDisabledReason.CleanupUnchecked
+                && UninstallLeftoverRules.DisabledReasonText(uncheckedNoUninstallerDialog)
+                    .Contains("No uninstaller was found for these applications", StringComparison.Ordinal)
+                && UninstallLeftoverRules.DisabledReasonText(uncheckedNoUninstallerDialog)
+                    .Contains("data-folder cleanup is unchecked", StringComparison.Ordinal));
+            check("Disabled primary-action reasons match the selected objective cause",
+                UninstallLeftoverRules.DisabledReasonText(UninstallDialogDisabledReason.CleanupUnchecked, UninstallBlockSummary.OutsideSelectedScope)
+                    .Contains("outside the currently selected drive scope", StringComparison.Ordinal)
+                && UninstallLeftoverRules.DisabledReasonText(UninstallDialogDisabledReason.NoCandidateFolders, UninstallBlockSummary.Mixed)
+                    .Contains("Some applications have no uninstaller", StringComparison.Ordinal));
+
             Loc.SetLanguage("zh");
             check("Unchecked exact-match heading is localized in Chinese",
                 UninstallLeftoverRules.ExactGroupHeading(cleanLeftovers: false, 1, 1024)
                     .Contains("已取消勾选", StringComparison.Ordinal));
+            check("Missing-uninstaller and out-of-scope hints are localized in Chinese",
+                UninstallLeftoverRules.UninstallHintText(UninstallBlockReason.NoUninstaller)
+                    .Contains("未找到该应用的卸载程序", StringComparison.Ordinal)
+                && UninstallLeftoverRules.UninstallHintText(UninstallBlockReason.OutsideSelectedScope)
+                    .Contains("该应用位于当前所选磁盘范围之外，无法从此范围卸载", StringComparison.Ordinal));
+            check("Disabled reasons and target headings are localized in Chinese",
+                UninstallLeftoverRules.DisabledReasonText(noUninstallerDialog)
+                    .Contains("未找到这些应用的卸载程序", StringComparison.Ordinal)
+                && UninstallLeftoverRules.DisabledReasonText(noUninstallerDialog)
+                    .Contains("未找到它们的候选数据目录", StringComparison.Ordinal)
+                && UninstallLeftoverRules.DisabledReasonText(noTargetsDialog)
+                    .Contains("存在候选数据目录", StringComparison.Ordinal)
+                && UninstallLeftoverRules.InstallDirectoryGroupHeading(cleanLeftovers: true)
+                    .Contains("残留安装目录", StringComparison.Ordinal)
+                && UninstallLeftoverRules.CacheGroupHeading(cleanLeftovers: true, 1, 1024)
+                    .Contains("匹配缓存", StringComparison.Ordinal));
         }
         finally
         {

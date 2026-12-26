@@ -95,6 +95,7 @@ public sealed partial class StartupAppItem : ObservableObject
     public Visibility PackagedActionVisibility => IsPackagedTask && !CanToggle ? Visibility.Visible : Visibility.Collapsed;
     public string StartupSettingsLabel => Loc.T("Paramètres de démarrage de Windows", "Windows startup settings");
     public string RevealLabel => Loc.T("Afficher dans l’Explorateur", "Show in Explorer");
+    public string RevealAccessibleName => Loc.Format($"Afficher {DisplayName} dans l’Explorateur", $"Show {DisplayName} in Explorer");
 
     public string SourceBadgeText => SourceKind switch
     {
@@ -157,6 +158,7 @@ public sealed partial class StartupAppItem : ObservableObject
         OnPropertyChanged(nameof(ToggleTooltip));
         OnPropertyChanged(nameof(StartupSettingsLabel));
         OnPropertyChanged(nameof(RevealLabel));
+        OnPropertyChanged(nameof(RevealAccessibleName));
     }
 }
 

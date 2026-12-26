@@ -80,6 +80,8 @@ public static class UninstallScanner
                         var isMsi = sub.GetValue("WindowsInstaller") is int wi && wi == 1;
                         var displayIcon = (sub.GetValue("DisplayIcon") as string)?.Trim();
                         bool installedHere = string.IsNullOrEmpty(installLoc) ? allDrives : scope.Contains(installLoc);
+                        bool hasUninstallCommand = !string.IsNullOrWhiteSpace(uninstallStr) || !string.IsNullOrWhiteSpace(quietUninstallStr);
+                        var blockReason = UninstallLeftoverRules.ClassifyBlockReason(hasUninstallCommand, installedHere);
 
                         long appBytes = 0;
                         if (installedHere && sub.GetValue("EstimatedSize") is int estKb && estKb > 0)
@@ -93,18 +95,20 @@ public static class UninstallScanner
                         if (!installedHere && leftovers.Count == 0) continue;
 
                         var iconPath = AppIconService.GetAppIconPath(subName, name, displayIcon, installLoc);
+                        var appKey = UninstallLeftoverRules.RegistryAppKey(hive.ToString(), view.ToString(), subName);
 
                         // Display names are not unique: parallel versions, per-user
                         // installs and editions can legitimately share the same name.
-                        raw[$"{hive}:{view}:{subName}"] = new InstalledAppItem
+                        raw[appKey] = new InstalledAppItem
                         {
-                            Key = subName, DisplayName = name, Publisher = publisher, DisplayVersion = version,
+                            Key = appKey, DisplayName = name, Publisher = publisher, DisplayVersion = version,
                             InstallLocation = installLoc, UninstallString = uninstallStr,
                             QuietUninstallString = quietUninstallStr, IsWindowsInstaller = isMsi,
                             DisplayIcon = displayIcon,
                             IconPath = iconPath,
                             AppBytes = appBytes, Leftovers = leftovers,
-                            CanUninstall = installedHere && (!string.IsNullOrWhiteSpace(uninstallStr) || !string.IsNullOrWhiteSpace(quietUninstallStr)),
+                            CanUninstall = blockReason == UninstallBlockReason.None,
+                            BlockReason = blockReason,
                         };
                     }
                     catch { }
@@ -112,12 +116,6 @@ public static class UninstallScanner
             }
             catch { }
         }
-
-        var exactClaimed = raw.Values
-            .SelectMany(a => a.Leftovers.Where(l => l.IsExactMatch).Select(l => l.Path))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var app in raw.Values)
-            app.Leftovers.RemoveAll(l => !l.IsExactMatch && exactClaimed.Contains(l.Path));
 
         return raw.Values.OrderByDescending(a => a.TotalBytes).ToList();
     }
@@ -232,28 +230,40 @@ public static class UninstallScanner
     private static string NormalizeToken(string input) =>
         new(input.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
-    public static bool IsRegistryEntryPresent(string subKeyName)
+    public static bool IsRegistryEntryPresent(string registryKey)
     {
-        if (string.IsNullOrWhiteSpace(subKeyName)) return false;
-        (RegistryHive Hive, RegistryView View)[] roots =
-        [
-            (RegistryHive.CurrentUser, RegistryView.Default),
-            (RegistryHive.LocalMachine, RegistryView.Registry64),
-            (RegistryHive.LocalMachine, RegistryView.Registry32),
-        ];
-        foreach (var (hive, view) in roots)
-        {
-            try
-            {
-                using var baseKey = RegistryKey.OpenBaseKey(hive, view);
-                using var sub = baseKey.OpenSubKey($@"Software\Microsoft\Windows\CurrentVersion\Uninstall\{subKeyName}");
-                if (sub?.GetValue("DisplayName") is string dn && !string.IsNullOrWhiteSpace(dn))
-                    return true;
-            }
-            catch { }
-        }
+        if (string.IsNullOrWhiteSpace(registryKey)) return false;
+        var parts = registryKey.Split(':', 3);
+        if (parts.Length == 3
+            && Enum.TryParse<RegistryHive>(parts[0], ignoreCase: true, out var hive)
+            && Enum.TryParse<RegistryView>(parts[1], ignoreCase: true, out var view))
+            return IsRegistryEntryPresent(hive, view, parts[2]);
+        foreach (var (fallbackHive, fallbackView) in RegistryRoots)
+            if (IsRegistryEntryPresent(fallbackHive, fallbackView, registryKey)) return true;
         return false;
     }
+
+    private static bool IsRegistryEntryPresent(RegistryHive hive, RegistryView view, string subKeyName)
+    {
+        if (string.IsNullOrWhiteSpace(subKeyName)) return false;
+        try
+        {
+            using var baseKey = RegistryKey.OpenBaseKey(hive, view);
+            using var sub = baseKey.OpenSubKey($@"Software\Microsoft\Windows\CurrentVersion\Uninstall\{subKeyName}");
+            return sub?.GetValue("DisplayName") is string dn && !string.IsNullOrWhiteSpace(dn);
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private static readonly (RegistryHive Hive, RegistryView View)[] RegistryRoots =
+    [
+        (RegistryHive.CurrentUser, RegistryView.Default),
+        (RegistryHive.LocalMachine, RegistryView.Registry64),
+        (RegistryHive.LocalMachine, RegistryView.Registry32),
+    ];
 
     private static List<DirectoryInfo> SafeTopDirs(string root)
     {

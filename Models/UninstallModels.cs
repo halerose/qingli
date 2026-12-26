@@ -72,14 +72,24 @@ public sealed partial class InstalledAppItem : ObservableObject
     public Visibility IconVisibility => HasIcon ? Visibility.Visible : Visibility.Collapsed;
     public Visibility FallbackIconVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;
     public bool CanUninstall { get; init; } = true;
-    public string UninstallHint => CanUninstall ? Loc.T("Ouvrir le désinstalleur de l'application", "Open the application's uninstaller")
-        : Loc.T("Choisissez le disque d'installation, ou Tous les disques, pour désinstaller l'application.",
-            "Choose the installation drive, or All drives, to uninstall this application.");
+    public UninstallBlockReason BlockReason { get; init; } = UninstallBlockReason.None;
+    private UninstallBlockReason EffectiveBlockReason => BlockReason != UninstallBlockReason.None ? BlockReason
+        : CanUninstall ? UninstallBlockReason.None : UninstallBlockReason.NoUninstaller;
+    public string UninstallHint => UninstallLeftoverRules.UninstallHintText(EffectiveBlockReason);
     public string UninstallActionText => Loc.T("Désinstaller", "Uninstall");
     public string UninstallAccessibleName => Loc.Format($"Désinstaller {DisplayName}", $"Uninstall {DisplayName}");
     public string SelectLabel => Loc.Format($"Sélectionner {DisplayName}", $"Select {DisplayName}");
     public required long AppBytes { get; init; }
     public required List<AppLeftoverItem> Leftovers { get; init; }
+
+    public UninstallPlanApp ToPlanApp(bool willUninstall) => new(
+        Key,
+        InstallLocation,
+        willUninstall,
+        Leftovers.Select(leftover =>
+            new UninstallLeftoverCandidate(leftover.Path, leftover.IsExactMatch, leftover.Bytes)).ToList(),
+        DisplayName,
+        BlockReason);
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
 
