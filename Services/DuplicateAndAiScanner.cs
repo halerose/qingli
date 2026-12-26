@@ -47,7 +47,7 @@ public static class DuplicateAndAiScanner
                     FullPath = ollamaBlobs, Name = "Blobs de modèles Ollama", NameEn = "Ollama model blobs",
                     FolderDisplay = "Ollama (~/.ollama/models)",
                     Bytes = bytes, LastModified = mod, Category = LargeFileCategory.AiModel,
-                    SpecialLabel = "Store Ollama",
+                    SpecialLabel = "Store Ollama", SpecialLabelEn = "Ollama store",
                     SpecialExplanation = "Poids de modèles téléchargés par Ollama.",
                     SpecialExplanationEn = "Model weights downloaded by Ollama.",
                 });

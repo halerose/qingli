@@ -24,7 +24,7 @@
                 <TextBlock x:Name="SubtitleText" Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <c:PurgeButton x:Name="KeepOneBtn" Content="Garder un exemplaire de chaque" Variant="Secondary" Click="OnKeepOneClick" Visibility="Collapsed"/>
+                <c:PurgeButton x:Name="KeepOneBtn" Content="" Variant="Secondary" Click="OnKeepOneClick" Visibility="Collapsed"/>
                 <c:PurgeButton x:Name="ScanBtn" Content="Analyser" Variant="Secondary" Click="OnScanClick"/>
                 <c:PurgeButton x:Name="CleanSelectedBtn" Content="Envoyer à la Corbeille" Variant="Primary" Click="OnCleanSelectedClick"/>
             </StackPanel>
@@ -34,17 +34,18 @@
         <ScrollViewer Grid.Row="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
                       VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
             <StackPanel Orientation="Horizontal" Spacing="6" Padding="28,4,28,10">
-                <c:PurgeButton x:Name="ChipAll" Content="Tout" Size="Compact" Variant="Secondary" Click="OnChipClick" Tag="All"/>
-                <c:PurgeButton x:Name="ChipVideo" Content="Vidéos" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Video"/>
-                <c:PurgeButton x:Name="ChipArchive" Content="Archives" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Archive"/>
-                <c:PurgeButton x:Name="ChipDisk" Content="Images disque" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="DiskImage"/>
-                <c:PurgeButton x:Name="ChipVm" Content="Machines virtuelles" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="VirtualMachine"/>
-                <c:PurgeButton x:Name="ChipAi" Content="Modèles IA" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="AiModel"/>
-                <c:PurgeButton x:Name="ChipDup" Content="Doublons" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Duplicate"/>
-                <c:PurgeButton x:Name="ChipCloud" Content="OneDrive" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="OneDrive"/>
-                <c:PurgeButton x:Name="ChipDoc" Content="Documents" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Document"/>
-                <c:PurgeButton x:Name="ChipImage" Content="Images" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Image"/>
-                <c:PurgeButton x:Name="ChipAudio" Content="Audio" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Audio"/>
+                <c:PurgeButton x:Name="ChipAll" Content="" Size="Compact" Variant="Secondary" Click="OnChipClick" Tag="All"/>
+                <c:PurgeButton x:Name="ChipVideo" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Video"/>
+                <c:PurgeButton x:Name="ChipAudio" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Audio"/>
+                <c:PurgeButton x:Name="ChipImage" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Image"/>
+                <c:PurgeButton x:Name="ChipDoc" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Document"/>
+                <c:PurgeButton x:Name="ChipArchive" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Archive"/>
+                <c:PurgeButton x:Name="ChipDisk" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="DiskImage"/>
+                <c:PurgeButton x:Name="ChipVm" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="VirtualMachine"/>
+                <c:PurgeButton x:Name="ChipAi" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="AiModel"/>
+                <c:PurgeButton x:Name="ChipDup" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Duplicate"/>
+                <c:PurgeButton x:Name="ChipCloud" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="OneDrive"/>
+                <c:PurgeButton x:Name="ChipOther" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Other"/>
             </StackPanel>
         </ScrollViewer>
 
@@ -57,7 +58,7 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
-            <TextBox x:Name="SearchBox" PlaceholderText="Rechercher un fichier..." TextChanged="OnSearchChanged"/>
+            <TextBox x:Name="SearchBox" PlaceholderText="" TextChanged="OnSearchChanged"/>
             <TextBlock Grid.Column="1" x:Name="SelectionSummary" Style="{StaticResource PurgeCaption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
 
             <ComboBox Grid.Column="2" x:Name="SizeCombo" SelectionChanged="OnSizeChanged" SelectedIndex="0" FontSize="12" CornerRadius="8">
@@ -68,10 +69,10 @@
             </ComboBox>
 
             <ComboBox Grid.Column="3" x:Name="AgeCombo" SelectionChanged="OnAgeChanged" SelectedIndex="0" FontSize="12" CornerRadius="8">
-                <ComboBoxItem x:Name="AgeAllItem" Content="Tout âge"/>
-                <ComboBoxItem x:Name="Age30Item" Content="&gt; 30 jours"/>
-                <ComboBoxItem x:Name="Age90Item" Content="&gt; 90 jours"/>
-                <ComboBoxItem x:Name="Age365Item" Content="&gt; 1 an"/>
+                <ComboBoxItem x:Name="AgeAllItem" Content=""/>
+                <ComboBoxItem x:Name="Age30Item" Content=""/>
+                <ComboBoxItem x:Name="Age90Item" Content=""/>
+                <ComboBoxItem x:Name="Age365Item" Content=""/>
             </ComboBox>
         </Grid>
 
@@ -87,7 +88,7 @@
                 </ListView.ItemContainerStyle>
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="m:LargeFileItem">
-                        <Border Background="{ThemeResource SurfaceElevated}" BorderBrush="{ThemeResource Hairline}" BorderThickness="1" CornerRadius="10" Padding="14,12">
+                        <Border Style="{StaticResource Card}" Padding="14,12">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
@@ -96,9 +97,11 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
 
-                                <CheckBox IsChecked="{x:Bind IsSelected, Mode=TwoWay}" MinWidth="0" VerticalAlignment="Center"/>
+                                <CheckBox IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
+                                          AutomationProperties.Name="{x:Bind SelectLabel, Mode=OneWay}"
+                                          MinWidth="0" VerticalAlignment="Center"/>
 
-                                <Border Grid.Column="1" Width="32" Height="32" CornerRadius="7" Background="{ThemeResource FillSecondary}" VerticalAlignment="Center">
+                                <Border Grid.Column="1" Width="32" Height="32" CornerRadius="{StaticResource RadiusMd}" Background="{ThemeResource FillSecondary}" VerticalAlignment="Center">
                                     <FontIcon Glyph="{x:Bind Glyph}" FontSize="15" Foreground="{ThemeResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
 
@@ -108,24 +111,33 @@
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
-                                        <Border Grid.Column="0" CornerRadius="4" Padding="6,2" Background="{x:Bind BadgeBgBrush}" VerticalAlignment="Center">
-                                            <TextBlock Text="{x:Bind BadgeText, Mode=OneWay}" FontSize="10" FontWeight="SemiBold" Foreground="{x:Bind BadgeFgBrush}"/>
+                                        <Border Grid.Column="0" CornerRadius="{StaticResource RadiusXs}" Padding="6,2" Background="{x:Bind BadgeBgBrush}" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind BadgeText, Mode=OneWay}" Style="{StaticResource MicroText}" Foreground="{x:Bind BadgeFgBrush}"/>
                                         </Border>
                                         <TextBlock Grid.Column="1" Text="{x:Bind Name, Mode=OneWay}" Style="{StaticResource PurgeBody}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                                     </Grid>
                                     <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" Style="{StaticResource PurgeCaption}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{x:Bind SpecialExplanation, Mode=OneWay}"
+                                               Visibility="{x:Bind SpecialExplanationVisibility, Mode=OneWay}"
+                                               Style="{StaticResource PurgeCaption}" TextWrapping="Wrap" TextTrimming="None"/>
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                    <Button Click="OnEvictCloudClick" Visibility="{x:Bind CloudActionVisibility}" CornerRadius="14" Padding="10,4" FontSize="11">
+                                    <Button Click="OnEvictCloudClick" Visibility="{x:Bind CloudActionVisibility}" CornerRadius="14" Padding="10,4" FontSize="11"
+                                            Foreground="{ThemeResource TextPrimary}"
+                                            AutomationProperties.Name="{x:Bind CloudActionHint, Mode=OneWay}"
+                                            ToolTipService.ToolTip="{x:Bind CloudActionHint, Mode=OneWay}">
                                         <StackPanel Orientation="Horizontal" Spacing="4">
                                             <FontIcon Glyph="&#xE753;" FontSize="11"/>
-                                            <TextBlock Text="OneDrive"/>
+                                            <TextBlock Text="{x:Bind CloudActionLabel, Mode=OneWay}"/>
                                         </StackPanel>
                                     </Button>
                                     <TextBlock Text="{x:Bind SizeText, Mode=OneWay}" Style="{StaticResource PurgeMono}" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                    <Button Tag="{x:Bind FullPath}" Click="OnRevealClick" Background="Transparent" BorderThickness="0" Padding="6">
-                                        <FontIcon Glyph="&#xE8DA;" FontSize="13" Foreground="{ThemeResource TextSecondary}"/>
+                                    <Button Tag="{x:Bind FullPath}" Click="OnRevealClick" Background="Transparent" BorderThickness="0" Padding="6"
+                                            Foreground="{ThemeResource TextSecondary}"
+                                            AutomationProperties.Name="{x:Bind RevealHint, Mode=OneWay}"
+                                            ToolTipService.ToolTip="{x:Bind RevealHint, Mode=OneWay}">
+                                        <FontIcon Glyph="&#xE8DA;" FontSize="13"/>
                                     </Button>
                                 </StackPanel>
                             </Grid>
@@ -137,7 +149,7 @@
             <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" Visibility="Collapsed">
                 <FontIcon Glyph="&#xE8B7;" FontSize="44" Foreground="{ThemeResource TextTertiary}" HorizontalAlignment="Center"/>
                 <TextBlock x:Name="EmptyTitle" Text="Aucun fichier volumineux à afficher" Style="{StaticResource PurgeSection}" HorizontalAlignment="Center" Foreground="{ThemeResource TextSecondary}"/>
-                <TextBlock x:Name="EmptySubtitle" Text="Lancez une analyse pour repérer vidéos, archives, ISO, VMs, modèles IA et doublons." Style="{StaticResource PurgeCaption}" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="EmptySubtitle" Text="" Style="{StaticResource PurgeCaption}" HorizontalAlignment="Center"/>
             </StackPanel>
         </Grid>
     </Grid>

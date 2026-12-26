@@ -6,22 +6,6 @@ using PurgeWin.Utilities;
 
 namespace PurgeWin.Models;
 
-public enum LargeFileCategory
-{
-    All,
-    Video,
-    Audio,
-    Image,
-    Archive,
-    Document,
-    DiskImage,
-    VirtualMachine,
-    AiModel,
-    Duplicate,
-    OneDrive,
-    Other,
-}
-
 /// Purge for Windows: a personal file, VM bundle, disk image, unfinished
 /// download, or local AI model weight found by Large Files.
 public sealed partial class LargeFileItem : ObservableObject
@@ -85,14 +69,19 @@ public sealed partial class LargeFileItem : ObservableObject
     }
 
     public Brush BadgeBgBrush => ThemeBrushes.Get(
-        IsDuplicate && !IsDuplicateKeeper ? "StatusCheckFill" :
-        IsOneDriveSynced ? "StatusSafeFill" : "FillSecondary");
+        IsDuplicate && !IsDuplicateKeeper ? "StatusCheckFill" : "FillSecondary");
 
     public Brush BadgeFgBrush => ThemeBrushes.Get(
-        IsDuplicate && !IsDuplicateKeeper ? "StatusCheckText" :
-        IsOneDriveSynced ? "StatusSafeText" : "TextSecondary");
+        IsDuplicate && !IsDuplicateKeeper ? "StatusCheckText" : "TextSecondary");
 
     public Visibility CloudActionVisibility => IsOneDriveSynced ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SpecialExplanationVisibility => string.IsNullOrWhiteSpace(SpecialExplanation) ? Visibility.Collapsed : Visibility.Visible;
+    public string SelectLabel => Loc.Format($"Sélectionner {Name}", $"Select {Name}");
+    public string RevealHint => Loc.T("Afficher dans l'Explorateur", "Show in File Explorer");
+    public string CloudActionLabel => Loc.T("OneDrive", "OneDrive");
+    public string CloudActionHint => Loc.T(
+        "Passer en ligne uniquement (libère l'espace sur ce PC sans supprimer de OneDrive)",
+        "Make online-only (frees disk space on this PC without deleting from OneDrive)");
 
     public void RefreshLocalizedText()
     {
@@ -100,10 +89,15 @@ public sealed partial class LargeFileItem : ObservableObject
         OnPropertyChanged(nameof(FolderDisplay));
         OnPropertyChanged(nameof(SpecialLabel));
         OnPropertyChanged(nameof(SpecialExplanation));
+        OnPropertyChanged(nameof(SpecialExplanationVisibility));
         OnPropertyChanged(nameof(AgeText));
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(BadgeText));
         OnPropertyChanged(nameof(SizeText));
+        OnPropertyChanged(nameof(SelectLabel));
+        OnPropertyChanged(nameof(RevealHint));
+        OnPropertyChanged(nameof(CloudActionLabel));
+        OnPropertyChanged(nameof(CloudActionHint));
     }
 
     public string Glyph => Category switch
@@ -119,18 +113,5 @@ public sealed partial class LargeFileItem : ObservableObject
         _ => "\uE7C3",
     };
 
-    public static string CategoryDisplay(LargeFileCategory cat) => cat switch
-    {
-        LargeFileCategory.Video => Loc.T("Vidéo", "Video"),
-        LargeFileCategory.Audio => "Audio",
-        LargeFileCategory.Image => "Image",
-        LargeFileCategory.Archive => "Archive",
-        LargeFileCategory.Document => "Document",
-        LargeFileCategory.DiskImage => Loc.T("Image disque", "Disk image"),
-        LargeFileCategory.VirtualMachine => Loc.T("Machine virtuelle", "Virtual machine"),
-        LargeFileCategory.AiModel => Loc.T("Modèle IA", "AI model"),
-        LargeFileCategory.Duplicate => Loc.T("Doublon", "Duplicate"),
-        LargeFileCategory.OneDrive => "OneDrive",
-        _ => Loc.T("Autre", "Other"),
-    };
+    public static string CategoryDisplay(LargeFileCategory cat) => LargeFileCategoryText.Display(cat);
 }

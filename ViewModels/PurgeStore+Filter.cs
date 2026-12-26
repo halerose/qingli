@@ -7,7 +7,7 @@ namespace PurgeWin.ViewModels;
 
 public enum SafetyFilter { Safe, CheckFirst, ManualOnly }
 public enum SortOrder { Largest, Name, DateModified }
-public enum DevSectionFilter { All, GlobalCache, AndroidAvd, ProjectArtifact, OrphanWorktree }
+public enum DevSectionFilter { All, GlobalCache, AndroidAvd, ProjectArtifact, OrphanWorktree, OnDemand }
 
 public sealed partial class PurgeStore
 {
@@ -15,7 +15,7 @@ public sealed partial class PurgeStore
     [ObservableProperty] public partial SortOrder CurrentSort { get; set; } = SortOrder.Largest;
     [ObservableProperty] public partial bool? IsAllSelected { get; set; } = false;
 
-    [ObservableProperty] public partial DevSectionFilter DevFilter { get; set; } = DevSectionFilter.All;
+    [ObservableProperty] public partial DevSectionFilter DevFilter { get; set; } = DevSectionFilter.GlobalCache;
     [ObservableProperty] public partial SortOrder DevSort { get; set; } = SortOrder.Largest;
 
     [ObservableProperty] public partial LargeFileCategory LargeCategory { get; set; } = LargeFileCategory.All;
@@ -32,10 +32,15 @@ public sealed partial class PurgeStore
 
     public ObservableCollection<CacheItem> FilteredCacheItems { get; } = [];
     public ObservableCollection<DevItem> FilteredDevItems { get; } = [];
+    public ObservableCollection<DevItemGroup> FilteredDevGroups { get; } = [];
     public ObservableCollection<LargeFileItem> FilteredLargeFiles { get; } = [];
     public ObservableCollection<InstalledAppItem> FilteredInstalledApps { get; } = [];
     public ObservableCollection<OrphanLeftoverItem> FilteredOrphanLeftovers { get; } = [];
     public ObservableCollection<CliToolItem> FilteredCliTools { get; } = [];
+    private readonly Dictionary<LargeFileCategory, int> _largeCategoryCounts = new();
+
+    public int LargeCategoryCount(LargeFileCategory category) =>
+        _largeCategoryCounts.TryGetValue(category, out var count) ? count : 0;
 
     public int AllCount => CacheItems.Count;
     public int SafeCacheFilterCount => CacheItems.Count(item => MatchesCacheFilter(item, SafetyFilter.Safe));
@@ -49,6 +54,13 @@ public sealed partial class PurgeStore
 
     public int SelectedDevCount => DevItems.Count(i => i.IsSelected);
     public long SelectedDevBytes => DevItems.Where(i => i.IsSelected).Sum(i => i.Bytes);
+
+    public int DevGlobalCacheCount => DevItems.Count(i => i.Section == DevSectionKind.GlobalCache);
+    public long DevGlobalCacheBytes => DevItems.Where(i => i.Section == DevSectionKind.GlobalCache).Sum(i => i.Bytes);
+    public int DevProjectArtifactCount => DevItems.Count(i => i.Section == DevSectionKind.ProjectArtifact);
+    public long DevProjectArtifactBytes => DevItems.Where(i => i.Section == DevSectionKind.ProjectArtifact).Sum(i => i.Bytes);
+    public int DevOnDemandCount => DevItems.Count(i => i.Section is DevSectionKind.AndroidAvd or DevSectionKind.OrphanWorktree);
+    public long DevOnDemandBytes => DevItems.Where(i => i.Section is DevSectionKind.AndroidAvd or DevSectionKind.OrphanWorktree).Sum(i => i.Bytes);
 
     public int SelectedLargeCount => LargeFileItems.Count(i => i.IsSelected);
     public long SelectedLargeBytes => LargeFileItems.Where(i => i.IsSelected).Sum(i => i.Bytes);
@@ -134,14 +146,14 @@ public sealed partial class PurgeStore
 
     public void ApplyDevFilter()
     {
-        var items = DevItems.AsEnumerable();
-        items = DevFilter switch
+        var items = DevFilter switch
         {
-            DevSectionFilter.GlobalCache => items.Where(i => i.Section == DevSectionKind.GlobalCache),
-            DevSectionFilter.AndroidAvd => items.Where(i => i.Section == DevSectionKind.AndroidAvd),
-            DevSectionFilter.ProjectArtifact => items.Where(i => i.Section == DevSectionKind.ProjectArtifact),
-            DevSectionFilter.OrphanWorktree => items.Where(i => i.Section == DevSectionKind.OrphanWorktree),
-            _ => items
+            DevSectionFilter.GlobalCache => DevItems.Where(i => i.Section == DevSectionKind.GlobalCache),
+            DevSectionFilter.AndroidAvd => DevItems.Where(i => i.Section == DevSectionKind.AndroidAvd),
+            DevSectionFilter.ProjectArtifact => DevItems.Where(i => i.Section == DevSectionKind.ProjectArtifact),
+            DevSectionFilter.OrphanWorktree => DevItems.Where(i => i.Section == DevSectionKind.OrphanWorktree),
+            DevSectionFilter.OnDemand => DevItems.Where(i => i.Section is DevSectionKind.AndroidAvd or DevSectionKind.OrphanWorktree),
+            _ => DevItems
         };
         items = DevSort switch
         {
@@ -149,28 +161,63 @@ public sealed partial class PurgeStore
             SortOrder.DateModified => items.OrderByDescending(i => i.LastModified),
             _ => items.OrderByDescending(i => i.Bytes)
         };
+        var filtered = items.ToList();
+
+        FilteredDevGroups.Clear();
+        foreach (var group in GroupsForDevFilter(DevFilter))
+        {
+            var members = filtered.Where(i => i.Group == group).ToList();
+            if (members.Count > 0) FilteredDevGroups.Add(new DevItemGroup { Key = group, Items = members });
+        }
+        var ungrouped = filtered.Where(i => i.Group == DevGroup.Unspecified).ToList();
+        if (ungrouped.Count > 0) FilteredDevGroups.Add(new DevItemGroup { Key = DevGroup.Unspecified, Items = ungrouped });
+
         FilteredDevItems.Clear();
-        foreach (var item in items) FilteredDevItems.Add(item);
+        foreach (var item in filtered) FilteredDevItems.Add(item);
         NotifyDevSelection();
     }
 
+    private static IReadOnlyList<DevGroup> GroupsForDevFilter(DevSectionFilter filter) => filter switch
+    {
+        DevSectionFilter.GlobalCache => DevGroupInfo.GlobalCacheGroups,
+        DevSectionFilter.ProjectArtifact => DevGroupInfo.ProjectGroups,
+        DevSectionFilter.OnDemand or DevSectionFilter.AndroidAvd or DevSectionFilter.OrphanWorktree => DevGroupInfo.OnDemandGroups,
+        _ => DevGroupInfo.AllGroups
+    };
+
     public void ApplyLargeFilter()
+    {
+        var baseItems = LargeBaseFilteredItems().ToList();
+        _largeCategoryCounts.Clear();
+        _largeCategoryCounts[LargeFileCategory.All] = baseItems.Count;
+        _largeCategoryCounts[LargeFileCategory.Duplicate] = baseItems.Count(i => i.IsDuplicate);
+        _largeCategoryCounts[LargeFileCategory.OneDrive] = baseItems.Count(i => i.IsOneDriveSynced);
+        foreach (var category in Enum.GetValues<LargeFileCategory>())
+        {
+            if (category is LargeFileCategory.All or LargeFileCategory.Duplicate or LargeFileCategory.OneDrive) continue;
+            _largeCategoryCounts[category] = baseItems.Count(i => i.Category == category);
+        }
+
+        var items = LargeCategory switch
+        {
+            LargeFileCategory.All => baseItems,
+            LargeFileCategory.Duplicate => baseItems.Where(i => i.IsDuplicate),
+            LargeFileCategory.OneDrive => baseItems.Where(i => i.IsOneDriveSynced),
+            _ => baseItems.Where(i => i.Category == LargeCategory)
+        };
+        FilteredLargeFiles.Clear();
+        foreach (var item in items.OrderByDescending(i => i.Bytes)) FilteredLargeFiles.Add(item);
+        NotifyLargeSelection();
+    }
+
+    private IEnumerable<LargeFileItem> LargeBaseFilteredItems()
     {
         var cutoff = LargeMinAgeDays <= 0 ? DateTime.MaxValue : DateTime.Now.AddDays(-LargeMinAgeDays);
         var q = LargeSearchQuery.Trim();
         var items = LargeFileItems.Where(i => i.Bytes >= LargeMinBytes && (LargeMinAgeDays <= 0 || i.LastModified <= cutoff));
         if (!string.IsNullOrEmpty(q))
             items = items.Where(i => i.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || i.FolderDisplay.Contains(q, StringComparison.OrdinalIgnoreCase));
-        items = LargeCategory switch
-        {
-            LargeFileCategory.All => items,
-            LargeFileCategory.Duplicate => items.Where(i => i.IsDuplicate),
-            LargeFileCategory.OneDrive => items.Where(i => i.IsOneDriveSynced),
-            _ => items.Where(i => i.Category == LargeCategory)
-        };
-        FilteredLargeFiles.Clear();
-        foreach (var item in items.OrderByDescending(i => i.Bytes)) FilteredLargeFiles.Add(item);
-        NotifyLargeSelection();
+        return items;
     }
 
     public void KeepOneOfEachDuplicate()
@@ -267,6 +314,12 @@ public sealed partial class PurgeStore
         OnPropertyChanged(nameof(ManualCleanupBytes));
         OnPropertyChanged(nameof(CacheSubtitle));
         OnPropertyChanged(nameof(DevSubtitle));
+        OnPropertyChanged(nameof(DevGlobalCacheCount));
+        OnPropertyChanged(nameof(DevGlobalCacheBytes));
+        OnPropertyChanged(nameof(DevProjectArtifactCount));
+        OnPropertyChanged(nameof(DevProjectArtifactBytes));
+        OnPropertyChanged(nameof(DevOnDemandCount));
+        OnPropertyChanged(nameof(DevOnDemandBytes));
         OnPropertyChanged(nameof(LargeSubtitle));
         OnPropertyChanged(nameof(UninstallSubtitle));
         NotifySelection();

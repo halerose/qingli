@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Controls;
 using PurgeWin.Theme;
@@ -14,9 +15,10 @@ public sealed partial class DevToolsView : UserControl
     public DevToolsView()
     {
         InitializeComponent();
-        DevListView.ItemsSource = Store.FilteredDevItems;
+        DevListView.ItemsSource = Store.FilteredDevGroups;
         Store.PropertyChanged += (_, _) => SyncUi();
         Store.FilteredDevItems.CollectionChanged += (_, _) => SyncUi();
+        Store.FilteredDevGroups.CollectionChanged += (_, _) => SyncUi();
         Loc.LanguageChanged += SyncUi;
         ThemeBrushes.ThemeChanged += SyncUi;
         SyncUi();
@@ -47,30 +49,42 @@ public sealed partial class DevToolsView : UserControl
         }
         CleanSelectedBtn.IsEnabled = Store.SelectedDevCount > 0 && !Store.IsScanning && !Store.IsCleaning;
 
-        FilterAllBtn.Content = Loc.T("Tout", "All");
-        FilterGlobalBtn.Content = Loc.T("Caches globaux", "Global Caches");
-        FilterProjectsBtn.Content = Loc.T("Projets de dev", "Dev Projects");
-        FilterAvdBtn.Content = Loc.T("Émulateurs Android", "Android Emulators");
-        FilterWorktreesBtn.Content = Loc.T("Worktrees IA", "AI Worktrees");
+        var globalTab = $"{Loc.T("Caches globaux", "Global Caches")} ({Store.DevGlobalCacheCount}) · {ByteFormatter.Format(Store.DevGlobalCacheBytes)}";
+        var projectTab = $"{Loc.T("Artefacts de build", "Project build artifacts")} ({Store.DevProjectArtifactCount}) · {ByteFormatter.Format(Store.DevProjectArtifactBytes)}";
+        var onDemandTab = $"{Loc.T("Émulateurs et espaces IA", "Emulators & AI workspaces")} ({Store.DevOnDemandCount}) · {ByteFormatter.Format(Store.DevOnDemandBytes)}";
+        TabGlobalBtn.Content = globalTab;
+        TabProjectBtn.Content = projectTab;
+        TabOnDemandBtn.Content = onDemandTab;
+        AutomationProperties.SetName(TabGlobalBtn, globalTab);
+        AutomationProperties.SetName(TabProjectBtn, projectTab);
+        AutomationProperties.SetName(TabOnDemandBtn, onDemandTab);
 
-        var activeFilter = Store.DevFilter switch
+        TabSelection.Select(Store.DevFilter switch
         {
-            DevSectionFilter.GlobalCache => FilterGlobalBtn,
-            DevSectionFilter.ProjectArtifact => FilterProjectsBtn,
-            DevSectionFilter.AndroidAvd => FilterAvdBtn,
-            DevSectionFilter.OrphanWorktree => FilterWorktreesBtn,
-            _ => FilterAllBtn
+            DevSectionFilter.GlobalCache => TabGlobalBtn,
+            DevSectionFilter.ProjectArtifact => TabProjectBtn,
+            DevSectionFilter.OnDemand or DevSectionFilter.AndroidAvd or DevSectionFilter.OrphanWorktree => TabOnDemandBtn,
+            _ => null
+        });
+
+        TabHintText.Text = Store.DevFilter switch
+        {
+            DevSectionFilter.ProjectArtifact => Loc.T(
+                "Regroupés par langage. Les projets peuvent régénérer ces dossiers au prochain build.",
+                "Grouped by language. Projects can regenerate these folders on the next build."),
+            DevSectionFilter.OnDemand or DevSectionFilter.AndroidAvd or DevSectionFilter.OrphanWorktree => Loc.T(
+                "À vérifier au cas par cas : émulateurs Android et espaces de travail IA. Les éléments protégés par Git restent verrouillés et ne peuvent pas être sélectionnés.",
+                "Check as needed: Android emulators and AI workspaces. Git-protected items stay locked and cannot be selected."),
+            _ => Loc.T(
+                "Regroupés par langage et outil. Les éléments marqués « Sûr à nettoyer » se reconstruisent automatiquement.",
+                "Grouped by language and tool. Items marked safe to clean rebuild automatically.")
         };
-        if (activeFilter.Variant != PurgeButtonVariant.Secondary) LiquidMotion.Pop(activeFilter);
-        FilterAllBtn.Variant = Store.DevFilter == DevSectionFilter.All ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
-        FilterGlobalBtn.Variant = Store.DevFilter == DevSectionFilter.GlobalCache ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
-        FilterProjectsBtn.Variant = Store.DevFilter == DevSectionFilter.ProjectArtifact ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
-        FilterAvdBtn.Variant = Store.DevFilter == DevSectionFilter.AndroidAvd ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
-        FilterWorktreesBtn.Variant = Store.DevFilter == DevSectionFilter.OrphanWorktree ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
 
         SelectAllCheck.Content = Loc.T("Tout sélectionner", "Select All");
+        AutomationProperties.SetName(SelectAllCheck, Loc.T("Tout sélectionner", "Select All"));
         SelectionSummary.Text = Store.SelectedDevSummaryText;
         SortLabel.Text = Loc.T("Trier par :", "Sort by:");
+        AutomationProperties.SetName(SortCombo, Loc.T("Trier par :", "Sort by:"));
         SortLargestItem.Content = Loc.T("Plus volumineux", "Largest");
         SortNameItem.Content = Loc.T("Nom", "Name");
         SortDateItem.Content = Loc.T("Date de modification", "Date Modified");
@@ -98,11 +112,15 @@ public sealed partial class DevToolsView : UserControl
             await Store.CleanSelectedDevAsync();
     }
 
-    private void OnFilterAllClick(object sender, RoutedEventArgs e) { Store.DevFilter = DevSectionFilter.All; Store.ApplyDevFilter(); }
-    private void OnFilterGlobalClick(object sender, RoutedEventArgs e) { Store.DevFilter = DevSectionFilter.GlobalCache; Store.ApplyDevFilter(); }
-    private void OnFilterProjectsClick(object sender, RoutedEventArgs e) { Store.DevFilter = DevSectionFilter.ProjectArtifact; Store.ApplyDevFilter(); }
-    private void OnFilterAvdClick(object sender, RoutedEventArgs e) { Store.DevFilter = DevSectionFilter.AndroidAvd; Store.ApplyDevFilter(); }
-    private void OnFilterWorktreesClick(object sender, RoutedEventArgs e) { Store.DevFilter = DevSectionFilter.OrphanWorktree; Store.ApplyDevFilter(); }
+    private void TabGlobal_Click(object sender, RoutedEventArgs e) => SetDevFilter(DevSectionFilter.GlobalCache);
+    private void TabProject_Click(object sender, RoutedEventArgs e) => SetDevFilter(DevSectionFilter.ProjectArtifact);
+    private void TabOnDemand_Click(object sender, RoutedEventArgs e) => SetDevFilter(DevSectionFilter.OnDemand);
+
+    private void SetDevFilter(DevSectionFilter filter)
+    {
+        Store.DevFilter = filter;
+        Store.ApplyDevFilter();
+    }
 
     private void OnSelectAllClick(object sender, RoutedEventArgs e) =>
         Store.SelectAllDev(SelectAllCheck.IsChecked == true);

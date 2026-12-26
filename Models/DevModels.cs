@@ -2,13 +2,89 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using PurgeWin.Theme;
 using PurgeWin.Utilities;
 using PurgeWin.Services;
 
 namespace PurgeWin.Models;
 
 public enum DevSectionKind { GlobalCache, AndroidAvd, ProjectArtifact, OrphanWorktree }
+
+public enum DevGroup
+{
+    Unspecified,
+    NodeJs,
+    Python,
+    DotNetJavaRustGo,
+    OtherLanguages,
+    EditorsAndTestTools,
+    ProjectFrontendNode,
+    ProjectPython,
+    ProjectRust,
+    ProjectJavaKotlin,
+    AndroidEmulator,
+    AiWorkspace,
+}
+
+public static class DevGroupInfo
+{
+    public static IReadOnlyList<DevGroup> GlobalCacheGroups { get; } =
+        [DevGroup.NodeJs, DevGroup.Python, DevGroup.DotNetJavaRustGo, DevGroup.OtherLanguages, DevGroup.EditorsAndTestTools];
+
+    public static IReadOnlyList<DevGroup> ProjectGroups { get; } =
+        [DevGroup.ProjectFrontendNode, DevGroup.ProjectPython, DevGroup.ProjectRust, DevGroup.ProjectJavaKotlin];
+
+    public static IReadOnlyList<DevGroup> OnDemandGroups { get; } =
+        [DevGroup.AndroidEmulator, DevGroup.AiWorkspace];
+
+    public static IReadOnlyList<DevGroup> AllGroups { get; } =
+        [.. GlobalCacheGroups, .. ProjectGroups, .. OnDemandGroups];
+
+    public static string Title(DevGroup group) => group switch
+    {
+        DevGroup.NodeJs => Loc.T("JS / Node", "JS / Node"),
+        DevGroup.Python => Loc.T("Python", "Python"),
+        DevGroup.DotNetJavaRustGo => Loc.T(".NET / Java / Rust / Go", ".NET / Java / Rust / Go"),
+        DevGroup.OtherLanguages => Loc.T("Autres langages", "Other languages"),
+        DevGroup.EditorsAndTestTools => Loc.T("Éditeurs et outils de test", "Editors & test tools"),
+        DevGroup.ProjectFrontendNode => Loc.T("Frontend / Node", "Frontend / Node"),
+        DevGroup.ProjectPython => Loc.T("Python", "Python"),
+        DevGroup.ProjectRust => Loc.T("Rust", "Rust"),
+        DevGroup.ProjectJavaKotlin => Loc.T("Java / Kotlin", "Java / Kotlin"),
+        DevGroup.AndroidEmulator => Loc.T("Émulateurs Android", "Android Emulators"),
+        DevGroup.AiWorkspace => Loc.T("Espaces de travail IA", "AI workspaces"),
+        _ => Loc.T("Autre", "Other"),
+    };
+
+    public static string Description(DevGroup group) => group switch
+    {
+        DevGroup.NodeJs => "npm · pnpm · Yarn · Bun",
+        DevGroup.Python => "pip · uv",
+        DevGroup.DotNetJavaRustGo => "NuGet · Gradle · Cargo · Go",
+        DevGroup.OtherLanguages => "Composer",
+        DevGroup.EditorsAndTestTools => "VS Code · Cursor · JetBrains · Playwright",
+        DevGroup.ProjectFrontendNode => "node_modules · Next.js · Nuxt · SvelteKit · Astro · Turbo",
+        DevGroup.ProjectPython => ".venv · venv · pytest",
+        DevGroup.ProjectRust => "Cargo target",
+        DevGroup.ProjectJavaKotlin => "Gradle",
+        DevGroup.AndroidEmulator => "AVD",
+        DevGroup.AiWorkspace => "Claude · Codex · Cursor",
+        _ => "",
+    };
+}
+
+/// One visual group inside a Dev Tools tab (language/tool heading plus its items).
+public sealed class DevItemGroup
+{
+    public required DevGroup Key { get; init; }
+    public required IReadOnlyList<DevItem> Items { get; init; }
+    public string Title => DevGroupInfo.Title(Key);
+    public string Description => DevGroupInfo.Description(Key);
+    public int Count => Items.Count;
+    public long Bytes => Items.Sum(i => i.Bytes);
+    public string SummaryText => Loc.Format(
+        $"{Count} éléments · {ByteFormatter.Format(Bytes)}",
+        $"{Count} items · {ByteFormatter.Format(Bytes)}");
+}
 
 /// One row in Dev Tools (global cache, Android emulator, project artifact, or
 /// orphaned AI worktree). Represents a developer cache, build artifact, Android AVD, or AI worktree.
@@ -28,6 +104,7 @@ public sealed partial class DevItem : ObservableObject
     internal IReadOnlyList<CleanupTargetSize>? CleanupTargets { get; init; }
     public required SafetyLevel Level { get; init; }
     public required DevSectionKind Section { get; init; }
+    public DevGroup Group { get; init; }
     public string? Icon { get; init; }
     public string? ProjectRoot { get; init; }
     public string? ReinstallHint { get; init; }
@@ -38,6 +115,9 @@ public sealed partial class DevItem : ObservableObject
     public bool IsSafe => Level == SafetyLevel.Safe;
     internal bool IsInAutomaticCleanup => IsSafe && Section == DevSectionKind.GlobalCache;
     public bool CanSelect => Section != DevSectionKind.OrphanWorktree || GitState == GitWorktreeState.Clean;
+    public bool IsProtected => !CanSelect;
+    public bool IsSafeBadge => !IsProtected && IsSafe;
+    public bool IsCheckBadge => !IsProtected && !IsSafe;
     public string SizeText => ByteFormatter.Format(Bytes);
     public string SafetyText => GitState switch
     {
@@ -52,11 +132,13 @@ public sealed partial class DevItem : ObservableObject
         DevSectionKind.GlobalCache => Loc.T("Cache global", "Global cache"),
         DevSectionKind.AndroidAvd => Loc.T("Émulateur Android", "Android Emulator"),
         DevSectionKind.ProjectArtifact => Loc.T("Projet de dev", "Dev project"),
-        DevSectionKind.OrphanWorktree => Loc.T("Worktree IA à vérifier", "AI worktree to review"),
+        DevSectionKind.OrphanWorktree => Loc.T("Espace IA", "AI workspace"),
         _ => Loc.T("Outil de dev", "Dev tool"),
     };
+    public string GroupTitle => DevGroupInfo.Title(Group);
     public string RevealHint => Loc.T("Afficher dans l'Explorateur", "Show in File Explorer");
     public string ExcludeHint => Loc.T("Exclure des analyses", "Exclude from scans");
+    public string SelectLabel => Loc.Format($"Sélectionner {Title}", $"Select {Title}");
 
     private string? ResolvedIconFile => Services.BrandIconResolver.Resolve(Icon);
 
@@ -64,8 +146,6 @@ public sealed partial class DevItem : ObservableObject
     public ImageSource? IconSource => ResolvedIconFile is { } f ? new BitmapImage(new Uri(f)) : null;
     public Visibility IconVisibility => HasIcon ? Visibility.Visible : Visibility.Collapsed;
     public Visibility FallbackIconVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;
-    public Brush BadgeBgBrush => ThemeBrushes.Get(!CanSelect ? "StatusDangerFill" : IsSafe ? "StatusSafeFill" : "StatusCheckFill");
-    public Brush BadgeFgBrush => ThemeBrushes.Get(!CanSelect ? "StatusDangerText" : IsSafe ? "StatusSafeText" : "StatusCheckText");
     public string PrimaryPath => Paths.Count > 0 ? Paths[0] : "";
 
     public void RefreshLocalizedText()
@@ -74,8 +154,10 @@ public sealed partial class DevItem : ObservableObject
         OnPropertyChanged(nameof(Explanation));
         OnPropertyChanged(nameof(SafetyText));
         OnPropertyChanged(nameof(SectionBadge));
+        OnPropertyChanged(nameof(GroupTitle));
         OnPropertyChanged(nameof(RevealHint));
         OnPropertyChanged(nameof(ExcludeHint));
+        OnPropertyChanged(nameof(SelectLabel));
         OnPropertyChanged(nameof(SizeText));
     }
 }
