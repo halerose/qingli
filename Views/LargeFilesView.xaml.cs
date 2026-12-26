@@ -1,4 +1,7 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Controls;
 using PurgeWin.Models;
@@ -11,21 +14,74 @@ namespace PurgeWin.Views;
 public sealed partial class LargeFilesView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
+    private bool _syncQueued;
 
     public LargeFilesView()
     {
         InitializeComponent();
         FilesListView.ItemsSource = Store.FilteredLargeFiles;
-        Store.PropertyChanged += (_, _) => SyncUi();
-        Store.FilteredLargeFiles.CollectionChanged += (_, _) => SyncUi();
-        Loc.LanguageChanged += SyncUi;
-        ThemeBrushes.ThemeChanged += SyncUi;
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        var store = Store;
+        store.PropertyChanged -= OnStorePropertyChanged;
+        store.PropertyChanged += OnStorePropertyChanged;
+        store.FilteredLargeFiles.CollectionChanged -= OnFilteredLargeFilesChanged;
+        store.FilteredLargeFiles.CollectionChanged += OnFilteredLargeFilesChanged;
+        Loc.LanguageChanged -= OnLanguageChanged;
+        Loc.LanguageChanged += OnLanguageChanged;
+        ThemeBrushes.ThemeChanged -= OnThemeChanged;
+        ThemeBrushes.ThemeChanged += OnThemeChanged;
         SyncUi();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        var store = Store;
+        store.PropertyChanged -= OnStorePropertyChanged;
+        store.FilteredLargeFiles.CollectionChanged -= OnFilteredLargeFilesChanged;
+        Loc.LanguageChanged -= OnLanguageChanged;
+        ThemeBrushes.ThemeChanged -= OnThemeChanged;
+    }
+
+    private void OnStorePropertyChanged(object? sender, PropertyChangedEventArgs e) => RequestSyncUi();
+    private void OnFilteredLargeFilesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RequestSyncUi();
+    private void OnLanguageChanged() => RequestSyncUi();
+    private void OnThemeChanged() => RequestSyncUi();
+
+    private void RequestSyncUi()
+    {
+        if (DispatcherQueue is not { } queue)
+        {
+            SyncUi();
+            return;
+        }
+        if (!queue.HasThreadAccess)
+        {
+            queue.TryEnqueue(RequestSyncUi);
+            return;
+        }
+        if (_syncQueued) return;
+        _syncQueued = true;
+        if (!queue.TryEnqueue(() =>
+            {
+                _syncQueued = false;
+                SyncUi();
+            }))
+        {
+            _syncQueued = false;
+            SyncUi();
+        }
     }
 
     private void SyncUi()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(SyncUi); return; }
+        if (!IsLoaded) return;
+
         PageTitle.Text = Loc.T("Fichiers volumineux", "Large Files");
         SubtitleText.Text = Store.LargeSubtitle;
 
@@ -51,36 +107,28 @@ public sealed partial class LargeFilesView : UserControl
         }
         CleanSelectedBtn.IsEnabled = Store.SelectedLargeCount > 0 && !Store.IsScanning && !Store.IsCleaning;
 
-        ChipAll.Content = Loc.T("Tout", "All");
-        ChipVideo.Content = Loc.T("Vidéos", "Videos");
-        ChipArchive.Content = "Archives";
-        ChipDisk.Content = Loc.T("Images disque", "Disk Images");
-        ChipVm.Content = Loc.T("Machines virtuelles", "Virtual Machines");
-        ChipAi.Content = Loc.T("Modèles IA", "AI Models");
-        ChipDup.Content = Loc.T("Doublons", "Duplicates");
-        ChipCloud.Content = "OneDrive";
-        ChipDoc.Content = "Documents";
-        ChipImage.Content = "Images";
-        ChipAudio.Content = "Audio";
-
-        PurgeButton[] chips = [ChipAll, ChipVideo, ChipArchive, ChipDisk, ChipVm, ChipAi, ChipDup, ChipCloud, ChipDoc, ChipImage, ChipAudio];
+        PurgeButton[] chips = [ChipAll, ChipVideo, ChipAudio, ChipImage, ChipDoc, ChipArchive, ChipDisk, ChipVm, ChipAi, ChipDup, ChipCloud, ChipOther];
         foreach (var chip in chips)
         {
-            var active = Enum.TryParse<LargeFileCategory>(chip.Tag as string, out var cat) && cat == Store.LargeCategory;
-            chip.Variant = active ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
+            if (!Enum.TryParse<LargeFileCategory>(chip.Tag as string, out var category)) continue;
+            var label = $"{LargeFileCategoryText.Display(category)} ({Store.LargeCategoryCount(category)})";
+            chip.Content = label;
+            AutomationProperties.SetName(chip, label);
+            chip.Variant = category == Store.LargeCategory ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
         }
 
         SearchBox.PlaceholderText = Loc.T("Rechercher un fichier...", "Search files...");
+        AutomationProperties.SetName(SearchBox, Loc.T("Rechercher un fichier...", "Search files..."));
         SelectionSummary.Text = Store.SelectedLargeSummaryText;
-        AgeAllItem.Content = Loc.T("Tout âge", "Any age");
+        AgeAllItem.Content = Loc.T("Sans limite d'ancienneté", "Any age");
         Age30Item.Content = Loc.T("> 30 jours", "> 30 days");
         Age90Item.Content = Loc.T("> 90 jours", "> 90 days");
         Age365Item.Content = Loc.T("> 1 an", "> 1 year");
 
         EmptyTitle.Text = Loc.T("Aucun fichier volumineux à afficher", "No large files to display");
         EmptySubtitle.Text = Loc.T(
-            "Lancez une analyse pour repérer vidéos, archives, ISO, VMs, modèles IA et doublons sur vos disques.",
-            "Run a scan to find videos, archives, ISOs, VMs, AI models, and duplicates across your drives.");
+            "Lancez une analyse pour repérer vidéos, archives, images système, disques de machines virtuelles, fichiers de modèles IA et doublons sur vos disques.",
+            "Run a scan to find videos, archives, system images, virtual machine disks, AI model files, and duplicates across your drives.");
 
         EmptyState.Visibility = Store.FilteredLargeFiles.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         FilesListView.Visibility = Store.FilteredLargeFiles.Count == 0 ? Visibility.Collapsed : Visibility.Visible;

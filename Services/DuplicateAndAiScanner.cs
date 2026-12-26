@@ -47,7 +47,7 @@ public static class DuplicateAndAiScanner
                     FullPath = ollamaBlobs, Name = "Blobs de modèles Ollama", NameEn = "Ollama model blobs",
                     FolderDisplay = "Ollama (~/.ollama/models)",
                     Bytes = bytes, LastModified = mod, Category = LargeFileCategory.AiModel,
-                    SpecialLabel = "Store Ollama",
+                    SpecialLabel = "Store Ollama", SpecialLabelEn = "Ollama store",
                     SpecialExplanation = "Poids de modèles téléchargés par Ollama.",
                     SpecialExplanationEn = "Model weights downloaded by Ollama.",
                 });
@@ -75,8 +75,8 @@ public static class DuplicateAndAiScanner
                     if (f.Length < 50L * 1024 * 1024 || excluded.Contains(f.FullName) || scope?.CanDelete(f.FullName) == false) continue;
                     list.Add(new LargeFileItem
                     {
-                        FullPath = f.FullName, Name = f.Name, FolderDisplay = $"Modèle IA ({Path.GetFileName(store)})",
-                        FolderDisplayEn = $"AI model ({Path.GetFileName(store)})",
+                        FullPath = f.FullName, Name = f.Name, FolderDisplay = "Modèle IA",
+                        FolderDisplayEn = "AI model", FolderPath = Path.GetFileName(store),
                         Bytes = f.Length, LastModified = f.LastWriteTime, Category = LargeFileCategory.AiModel,
                         SpecialLabel = "Modèle IA local", SpecialLabelEn = "Local AI model",
                     });

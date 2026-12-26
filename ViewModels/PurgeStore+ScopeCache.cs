@@ -17,7 +17,8 @@ public sealed partial class PurgeStore
         long Bytes, DateTime LastModified, LargeFileCategory Category, string? SpecialLabel,
         string? SpecialExplanation, bool IsOneDriveSynced, string? NameEn = null,
         string? FolderDisplayEn = null, string? SpecialLabelEn = null, string? SpecialExplanationEn = null,
-        string? DuplicateGroupId = null, bool IsDuplicateKeeper = false, int DuplicateGroupCount = 0);
+        string? DuplicateGroupId = null, bool IsDuplicateKeeper = false, int DuplicateGroupCount = 0,
+        string? FolderPath = null);
 
     private sealed record ScopeSnapshot(List<CacheItem> Caches, List<DevItem> Dev,
         List<LargeFileItem> Large, List<OneDriveFileItem> OneDrive, List<InstalledAppItem> Apps, List<OrphanLeftoverItem> Orphans,
@@ -38,7 +39,7 @@ public sealed partial class PurgeStore
                     l.FolderDisplayFr, l.Bytes, l.LastModified, l.Category, l.SpecialLabelFr,
                     l.SpecialExplanationFr, l.IsOneDriveSynced, l.NameEn, l.FolderDisplayEn,
                     l.SpecialLabelEn, l.SpecialExplanationEn, l.DuplicateGroupId,
-                    l.IsDuplicateKeeper, l.DuplicateGroupCount)).ToList()
+                    l.IsDuplicateKeeper, l.DuplicateGroupCount, l.FolderPath)).ToList()
             };
             AppData.Save("scan-cache.json", record);
         }
@@ -60,25 +61,30 @@ public sealed partial class PurgeStore
                 // the last session. Never expose entries from another scope.
                 var items = cache.LargeFiles.Where(d => scope.CanDelete(d.FullPath)
                         && (File.Exists(d.FullPath) || Directory.Exists(d.FullPath)))
-                    .Select(d => new LargeFileItem
-                {
-                    FullPath = d.FullPath,
-                    Name = d.Name,
-                    NameEn = d.NameEn,
-                    FolderDisplay = d.FolderDisplay,
-                    FolderDisplayEn = d.FolderDisplayEn,
-                    Bytes = d.Bytes,
-                    LastModified = d.LastModified,
-                    Category = d.Category,
-                    SpecialLabel = d.SpecialLabel,
-                    SpecialLabelEn = d.SpecialLabelEn,
-                    SpecialExplanation = d.SpecialExplanation,
-                    SpecialExplanationEn = d.SpecialExplanationEn,
-                    IsOneDriveSynced = d.IsOneDriveSynced,
-                    DuplicateGroupId = d.DuplicateGroupId,
-                    IsDuplicateKeeper = d.IsDuplicateKeeper,
-                    DuplicateGroupCount = d.DuplicateGroupCount
-                }).ToList();
+                    .Select(d =>
+                    {
+                        var folder = LargeFileDisplay.RestoreFolderDisplay(d.FolderDisplay, d.FolderDisplayEn, d.FolderPath);
+                        return new LargeFileItem
+                        {
+                            FullPath = d.FullPath,
+                            Name = d.Name,
+                            NameEn = d.NameEn,
+                            FolderDisplay = folder.LabelFr,
+                            FolderDisplayEn = folder.LabelEn,
+                            FolderPath = folder.Path,
+                            Bytes = d.Bytes,
+                            LastModified = d.LastModified,
+                            Category = d.Category,
+                            SpecialLabel = d.SpecialLabel,
+                            SpecialLabelEn = d.SpecialLabelEn ?? LargeFileDisplay.LegacySpecialLabelEn(d.SpecialLabel),
+                            SpecialExplanation = d.SpecialExplanation,
+                            SpecialExplanationEn = d.SpecialExplanationEn,
+                            IsOneDriveSynced = d.IsOneDriveSynced,
+                            DuplicateGroupId = d.DuplicateGroupId,
+                            IsDuplicateKeeper = d.IsDuplicateKeeper,
+                            DuplicateGroupCount = d.DuplicateGroupCount
+                        };
+                    }).ToList();
                 DuplicateAndAiScanner.NormalizeDuplicateGroups(items);
                 if (items.Count == 0) return;
                 LastScan = cache.LastScan;
@@ -110,6 +116,7 @@ public sealed partial class PurgeStore
     private void RestoreScopeSnapshot(string key)
     {
         ClearSelections();
+        _devSelection.Clear();
         CacheItems.Clear(); DevItems.Clear(); LargeFileItems.Clear(); OneDriveItems.Clear(); InstalledApps.Clear();
         OrphanLeftovers.Clear(); CliTools.Clear(); EverythingElseFolders.Clear();
         CachePhase = DevPhase = LargePhase = OneDrivePhase = UninstallPhase = OptimizationPhase = EverythingElsePhase = ScanPhase.NotScanned;
@@ -123,6 +130,7 @@ public sealed partial class PurgeStore
             OneDrivePhase = Done(saved.Phases[3]); UninstallPhase = Done(saved.Phases[4]); OptimizationPhase = Done(saved.Phases[5]);
             EverythingElsePhase = Done(saved.Phases[6]);
             Replace(CacheItems, saved.Caches); Replace(DevItems, saved.Dev); Replace(LargeFileItems, saved.Large);
+            _devSelection.Synchronize(DevItems);
             Replace(OneDriveItems, saved.OneDrive); Replace(InstalledApps, saved.Apps); Replace(OrphanLeftovers, saved.Orphans); Replace(CliTools, saved.Cli);
             Replace(EverythingElseFolders, saved.Folders);
             LastScan = new[] { CachePhase, DevPhase, LargePhase, OneDrivePhase, UninstallPhase, OptimizationPhase, EverythingElsePhase }
@@ -143,7 +151,7 @@ public sealed partial class PurgeStore
     private void ClearSelections()
     {
         foreach (var item in CacheItems) item.IsSelected = false;
-        foreach (var item in DevItems) item.IsSelected = false;
+        _devSelection.SelectAll(DevItems, false);
         foreach (var item in LargeFileItems) item.IsSelected = false;
         foreach (var item in OneDriveItems) item.IsSelected = false;
         foreach (var item in InstalledApps)

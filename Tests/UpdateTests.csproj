@@ -33,6 +33,10 @@
     <Compile Include="..\Models\Safety.cs" Link="Models\Safety.cs" />
     <Compile Include="..\Models\OptimizationGrouping.cs" Link="Models\OptimizationGrouping.cs" />
     <Compile Include="..\Models\UninstallLeftoverRules.cs" Link="Models\UninstallLeftoverRules.cs" />
+    <Compile Include="..\Models\LargeFileCategory.cs" Link="Models\LargeFileCategory.cs" />
+    <Compile Include="..\Models\LargeFileDisplay.cs" Link="Models\LargeFileDisplay.cs" />
+    <Compile Include="..\Models\DevSelection.cs" Link="Models\DevSelection.cs" />
+    <Compile Include="..\Models\DevGroups.cs" Link="Models\DevGroups.cs" />
     <Compile Include="..\Models\CleanupMode.cs" Link="Models\CleanupMode.cs" />
     <Compile Include="..\Services\DevCatalogRules.cs" Link="Services\DevCatalogRules.cs" />
     <Compile Include="..\Services\PermanentPolicy.cs" Link="Services\PermanentPolicy.cs" />

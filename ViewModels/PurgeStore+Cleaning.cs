@@ -70,7 +70,7 @@ public sealed partial class PurgeStore
 
     public Task<CleanOutcome?> CleanSelectedDevAsync()
     {
-        var selected = DevItems.Where(i => i.IsSelected).ToList();
+        var selected = SelectedDevItems.ToList();
         var worktrees = selected.Where(i => i.Section == DevSectionKind.OrphanWorktree)
             .SelectMany(i => i.Paths).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return RunCleanAsync([], selected.SelectMany(i => i.Paths.Select(path => (i.Title, path))).ToList(),

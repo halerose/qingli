@@ -1,26 +1,8 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Media;
-using PurgeWin.Theme;
 using PurgeWin.Utilities;
 
 namespace PurgeWin.Models;
-
-public enum LargeFileCategory
-{
-    All,
-    Video,
-    Audio,
-    Image,
-    Archive,
-    Document,
-    DiskImage,
-    VirtualMachine,
-    AiModel,
-    Duplicate,
-    OneDrive,
-    Other,
-}
 
 /// Purge for Windows: a personal file, VM bundle, disk image, unfinished
 /// download, or local AI model weight found by Large Files.
@@ -34,13 +16,23 @@ public sealed partial class LargeFileItem : ObservableObject
     public required string Name { get => NameEn is { } english ? Loc.T(_nameFr, english) : _nameFr; init => _nameFr = value; }
     public string NameFr => _nameFr;
     public string? NameEn { get; init; }
-    public required string FolderDisplay { get => Loc.T(_folderFr, FolderDisplayEn ?? _folderFr); init => _folderFr = value; }
+    public required string FolderDisplay { get => LargeFileDisplay.WithPath(Loc.T(_folderFr, FolderDisplayEn ?? _folderFr), FolderPath); init => _folderFr = value; }
     public string FolderDisplayFr => _folderFr;
     public string? FolderDisplayEn { get; init; }
+    public string? FolderPath { get; init; }
     public required long Bytes { get; init; }
     public required DateTime LastModified { get; init; }
     public required LargeFileCategory Category { get; init; }
-    public string? SpecialLabel { get => _specialLabelFr is null ? null : Loc.T(_specialLabelFr, SpecialLabelEn ?? _specialLabelFr); init => _specialLabelFr = value; }
+    public string? SpecialLabel
+    {
+        get
+        {
+            if (_specialLabelFr is null) return null;
+            var english = SpecialLabelEn ?? LargeFileDisplay.LegacySpecialLabelEn(_specialLabelFr);
+            return english is null ? _specialLabelFr : Loc.T(_specialLabelFr, english);
+        }
+        init => _specialLabelFr = value;
+    }
     public string? SpecialLabelFr => _specialLabelFr;
     public string? SpecialLabelEn { get; init; }
     public string? SpecialExplanation { get => _specialExplanationFr is null ? null : Loc.T(_specialExplanationFr, SpecialExplanationEn ?? _specialExplanationFr); init => _specialExplanationFr = value; }
@@ -60,12 +52,16 @@ public sealed partial class LargeFileItem : ObservableObject
     private void RefreshDuplicateBadge()
     {
         OnPropertyChanged(nameof(IsDuplicate));
+        OnPropertyChanged(nameof(IsDuplicateWarning));
         OnPropertyChanged(nameof(BadgeText));
-        OnPropertyChanged(nameof(BadgeBgBrush));
-        OnPropertyChanged(nameof(BadgeFgBrush));
+        OnPropertyChanged(nameof(DuplicateBadgeVisibility));
+        OnPropertyChanged(nameof(NeutralBadgeVisibility));
     }
 
     public bool IsDuplicate => !string.IsNullOrEmpty(DuplicateGroupId);
+    public bool IsDuplicateWarning => IsDuplicate && !IsDuplicateKeeper;
+    public Visibility DuplicateBadgeVisibility => IsDuplicateWarning ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility NeutralBadgeVisibility => IsDuplicateWarning ? Visibility.Collapsed : Visibility.Visible;
     public string SizeText => ByteFormatter.Format(Bytes);
     public string AgeText => Loc.T("Modifié ", "Modified ") + RelativeDate.Format(LastModified);
     public string Subtitle => $"{FolderDisplay} · {AgeText}";
@@ -84,15 +80,14 @@ public sealed partial class LargeFileItem : ObservableObject
         }
     }
 
-    public Brush BadgeBgBrush => ThemeBrushes.Get(
-        IsDuplicate && !IsDuplicateKeeper ? "StatusCheckFill" :
-        IsOneDriveSynced ? "StatusSafeFill" : "FillSecondary");
-
-    public Brush BadgeFgBrush => ThemeBrushes.Get(
-        IsDuplicate && !IsDuplicateKeeper ? "StatusCheckText" :
-        IsOneDriveSynced ? "StatusSafeText" : "TextSecondary");
-
     public Visibility CloudActionVisibility => IsOneDriveSynced ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SpecialExplanationVisibility => string.IsNullOrWhiteSpace(SpecialExplanation) ? Visibility.Collapsed : Visibility.Visible;
+    public string SelectLabel => Loc.Format($"Sélectionner {Name}", $"Select {Name}");
+    public string RevealHint => Loc.T("Afficher dans l'Explorateur", "Show in File Explorer");
+    public string CloudActionLabel => Loc.T("OneDrive", "OneDrive");
+    public string CloudActionHint => Loc.T(
+        "Passer en ligne uniquement (libère l'espace sur ce PC sans supprimer de OneDrive)",
+        "Make online-only (frees disk space on this PC without deleting from OneDrive)");
 
     public void RefreshLocalizedText()
     {
@@ -100,10 +95,15 @@ public sealed partial class LargeFileItem : ObservableObject
         OnPropertyChanged(nameof(FolderDisplay));
         OnPropertyChanged(nameof(SpecialLabel));
         OnPropertyChanged(nameof(SpecialExplanation));
+        OnPropertyChanged(nameof(SpecialExplanationVisibility));
         OnPropertyChanged(nameof(AgeText));
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(BadgeText));
         OnPropertyChanged(nameof(SizeText));
+        OnPropertyChanged(nameof(SelectLabel));
+        OnPropertyChanged(nameof(RevealHint));
+        OnPropertyChanged(nameof(CloudActionLabel));
+        OnPropertyChanged(nameof(CloudActionHint));
     }
 
     public string Glyph => Category switch
@@ -119,18 +119,5 @@ public sealed partial class LargeFileItem : ObservableObject
         _ => "\uE7C3",
     };
 
-    public static string CategoryDisplay(LargeFileCategory cat) => cat switch
-    {
-        LargeFileCategory.Video => Loc.T("Vidéo", "Video"),
-        LargeFileCategory.Audio => "Audio",
-        LargeFileCategory.Image => "Image",
-        LargeFileCategory.Archive => "Archive",
-        LargeFileCategory.Document => "Document",
-        LargeFileCategory.DiskImage => Loc.T("Image disque", "Disk image"),
-        LargeFileCategory.VirtualMachine => Loc.T("Machine virtuelle", "Virtual machine"),
-        LargeFileCategory.AiModel => Loc.T("Modèle IA", "AI model"),
-        LargeFileCategory.Duplicate => Loc.T("Doublon", "Duplicate"),
-        LargeFileCategory.OneDrive => "OneDrive",
-        _ => Loc.T("Autre", "Other"),
-    };
+    public static string CategoryDisplay(LargeFileCategory cat) => LargeFileCategoryText.Display(cat);
 }

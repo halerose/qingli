@@ -14,6 +14,29 @@
     </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>
 
+  <ControlTemplate x:Key="LiquidSegmentButtonTemplate" TargetType="Button">
+    <Grid Background="Transparent">
+      <VisualStateManager.VisualStateGroups>
+        <VisualStateGroup x:Name="CommonStates">
+          <VisualState x:Name="Normal"/>
+          <VisualState x:Name="PointerOver"/>
+          <VisualState x:Name="Pressed"/>
+          <VisualState x:Name="Disabled">
+            <VisualState.Setters>
+              <Setter Target="ContentPresenter.Opacity" Value="0.45"/>
+            </VisualState.Setters>
+          </VisualState>
+        </VisualStateGroup>
+      </VisualStateManager.VisualStateGroups>
+      <ContentPresenter x:Name="ContentPresenter" Content="{TemplateBinding Content}"
+                        ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}"
+                        Foreground="{TemplateBinding Foreground}"
+                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                        AutomationProperties.AccessibilityView="Raw"/>
+    </Grid>
+  </ControlTemplate>
+
   <Style x:Key="SidebarNavigationButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
     <Setter Property="c:LiquidMotion.Animate" Value="True"/>
     <Setter Property="HorizontalAlignment" Value="Stretch"/>
@@ -51,6 +74,7 @@
   </Style>
 
   <Style x:Key="LiquidSegmentButton" TargetType="Button" BasedOn="{StaticResource SidebarNavigationButton}">
+    <Setter Property="Template" Value="{StaticResource LiquidSegmentButtonTemplate}"/>
     <Setter Property="HorizontalAlignment" Value="Left"/>
     <Setter Property="HorizontalContentAlignment" Value="Center"/>
     <Setter Property="Foreground" Value="{ThemeResource TextPrimary}"/>
