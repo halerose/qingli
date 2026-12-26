@@ -32,4 +32,7 @@ N/A
 - [ ] 已同步更新对应文档，用户可感知的改动已补充 `docs/releases/next.md` 等 / Relevant docs are updated (user-visible changes added to `docs/releases/next.md`, etc.)
 - [ ] 未擅自改动正式版本号 / No unsolicited version bump
 - [ ] 未包含任何本地 AI 规则文件（`AGENTS.md`、`CLAUDE.md`、`.commandcode/` 等） / No local AI rule files are committed (`AGENTS.md`, `CLAUDE.md`, `.commandcode/`, etc.)
-- [ ] 涉及 UI 或清理逻辑时，颜色与状态保持 1:1 对应并遵守安全红线 / UI and cleanup changes keep a 1:1 color-to-state mapping and follow the safety red lines
+- [ ] 清理或回收站相关改动默认移入回收站，任何不可逆删除（永久清空、跳过回收站）都需要用户明确确认 / Cleanup and recycle-bin changes default to the recycle bin, and any irreversible deletion (permanent clearing, bypassing the recycle bin) requires explicit user confirmation
+- [ ] 清理范围严格限定在允许列表与保护路径内，不会删除受保护的应用数据、已注册的 Git worktrees 或用户配置 / Cleanup scope stays strictly within allowlists and protected paths, without deleting protected app data, registered Git worktrees, or user configuration
+- [ ] 磁盘选择范围不会越界：断连磁盘不会隐式回退为“所有磁盘”，晚到的扫描结果不会覆盖当前范围或选择（参见 `docs/DISKS-AND-RECYCLE-BIN.md`） / Disk selection stays in bounds: disconnected disks never implicitly fall back to “all disks”, and late scan results never overwrite the current scope or selection (see `docs/DISKS-AND-RECYCLE-BIN.md`)
+- [ ] 涉及 UI 或清理状态时，颜色与状态文字严格保持 1:1 对应 / UI and cleanup states keep a strict 1:1 mapping between color and status text
