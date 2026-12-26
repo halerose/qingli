@@ -13,6 +13,7 @@ public enum LiquidKind { Segment, Navigation }
 /// A single selection surface in the same scrolling space as the controls it follows.
 public sealed partial class LiquidSelection : UserControl
 {
+    internal const double PointerReflectionOpacity = .65;
     private FrameworkElement? _target;
     private Rect _from, _current, _end;
     private (double Stretch, double Shift, double Extra) _shape, _initialShape;
@@ -31,18 +32,41 @@ public sealed partial class LiquidSelection : UserControl
         _curves = Outline.Segments.Cast<BezierSegment>().ToArray();
         Loaded += OnLoaded;
         SizeChanged += (_, _) => Align(false);
-        Unloaded += (_, _) =>
-        {
-            TrackItems(null);
-            ResetSurface();
-        };
+        Unloaded += OnUnloaded;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        LayoutUpdated -= OnLayoutUpdated;
+        LayoutUpdated += OnLayoutUpdated;
         Marker.Style = (Style)Resources[Kind == LiquidKind.Navigation ? "NavigationLens" : "SegmentLens"];
         Align(false);
     }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        LayoutUpdated -= OnLayoutUpdated;
+        TrackItems(null);
+        TrackScroll(null);
+        ResetSurface();
+    }
+
+    private void OnLayoutUpdated(object? sender, object e)
+    {
+        if (!IsLoaded || _target is not { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 }) return;
+        var p = _target.TransformToVisual(this).TransformPoint(default);
+        var box = new Rect(p.X, p.Y, _target.ActualWidth, _target.ActualHeight);
+        if (SameRect(box, _end)) return;
+        Align(false);
+    }
+
+    private static bool SameRect(Rect a, Rect b) =>
+        Math.Abs(a.X - b.X) < 0.25 && Math.Abs(a.Y - b.Y) < 0.25
+        && Math.Abs(a.Width - b.Width) < 0.25 && Math.Abs(a.Height - b.Height) < 0.25;
+
+#if PURGE_UX_TEST
+    internal bool TestMoving => _moving;
+#endif
 
     private void FollowPointer(object sender, PointerRoutedEventArgs args)
     {
@@ -50,7 +74,7 @@ public sealed partial class LiquidSelection : UserControl
         var point = args.GetCurrentPoint(_target).Position;
         Light.Center = Light.GradientOrigin = new Point(
             Math.Clamp(point.X / _end.Width, 0, 1), Math.Clamp(point.Y / _end.Height, 0, 1));
-        Reflection.Opacity = .65;
+        Reflection.Opacity = PointerReflectionOpacity;
     }
 
     private void ClearReflection(object sender, PointerRoutedEventArgs args) => Reflection.Opacity = 0;
@@ -76,6 +100,7 @@ public sealed partial class LiquidSelection : UserControl
         _target = target;
         if (target == null)
         {
+            TrackScroll(null);
             ResetSurface();
             return;
         }
@@ -101,20 +126,84 @@ public sealed partial class LiquidSelection : UserControl
     private void Align(bool animate)
     {
         if (!IsLoaded || _target is not { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 }) return;
-        TrackItems(VisualTreeHelper.GetParent(_target) as Panel);
+        TrackScroll(_target);
+        TrackItems(VisualTreeHelper.GetParent(this) as Panel);
         var p = _target.TransformToVisual(this).TransformPoint(default);
-        Move(new Rect(p.X, p.Y, _target.ActualWidth, _target.ActualHeight), animate);
+        var box = new Rect(p.X, p.Y, _target.ActualWidth, _target.ActualHeight);
+        Move(box, animate);
+        ApplyClip(_current);
+    }
+
+    private void ApplyClip(Rect presented)
+    {
+        if (_target is null || _scroll is null || presented.Width <= 0 || presented.Height <= 0)
+        {
+            Marker.Clip = null;
+            Marker.Visibility = Visibility.Visible;
+            return;
+        }
+        double viewWidth = _scroll.ViewportWidth > 0 ? _scroll.ViewportWidth : _scroll.ActualWidth;
+        double viewHeight = _scroll.ViewportHeight > 0 ? _scroll.ViewportHeight : _scroll.ActualHeight;
+        if (viewWidth <= 0 || viewHeight <= 0)
+        {
+            Marker.Clip = null;
+            Marker.Visibility = Visibility.Visible;
+            return;
+        }
+        var viewport = _scroll.TransformToVisual(this).TransformBounds(new Rect(0, 0, viewWidth, viewHeight));
+        double left = Math.Max(presented.X, viewport.X);
+        double top = Math.Max(presented.Y, viewport.Y);
+        double right = Math.Min(presented.X + presented.Width, viewport.X + viewport.Width);
+        double bottom = Math.Min(presented.Y + presented.Height, viewport.Y + viewport.Height);
+        if (right <= left + 0.01 || bottom <= top + 0.01)
+        {
+            Marker.Clip = null;
+            Marker.Visibility = Visibility.Collapsed;
+            return;
+        }
+        Marker.Visibility = Visibility.Visible;
+        if (left <= presented.X + 0.01 && top <= presented.Y + 0.01
+            && right >= presented.X + presented.Width - 0.01
+            && bottom >= presented.Y + presented.Height - 0.01)
+        {
+            Marker.Clip = null;
+            return;
+        }
+        // The marker is translated and scaled from its layout bounds to the
+        // presented rectangle, so convert the visible screen rect into local
+        // marker coordinates before clipping.
+        double scaleX = Marker.Width > 0 ? presented.Width / Marker.Width : 1;
+        double scaleY = Marker.Height > 0 ? presented.Height / Marker.Height : 1;
+        if (scaleX <= 0 || scaleY <= 0)
+        {
+            Marker.Clip = null;
+            return;
+        }
+        Marker.Clip = new RectangleGeometry
+        {
+            Rect = new Rect((left - presented.X) / scaleX, (top - presented.Y) / scaleY,
+                (right - left) / scaleX, (bottom - top) / scaleY)
+        };
     }
 
     private void Move(Rect box, bool animate)
     {
-        if (_end.Equals(box)) return;
+        if (SameRect(box, _end)) return;
         _end = box;
         Marker.Width = box.Width;
         Marker.Height = box.Height;
         Marker.CornerRadius = new CornerRadius(Math.Min(box.Width, box.Height) / 2);
         // A count or font-weight change can resize a tab during the transfer.
-        if (_moving && !animate) return;
+        if (_moving && !animate)
+        {
+            // Keep scrolling and layout changes continuous by restarting from
+            // the rectangle currently on screen toward the moved target.
+            _from = _current;
+            _initialShape = _shape;
+            _start = Stopwatch.GetTimestamp();
+            Place(_current);
+            return;
+        }
         _from = _current;
         _initialShape = _shape;
         if (!animate || _from.Width == 0 || !LiquidMotion.Enabled)
@@ -140,9 +229,14 @@ public sealed partial class LiquidSelection : UserControl
         if (!_moving) return;
         double duration = Kind == LiquidKind.Navigation ? 360 : 440;
         double t = Stopwatch.GetElapsedTime(_start).TotalMilliseconds / duration;
-        if (t >= 1 || !LiquidMotion.Enabled) Settle();
-        else if (Kind == LiquidKind.Navigation) Glide(t);
+        if (t >= 1 || !LiquidMotion.Enabled)
+        {
+            Settle();
+            return;
+        }
+        if (Kind == LiquidKind.Navigation) Glide(t);
         else Morph(t);
+        ApplyClip(_current);
     }
 
     private void Stop()
@@ -158,6 +252,8 @@ public sealed partial class LiquidSelection : UserControl
         _current = _end = default;
         Reflection.Opacity = 0;
         Transfer.Visibility = Visibility.Collapsed;
+        Marker.Clip = null;
+        Marker.Visibility = Visibility.Visible;
         Marker.Opacity = 0;
     }
 
@@ -167,6 +263,7 @@ public sealed partial class LiquidSelection : UserControl
         Transfer.Visibility = Visibility.Collapsed;
         Place(_end);
         Marker.Opacity = 1;
+        ApplyClip(_end);
     }
 
     private void Place(Rect box)

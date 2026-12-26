@@ -38,7 +38,7 @@ public sealed partial class MainWindow : Window
         RootGrid.Unloaded += OnMotionSettingsUnloaded;
         Closed += (_, _) => Controls.LiquidMotion.PrepareForWindowClose();
         ConfigureWindow();
-        Controls.LiquidMenu.Connect(BtnOpenRecycleBin, TrashMenu, TrashScopeLabel);
+        Controls.LiquidMenu.Connect(NavMore, MoreMenu, MoreOptimizationItem);
 
         store.RefreshDisk();
         store.PropertyChanged += OnStoreChanged;
@@ -59,7 +59,6 @@ public sealed partial class MainWindow : Window
         CleanupProgress.SetProgress(store.ActiveClean);
         SyncSidebarTexts();
         UpdateActiveTabUI();
-        UpdateTrashSummary();
         UpdateBadges();
         InitializeUpdateDetection();
 
@@ -188,9 +187,7 @@ public sealed partial class MainWindow : Window
 
     private void OnThemeUpdated()
     {
-        bool dark = ThemeBrushes.IsDarkTheme(RootGrid);
-        ApplyTrashMenuAppearance();
-        IconThemeToggle.Glyph = dark ? "\uE706" : "\uE708"; // Sun in dark mode, Moon in light mode
+        ApplyMoreMenuAppearance();
         UpdateActiveTabUI();
     }
 
@@ -198,29 +195,17 @@ public sealed partial class MainWindow : Window
     {
         TxtPrereleaseBadge.Text = Loc.T("BETA", "BETA");
         AutomationProperties.SetName(TxtPrereleaseBadge, TxtPrereleaseBadge.Text);
-        TxtLangBadge.Text = Loc.CurrentLanguage switch { "zh" => "中文", "fr" => "FR", _ => "EN" };
-        var switchLanguage = Loc.T("Passer en anglais", "Switch to Simplified Chinese", "切换为法语");
-        ToolTipService.SetToolTip(BtnThemeToggle, Loc.T("Changer le thème clair ou sombre", "Switch between light and dark themes"));
-        ToolTipService.SetToolTip(BtnLangToggle, switchLanguage);
-        ToolTipService.SetToolTip(BtnOpenRecycleBin, Loc.T("Gérer la Corbeille Windows", "Manage Windows Recycle Bin"));
-        AutomationProperties.SetName(BtnThemeToggle, Loc.T("Changer de thème", "Change theme"));
-        AutomationProperties.SetName(BtnLangToggle, switchLanguage);
-        AutomationProperties.SetName(BtnOpenRecycleBin, Loc.T("Gérer la Corbeille Windows", "Manage Windows Recycle Bin"));
-        TxtNavOverview.Text = Loc.T("Vue d'ensemble", "Overview");
+        TxtNavOverview.Text = Loc.T("Nettoyer", "Clean");
         TxtNavDiskMap.Text = Loc.T("Carte du disque", "Disk Map");
-        AutomationProperties.SetName(NavDiskMap, TxtNavDiskMap.Text);
-        TxtSecClean.Text = Loc.T("Nettoyer", "Clean");
-        TxtNavCaches.Text = Loc.T("Caches d'apps", "App Caches");
-        TxtNavDev.Text = Loc.T("Outils de dev", "Dev Tools");
-        TxtSecReview.Text = Loc.T("Vérifier", "Review");
-        TxtNavLarge.Text = Loc.T("Fichiers volumineux", "Large Files");
-        TxtNavOneDrive.Text = "OneDrive";
-        NavOneDrive.Visibility = PurgeStore.Shared.IsOneDriveAvailable ? Visibility.Visible : Visibility.Collapsed;
-        TxtNavUninstall.Text = Loc.T("Désinstalleur", "Uninstaller");
-        TxtNavOptimization.Text = Loc.T("Optimisation", "Optimization");
         TxtNavSettings.Text = Loc.T("Réglages", "Settings");
-        TxtNavAbout.Text = Loc.T("À propos", "About");
-        UpdateTrashSummary();
+        TxtNavMore.Text = Loc.T("Plus", "More");
+        TxtBackToClean.Text = Loc.T("Retour au nettoyage", "Back to Clean");
+        TxtBreadcrumbRoot.Text = Loc.T("Nettoyer", "Clean");
+        AutomationProperties.SetName(NavOverview, TxtNavOverview.Text);
+        AutomationProperties.SetName(NavDiskMap, TxtNavDiskMap.Text);
+        AutomationProperties.SetName(NavSettings, TxtNavSettings.Text);
+        AutomationProperties.SetName(BtnBackToClean, TxtBackToClean.Text);
+        SyncMoreMenuTexts();
         UpdateBadges();
         UpdateLogoCleaningState();
         CleanupProgress.RefreshProgress();
@@ -242,8 +227,6 @@ public sealed partial class MainWindow : Window
             UpdateActiveTabUI();
             RefreshUpdateUI();
         }
-        else if (e.PropertyName is nameof(PurgeStore.TrashBytes) or nameof(PurgeStore.TrashItemCount))
-            UpdateTrashSummary();
         else if (e.PropertyName is nameof(PurgeStore.CacheBytes) or nameof(PurgeStore.DevBytes)
                  or nameof(PurgeStore.LargeFileBytes) or nameof(PurgeStore.OneDriveLocalBytes)
                  or nameof(PurgeStore.LeftoverBytes) or nameof(PurgeStore.InstalledAppBytes)
@@ -258,25 +241,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void UpdateTrashSummary()
-    {
-        var bytes = PurgeStore.Shared.TrashBytes;
-        TxtTrashSummary.Text = bytes > 0
-            ? Loc.Format($"Corbeille · {ByteFormatter.Format(bytes)}", $"Recycle Bin · {ByteFormatter.Format(bytes)}")
-            : PurgeStore.Shared.TrashItemCount > 0 ? Loc.Format($"Corbeille · {PurgeStore.Shared.TrashItemCount} éléments", $"Recycle Bin · {PurgeStore.Shared.TrashItemCount} items")
-            : Loc.T("Corbeille · vide", "Recycle Bin · empty");
-    }
-
     private void UpdateBadges()
     {
         var s = PurgeStore.Shared;
-        TxtAppCachesBadge.Text = s.CacheBytes > 0 ? ByteFormatter.Format(s.CacheBytes) : "";
-        TxtDevToolsBadge.Text = s.DevBytes > 0 ? ByteFormatter.Format(s.DevBytes) : "";
-        TxtLargeFilesBadge.Text = s.LargeFileBytes > 0 ? ByteFormatter.Format(s.LargeFileBytes) : "";
-        TxtOneDriveBadge.Text = s.OneDriveLocalBytes > 0 ? ByteFormatter.Format(s.OneDriveLocalBytes) : "";
-        long uninstTotal = s.InstalledAppBytes + s.LeftoverBytes;
-        TxtUninstallBadge.Text = uninstTotal > 0 ? ByteFormatter.Format(uninstTotal) : "";
-        TxtOptimizationBadge.Text = s.EnabledStartupCount > 0 ? s.EnabledStartupCount.ToString() : "";
         _trayIcon?.UpdateTooltip(Loc.Format(
             $"Purge · {ByteFormatter.Format(s.DiskFree)} libres",
             $"Purge · {ByteFormatter.Format(s.DiskFree)} free"));
@@ -287,34 +254,71 @@ public sealed partial class MainWindow : Window
         var store = PurgeStore.Shared;
         var tab = store.SelectedTab;
         OverviewBackdrop.Visibility = tab == AppTab.Overview ? Visibility.Visible : Visibility.Collapsed;
-        (UIElement Page, Button Nav) active = tab switch
+        UIElement page = tab switch
         {
-            AppTab.DiskMap => (_everythingElseView ??= new(), NavDiskMap),
-            AppTab.AppCaches => (_appCachesView ??= new(), NavAppCaches),
-            AppTab.DevTools => (_devToolsView ??= new(), NavDevTools),
-            AppTab.LargeFiles => (_largeFilesView ??= new(), NavLargeFiles),
-            AppTab.OneDrive => (_oneDriveView ??= new(), NavOneDrive),
-            AppTab.Uninstaller => (_uninstallerView ??= new(), NavUninstaller),
-            AppTab.Optimization => (_optimizationView ??= new(), NavOptimization),
-            AppTab.Settings => (_settingsView ??= new(), NavSettings),
-            AppTab.About => (_aboutView ??= new(), NavAbout),
-            _ => (_overviewView ??= new(), NavOverview)
+            AppTab.DiskMap => _everythingElseView ??= new(),
+            AppTab.AppCaches => _appCachesView ??= new(),
+            AppTab.DevTools => _devToolsView ??= new(),
+            AppTab.LargeFiles => _largeFilesView ??= new(),
+            AppTab.OneDrive => _oneDriveView ??= new(),
+            AppTab.Uninstaller => _uninstallerView ??= new(),
+            AppTab.Optimization => _optimizationView ??= new(),
+            AppTab.Settings => _settingsView ??= new(),
+            AppTab.About => _aboutView ??= new(),
+            _ => _overviewView ??= new()
         };
-        if (DetailHost.Children.Count != 1 || !ReferenceEquals(DetailHost.Children[0], active.Page))
+        if (DetailHost.Children.Count != 1 || !ReferenceEquals(DetailHost.Children[0], page))
         {
             DetailHost.Children.Clear();
-            DetailHost.Children.Add(active.Page);
+            DetailHost.Children.Add(page);
         }
 
-        NavSelection.Select(active.Nav);
-        UpdateNavLabels(active.Nav);
+        UpdateSubpageBar(tab);
+        Button nav = tab switch
+        {
+            AppTab.DiskMap => NavDiskMap,
+            AppTab.Settings => NavSettings,
+            AppTab.Optimization or AppTab.About => NavMore,
+            _ => NavOverview
+        };
+        NavSelection.Select(nav);
+        UpdateNavLabels(nav);
     }
+
+    private void UpdateSubpageBar(AppTab tab)
+    {
+        bool subpage = tab is AppTab.AppCaches or AppTab.DevTools or AppTab.LargeFiles or AppTab.OneDrive or AppTab.Uninstaller;
+        CleanSubpageBar.Visibility = subpage ? Visibility.Visible : Visibility.Collapsed;
+        TxtBreadcrumbRoot.Text = Loc.T("Nettoyer", "Clean");
+        TxtSubpageCategory.Text = SubpageCategoryTitle(tab);
+        AutomationProperties.SetName(BtnBackToClean, TxtBackToClean.Text);
+        if (subpage) AutomationProperties.SetName(SubpageBreadcrumb, $"{TxtBreadcrumbRoot.Text} / {TxtSubpageCategory.Text}");
+    }
+
+    private static string SubpageCategoryTitle(AppTab tab) => tab switch
+    {
+        AppTab.AppCaches => Loc.T("Caches d'applications", "App Caches"),
+        AppTab.DevTools => Loc.T("Outils de dev", "Dev Tools"),
+        AppTab.LargeFiles => Loc.T("Fichiers volumineux", "Large Files"),
+        AppTab.OneDrive => "OneDrive",
+        AppTab.Uninstaller => Loc.T("Désinstalleur", "Uninstaller"),
+        _ => ""
+    };
 
     private void UpdateNavLabels(Button selected)
     {
         var title = ThemeBrushes.Get(RootGrid, "OverviewInk");
         var glyph = ThemeBrushes.Get(RootGrid, "OverviewMuted");
-        foreach (var button in NavItems.Children.OfType<Button>())
+        var context = PurgeStore.Shared.SelectedTab switch
+        {
+            AppTab.Optimization => Loc.T("Optimisation & Démarrage", "Optimization & Startup"),
+            AppTab.About => Loc.T("À propos", "About"),
+            _ => ""
+        };
+        TxtNavMoreSub.Text = context;
+        TxtNavMoreSub.Visibility = context.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetName(NavMore, context.Length > 0 ? $"{TxtNavMore.Text} · {context}" : TxtNavMore.Text);
+        foreach (var button in new[] { NavOverview, NavDiskMap, NavSettings, NavMore })
         {
             if (button.Content is not Grid row) continue;
             bool active = button == selected;
@@ -324,36 +328,23 @@ public sealed partial class MainWindow : Window
                     icon.Foreground = active ? NavSelection.Foreground : glyph;
                 else if (child is TextBlock label)
                 {
-                    bool badge = Grid.GetColumn(label) == 2;
-                    label.Foreground = active ? NavSelection.Foreground : badge ? glyph : title;
-                    if (!badge) label.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Medium;
+                    if (ReferenceEquals(label, TxtNavMoreSub))
+                    {
+                        label.Foreground = active ? NavSelection.Foreground : glyph;
+                        continue;
+                    }
+                    label.Foreground = active ? NavSelection.Foreground : title;
+                    label.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Medium;
                 }
             }
         }
     }
 
-    private void BtnThemeToggle_Click(object sender, RoutedEventArgs e)
-    {
-        bool currentlyDark = ThemeBrushes.IsDarkTheme(RootGrid);
-        PurgeStore.Shared.SetAppearance(currentlyDark ? "light" : "dark");
-    }
-
-    private void BtnLangToggle_Click(object sender, RoutedEventArgs e) =>
-        PurgeStore.Shared.SetLanguage(Loc.CurrentLanguage switch { "fr" => "en", "en" => "zh", _ => "fr" });
-
-    private void BtnOpenRecycleBin_Click(object sender, RoutedEventArgs e)
-    {
-        // The native flyout exposes open, restore and empty actions.
-    }
+    private void BtnBackToClean_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.Overview;
 
     private void NavOverview_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.Overview;
     private void NavDiskMap_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.DiskMap;
-    private void NavAppCaches_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.AppCaches;
-    private void NavDevTools_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.DevTools;
-    private void NavLargeFiles_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.LargeFiles;
-    private void NavOneDrive_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.OneDrive;
-    private void NavUninstaller_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.Uninstaller;
-    private void NavOptimization_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.Optimization;
     private void NavSettings_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.Settings;
-    private void NavAbout_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.About;
+    private void OnMoreOptimization(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.Optimization;
+    private void OnMoreAbout(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.About;
 }

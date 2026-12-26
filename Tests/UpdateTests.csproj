@@ -17,6 +17,8 @@
     <Compile Include="..\Services\FolderSizing.cs" Link="Services\FolderSizing.cs" />
     <Compile Include="..\Services\CleanupEstimate.cs" Link="Services\CleanupEstimate.cs" />
     <Compile Include="..\Services\ScopeSession.cs" Link="Services\ScopeSession.cs" />
+    <Compile Include="..\Services\CleanScanState.cs" Link="Services\CleanScanState.cs" />
+    <Compile Include="..\Services\ScopeSnapshotCache.cs" Link="Services\ScopeSnapshotCache.cs" />
     <Compile Include="..\Services\RunningAppDetector.cs" Link="Services\RunningAppDetector.cs" />
     <Compile Include="..\Services\CleanProgress.cs" Link="Services\CleanProgress.cs" />
     <Compile Include="..\Services\PathExpander.cs" Link="Services\PathExpander.cs" />

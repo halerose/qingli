@@ -32,8 +32,8 @@ public sealed partial class PurgeStore
     public int SelectedOneDriveLocalCount => OneDriveItems.Count(i => i.IsSelected && i.CanEvictLocalCopy);
     public long SelectedOneDriveLocalBytes => OneDriveItems.Where(i => i.IsSelected && i.CanEvictLocalCopy).Sum(i => i.Bytes);
 
-    public string OneDriveSubtitle => OneDriveItems.Count == 0
-        ? EmptyScanText(OneDrivePhase)
+    public string OneDriveSubtitle => !CanViewCleanCategory(CleanCategory.OneDrive) || OneDriveItems.Count == 0
+        ? CategoryStatusText(CleanCategory.OneDrive)
         : Loc.Format(
             $"{OneDriveItems.Count} fichiers · {ByteFormatter.Format(OneDriveLocalBytes)} sur ce PC · {ByteFormatter.Format(OneDriveCloudOnlyBytes)} en ligne",
             $"{OneDriveItems.Count} files · {ByteFormatter.Format(OneDriveLocalBytes)} on this PC · {ByteFormatter.Format(OneDriveCloudOnlyBytes)} online-only");
@@ -44,8 +44,8 @@ public sealed partial class PurgeStore
             $"{SelectedOneDriveCount} sélectionné{(SelectedOneDriveCount > 1 ? "s" : "")} ({ByteFormatter.Format(SelectedOneDriveBytes)})",
             $"{SelectedOneDriveCount} selected ({ByteFormatter.Format(SelectedOneDriveBytes)})");
 
-    public Task ScanOneDriveAsync() => RunScanAsync("OneDrive", p => OneDrivePhase = p,
-        c => OneDriveScanner.ScanAsync(c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), c.Scope.Roots, c.Token),
+    public Task ScanOneDriveAsync() => RunScanAsync("OneDrive", CleanCategory.OneDrive, p => OneDrivePhase = p,
+        (c, _) => OneDriveScanner.ScanAsync(c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), c.Scope.Roots, c.Token),
         items => Replace(OneDriveItems, items, item => item.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(OneDriveFileItem.IsSelected) or nameof(OneDriveFileItem.SyncState))
@@ -110,7 +110,7 @@ public sealed partial class PurgeStore
 
     public bool EvictOneDriveItem(OneDriveFileItem item)
     {
-        if (!CanClean || !item.CanEvictLocalCopy || !CreateScope().CanDelete(item.FullPath)) return false;
+        if (!CanRunClean || !item.CanEvictLocalCopy || !CreateScope().CanDelete(item.FullPath)) return false;
         var ok = OneDriveScanner.EvictLocalCopy(item.FullPath);
         if (ok)
         {
@@ -124,7 +124,7 @@ public sealed partial class PurgeStore
 
     public async Task<int> EvictSelectedOneDriveAsync()
     {
-        if (!CanClean) return 0;
+        if (!CanRunClean) return 0;
         var scope = CreateScope();
         var targets = OneDriveItems.Where(i => i.IsSelected && i.CanEvictLocalCopy && scope.CanDelete(i.FullPath)).ToList();
         if (targets.Count == 0) return 0;
