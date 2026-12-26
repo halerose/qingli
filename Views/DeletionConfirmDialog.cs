@@ -1,5 +1,6 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Models;
 using PurgeWin.Services;
@@ -17,12 +18,36 @@ public static class DeletionConfirmDialog
     internal static Func<ContentDialog, Task<ContentDialogResult>>? TestShow { get; set; }
     internal static Func<RunningAppDetector.Snapshot, Task<bool>>? TestClose { get; set; }
 #endif
+    private static readonly object DialogGateLock = new();
+    private static readonly HashSet<XamlRoot> ActiveDialogs = new(ReferenceEqualityComparer.Instance);
+
+    private static bool TryEnterDialog(XamlRoot? xamlRoot, out Action exit)
+    {
+        exit = static () => { };
+        if (xamlRoot is null) return false;
+        lock (DialogGateLock)
+        {
+            if (!ActiveDialogs.Add(xamlRoot)) return false;
+        }
+        exit = () => { lock (DialogGateLock) ActiveDialogs.Remove(xamlRoot); };
+        return true;
+    }
+
     public sealed record Candidate(string Title, string Subtitle, long Bytes, SafetyLevel Level, string? CacheKey = null);
 
     public static Task<bool> ConfirmAsync(XamlRoot? xamlRoot, IReadOnlyList<Candidate> candidates, Func<bool>? stillValid = null) =>
         ConfirmAsync(xamlRoot, candidates, stillValid, temporaryReview: null);
 
     internal static async Task<bool> ConfirmAsync(XamlRoot? xamlRoot, IReadOnlyList<Candidate> candidates, Func<bool>? stillValid,
+        Func<CancellationToken, Task<FileDeleter.TemporaryCleanupPlan?>>? temporaryReview)
+    {
+        if (xamlRoot is null || candidates.Count == 0) return false;
+        if (!TryEnterDialog(xamlRoot, out var exitDialog)) return false;
+        try { return await ConfirmAsyncCore(xamlRoot, candidates, stillValid, temporaryReview); }
+        finally { exitDialog(); }
+    }
+
+    private static async Task<bool> ConfirmAsyncCore(XamlRoot? xamlRoot, IReadOnlyList<Candidate> candidates, Func<bool>? stillValid,
         Func<CancellationToken, Task<FileDeleter.TemporaryCleanupPlan?>>? temporaryReview)
     {
         if (xamlRoot is null || candidates.Count == 0) return false;
@@ -226,6 +251,13 @@ public static class DeletionConfirmDialog
 #endif
                 await dlg.ShowAsync();
         }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Another window-level dialog already occupies this XamlRoot.
+            // Never bypass confirmation: treat the conflict as cancelled.
+            App.LogCrash("Deletion confirmation", ex);
+            return false;
+        }
         finally
         {
             showing = false;
@@ -257,6 +289,14 @@ public static class DeletionConfirmDialog
         XamlRoot? xamlRoot, PermanentCleanPreparation? preparation, Func<bool>? stillValid = null)
     {
         if (xamlRoot is null || preparation is null || !preparation.HasTargets) return false;
+        if (!TryEnterDialog(xamlRoot, out var exitDialog)) return false;
+        try { return await ConfirmPermanentCoreAsync(xamlRoot, preparation, stillValid); }
+        finally { exitDialog(); }
+    }
+
+    private static async Task<bool> ConfirmPermanentCoreAsync(
+        XamlRoot xamlRoot, PermanentCleanPreparation preparation, Func<bool>? stillValid)
+    {
         var store = PurgeWin.ViewModels.PurgeStore.Shared;
         var resources = Application.Current.Resources;
         var expectedModeRevision = store.ModeRevision;
@@ -355,7 +395,9 @@ public static class DeletionConfirmDialog
                 Child = grid,
             });
         }
-        rootPanel.Children.Add(CreateReviewList("PermanentTargetList", targetItems, 240));
+        rootPanel.Children.Add(CreateReviewList("PermanentTargetList",
+            Loc.T("Éléments à supprimer définitivement", "Items to permanently delete", "将永久删除的项目"),
+            targetItems, 240));
 
         if (preparation.Denied.Count > 0)
         {
@@ -401,7 +443,9 @@ public static class DeletionConfirmDialog
                     Child = panel,
                 });
             }
-            rootPanel.Children.Add(CreateReviewList("PermanentDeniedList", deniedItems, 150));
+            rootPanel.Children.Add(CreateReviewList("PermanentDeniedList",
+                Loc.T("Éléments écartés automatiquement", "Items skipped by policy", "自动跳过的项目"),
+                deniedItems, 150));
         }
 
         var dlg = new ContentDialog
@@ -459,6 +503,13 @@ public static class DeletionConfirmDialog
 #endif
                 await dlg.ShowAsync();
         }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Another window-level dialog already occupies this XamlRoot.
+            // Never bypass confirmation: treat the conflict as cancelled.
+            App.LogCrash("Permanent deletion confirmation", ex);
+            return false;
+        }
         finally
         {
             showing = false;
@@ -467,7 +518,7 @@ public static class DeletionConfirmDialog
         return result == ContentDialogResult.Primary && dlg.IsPrimaryButtonEnabled && StillValid();
     }
 
-    private static ListView CreateReviewList(string name, List<UIElement> items, double maxHeight)
+    private static ListView CreateReviewList(string name, string automationName, List<UIElement> items, double maxHeight)
     {
         var itemStyle = new Style(typeof(ListViewItem));
         itemStyle.Setters.Add(new Setter { Property = Control.HorizontalContentAlignmentProperty, Value = HorizontalAlignment.Stretch });
@@ -488,6 +539,7 @@ public static class DeletionConfirmDialog
         };
         ScrollViewer.SetVerticalScrollBarVisibility(list, ScrollBarVisibility.Auto);
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        AutomationProperties.SetName(list, automationName);
         return list;
     }
 
@@ -499,6 +551,14 @@ public static class DeletionConfirmDialog
         XamlRoot? xamlRoot, PermanentCleanPreparation? preparation)
     {
         if (xamlRoot is null || preparation is null || preparation.HasTargets || preparation.Denied.Count == 0) return;
+        if (!TryEnterDialog(xamlRoot, out var exitDialog)) return;
+        try { await ShowNoPermanentTargetsCoreAsync(xamlRoot, preparation); }
+        finally { exitDialog(); }
+    }
+
+    private static async Task ShowNoPermanentTargetsCoreAsync(
+        XamlRoot xamlRoot, PermanentCleanPreparation preparation)
+    {
         var resources = Application.Current.Resources;
         var rootPanel = new StackPanel { Spacing = 10, MaxWidth = 520 };
         rootPanel.Children.Add(new TextBlock
@@ -543,7 +603,9 @@ public static class DeletionConfirmDialog
                 Child = panel,
             });
         }
-        rootPanel.Children.Add(CreateReviewList("PermanentDeniedList", items, 240));
+        rootPanel.Children.Add(CreateReviewList("PermanentDeniedList",
+            Loc.T("Éléments non supprimables et raisons", "Items that cannot be deleted and why", "无法删除的项目及原因"),
+            items, 240));
         var dlg = new ContentDialog
         {
             XamlRoot = xamlRoot,
@@ -566,11 +628,20 @@ public static class DeletionConfirmDialog
 #if PURGE_UX_TEST
         if (TestShow is { } show)
         {
-            await show(dlg);
+            try { await show(dlg); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                App.LogCrash("No permanent targets dialog", ex);
+            }
             return;
         }
 #endif
-        await dlg.ShowAsync();
+        try { await dlg.ShowAsync(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Another window-level dialog already occupies this XamlRoot.
+            App.LogCrash("No permanent targets dialog", ex);
+        }
     }
 
     private static string CheckingTemporaryText() =>

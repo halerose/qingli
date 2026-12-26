@@ -144,16 +144,7 @@ public sealed partial class PurgeStore
             return total;
         }
     }
-    public int SelectedCount
-    {
-        get
-        {
-            if (Mode != CleanupMode.Safe)
-                return CacheItems.Count(i => i.IsSelected && i.CanSelect);
-            var intent = SafeEstimateIntent();
-            return CacheItems.Count(i => i.IsSelected && i.CanSelect && CleanableCacheBytes(i, intent) > 0);
-        }
-    }
+    public int SelectedCount => CacheItems.Count(i => i.IsSelected && i.CanSelect);
     public long SelectedBytes
     {
         get
@@ -176,8 +167,7 @@ public sealed partial class PurgeStore
         get
         {
             if (Mode != CleanupMode.Safe) return FilteredDevItems.Count(i => i.IsSelected);
-            var intent = SafeEstimateIntent();
-            return FilteredDevItems.Count(i => i.IsSelected && i.CanSelect && CleanableDevBytes(i, intent) > 0);
+            return FilteredDevItems.Count(i => i.IsSelected && i.CanSelect);
         }
     }
     public long SelectedDevBytes
@@ -187,7 +177,7 @@ public sealed partial class PurgeStore
             if (Mode != CleanupMode.Safe) return FilteredDevItems.Where(i => i.IsSelected).Sum(i => i.Bytes);
             var intent = SafeEstimateIntent();
             long total = 0;
-            foreach (var item in FilteredDevItems.Where(i => i.IsSelected))
+            foreach (var item in FilteredDevItems.Where(i => i.IsSelected && i.CanSelect))
             {
                 var bytes = CleanableDevBytes(item, intent);
                 if (bytes > 0) total = SaturatingCapacityAdd(total, bytes);

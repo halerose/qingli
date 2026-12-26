@@ -254,6 +254,7 @@ ModeAndOutcomeTests.Run(Check);
 PermanentDeleterTests.Run(Check);
 SafeModeTests.Run(Check);
 MaintenanceTests.Run(Check);
+await MaintenanceTests.RunActiveDownloadConcurrencyAsync(Check);
 LocalizationTests.Run(Check);
 OptimizationAndUninstallTests.Run(Check);
 DevLargeFilesTests.Run(Check);

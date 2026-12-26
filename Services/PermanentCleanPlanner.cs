@@ -3,28 +3,17 @@ using PurgeWin.Utilities;
 
 namespace PurgeWin.Services;
 
-public enum PermanentSkipReason
-{
-    None,
-    OnlyCarefulMode,
-    ManualOrCheckFirst,
-    EdgeRunning,
-    EdgeUnknown,
-    ExcludedSubpath,
-    PolicyRejected,
-    TargetUnavailable,
-    InspectionFailed,
-}
-
 public sealed record PermanentCacheInput(
-    CatalogEntry Entry, IReadOnlyList<string> Paths, string? Title = null, long Bytes = 0);
+    CatalogEntry Entry, IReadOnlyList<string> Paths, string? Title = null, long Bytes = 0,
+    IReadOnlyList<CleanupTargetSize>? CleanupTargets = null);
 
 public sealed record PermanentDevInput(
     string Id, string Title, SafetyLevel Level, PermanentSection Section,
-    IReadOnlyList<string> Paths, long Bytes = 0);
+    IReadOnlyList<string> Paths, long Bytes = 0,
+    IReadOnlyList<CleanupTargetSize>? CleanupTargets = null);
 
 public sealed record PermanentDeniedItem(
-    string Title, string Path, PermanentSkipReason Reason, long Bytes = 0)
+    string Title, string Path, PermanentSkipReason Reason, long? Bytes = null)
 {
     public string ReasonText => PermanentCleanPlanner.Describe(Reason);
 }
@@ -127,6 +116,54 @@ public static class PermanentCleanPlanner
             "Vérification impossible ; élément conservé",
             "Safety check could not finish; item kept",
             "无法完成安全检查，已保留"),
+        PermanentSkipReason.NoPermanentContent => Loc.T(
+            "Aucun contenu supprimable définitivement ; les fichiers restants ne peuvent être déplacés vers la Corbeille qu’en mode prudent",
+            "No content can be permanently deleted; remaining files can only be moved to the Recycle Bin in Careful mode",
+            "当前无可永久清理内容，剩余文件仅支持在谨慎模式移入回收站"),
+        _ => "",
+    };
+
+    public static string Describe(PermanentFailureReason reason) => reason switch
+    {
+        PermanentFailureReason.PreflightSkipped => Loc.T(
+            "Élément ignoré lors de la vérification", "Item skipped during the safety check", "安全检查时已跳过此项"),
+        PermanentFailureReason.TargetChangedOrVolumeChanged => Loc.T(
+            "Élément modifié ou volume changé", "Item changed or volume changed", "目标或卷已发生变化"),
+        PermanentFailureReason.AuthorizationRejected => Loc.T(
+            "Suppression définitive refusée par l’autorisation",
+            "Permanent deletion refused by authorization", "永久删除授权被拒绝"),
+        PermanentFailureReason.UnexpectedEntry => Loc.T(
+            "Nouvel élément non présent dans l’inventaire approuvé",
+            "New object not present in the approved inventory", "出现未在已批准清单中的新项目"),
+        PermanentFailureReason.PermanentDeleteError => Loc.T(
+            "Erreur lors de la suppression définitive", "Permanent deletion error", "永久删除时出错"),
+        PermanentFailureReason.SharingKept => Loc.T(
+            "Fichier utilisé, conservé", "File is in use and was kept", "文件正在使用，已保留"),
+        PermanentFailureReason.ReparsePointSkipped => Loc.T(
+            "Lien ou jonction ignoré", "Symlink or junction skipped", "已跳过链接或联接点"),
+        PermanentFailureReason.OfflineSkipped => Loc.T(
+            "Fichier hors ligne ou cloud ignoré", "Offline or cloud file skipped", "已跳过脱机或云端文件"),
+        PermanentFailureReason.ReadOnlySkipped => Loc.T(
+            "Attribut lecture seule conservé", "Read-only attribute preserved", "保留了只读属性"),
+        PermanentFailureReason.HardLinkSkipped => Loc.T(
+            "Lien physique ignoré", "Hard link skipped", "已跳过硬链接"),
+        PermanentFailureReason.RecentlyModifiedSkipped => Loc.T(
+            "Modifié récemment, conservé", "Recently modified, kept", "近期修改，已保留"),
+        PermanentFailureReason.ChangedDuringDeletion => Loc.T(
+            "Élément modifié pendant la suppression, conservé",
+            "Item changed during deletion and was kept", "删除期间目标已变化，已保留"),
+        PermanentFailureReason.DeleteUnconfirmed => Loc.T(
+            "Suppression définitive non confirmée", "Permanent deletion unconfirmed", "永久删除结果未确认"),
+        PermanentFailureReason.DeleteFailed => Loc.T(
+            "Suppression définitive impossible", "Could not permanently delete", "未能永久删除"),
+        PermanentFailureReason.DirectoryDeleteUnconfirmed => Loc.T(
+            "Suppression définitive du dossier non confirmée",
+            "Directory permanent deletion unconfirmed", "文件夹永久删除结果未确认"),
+        PermanentFailureReason.DirectoryDeleteFailed => Loc.T(
+            "Suppression définitive du dossier impossible",
+            "Could not permanently delete directory", "未能永久删除文件夹"),
+        PermanentFailureReason.DirectoryKept => Loc.T(
+            "Dossier conservé pendant la suppression", "Directory kept during deletion", "删除期间已保留文件夹"),
         _ => "",
     };
 
@@ -219,10 +256,15 @@ public static class PermanentCleanPlanner
         return decision.Allowed;
     }
 
-    /// Classifies one app-cache row for the UI: returns None when the row may
-    /// be selected in Safe mode, otherwise a plain-language restriction reason.
+    /// <summary>
+    /// Classifies one app-cache row for the UI: returns None only when the row
+    /// has positive cleanable bytes under the permanent policy, otherwise a
+    /// plain-language restriction reason. This is the single source of truth
+    /// shared with the selection/button accounting.
+    /// </summary>
     public static PermanentSkipReason ClassifyCacheEntry(
-        CatalogEntry? entry, IReadOnlyList<string>? paths, EdgeIdleState edge, PermanentIntent intent)
+        CatalogEntry? entry, IReadOnlyList<string>? paths, IReadOnlyList<CleanupTargetSize>? targets,
+        long scannedBytes, EdgeIdleState edge, PermanentIntent intent)
     {
         if (entry is null || entry.ManualOnly) return PermanentSkipReason.None;
         if (!string.Equals(entry.Tag, "safe", StringComparison.Ordinal))
@@ -235,26 +277,25 @@ public static class PermanentCleanPlanner
             if (edge != EdgeIdleState.Idle) return PermanentSkipReason.EdgeUnknown;
         }
         if (paths is null || paths.Count == 0) return PermanentSkipReason.OnlyCarefulMode;
-        foreach (var path in paths)
-        {
-            if (TryEvaluateCacheTarget(entry, path, intent, out _, out _))
-                return PermanentSkipReason.None;
-        }
-        return PermanentSkipReason.OnlyCarefulMode;
+        bool anyEligible = paths.Any(path => TryEvaluateCacheTarget(entry, path, intent, out _, out _))
+            || (targets?.Any(target => TryEvaluateCacheTarget(entry, target.Path, intent, out _, out _)) ?? false);
+        if (!anyEligible) return PermanentSkipReason.OnlyCarefulMode;
+        return CacheRowCleanableBytes(entry, paths, targets, scannedBytes, CleanupMode.Safe, intent) > 0
+            ? PermanentSkipReason.None : PermanentSkipReason.NoPermanentContent;
     }
 
     public static PermanentSkipReason ClassifyDevEntry(
         string? id, SafetyLevel level, PermanentSection section,
-        IReadOnlyList<string>? paths, PermanentIntent intent)
+        IReadOnlyList<string>? paths, IReadOnlyList<CleanupTargetSize>? targets, long scannedBytes,
+        PermanentIntent intent)
     {
         if (!IsDevEntryCandidate(id, level, section, out _)) return PermanentSkipReason.OnlyCarefulMode;
         if (paths is null || paths.Count == 0) return PermanentSkipReason.OnlyCarefulMode;
-        foreach (var path in paths)
-        {
-            if (TryEvaluateDevTarget(id, level, section, path, intent, out _, out _))
-                return PermanentSkipReason.None;
-        }
-        return PermanentSkipReason.OnlyCarefulMode;
+        bool anyEligible = paths.Any(path => TryEvaluateDevTarget(id, level, section, path, intent, out _, out _))
+            || (targets?.Any(target => TryEvaluateDevTarget(id, level, section, target.Path, intent, out _, out _)) ?? false);
+        if (!anyEligible) return PermanentSkipReason.OnlyCarefulMode;
+        return DevRowCleanableBytes(id, level, section, paths, targets, scannedBytes, CleanupMode.Safe, intent) > 0
+            ? PermanentSkipReason.None : PermanentSkipReason.NoPermanentContent;
     }
 
     public static PermanentCleanPreparation Build(
@@ -288,36 +329,37 @@ public static class PermanentCleanPlanner
             var title = string.IsNullOrWhiteSpace(input.Title)
                 ? input.Entry?.DisplayName ?? "" : input.Title!;
             var paths = input.Paths ?? [];
+            var pathBytes = MapPathBytes(paths, input.CleanupTargets);
             if (input.Entry is null)
             {
-                denied.Add(new(title, paths.FirstOrDefault() ?? "", PermanentSkipReason.PolicyRejected, input.Bytes));
+                AddEntryDenied(denied, title, paths, PermanentSkipReason.PolicyRejected, pathBytes);
                 continue;
             }
             if (input.Entry.ManualOnly)
             {
-                denied.Add(new(title, paths.FirstOrDefault() ?? "", PermanentSkipReason.ManualOrCheckFirst, input.Bytes));
+                AddEntryDenied(denied, title, paths, PermanentSkipReason.ManualOrCheckFirst, pathBytes);
                 continue;
             }
             if (!string.Equals(input.Entry.Tag, "safe", StringComparison.Ordinal))
             {
-                denied.Add(new(title, paths.FirstOrDefault() ?? "", PermanentSkipReason.ManualOrCheckFirst, input.Bytes));
+                AddEntryDenied(denied, title, paths, PermanentSkipReason.ManualOrCheckFirst, pathBytes);
                 continue;
             }
             if (!PermanentPolicy.IsCacheRule(input.Entry.Key))
             {
-                denied.Add(new(title, paths.FirstOrDefault() ?? "", PermanentSkipReason.OnlyCarefulMode, input.Bytes));
+                AddEntryDenied(denied, title, paths, PermanentSkipReason.OnlyCarefulMode, pathBytes);
                 continue;
             }
             if (paths.Count == 0)
             {
-                denied.Add(new(title, "", PermanentSkipReason.TargetUnavailable, input.Bytes));
+                denied.Add(new(title, "", PermanentSkipReason.TargetUnavailable));
                 continue;
             }
             foreach (var rawPath in paths)
             {
                 token.ThrowIfCancellationRequested();
                 CollectCacheTarget(
-                    input, title, rawPath, intent, token, seenTargets, targets, denied);
+                    input, title, rawPath, intent, token, seenTargets, targets, denied, pathBytes);
             }
         }
 
@@ -325,20 +367,21 @@ public static class PermanentCleanPlanner
         {
             token.ThrowIfCancellationRequested();
             var paths = input.Paths ?? [];
+            var pathBytes = MapPathBytes(paths, input.CleanupTargets);
             if (!IsDevEntryCandidate(input.Id, input.Level, input.Section, out _))
             {
-                denied.Add(new(input.Title, paths.FirstOrDefault() ?? "", PermanentSkipReason.OnlyCarefulMode, input.Bytes));
+                AddEntryDenied(denied, input.Title, paths, PermanentSkipReason.OnlyCarefulMode, pathBytes);
                 continue;
             }
             if (paths.Count == 0)
             {
-                denied.Add(new(input.Title, "", PermanentSkipReason.TargetUnavailable, input.Bytes));
+                denied.Add(new(input.Title, "", PermanentSkipReason.TargetUnavailable));
                 continue;
             }
             foreach (var rawPath in paths)
             {
                 token.ThrowIfCancellationRequested();
-                CollectDevTarget(input, rawPath, intent, token, seenTargets, targets, denied);
+                CollectDevTarget(input, rawPath, intent, token, seenTargets, targets, denied, pathBytes);
             }
         }
 
@@ -346,31 +389,93 @@ public static class PermanentCleanPlanner
             origin, mode, modeRevision, snapshotScope, categoryVersion, edgeIdleState, targets, denied);
     }
 
+    /// <summary>
+    /// Attributes each measured cleanup target to the most specific row path
+    /// that contains it so every denied path records only its own measured
+    /// capacity (never the whole-row scanned total and never twice).
+    /// </summary>
+    private static Dictionary<string, long> MapPathBytes(
+        IReadOnlyList<string>? paths, IReadOnlyList<CleanupTargetSize>? targets)
+    {
+        var result = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        if (paths is null || paths.Count == 0 || targets is null || targets.Count == 0) return result;
+        var rowPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in paths)
+        {
+            var normalized = PathScope.Normalize(raw);
+            if (normalized is not null) rowPaths.Add(normalized);
+        }
+        if (rowPaths.Count == 0) return result;
+        var seenTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var target in targets)
+        {
+            if (target is null) continue;
+            var targetPath = PathScope.Normalize(target.Path);
+            if (targetPath is null || !seenTargets.Add(targetPath)) continue;
+            string? owner = null;
+            foreach (var candidate in rowPaths)
+            {
+                if (owner is not null && candidate.Length <= owner.Length) continue;
+                if (PathScope.IsWithin(targetPath, candidate)) owner = candidate;
+            }
+            if (owner is null) continue;
+            long bytes = Math.Max(0, target.Bytes);
+            result[owner] = SaturatingAdd(result.TryGetValue(owner, out var current) ? current : 0, bytes);
+        }
+        return result;
+    }
+
+    private static long? LookupPathBytes(Dictionary<string, long> pathBytes, string? rawPath)
+    {
+        var normalized = PathScope.Normalize(rawPath);
+        return normalized is not null && pathBytes.TryGetValue(normalized, out var bytes) ? bytes : null;
+    }
+
+    private static void AddEntryDenied(List<PermanentDeniedItem> denied, string title,
+        IReadOnlyList<string> paths, PermanentSkipReason reason, Dictionary<string, long> pathBytes)
+    {
+        if (paths.Count == 0)
+        {
+            denied.Add(new(title, "", reason));
+            return;
+        }
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rawPath in paths)
+        {
+            var path = PathScope.Normalize(rawPath) ?? rawPath ?? "";
+            if (!seen.Add(path)) continue;
+            denied.Add(new(title, path, reason, LookupPathBytes(pathBytes, rawPath)));
+        }
+    }
+
     private static void CollectCacheTarget(
         PermanentCacheInput input, string title, string rawPath, PermanentIntent intent,
         CancellationToken token, HashSet<string> seenTargets,
-        List<PermanentTargetPlan> targets, List<PermanentDeniedItem> denied)
+        List<PermanentTargetPlan> targets, List<PermanentDeniedItem> denied,
+        Dictionary<string, long> pathBytes)
     {
         var path = PathScope.Normalize(rawPath);
         if (path is null)
         {
-            denied.Add(new(title, rawPath ?? "", PermanentSkipReason.TargetUnavailable, input.Bytes));
+            denied.Add(new(title, rawPath ?? "", PermanentSkipReason.TargetUnavailable,
+                LookupPathBytes(pathBytes, rawPath)));
             return;
         }
+        var measuredBytes = LookupPathBytes(pathBytes, path);
         if (!TryEvaluateCacheTarget(input.Entry, path, intent, out var candidate, out var decision)
             || candidate is null || decision is null)
         {
             var reason = decision is not null
                 ? MapDenyReason(decision.Reason)
                 : PermanentSkipReason.OnlyCarefulMode;
-            denied.Add(new(title, path, reason, input.Bytes));
+            denied.Add(new(title, path, reason, measuredBytes));
             return;
         }
         if (seenTargets.Contains(path)) return;
         var inspection = InspectTarget(path, token);
         if (inspection.Failure is not null)
         {
-            denied.Add(new(title, path, inspection.Failure.Value, input.Bytes));
+            denied.Add(new(title, path, inspection.Failure.Value, measuredBytes));
             return;
         }
         if (!seenTargets.Add(path)) return;
@@ -384,14 +489,17 @@ public static class PermanentCleanPlanner
     private static void CollectDevTarget(
         PermanentDevInput input, string rawPath, PermanentIntent intent,
         CancellationToken token, HashSet<string> seenTargets,
-        List<PermanentTargetPlan> targets, List<PermanentDeniedItem> denied)
+        List<PermanentTargetPlan> targets, List<PermanentDeniedItem> denied,
+        Dictionary<string, long> pathBytes)
     {
         var path = PathScope.Normalize(rawPath);
         if (path is null)
         {
-            denied.Add(new(input.Title, rawPath ?? "", PermanentSkipReason.TargetUnavailable, input.Bytes));
+            denied.Add(new(input.Title, rawPath ?? "", PermanentSkipReason.TargetUnavailable,
+                LookupPathBytes(pathBytes, rawPath)));
             return;
         }
+        var measuredBytes = LookupPathBytes(pathBytes, path);
         if (!TryEvaluateDevTarget(
                 input.Id, input.Level, input.Section, path, intent, out var candidate, out var decision)
             || candidate is null || decision is null)
@@ -399,14 +507,14 @@ public static class PermanentCleanPlanner
             var reason = decision is not null
                 ? MapDenyReason(decision.Reason)
                 : PermanentSkipReason.OnlyCarefulMode;
-            denied.Add(new(input.Title, path, reason, input.Bytes));
+            denied.Add(new(input.Title, path, reason, measuredBytes));
             return;
         }
         if (seenTargets.Contains(path)) return;
         var inspection = InspectTarget(path, token);
         if (inspection.Failure is not null)
         {
-            denied.Add(new(input.Title, path, inspection.Failure.Value, input.Bytes));
+            denied.Add(new(input.Title, path, inspection.Failure.Value, measuredBytes));
             return;
         }
         if (!seenTargets.Add(path)) return;
@@ -532,9 +640,9 @@ public static class PermanentCleanPlanner
         }
 
         void AddFailure(string path, string reason, CleanFailureKind kind, int? code = null,
-            bool mayBePartial = false, long? bytes = null) =>
+            bool mayBePartial = false, long? bytes = null, PermanentFailureReason? failureReason = null) =>
             failures.Add(new CleanFailure(path, reason, kind, code, target.DisplayTitle, target.Id, isCache,
-                mayBePartial, bytes));
+                mayBePartial, bytes, FailureReason: failureReason));
 
         if (outcome.Issues.Length > 0)
         {
@@ -544,31 +652,30 @@ public static class PermanentCleanPlanner
                 switch (issue.Kind)
                 {
                     case PermanentIssueKind.PreflightSkipped:
-                        AddFailure(path, Loc.T("Élément ignoré lors de la vérification",
-                            "Item skipped during the safety check", "安全检查时已跳过此项"),
-                            CleanFailureKind.Skipped);
+                        AddFailure(path, Describe(PermanentFailureReason.PreflightSkipped),
+                            CleanFailureKind.Skipped, failureReason: PermanentFailureReason.PreflightSkipped);
                         break;
                     case PermanentIssueKind.Cancelled:
                         break;
                     case PermanentIssueKind.TargetChanged or PermanentIssueKind.VolumeChanged:
-                        AddFailure(path, Loc.T("Élément modifié ou volume changé",
-                            "Item changed or volume changed", "目标或卷已发生变化"),
-                            CleanFailureKind.PermanentDeleteFailed);
+                        AddFailure(path, Describe(PermanentFailureReason.TargetChangedOrVolumeChanged),
+                            CleanFailureKind.PermanentDeleteFailed,
+                            failureReason: PermanentFailureReason.TargetChangedOrVolumeChanged);
                         break;
                     case PermanentIssueKind.AuthorizationRejected:
-                        AddFailure(path, Loc.T("Suppression définitive refusée par l’autorisation",
-                            "Permanent deletion refused by authorization", "永久删除授权被拒绝"),
-                            CleanFailureKind.PermanentDeleteFailed);
+                        AddFailure(path, Describe(PermanentFailureReason.AuthorizationRejected),
+                            CleanFailureKind.PermanentDeleteFailed,
+                            failureReason: PermanentFailureReason.AuthorizationRejected);
                         break;
                     case PermanentIssueKind.UnexpectedEntry:
-                        AddFailure(path, Loc.T("Nouvel élément non présent dans l’inventaire approuvé",
-                            "New object not present in the approved inventory", "出现未在已批准清单中的新项目"),
-                            CleanFailureKind.PermanentDeleteFailed);
+                        AddFailure(path, Describe(PermanentFailureReason.UnexpectedEntry),
+                            CleanFailureKind.PermanentDeleteFailed,
+                            failureReason: PermanentFailureReason.UnexpectedEntry);
                         break;
                     default:
-                        AddFailure(path, Loc.T("Erreur lors de la suppression définitive",
-                            "Permanent deletion error", "永久删除时出错"),
-                            CleanFailureKind.PermanentDeleteFailed);
+                        AddFailure(path, Describe(PermanentFailureReason.PermanentDeleteError),
+                            CleanFailureKind.PermanentDeleteFailed,
+                            failureReason: PermanentFailureReason.PermanentDeleteError);
                         break;
                 }
             }
@@ -582,51 +689,51 @@ public static class PermanentCleanPlanner
             switch (leaf.Status)
             {
                 case PermanentLeafStatus.SharingSkipped:
-                    AddFailure(path, Loc.T("Fichier utilisé, conservé",
-                        "File is in use and was kept", "文件正在使用，已保留"),
-                        CleanFailureKind.SharingSkipped, leaf.NativeError, bytes: leaf.Length);
+                    AddFailure(path, Describe(PermanentFailureReason.SharingKept),
+                        CleanFailureKind.SharingSkipped, leaf.NativeError, bytes: leaf.Length,
+                        failureReason: PermanentFailureReason.SharingKept);
                     break;
                 case PermanentLeafStatus.SkippedReparsePoint:
-                    AddFailure(path, Loc.T("Lien ou jonction ignoré",
-                        "Symlink or junction skipped", "已跳过链接或联接点"),
-                        CleanFailureKind.Skipped, bytes: leaf.Length);
+                    AddFailure(path, Describe(PermanentFailureReason.ReparsePointSkipped),
+                        CleanFailureKind.Skipped, bytes: leaf.Length,
+                        failureReason: PermanentFailureReason.ReparsePointSkipped);
                     break;
                 case PermanentLeafStatus.SkippedOffline:
-                    AddFailure(path, Loc.T("Fichier hors ligne ou cloud ignoré",
-                        "Offline or cloud file skipped", "已跳过脱机或云端文件"),
-                        CleanFailureKind.Skipped, bytes: leaf.Length);
+                    AddFailure(path, Describe(PermanentFailureReason.OfflineSkipped),
+                        CleanFailureKind.Skipped, bytes: leaf.Length,
+                        failureReason: PermanentFailureReason.OfflineSkipped);
                     break;
                 case PermanentLeafStatus.SkippedReadOnly:
-                    AddFailure(path, Loc.T("Attribut lecture seule conservé",
-                        "Read-only attribute preserved", "保留了只读属性"),
-                        CleanFailureKind.Skipped, bytes: leaf.Length);
+                    AddFailure(path, Describe(PermanentFailureReason.ReadOnlySkipped),
+                        CleanFailureKind.Skipped, bytes: leaf.Length,
+                        failureReason: PermanentFailureReason.ReadOnlySkipped);
                     break;
                 case PermanentLeafStatus.SkippedHardLink:
-                    AddFailure(path, Loc.T("Lien physique ignoré",
-                        "Hard link skipped", "已跳过硬链接"),
-                        CleanFailureKind.Skipped, bytes: leaf.Length);
+                    AddFailure(path, Describe(PermanentFailureReason.HardLinkSkipped),
+                        CleanFailureKind.Skipped, bytes: leaf.Length,
+                        failureReason: PermanentFailureReason.HardLinkSkipped);
                     break;
                 case PermanentLeafStatus.SkippedTooYoung:
-                    AddFailure(path, Loc.T("Modifié récemment, conservé",
-                        "Recently modified, kept", "近期修改，已保留"),
-                        CleanFailureKind.Skipped, bytes: leaf.Length);
+                    AddFailure(path, Describe(PermanentFailureReason.RecentlyModifiedSkipped),
+                        CleanFailureKind.Skipped, bytes: leaf.Length,
+                        failureReason: PermanentFailureReason.RecentlyModifiedSkipped);
                     break;
                 case PermanentLeafStatus.SkippedChanged or PermanentLeafStatus.SkippedParentChanged
                     or PermanentLeafStatus.SkippedAttributeFailure or PermanentLeafStatus.Cancelled:
-                    AddFailure(path, Loc.T("Élément modifié pendant la suppression, conservé",
-                        "Item changed during deletion and was kept", "删除期间目标已变化，已保留"),
-                        CleanFailureKind.Skipped, leaf.NativeError, bytes: leaf.Length);
+                    AddFailure(path, Describe(PermanentFailureReason.ChangedDuringDeletion),
+                        CleanFailureKind.Skipped, leaf.NativeError, bytes: leaf.Length,
+                        failureReason: PermanentFailureReason.ChangedDuringDeletion);
                     break;
                 case PermanentLeafStatus.DeletePending or PermanentLeafStatus.ReplacedAfterDelete
                     or PermanentLeafStatus.UnknownState or PermanentLeafStatus.ExternalDeletePending:
-                    AddFailure(path, Loc.T("Suppression définitive non confirmée",
-                        "Permanent deletion unconfirmed", "永久删除结果未确认"),
-                        CleanFailureKind.PermanentDeletePartial, leaf.NativeError, mayBePartial: true, bytes: leaf.Length);
+                    AddFailure(path, Describe(PermanentFailureReason.DeleteUnconfirmed),
+                        CleanFailureKind.PermanentDeletePartial, leaf.NativeError, mayBePartial: true, bytes: leaf.Length,
+                        failureReason: PermanentFailureReason.DeleteUnconfirmed);
                     break;
                 default:
-                    AddFailure(path, Loc.T("Suppression définitive impossible",
-                        "Could not permanently delete", "未能永久删除"),
-                        CleanFailureKind.PermanentDeleteFailed, leaf.NativeError, bytes: leaf.Length);
+                    AddFailure(path, Describe(PermanentFailureReason.DeleteFailed),
+                        CleanFailureKind.PermanentDeleteFailed, leaf.NativeError, bytes: leaf.Length,
+                        failureReason: PermanentFailureReason.DeleteFailed);
                     break;
             }
         }
@@ -640,20 +747,20 @@ public static class PermanentCleanPlanner
             {
                 case PermanentDirectoryStatus.DeletePending or PermanentDirectoryStatus.ReplacedAfterDelete
                     or PermanentDirectoryStatus.UnknownState or PermanentDirectoryStatus.ExternalDeletePending:
-                    AddFailure(path, Loc.T("Suppression définitive du dossier non confirmée",
-                        "Directory permanent deletion unconfirmed", "文件夹永久删除结果未确认"),
-                        CleanFailureKind.PermanentDeletePartial, directory.NativeError, mayBePartial: true);
+                    AddFailure(path, Describe(PermanentFailureReason.DirectoryDeleteUnconfirmed),
+                        CleanFailureKind.PermanentDeletePartial, directory.NativeError, mayBePartial: true,
+                        failureReason: PermanentFailureReason.DirectoryDeleteUnconfirmed);
                     break;
                 case PermanentDirectoryStatus.AccessDenied or PermanentDirectoryStatus.EnumerationError
                     or PermanentDirectoryStatus.Failed:
-                    AddFailure(path, Loc.T("Suppression définitive du dossier impossible",
-                        "Could not permanently delete directory", "未能永久删除文件夹"),
-                        CleanFailureKind.PermanentDeleteFailed, directory.NativeError);
+                    AddFailure(path, Describe(PermanentFailureReason.DirectoryDeleteFailed),
+                        CleanFailureKind.PermanentDeleteFailed, directory.NativeError,
+                        failureReason: PermanentFailureReason.DirectoryDeleteFailed);
                     break;
                 default:
-                    AddFailure(path, Loc.T("Dossier conservé pendant la suppression",
-                        "Directory kept during deletion", "删除期间已保留文件夹"),
-                        CleanFailureKind.Skipped, directory.NativeError);
+                    AddFailure(path, Describe(PermanentFailureReason.DirectoryKept),
+                        CleanFailureKind.Skipped, directory.NativeError,
+                        failureReason: PermanentFailureReason.DirectoryKept);
                     break;
             }
         }
@@ -728,7 +835,7 @@ public static class PermanentCleanPlanner
         };
         var failure = new CleanFailure(target.TargetPath, Describe(reason), kind,
             SourceName: target.DisplayTitle, SourceKey: target.Id, IsCache: isCache,
-            RetentionReason: retention);
+            RetentionReason: retention, SkipReason: reason);
         return new CleanOutcome(0, 0, [], [failure], SkippedCount: 1, FailedCount: 0,
             IsMaintenance: false, IsMixedUninstall: false, Action: CleanAction.PermanentDelete);
     }
@@ -755,8 +862,9 @@ public static class PermanentCleanPlanner
                 string.IsNullOrWhiteSpace(item.Path) ? item.Title : item.Path,
                 item.ReasonText, kind,
                 SourceName: string.IsNullOrWhiteSpace(item.Title) ? null : item.Title,
-                Bytes: item.Bytes > 0 ? item.Bytes : null,
-                RetentionReason: retention));
+                Bytes: item.Bytes,
+                RetentionReason: retention,
+                SkipReason: item.Reason));
         }
         return outcome with
         {

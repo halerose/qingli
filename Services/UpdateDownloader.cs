@@ -24,6 +24,7 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
         var path = GetPath(asset);
         if (await IsVerifiedAsync(path, asset, token)) return path;
         var partial = path + ".partial-" + Guid.NewGuid().ToString("N");
+        using var activeDownload = ActiveUpdateDownload.Track(partial);
         try
         {
             using var response = await github.OpenAssetAsync(asset.Id, token);
@@ -54,6 +55,44 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
         finally
         {
             if (File.Exists(partial)) File.Delete(partial);
+        }
+    }
+}
+
+/// <summary>
+/// Tracks .partial- files that an in-process update download is still writing
+/// so maintenance cleanup skips active transfers instead of recycling them.
+/// </summary>
+internal static class ActiveUpdateDownload
+{
+    private static readonly object Gate = new();
+    private static readonly HashSet<string> ActivePaths = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static IDisposable Track(string path)
+    {
+        var normalized = Path.GetFullPath(path);
+        lock (Gate) ActivePaths.Add(normalized);
+        return new Lease(normalized);
+    }
+
+    internal static bool IsActive(string path)
+    {
+        try
+        {
+            var normalized = Path.GetFullPath(path);
+            lock (Gate) return ActivePaths.Contains(normalized);
+        }
+        catch { return false; }
+    }
+
+    private sealed class Lease(string path) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            lock (Gate) ActivePaths.Remove(path);
         }
     }
 }

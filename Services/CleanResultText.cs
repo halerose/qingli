@@ -124,6 +124,8 @@ internal static class CleanResultText
     {
         string reason = failure.RecycleError is { } recycleError && recycleError != CarefulRecycleError.None
             ? RecycleErrorText.Describe(recycleError)
+            : failure.SkipReason is { } skipReason && skipReason != PermanentSkipReason.None
+                ? PermanentCleanPlanner.Describe(skipReason)
             : failure.Kind switch
             {
                 CleanFailureKind.SharingSkipped => Loc.T($"Ignoré : fichier occupé (0x{failure.WindowsErrorCode:X})",
@@ -143,7 +145,8 @@ internal static class CleanResultText
                 CleanFailureKind.PermanentDeletePartial => Loc.T(
                     "Suppression définitive incomplète ou non confirmée",
                     "Permanent deletion incomplete or unconfirmed", "永久删除未完成或结果未确认"),
-                _ => failure.Reason
+                _ => failure.FailureReason is { } permanentReason && permanentReason != PermanentFailureReason.None
+                    ? PermanentCleanPlanner.Describe(permanentReason) : failure.Reason
             };
         string? sourceName = Source(failure);
         var source = string.IsNullOrWhiteSpace(sourceName) ? "" : sourceName + " — ";

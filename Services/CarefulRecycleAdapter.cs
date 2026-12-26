@@ -36,7 +36,8 @@ public sealed record CarefulRecycleResult(
     bool VerifiedInRecycleBin,
     CarefulRecycleError Error,
     int HResult,
-    string Detail)
+    string Detail,
+    CleanVolumeIdentity? VolumeIdentity = null)
 {
     public bool Success => Recycled && VerifiedInRecycleBin && Error == CarefulRecycleError.None;
 
@@ -143,24 +144,28 @@ public static class CarefulRecycleAdapter
 
         using var verification = VerifyTargetPath(normalized);
         if (verification.Failure is not null) return verification.Failure;
+        CarefulRecycleResult Verified(CarefulRecycleResult result) => result with
+        {
+            VolumeIdentity = result.VolumeIdentity ?? verification.VolumeIdentity,
+        };
         var canonical = verification.CanonicalPath;
         if (DeletionSafetyPolicy.IsProtected(canonical) || DeletionSafetyPolicy.IsSystemPath(canonical) ||
             DeletionSafetyPolicy.IsTemporaryLocationProtected(canonical) || canonical.Count(c => c == '\\') < 3)
-            return CarefulRecycleResult.Fail(
+            return Verified(CarefulRecycleResult.Fail(
                 CarefulRecycleError.ProtectedLocation, E_ACCESSDENIED,
-                "resolved location is protected and cannot be recycled");
+                "resolved location is protected and cannot be recycled"));
         if (catalogEntry is null || scope is null)
-            return CarefulRecycleResult.Fail(
+            return Verified(CarefulRecycleResult.Fail(
                 CarefulRecycleError.NotInAllowlist, E_ACCESSDENIED,
-                "recycling requires a catalog entry and an active path scope");
+                "recycling requires a catalog entry and an active path scope"));
         if (!scope.CanDelete(canonical))
-            return CarefulRecycleResult.Fail(
+            return Verified(CarefulRecycleResult.Fail(
                 CarefulRecycleError.NotInAllowlist, E_ACCESSDENIED,
-                "resolved path is outside the active scope or excluded");
+                "resolved path is outside the active scope or excluded"));
         var decision = DeletionSafetyPolicy.Evaluate(canonical, catalogEntry);
         if (decision != DeletionDecision.Allowed)
         {
-            return decision switch
+            return Verified(decision switch
             {
                 DeletionDecision.ProtectedLocation => CarefulRecycleResult.Fail(
                     CarefulRecycleError.ProtectedLocation, E_ACCESSDENIED, "resolved location is protected"),
@@ -170,29 +175,30 @@ public static class CarefulRecycleAdapter
                     CarefulRecycleError.NotFound, HRESULT_FILE_NOT_FOUND, "path does not exist"),
                 _ => CarefulRecycleResult.Fail(
                     CarefulRecycleError.NotInAllowlist, E_ACCESSDENIED, DeletionSafetyPolicy.Describe(decision)),
-            };
+            });
         }
 
         if (!TryMeasureTargetBytes(canonical, verification.IsDirectory, out var targetBytes, out var measureDetail))
-            return CarefulRecycleResult.Fail(
+            return Verified(CarefulRecycleResult.Fail(
                 CarefulRecycleError.PathUnverifiable, E_FAIL,
-                $"target size could not be verified: {measureDetail}; {RecycleUnavailableDetail}");
+                $"target size could not be verified: {measureDetail}; {RecycleUnavailableDetail}"));
 
         CarefulRecycleResult? CheckPolicyAndUsage() =>
             EvaluateRecycleBinGate(canonical, verification.VolumeGuidKey, targetBytes);
         var gateFailure = CheckPolicyAndUsage();
-        if (gateFailure is not null) return gateFailure;
+        if (gateFailure is not null) return Verified(gateFailure);
 
         try
         {
 #if PURGE_CONSOLE_TEST || PURGE_UX_TEST
-            if (TestRecycleOperation is { } testOperation) return CheckPolicyAndUsage() ?? testOperation(canonical);
+            if (TestRecycleOperation is { } testOperation)
+                return Verified(CheckPolicyAndUsage() ?? testOperation(canonical));
 #endif
-            return RunOnSta(() => RecycleOnSta(canonical, verification.AuthorizedTarget, CheckPolicyAndUsage));
+            return Verified(RunOnSta(() => RecycleOnSta(canonical, verification.AuthorizedTarget, CheckPolicyAndUsage)));
         }
         catch (Exception e)
         {
-            return CarefulRecycleResult.Fail(CarefulRecycleError.ComFailure, e.HResult, e.Message);
+            return Verified(CarefulRecycleResult.Fail(CarefulRecycleError.ComFailure, e.HResult, e.Message));
         }
     }
 
@@ -201,6 +207,7 @@ public static class CarefulRecycleAdapter
         public CarefulRecycleResult? Failure { get; init; }
         public string CanonicalPath => AuthorizedTarget.CanonicalPath;
         public string VolumeGuidKey { get; init; } = "";
+        public CleanVolumeIdentity? VolumeIdentity { get; init; }
         public bool IsDirectory => AuthorizedTarget.IsDirectory;
         public AuthorizedRecycleTarget AuthorizedTarget { get; init; } = new("", default, false);
         public List<SafeFileHandle> PinnedAncestors { get; init; } = [];
@@ -278,6 +285,7 @@ public static class CarefulRecycleAdapter
             return new PathVerification
             {
                 VolumeGuidKey = volumeKey,
+                VolumeIdentity = BuildVolumeIdentity(root, volumeKey, identity),
                 AuthorizedTarget = new AuthorizedRecycleTarget(canonical, identity, isDirectory),
                 PinnedAncestors = pinned,
             };
@@ -550,6 +558,21 @@ public static class CarefulRecycleAdapter
         var end = volumePath.IndexOf('}', start);
         if (end < start) return null;
         return volumePath[start..(end + 1)];
+    }
+
+    private static CleanVolumeIdentity? BuildVolumeIdentity(string root, string volumeGuidKey, RecycleFileIdentity identity)
+    {
+        var rootPath = VolumeSpaceSampler.NormalizeRoot(root);
+        if (rootPath is null || string.IsNullOrWhiteSpace(volumeGuidKey)) return null;
+        // FILE_ID_INFO carries a 64-bit volume serial; the low 32 bits match
+        // GetVolumeInformation and the volume probe's SerialNumber.
+        var serial = (uint)(identity.VolumeSerialNumber & uint.MaxValue);
+        if (serial == 0) return null;
+        var key = volumeGuidKey.Trim().TrimEnd('\\');
+        if (key.StartsWith(@"\\?\Volume", StringComparison.OrdinalIgnoreCase)) { }
+        else if (key.StartsWith('{') && key.EndsWith('}')) key = @"\\?\Volume" + key;
+        else return null;
+        return new CleanVolumeIdentity(rootPath, key, serial);
     }
 
     private static bool TryGetMountVolumeName(string root, out string volumeGuidKey)

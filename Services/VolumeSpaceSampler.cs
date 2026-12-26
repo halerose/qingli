@@ -275,14 +275,18 @@ public static class VolumeSpaceSampler
         var guid = before.VolumeGuid ?? "";
         if (after is not { } current)
             return new VolumeSpaceDelta(before.RootPath, guid, before.SerialNumber, before.BeforeFreeBytes, null);
-        var sameVolume = !string.IsNullOrEmpty(before.VolumeGuid)
-            && !string.IsNullOrWhiteSpace(current.VolumeGuid)
-            && string.Equals(before.VolumeGuid.Trim().TrimEnd('\\'), current.VolumeGuid.Trim().TrimEnd('\\'),
+        var afterGuid = string.IsNullOrWhiteSpace(current.VolumeGuid) ? "" : current.VolumeGuid.Trim();
+        var afterSerial = afterGuid.Length == 0 ? 0u : current.SerialNumber;
+        var sameVolume = !string.IsNullOrEmpty(before.VolumeGuid) && afterGuid.Length > 0
+            && string.Equals(NormalizeVolumeGuid(before.VolumeGuid), NormalizeVolumeGuid(afterGuid),
                 StringComparison.OrdinalIgnoreCase)
-            && before.SerialNumber == current.SerialNumber;
+            && before.SerialNumber == afterSerial;
         long? afterBytes = sameVolume ? current.AvailableFreeBytes : null;
-        return new VolumeSpaceDelta(before.RootPath, guid, before.SerialNumber, before.BeforeFreeBytes, afterBytes);
+        return new VolumeSpaceDelta(before.RootPath, guid, before.SerialNumber, before.BeforeFreeBytes, afterBytes,
+            afterGuid, afterSerial);
     }
+
+    public static string NormalizeVolumeGuid(string? guid) => (guid ?? "").Trim().TrimEnd('\\');
 
     public static VolumeSpaceProbe DefaultProbe(string root)
     {

@@ -47,6 +47,7 @@ public static class UpdateService
             if (!Directory.Exists(updatesFolder)) return files;
             foreach (var file in Directory.EnumerateFiles(updatesFolder))
             {
+                if (ActiveUpdateDownload.IsActive(file)) continue;
                 var name = Path.GetFileName(file);
                 bool stalePartial = name.Contains(".partial-", StringComparison.OrdinalIgnoreCase);
                 bool installedSetup = false;
@@ -93,6 +94,7 @@ public static class UpdateService
             var scope = new PathScope([root]);
             foreach (var file in FindStaleInstallerFiles(root, currentVersion))
             {
+                if (ActiveUpdateDownload.IsActive(file)) continue;
                 long length = 0;
                 try { length = new FileInfo(file).Length; }
                 catch { }

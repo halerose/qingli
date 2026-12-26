@@ -14,6 +14,7 @@ public sealed partial class PurgeStore
 #if PURGE_UX_TEST
     internal Func<EdgeIdleState>? TestEdgeIdleProbe { get; set; }
     internal Func<CancellationToken, Task>? TestPermanentBuildGate { get; set; }
+    internal Func<CancellationToken, Task>? TestPermanentPreparedGate { get; set; }
 #endif
 
     public async Task<SafeCleanPreparation?> PrepareSafeHomeAsync()
@@ -36,10 +37,10 @@ public sealed partial class PurgeStore
         if (!CleanupEntryPointPolicy.IsInteractiveOrigin(origin)) return null;
         RefreshAutomaticCleanupEstimate();
         var cacheInputs = caches.Select(item => new PermanentCacheInput(
-            item.Entry, item.Paths.ToArray(), item.Title, item.Bytes)).ToArray();
+            item.Entry, item.Paths.ToArray(), item.Title, item.Bytes, item.CleanupTargets)).ToArray();
         var devInputs = dev.Select(item => new PermanentDevInput(
             item.Id, item.Title, item.Level, ToPermanentSection(item.Section),
-            item.Paths.ToArray(), item.Bytes)).ToArray();
+            item.Paths.ToArray(), item.Bytes, item.CleanupTargets)).ToArray();
         if (cacheInputs.Length + devInputs.Length == 0) return null;
         if (token.IsCancellationRequested) return null;
         if (CurrentScanContext.Token.IsCancellationRequested) EnsureScanContext();
@@ -69,9 +70,18 @@ public sealed partial class PurgeStore
             {
                 return null;
             }
+#if PURGE_UX_TEST
+            if (TestPermanentPreparedGate is { } preparedGate)
+            {
+                try { await preparedGate(linked.Token); }
+                catch (OperationCanceledException) { return null; }
+            }
+#endif
             if (Mode != CleanupMode.Safe || ModeRevision != modeRevision
                 || !_scopeSession.IsCurrent(context)
-                || PermanentPolicy.CategoryVersion != categoryVersion)
+                || PermanentPolicy.CategoryVersion != categoryVersion
+                || linked.Token.IsCancellationRequested
+                || !IsSafePreparationCurrent(preparationSource))
                 return null;
             return new SafeCleanPreparation(prepared, context, requireAutoCleanGate);
         }
@@ -102,6 +112,16 @@ public sealed partial class PurgeStore
             if (ReferenceEquals(_safePreparationSource, source)) _safePreparationSource = null;
         }
         source.Dispose();
+    }
+
+    private bool IsSafePreparationCurrent(CancellationTokenSource source)
+    {
+        lock (_safePreparationGate)
+        {
+            if (!ReferenceEquals(_safePreparationSource, source)) return false;
+            try { return !source.IsCancellationRequested; }
+            catch (ObjectDisposedException) { return false; }
+        }
     }
 
     /// <summary>Cancels any Safe-mode background preparation immediately.</summary>

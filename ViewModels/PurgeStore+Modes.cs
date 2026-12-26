@@ -47,14 +47,15 @@ public sealed partial class PurgeStore
         foreach (var item in CacheItems)
         {
             var reason = intent is null ? PermanentSkipReason.None
-                : PermanentCleanPlanner.ClassifyCacheEntry(item.Entry, item.Paths, CurrentEdgeIdleState, intent);
+                : PermanentCleanPlanner.ClassifyCacheEntry(item.Entry, item.Paths, item.CleanupTargets,
+                    item.Bytes, CurrentEdgeIdleState, intent);
             if (item.PermanentRestriction != reason) item.PermanentRestriction = reason;
         }
         foreach (var item in DevItems)
         {
             var reason = intent is null ? PermanentSkipReason.None
                 : PermanentCleanPlanner.ClassifyDevEntry(item.Id, item.Level,
-                    ToPermanentSection(item.Section), item.Paths, intent);
+                    ToPermanentSection(item.Section), item.Paths, item.CleanupTargets, item.Bytes, intent);
             if (item.PermanentRestriction != reason) item.PermanentRestriction = reason;
         }
     }
@@ -68,7 +69,8 @@ public sealed partial class PurgeStore
         {
             var intent = new PermanentIntent(CleanupOrigin.InteractiveCleanHome, CleanupMode.Safe, ModeRevision,
                 CreateScope(), PermanentPolicy.CategoryVersion, CurrentEdgeIdleState);
-            reason = PermanentCleanPlanner.ClassifyCacheEntry(item.Entry, item.Paths, CurrentEdgeIdleState, intent);
+            reason = PermanentCleanPlanner.ClassifyCacheEntry(item.Entry, item.Paths, item.CleanupTargets,
+                item.Bytes, CurrentEdgeIdleState, intent);
         }
         if (item.PermanentRestriction != reason) item.PermanentRestriction = reason;
     }
@@ -83,7 +85,7 @@ public sealed partial class PurgeStore
             var intent = new PermanentIntent(CleanupOrigin.InteractiveCleanHome, CleanupMode.Safe, ModeRevision,
                 CreateScope(), PermanentPolicy.CategoryVersion, CurrentEdgeIdleState);
             reason = PermanentCleanPlanner.ClassifyDevEntry(item.Id, item.Level,
-                ToPermanentSection(item.Section), item.Paths, intent);
+                ToPermanentSection(item.Section), item.Paths, item.CleanupTargets, item.Bytes, intent);
         }
         if (item.PermanentRestriction != reason) item.PermanentRestriction = reason;
     }

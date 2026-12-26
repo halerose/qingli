@@ -4,6 +4,60 @@ using PurgeWin.Utilities;
 
 internal static class MaintenanceTests
 {
+    internal static async Task RunActiveDownloadConcurrencyAsync(Action<string, bool> check)
+    {
+        var originalPolicy = CarefulRecycleAdapter.TestVolumePolicyProbe;
+        var originalUsage = CarefulRecycleAdapter.TestRecycleBinUsageProbe;
+        var originalOperation = CarefulRecycleAdapter.TestRecycleOperation;
+        var downloadFolder = Path.Combine(Path.GetTempPath(), "PurgeActiveDownload-" + Guid.NewGuid().ToString("N"));
+        var fixture = new UpdateScenarios(downloadFolder) { Slow = true };
+        try
+        {
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096);
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
+            int operations = 0;
+            CarefulRecycleAdapter.TestRecycleOperation = path =>
+            {
+                operations++;
+                if (File.Exists(path)) File.Delete(path);
+                return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+            };
+            var updater = fixture.Create();
+            await updater.CheckAsync();
+            var downloading = updater.DownloadAsync();
+            await fixture.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var partials = Directory.GetFiles(fixture.Folder, "*.partial-*");
+            var stale = MaintenanceRunner.RunStaleUpdatersClean(fixture.Folder, "1.0.3");
+            check("Stale updater cleanup skips the active update download .partial- file",
+                partials.Length == 1 && partials.All(File.Exists) && operations == 0
+                && stale.Success && stale.FreedBytes == 0 && stale.Failures.Count == 0);
+            await downloading.WaitAsync(TimeSpan.FromSeconds(30));
+            var finalPath = updater.State.InstallerPath;
+            check("The active update download completes and verifies after cleanup skipped its partial file",
+                updater.State.Stage == UpdateStage.Ready && finalPath is not null
+                && File.Exists(finalPath) && File.ReadAllBytes(finalPath).SequenceEqual(fixture.Payload)
+                && !Directory.GetFiles(fixture.Folder, "*.partial-*").Any());
+
+            var leftoverPartial = Path.Combine(fixture.Folder, "Purge-1.0.5-win-x64-Setup.exe.partial-leftover");
+            File.WriteAllBytes(leftoverPartial, new byte[7]);
+            long freedLeftover = UpdateService.PurgeStaleInstallers(fixture.Folder, "1.0.3");
+            check("After the download ends a non-active partial file is still purged",
+                freedLeftover == 7 && operations == 1 && !File.Exists(leftoverPartial)
+                && File.Exists(finalPath));
+        }
+        catch (Exception ex)
+        {
+            check("Active update download concurrency fixture should not throw: " + ex.Message, false);
+        }
+        finally
+        {
+            CarefulRecycleAdapter.TestVolumePolicyProbe = originalPolicy;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = originalUsage;
+            CarefulRecycleAdapter.TestRecycleOperation = originalOperation;
+            fixture.Cleanup();
+        }
+    }
+
     public static void Run(Action<string, bool> check)
     {
         var originalLanguage = Loc.CurrentLanguage;

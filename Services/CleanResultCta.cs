@@ -53,9 +53,11 @@ public static class CleanResultCta
         return expected.All(normalized.Contains);
     }
 
+    /// <summary>
     /// Matches the actual moved or possibly partial paths of one cleanup to the
     /// verified volume snapshots captured when that cleanup started. Unresolved
     /// snapshots without a valid GUID and serial number never qualify.
+    /// </summary>
     public static IReadOnlyList<CleanVolumeIdentity> MatchResultVolumes(
         IReadOnlyList<VolumeSpaceTarget>? snapshots, IEnumerable<string>? verifiedPaths)
     {
@@ -82,6 +84,86 @@ public static class CleanResultCta
             if (!seen.Add(key)) continue;
             result.Add(new CleanVolumeIdentity(match.RootPath, match.VolumeGuid!.Trim(), match.SerialNumber));
         }
+        return result;
+    }
+
+    /// <summary>
+    /// Binds adapter-verified execution-time volume identities to the completed
+    /// volume sampling results. Each execution identity is accepted only when
+    /// the completed probe verified the same root, GUID and serial number.
+    /// Empty identities, execution/sampling mismatches and conflicting samples
+    /// are rejected so an unrelated volume can never enter the CTA.
+    /// </summary>
+    public static IReadOnlyList<CleanVolumeIdentity> BindResultVolumes(
+        IReadOnlyList<VolumeSpaceDelta>? sampledVolumes,
+        IReadOnlyList<CleanVolumeIdentity>? executionVolumes)
+    {
+        var result = new List<CleanVolumeIdentity>();
+        if (sampledVolumes is null || sampledVolumes.Count == 0
+            || executionVolumes is null || executionVolumes.Count == 0)
+            return result;
+
+        var deltasByRoot = new Dictionary<string, List<VolumeSpaceDelta>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var delta in sampledVolumes)
+        {
+            if (delta is null) continue;
+            var root = VolumeSpaceSampler.NormalizeRoot(delta.RootPath);
+            if (root is null) continue;
+            if (!deltasByRoot.TryGetValue(root, out var list)) deltasByRoot[root] = list = [];
+            list.Add(delta);
+        }
+
+        var accepted = new Dictionary<string, CleanVolumeIdentity>(StringComparer.OrdinalIgnoreCase);
+        var conflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var volume in executionVolumes)
+        {
+            if (volume is null) continue;
+            var root = VolumeSpaceSampler.NormalizeRoot(volume.RootPath);
+            if (root is null || conflicts.Contains(root)) continue;
+            var guid = VolumeSpaceSampler.NormalizeVolumeGuid(volume.VolumeGuid);
+            if (guid.Length == 0 || volume.SerialNumber == 0)
+            {
+                conflicts.Add(root);
+                accepted.Remove(root);
+                continue;
+            }
+            if (!deltasByRoot.TryGetValue(root, out var deltas)) continue;
+            bool matched = false, mismatch = false;
+            foreach (var delta in deltas)
+            {
+                if (delta.IsIdentityVerified)
+                {
+                    if (string.Equals(VolumeSpaceSampler.NormalizeVolumeGuid(delta.VolumeGuid), guid, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(VolumeSpaceSampler.NormalizeVolumeGuid(delta.AfterVolumeGuid), guid, StringComparison.OrdinalIgnoreCase)
+                        && delta.SerialNumber == volume.SerialNumber && delta.AfterSerialNumber == volume.SerialNumber)
+                        matched = true;
+                    else
+                        mismatch = true;
+                }
+                else if (delta.HasIdentity
+                    && string.Equals(VolumeSpaceSampler.NormalizeVolumeGuid(delta.VolumeGuid), guid, StringComparison.OrdinalIgnoreCase)
+                    && delta.SerialNumber == volume.SerialNumber)
+                    mismatch = true;
+            }
+            if (!matched || mismatch)
+            {
+                conflicts.Add(root);
+                accepted.Remove(root);
+                continue;
+            }
+            if (accepted.TryGetValue(root, out var existing))
+            {
+                if (!string.Equals(VolumeSpaceSampler.NormalizeVolumeGuid(existing.VolumeGuid), guid, StringComparison.OrdinalIgnoreCase)
+                    || existing.SerialNumber != volume.SerialNumber)
+                {
+                    conflicts.Add(root);
+                    accepted.Remove(root);
+                }
+                continue;
+            }
+            accepted[root] = new CleanVolumeIdentity(root, guid, volume.SerialNumber);
+        }
+        foreach (var volume in accepted.Values) result.Add(volume);
         return result;
     }
 
