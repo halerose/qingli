@@ -1,3 +1,4 @@
+using PurgeWin.Services;
 using PurgeWin.Utilities;
 
 namespace PurgeWin.Models;
@@ -40,8 +41,10 @@ public sealed record UninstallCacheCandidate(
     string Title,
     IReadOnlyList<string> Paths,
     long Bytes,
-    IReadOnlyList<string>? CleanupTargets = null)
+    IReadOnlyList<string>? CleanupTargets = null,
+    bool ManualOnly = false)
 {
+    public IReadOnlyList<string> Targets => CleanupTargets ?? Paths;
     public IReadOnlyList<string> ProtectionPaths =>
         CleanupTargets is null || CleanupTargets.Count == 0 ? Paths : Paths.Concat(CleanupTargets).ToList();
 }
@@ -52,7 +55,21 @@ public sealed record UninstallPlanApp(
     bool WillUninstall,
     IReadOnlyList<UninstallLeftoverCandidate> Leftovers,
     string DisplayName = "",
-    UninstallBlockReason BlockReason = UninstallBlockReason.None);
+    UninstallBlockReason BlockReason = UninstallBlockReason.None,
+    string Publisher = "")
+{
+    internal Func<string, bool> NameMatcher()
+    {
+        var display = UninstallLeftoverRules.NormalizeNameToken(DisplayName);
+        var publisher = UninstallLeftoverRules.NormalizeNameToken(Publisher);
+        return token => token.Length >= 3 && (Related(display, token) || Related(publisher, token));
+
+        static bool Related(string name, string token) =>
+            name.Length >= 3 && (name.Contains(token) || token.Contains(name));
+    }
+
+    internal bool ClaimsName(string token) => NameMatcher()(token);
+}
 
 public sealed record UninstallAppCleanupPlan(
     string AppKey,
@@ -66,6 +83,32 @@ public sealed record UninstallCleanupPlan(
     IReadOnlyList<UninstallAppCleanupPlan> Apps,
     IReadOnlyList<string> ProtectedPaths)
 {
+    internal IReadOnlyDictionary<string, CleanTargetIdentity?> Identities { get; init; } =
+        new Dictionary<string, CleanTargetIdentity?>();
+
+    internal UninstallCleanupPlan Freeze() => this with
+    {
+        Identities = CleanablePaths.Concat(CleanableCaches.SelectMany(cache => cache.Targets))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(path => path, CleanTargetIdentity.Read, StringComparer.OrdinalIgnoreCase),
+    };
+
+    // Feed the executor individual reviewed paths even for contents-mode entries.
+    // The catalog supplies policy only. Its current paths never expand this list.
+    internal IEnumerable<(UninstallCacheCandidate Cache, CatalogEntry Entry, string Path)> CacheExecutionTargets(
+        IReadOnlyList<CatalogEntry> catalog)
+    {
+        foreach (var cache in CleanableCaches)
+        {
+            var entry = catalog.FirstOrDefault(e => e.Key == cache.Key);
+            if (entry is null || entry.ManualOnly || cache.ManualOnly) continue;
+            foreach (var path in cache.Targets)
+                if (Identities.GetValueOrDefault(path) is not null
+                    && DeletionSafetyPolicy.Evaluate(path, entry) == DeletionDecision.Allowed)
+                    yield return (cache, entry, path);
+        }
+    }
+
     public int CleanableExactLeftoverCount => Apps.Sum(app => app.CleanableExactLeftovers.Count);
     public long CleanableExactLeftoverBytes => Apps.Sum(app => app.CleanableExactLeftovers.Sum(leftover => leftover.Bytes));
     public int CleanableCacheCount => Apps.Sum(app => app.CleanableCaches.Count);
@@ -152,7 +195,8 @@ public static class UninstallLeftoverRules
         IReadOnlyList<UninstallPlanApp> selectedApps,
         IReadOnlyList<UninstallPlanApp> otherInstalledApps,
         IReadOnlyList<UninstallCacheCandidate>? appCaches = null,
-        Func<string, bool>? isInstallLocationCleanable = null)
+        Func<string, bool>? isInstallLocationCleanable = null,
+        Func<string, bool>? isTargetCleanable = null)
     {
         var selectedKeys = selectedApps.Select(app => app.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var protectedPaths = new List<string>();
@@ -180,23 +224,36 @@ public static class UninstallLeftoverRules
             foreach (var leftover in app.Leftovers) AddProtected(leftover.Path);
         }
 
-        var protections = protectedPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var protectedOwners = selectedApps.Where(app => !app.WillUninstall).Concat(otherApps).ToList();
+        foreach (var app in selectedApps)
+            foreach (var path in app.Leftovers.Select(l => l.Path).Append(app.InstallLocation))
+                if (path is not null && ClaimedDirectory(path, protectedOwners)) AddProtected(path);
+
         var cleanableCachesByApp = new List<UninstallCacheCandidate>[selectedApps.Count];
         for (int i = 0; i < cleanableCachesByApp.Length; i++) cleanableCachesByApp[i] = [];
-        var seenCacheKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var cache in appCaches ?? [])
+        foreach (var group in (appCaches ?? []).GroupBy(c => c.Key, StringComparer.OrdinalIgnoreCase))
         {
-            if (!seenCacheKeys.Add(cache.Key)) continue;
-            if (cache.ProtectionPaths.Any(path => IsProtectedBy(path, protections))) continue;
-            if (protectedOwners.Any(owner => CacheMatchesApp(cache, owner))) continue;
-            for (int i = 0; i < selectedApps.Count; i++)
+            var cache = group.First();
+            var owners = Enumerable.Range(0, selectedApps.Count)
+                .Where(i => selectedApps[i].WillUninstall && CacheMatchesApp(cache, selectedApps[i])).ToList();
+            if (group.Count() != 1 || cache.ManualOnly || owners.Count != 1
+                || (isTargetCleanable is not null && !cache.Targets.All(isTargetCleanable))
+                || protectedOwners.Any(app => ClaimsCache(app, cache))
+                || selectedApps.Where((_, i) => i != owners[0]).Any(app => ClaimsCache(app, cache)))
             {
-                if (!selectedApps[i].WillUninstall || !CacheMatchesApp(cache, selectedApps[i])) continue;
-                cleanableCachesByApp[i].Add(cache);
-                break;
+                // A parent directory must not bypass a manual or shared cache veto.
+                foreach (var item in group)
+                    foreach (var path in item.ProtectionPaths) AddProtected(path);
+                continue;
             }
+            cleanableCachesByApp[owners[0]].Add(cache with
+            {
+                Paths = cache.Paths.ToArray(), CleanupTargets = cache.CleanupTargets?.ToArray(),
+            });
         }
+        var protections = protectedPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var caches in cleanableCachesByApp)
+            caches.RemoveAll(cache => cache.ProtectionPaths.Any(path => IsProtectedBy(path, protections)));
 
         var plans = new List<UninstallAppCleanupPlan>(selectedApps.Count);
         for (int i = 0; i < selectedApps.Count; i++)
@@ -206,7 +263,8 @@ public static class UninstallLeftoverRules
             var manual = new List<UninstallLeftoverCandidate>();
             foreach (var leftover in app.Leftovers)
             {
-                if (app.WillUninstall && leftover.IsExactMatch && !IsProtectedBy(leftover.Path, protections))
+                if (app.WillUninstall && leftover.IsExactMatch && !IsProtectedBy(leftover.Path, protections)
+                    && (isTargetCleanable?.Invoke(leftover.Path) ?? true))
                     cleanable.Add(leftover);
                 else
                     manual.Add(leftover);
@@ -353,14 +411,66 @@ public static class UninstallLeftoverRules
         return false;
     }
 
-    private static bool CacheMatchesApp(UninstallCacheCandidate cache, UninstallPlanApp app)
+    // Execution may only subtract targets. Never resolve a cache key back to
+    // a mutable scan result, or enumerate a contents root again.
+    internal static UninstallCleanupPlan Revalidate(
+        UninstallCleanupPlan reviewed, IReadOnlySet<string> removedKeys,
+        IReadOnlyList<UninstallPlanApp>? currentOwners, Func<string, bool> canDelete)
     {
-        var appToken = NormalizeNameToken(app.DisplayName);
-        return appToken.Length >= 4
-            && NormalizeNameToken(cache.Title).Contains(appToken, StringComparison.OrdinalIgnoreCase);
+        if (currentOwners is null) return new([], reviewed.ProtectedPaths);
+        var protections = reviewed.ProtectedPaths.Concat(currentOwners.SelectMany(owner =>
+            owner.Leftovers.Select(l => l.Path).Append(owner.InstallLocation ?? ""))).ToList();
+        var remaining = reviewed.Apps.Where(app => removedKeys.Contains(app.AppKey)
+            && !currentOwners.Any(owner => owner.Key.Equals(app.AppKey, StringComparison.OrdinalIgnoreCase))).ToList();
+        foreach (var app in reviewed.Apps.Except(remaining))
+        {
+            if (app.CleanableInstallLocation is { } location) protections.Add(location);
+            protections.AddRange(app.CleanableExactLeftovers.Select(l => l.Path));
+            protections.AddRange(app.CleanableCaches.SelectMany(c => c.ProtectionPaths));
+        }
+        foreach (var cache in remaining.SelectMany(app => app.CleanableCaches))
+            if (cache.ManualOnly || currentOwners.Any(owner => ClaimsCache(owner, cache)))
+                protections.AddRange(cache.ProtectionPaths);
+
+        bool Unchanged(string path) => reviewed.Identities.TryGetValue(path, out var identity)
+            && identity is not null && canDelete(path) && CleanTargetIdentity.Read(path) == identity;
+        bool Safe(string path) => Unchanged(path) && !IsProtectedBy(path, protections)
+            && !ClaimedDirectory(path, currentOwners);
+        return new(remaining.Select(app => app with
+        {
+            CleanableInstallLocation = app.CleanableInstallLocation is { } path && Safe(path) ? path : null,
+            CleanableExactLeftovers = app.CleanableExactLeftovers.Where(l => Safe(l.Path)).ToArray(),
+            CleanableCaches = app.CleanableCaches.Where(c => !c.ManualOnly
+                && !c.ProtectionPaths.Any(p => IsProtectedBy(p, protections))
+                && c.Targets.All(Unchanged)).ToArray(),
+        }).ToArray(), protections) { Identities = reviewed.Identities };
     }
 
-    private static string NormalizeNameToken(string? value) => string.IsNullOrEmpty(value)
+    private static bool ClaimedDirectory(string path, IReadOnlyList<UninstallPlanApp> owners)
+    {
+        var leaf = NormalizeNameToken(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)));
+        return owners.Any(owner => owner.ClaimsName(leaf));
+    }
+
+    private static bool ClaimsCache(UninstallPlanApp app, UninstallCacheCandidate cache)
+    {
+        var claims = app.NameMatcher();
+        return claims(NormalizeNameToken(cache.Title))
+            || cache.ProtectionPaths.Any(path => path.Split('\\', '/').Any(segment =>
+                claims(NormalizeNameToken(segment))));
+    }
+
+    private static bool CacheMatchesApp(UninstallCacheCandidate cache, UninstallPlanApp app)
+    {
+        var token = NormalizeNameToken(app.DisplayName);
+        var title = NormalizeNameToken(cache.Title);
+        return token.Length >= 4 && (title == token || title == token + "cache")
+            && cache.Targets.Count > 0 && cache.Paths.Count > 0
+            && cache.ProtectionPaths.All(path => path.Split('\\', '/').Any(segment =>
+                NormalizeNameToken(segment) == token));
+    }
+
+    internal static string NormalizeNameToken(string? value) => string.IsNullOrEmpty(value)
         ? ""
         : new string(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 

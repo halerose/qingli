@@ -16,16 +16,29 @@ namespace PurgeWin.Views;
 /// </summary>
 public static class UninstallReviewDialog
 {
+    private static bool _reviewOpen;
+
     public static Task<bool> ShowAsync(XamlRoot xamlRoot, InstalledAppItem app, PurgeStore store) =>
         ShowBatchAsync(xamlRoot, [app], store);
 
     public static async Task<bool> ShowBatchAsync(
         XamlRoot xamlRoot, IReadOnlyList<InstalledAppItem> apps, PurgeStore store)
     {
-        if (xamlRoot is null || apps.Count == 0) return false;
+        if (_reviewOpen || xamlRoot is null || apps.Count == 0 || store.IsScanning || store.IsCleaning) return false;
+        // Preparing the protection index is asynchronous, before the modal dialog owns input.
+        _reviewOpen = true;
+        try { return await ReviewAsync(xamlRoot, apps, store); }
+        finally { _reviewOpen = false; }
+    }
 
+    private static async Task<bool> ReviewAsync(
+        XamlRoot xamlRoot, IReadOnlyList<InstalledAppItem> apps, PurgeStore store)
+    {
+        using var guard = new ConfirmationGuard(store, () => !store.IsScanning && !store.IsCleaning);
+        guard.Watch(store.InstalledApps, selections: true);
         var selectedPlans = apps.Select(app => app.ToPlanApp(willUninstall: app.CanUninstall)).ToList();
-        var cleanupPlan = store.BuildUninstallCleanupPlan(apps, app => app.CanUninstall);
+        var cleanupPlan = await store.BuildUninstallCleanupPlanAsync(apps);
+        if (!guard.IsValid()) return false;
         var entries = apps.Select((app, index) => (App: app, Plan: cleanupPlan.Apps[index])).ToList();
         long totalBytes = apps.Sum(a => a.TotalBytes);
         int plannedItemCount = cleanupPlan.CleanableExactLeftoverCount
@@ -216,9 +229,9 @@ public static class UninstallReviewDialog
                     var row = new Grid { ColumnSpacing = 8 };
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    string pathSummary = cache.Paths.Count == 0 ? ""
-                        : cache.Paths.Count == 1 ? cache.Paths[0]
-                        : $"{cache.Paths[0]}  (+{cache.Paths.Count - 1})";
+                    string pathSummary = cache.Targets.Count == 0 ? ""
+                        : cache.Targets.Count == 1 ? cache.Targets[0]
+                        : $"{cache.Targets[0]}  (+{cache.Targets.Count - 1})";
                     var text = new TextBlock
                     {
                         Text = pathSummary.Length == 0 ? cache.Title : $"{cache.Title} · {pathSummary}",
@@ -227,7 +240,7 @@ public static class UninstallReviewDialog
                         TextTrimming = TextTrimming.CharacterEllipsis,
                         VerticalAlignment = VerticalAlignment.Center,
                     };
-                    ToolTipService.SetToolTip(text, cache.Paths.Count == 0 ? cache.Title : $"{cache.Title}\n{string.Join("\n", cache.Paths)}");
+                    ToolTipService.SetToolTip(text, cache.Targets.Count == 0 ? cache.Title : $"{cache.Title}\n{string.Join("\n", cache.Targets)}");
                     Grid.SetColumn(text, 0);
                     row.Children.Add(text);
                     var sizeText = new TextBlock
@@ -357,10 +370,10 @@ public static class UninstallReviewDialog
         if (!ThemeBrushes.IsHighContrast)
             dialog.Style = (Style)Application.Current.Resources["PurgeDialogStyle"];
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return false;
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || !guard.IsValid()) return false;
 
         await store.UninstallAppsAndCleanAsync(
-            apps,
+            apps, cleanupPlan,
             cleanLeftovers: cleanLeftoversCheck.IsChecked == true,
             preferUnattended: silentCheck.IsChecked == true);
         return true;

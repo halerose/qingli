@@ -1,3 +1,5 @@
+using Microsoft.Win32;
+using PurgeWin.Services;
 using System.Text.RegularExpressions;
 using PurgeWin.Models;
 using PurgeWin.Utilities;
@@ -13,6 +15,85 @@ internal static class OptimizationAndUninstallTests
             params (string Path, bool ExactMatch, long Bytes)[] leftovers) =>
             new(key, installLocation, willUninstall,
                 leftovers.Select(l => new UninstallLeftoverCandidate(l.Path, l.ExactMatch, l.Bytes)).ToList());
+
+        var temporaryName = "PurgeUninstallTest-" + Guid.NewGuid().ToString("N");
+        var temporaryPath = UninstallScanner.UninstallRoot + "\\" + temporaryName;
+        var temporaryKey = UninstallLeftoverRules.RegistryAppKey("CurrentUser", "Default", temporaryName);
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(temporaryPath);
+            bool missingDisplay = UninstallScanner.RegistrySubKeyExists(temporaryKey);
+            key.SetValue("DisplayName", "");
+            check("A real HKCU subkey with missing or blank DisplayName still blocks cleanup",
+                missingDisplay && !UninstallLeftoverRules.IsUninstallConfirmed(UninstallScanner.RegistrySubKeyExists(temporaryKey)));
+            key.SetValue("DisplayName", "Acme Office");
+            key.SetValue("InstallLocation", @"D:\Apps\Acme Office");
+            var index = UninstallScanner.ReadProtectionIndex();
+            var acme = PlanApp("acme", null, true, (@"C:\Users\Test\AppData\Local\Acme", true, 1024))
+                with { DisplayName = "Acme" };
+            var owner = index?.SingleOrDefault(app => app.Key == temporaryKey);
+            check("Unfiltered registry index protects short shared AppData names across drives",
+                owner?.InstallLocation == @"D:\Apps\Acme Office"
+                && !UninstallLeftoverRules.PlanCleanup([acme], [owner]).HasCleanableTargets);
+        }
+        finally { Registry.CurrentUser.DeleteSubKey(temporaryPath, throwOnMissingSubKey: false); }
+        check("Only removal of the exact HKCU key confirms the uninstall",
+            !UninstallScanner.RegistrySubKeyExists(temporaryKey) && UninstallScanner.RegistrySubKeyExists("invalid"));
+
+        var opera = PlanApp("opera", null, true) with { DisplayName = "Opera" };
+        var gx = PlanApp("gx", @"D:\Opera GX", false) with { DisplayName = "Opera GX" };
+        var exclusive = new UninstallCacheCandidate("opera", "Opera", [@"C:\Data\Opera\Cache"], 500);
+        var shared = exclusive with { Title = "Opera & Opera GX", Paths = [@"C:\Data\Opera\Cache", @"C:\Data\Opera GX\Cache"] };
+        check("Explicit manual-only cache veto also protects its parent directory",
+            !UninstallLeftoverRules.PlanCleanup([opera with { InstallLocation = @"C:\Data\Opera" }], [],
+                [exclusive with { ManualOnly = true }]).HasCleanableTargets);
+        check("A substring, shared title or other installed edition cannot authorize Opera cache cleanup",
+            UninstallLeftoverRules.PlanCleanup([opera], [], [exclusive]).CleanableCacheCount == 1
+            && !UninstallLeftoverRules.PlanCleanup([opera], [gx], [shared]).HasCleanableTargets
+            && !UninstallLeftoverRules.PlanCleanup([opera], [], [shared with { Paths = exclusive.Paths }]).HasCleanableTargets
+            && !UninstallLeftoverRules.PlanCleanup([opera], [gx], [exclusive]).HasCleanableTargets
+            && !UninstallLeftoverRules.PlanCleanup([opera], [], [shared with { Title = "Opera" }]).HasCleanableTargets);
+
+        var scratch = Directory.CreateTempSubdirectory("PurgeFrozen-");
+        try
+        {
+            var cacheRoot = scratch.CreateSubdirectory("Opera").CreateSubdirectory("Cache");
+            var reviewedChild = cacheRoot.CreateSubdirectory("reviewed").FullName;
+            var lateInstall = Path.Combine(scratch.FullName, "install");
+            var paths = new List<string> { cacheRoot.FullName };
+            var targets = new List<string> { reviewedChild };
+            var liveCaches = new List<UninstallCacheCandidate> { exclusive with { Paths = paths, CleanupTargets = targets } };
+            var reviewed = UninstallLeftoverRules.PlanCleanup([opera with { InstallLocation = lateInstall }], [],
+                liveCaches, Directory.Exists, Directory.Exists).Freeze();
+            Directory.CreateDirectory(lateInstall);
+            paths.Add(scratch.CreateSubdirectory("other").FullName);
+            targets.Add(cacheRoot.CreateSubdirectory("late").FullName);
+            liveCaches.Add(exclusive with { Key = "late" });
+            var removed = new HashSet<string> { opera.Key };
+            var execution = UninstallLeftoverRules.Revalidate(reviewed, removed, [], Directory.Exists);
+            check("Frozen execution keeps only reviewed children even after cache and directory additions",
+                execution.CleanablePaths.Count == 0 && execution.CleanableCacheCount == 1
+                && execution.CleanableCaches.Single().Targets.SequenceEqual([reviewedChild])
+                && execution.CleanableCaches.Single().Paths.SequenceEqual([cacheRoot.FullName]));
+            var catalogEntry = new CatalogEntry { Key = exclusive.Key, Mode = "contents", Paths = [cacheRoot.FullName] };
+            check("Executor supplies only the reviewed child to the mover, even with a new sibling in the catalog root",
+                execution.CacheExecutionTargets([catalogEntry]).Select(t => t.Path).SequenceEqual([reviewedChild]));
+            catalogEntry.ManualOnly = true;
+            check("A manual-only policy change vetoes the frozen cache at execution",
+                !execution.CacheExecutionTargets([catalogEntry]).Any());
+            check("A new owner, failed uninstall or incomplete registry index can only veto reviewed targets",
+                !UninstallLeftoverRules.Revalidate(reviewed, removed, [gx], Directory.Exists).HasCleanableTargets
+                && !UninstallLeftoverRules.Revalidate(reviewed, new HashSet<string>(), [], Directory.Exists).HasCleanableTargets
+                && !UninstallLeftoverRules.Revalidate(reviewed, removed, null, Directory.Exists).HasCleanableTargets);
+            Directory.Move(reviewedChild, Path.Combine(scratch.FullName, "original"));
+            Directory.CreateDirectory(reviewedChild);
+            check("A replacement directory at the same path is not the reviewed target",
+                !UninstallLeftoverRules.Revalidate(reviewed, removed, [], Directory.Exists).HasCleanableTargets);
+            Directory.Delete(reviewedChild);
+            check("Missing targets are never replaced with new siblings",
+                !UninstallLeftoverRules.Revalidate(reviewed, removed, [], Directory.Exists).HasCleanableTargets);
+        }
+        finally { scratch.Delete(recursive: true); }
 
         var sourceKinds = Enum.GetValues<StartupSourceKind>();
         var mappedGroups = sourceKinds

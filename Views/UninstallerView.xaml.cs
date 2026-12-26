@@ -115,6 +115,7 @@ public sealed partial class UninstallerView : UserControl
             : Loc.T("Analyser", "Scan");
         ScanBtn.IsEnabled = !Store.IsCleaning && !Store.IsScanning && Store.HasActiveDrives;
 
+        AppsGridView.IsEnabled = AppsListView.IsEnabled = !Store.IsScanning && !Store.IsCleaning;
         CleanSelectedBtn.IsBusy = Store.IsCleaning;
         if (Store.IsCleaning)
         {
@@ -279,7 +280,7 @@ public sealed partial class UninstallerView : UserControl
 
     private async void OnLaunchUninstallClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: InstalledAppItem app })
+        if (!Store.IsScanning && !Store.IsCleaning && sender is FrameworkElement { DataContext: InstalledAppItem { CanUninstall: true } app })
             await UninstallReviewDialog.ShowAsync(XamlRoot, app, Store);
     }
 

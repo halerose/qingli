@@ -23,6 +23,8 @@
     <Compile Include="..\Services\CleanProgress.cs" Link="Services\CleanProgress.cs" />
     <Compile Include="..\Services\PathExpander.cs" Link="Services\PathExpander.cs" />
     <Compile Include="..\Services\DeletionSafetyPolicy.cs" Link="Services\DeletionSafetyPolicy.cs" />
+    <Compile Include="..\Services\CleanTargetIdentity.cs" Link="Services\CleanTargetIdentity.cs" />
+    <Compile Include="..\Services\UninstallScanner.Registry.cs" Link="Services\UninstallScanner.Registry.cs" />
     <Compile Include="..\Services\UninstallCommand.cs" Link="Services\UninstallCommand.cs" />
     <Compile Include="..\Services\DuplicateFileVerifier.cs" Link="Services\DuplicateFileVerifier.cs" />
     <Compile Include="..\Services\GitWorktreeInspector.cs" Link="Services\GitWorktreeInspector.cs" />

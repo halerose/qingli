@@ -144,7 +144,7 @@
                                 <!-- Top Row: CheckBox and context review -->
                                 <Grid Grid.Row="0">
                                     <CheckBox IsChecked="{x:Bind IsSelected, Mode=TwoWay}" AutomationProperties.Name="{x:Bind SelectLabel, Mode=OneWay}" MinWidth="0" HorizontalAlignment="Left" VerticalAlignment="Top"/>
-                                    <Button Click="OnLaunchUninstallClick" AutomationProperties.Name="{x:Bind UninstallAccessibleName, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind UninstallHint, Mode=OneWay}" HorizontalAlignment="Right" VerticalAlignment="Top" Background="Transparent" BorderThickness="0" Padding="4" Margin="0,-4,-4,0" Opacity="0.5">
+                                    <Button Click="OnLaunchUninstallClick" IsEnabled="{x:Bind CanUninstall}" AutomationProperties.Name="{x:Bind UninstallAccessibleName, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind UninstallHint, Mode=OneWay}" HorizontalAlignment="Right" VerticalAlignment="Top" Background="Transparent" BorderThickness="0" Padding="4" Margin="0,-4,-4,0" Opacity="0.5">
                                         <FontIcon Glyph="&#xE74D;" FontSize="13" Foreground="{ThemeResource TextSecondary}"/>
                                     </Button>
                                 </Grid>
