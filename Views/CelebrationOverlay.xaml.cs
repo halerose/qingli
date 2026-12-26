@@ -55,6 +55,12 @@ public sealed partial class CelebrationOverlay : UserControl
         int skipped = outcome.SkippedCount ?? outcome.Failures.Count(f => FileDeleter.IsSkipped(f.Kind));
         int failed = outcome.FailedCount ?? outcome.Failures.Count(f => !FileDeleter.IsSkipped(f.Kind)
             && f.Kind is not (CleanFailureKind.Emptying or CleanFailureKind.Inventory));
+        int uncertain = outcome.Failures.Count(f => f.MayBePartial);
+        skipped = Math.Max(0, skipped - outcome.Failures.Count(f => f.MayBePartial && FileDeleter.IsSkipped(f.Kind)));
+        failed = Math.Max(0, failed - outcome.Failures.Count(f => f.MayBePartial && !FileDeleter.IsSkipped(f.Kind)
+            && f.Kind is not (CleanFailureKind.Emptying or CleanFailureKind.Inventory)));
+        if (uncertain > 0) counts.Add(Loc.T($"{uncertain} résultat(s) non confirmé(s)",
+            $"{uncertain} unconfirmed", $"{uncertain} 项结果未完全确认"));
         if (skipped > 0) counts.Add(Loc.T($"{skipped} ignoré(s)", $"{skipped} skipped", $"跳过 {skipped} 项"));
         if (failed > 0) counts.Add(Loc.T($"{failed} non nettoyé(s)", $"{failed} not cleaned", $"未清理 {failed} 项"));
         TxtItemCount.Text = string.Join(" · ", counts);
@@ -70,12 +76,12 @@ public sealed partial class CelebrationOverlay : UserControl
             ? Visibility.Visible : Visibility.Collapsed;
         TxtFailureSummary.Text = CleanResultText.Summary(outcome.Failures, skipped, failed);
         TxtFailureSummary.Visibility = TxtFailureSummary.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var retained = CleanResultText.SummarizeRetained(outcome.Failures).ToList();
+        var retained = CleanResultText.SummarizeRetained(outcome.Failures.Where(f => !f.MayBePartial)).ToList();
         string retainedAmount = CleanResultText.RetainedAmount(retained);
         TxtRetained.Text = Loc.T($"Restés en place : {retainedAmount}", $"Left in place: {retainedAmount}", $"仍留在原处 {retainedAmount}");
         TxtRetained.Visibility = retained.Count > 0 && (retained.Any(group => group.KnownBytes > 0)
             || outcome.Failures.Any(failure => failure.SourceKey == "user-temp")) ? Visibility.Visible : Visibility.Collapsed;
-        BtnUncleanedItems.Content = Loc.T("Voir les éléments non nettoyés", "View items not cleaned", "查看未清理项");
+        BtnUncleanedItems.Content = uncertain > 0 ? Loc.T("Voir les détails", "View details", "查看详情") : Loc.T("Voir les éléments non nettoyés", "View items not cleaned", "查看未清理项");
         BtnUncleanedItems.Visibility = outcome.Failures.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Visibility = Visibility.Visible;
     }

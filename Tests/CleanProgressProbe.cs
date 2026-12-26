@@ -2792,9 +2792,10 @@ public sealed partial class MainWindow
             var disposition = (TextBlock)CelebrationControl.FindName("TxtDisposition");
             var volumeSpace = (TextBlock)CelebrationControl.FindName("TxtVolumeSpace");
             check(CelebrationControl.FindName("BtnUncleanedItems") is Button
-                { Visibility: Visibility.Visible, Content: "查看未清理项" } && summary.Visibility == Visibility.Visible,
+                { Visibility: Visibility.Visible, Content: "查看详情" } && summary.Visibility == Visibility.Visible,
                 "Failure sentence and the shared details action are visible");
-            check(counts.Text.Contains("已清理 99 项") && counts.Text.Contains("跳过 22 项") && counts.Text.Contains("未清理 5 项")
+            check(counts.Text.Contains("已清理 99 项") && counts.Text.Contains("跳过 22 项") && counts.Text.Contains("未清理 4 项")
+                && counts.Text.Contains("1 项结果未完全确认")
                 && subtitle.Text.Contains("估算") && disposition.Text.Contains("已移入回收站 99 项")
                 && disposition.Text.Contains("估算大小 287 MB") && volumeSpace.Visibility == Visibility.Visible
                 && volumeSpace.Text.Contains("目标盘可用空间实测变化") && volumeSpace.Text.Contains("+287 MB")
@@ -2939,6 +2940,25 @@ public sealed partial class MainWindow
             }
             Loc.SetLanguage("zh");
             store.ShowCelebration = false;
+            var longFailures = Enumerable.Range(1, 50).Select(i => new CleanFailure($"fixture-{i}", "error"))
+                .Append(partialMove).ToList();
+            store.LastCleanOutcome = new CleanOutcome(1024, 1, ["fixture-success"], longFailures, FailedCount: 51);
+            store.ShowCelebration = true;
+            var saved = new HistoryEntry { ItemCount = 1, Action = CleanAction.RecycleBin, Failures = [.. longFailures] };
+            HistoryRetention.TrimEntry(saved);
+            var reloaded = System.Text.Json.JsonSerializer.Deserialize<HistoryEntry>(
+                System.Text.Json.JsonSerializer.Serialize(saved))!;
+            foreach (var (lang, warning, uncertain, failedText) in new[] {
+                ("en", "may have been moved", "1 unconfirmed", "50 not cleaned"),
+                ("fr", "peut-être été déplacée", "1 résultat(s) non confirmé(s)", "50 non nettoyé(s)"),
+                ("zh", "部分内容可能已移入回收站", "1 项结果未完全确认", "未清理 50 项") })
+            {
+                Loc.SetLanguage(lang);
+                check(disposition.Text.Contains(warning) && counts.Text.Contains(uncertain) && counts.Text.Contains(failedText)
+                    && reloaded.Failures.Count == 50 && reloaded.SummaryText.Contains(warning),
+                    $"{lang} one success and a partial 51st failure survive history truncation and split result counts");
+            }
+            store.ShowCelebration = false;
             store.LastCleanOutcome = new CleanOutcome(0, 0, [], [], Action: CleanAction.PermanentDelete,
                 DeletedCount: 3, DeletedLogicalBytes: 2048);
             store.ShowCelebration = true;
@@ -3007,7 +3027,7 @@ public sealed partial class MainWindow
 
             var lifetime = (TextBlock)_settingsView!.FindName("TxtLifetimeTotal");
             check(lifetime.TextWrapping == TextWrapping.Wrap && lifetime.TextTrimming == TextTrimming.None
-                && lifetime.Text.Contains("部分实测合计") && lifetime.Text.Contains("3 个未测卷")
+                && lifetime.Text.Contains("部分实测合计") && lifetime.Text.Contains("3 个未测目标")
                 && lifetime.ActualWidth <= RootGrid.ActualWidth,
                 "Lifetime history total wraps without ellipsis and keeps every unknown-volume hint");
             ListViewItem? volumeContainer = null;
@@ -3449,12 +3469,41 @@ public sealed partial class MainWindow
                 && mixedVolumes.Any(volume => volume.RootPath == "Fixture no path" && volume.Delta is null)
                 && mixedSummary is { HasMeasurement: true, IsComplete: false, UnknownVolumes: 1, MeasuredVolumes: 1 }
                 && CleanAccounting.MeasuredSpaceText(mixedSummary).Contains("部分实测合计")
-                && CleanAccounting.MeasuredSpaceText(mixedSummary).Contains("1 个未测卷"),
+                && CleanAccounting.MeasuredSpaceText(mixedSummary).Contains("1 个未测目标"),
                 "A mixed known and unknown install-location uninstall batch stays a partial measured total");
             var recorded = store.History.Entries.FirstOrDefault(entry => entry.Trigger == "uninstall");
             check(recorded is not null && recorded.Volumes.Any(volume => !volume.IsMeasured)
                 && CleanAccounting.SummarizeMeasuredSpace([recorded]) is { IsComplete: false, UnknownVolumes: 1 },
                 "Uninstall history keeps the unlocalized volume marker as partial");
+            var firstApp = new InstalledAppItem
+            {
+                Key = "fixture-first", DisplayName = "Fixture first", Publisher = "", DisplayVersion = "",
+                AppBytes = 1234, Leftovers = [], InstallLocation = locatedRoot, UninstallString = "fixture-only",
+            };
+            PurgeStore.TestUninstall = _ => true;
+            void ThrowOnSecond(object? sender, PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName == nameof(PurgeStore.CleaningLabel) && store.CleaningLabel.Contains(noPathApp.DisplayName))
+                    throw new InvalidOperationException("fixture interrupted");
+            }
+            store.PropertyChanged += ThrowOnSecond;
+            try
+            {
+                var interrupted = await store.UninstallAppsAndCleanAsync([firstApp, noPathApp], plan, cleanLeftovers: false);
+                var persisted = AppData.Load<HistoryLog>("history.json").Entries.First();
+                check(interrupted is { MovedCount: 1, Failures.Count: 1, Cancelled: false }
+                    && persisted is { Trigger: "uninstall", ItemCount: 1, MovedEstimatedBytes: 1234, Action: CleanAction.Mixed }
+                    && persisted.Failures.Single().Reason == "fixture interrupted"
+                    && persisted.Volumes.Any(v => v.IsMeasured)
+                    && persisted.Volumes.Any(v => v.RootPath == noPathApp.DisplayName && !v.IsMeasured)
+                    && !store.IsCleaning && store.ActiveClean is null && store.CleaningLabel.Length == 0,
+                    "An uninstall PropertyChanged exception after one success persists the mixed batch and releases locks");
+            }
+            finally
+            {
+                store.PropertyChanged -= ThrowOnSecond;
+                PurgeStore.TestUninstall = null;
+            }
         }
         finally
         {
@@ -3673,7 +3722,24 @@ public sealed partial class MainWindow
             IReadOnlyList<string>? capturedRoots = null;
             var directPending = new TaskCompletionSource<TrashActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             RecycleBin.TestEmptyAsync = requestedRoots => { capturedRoots = requestedRoots; return directPending.Task; };
-            var direct = store.ActOnTrashAsync(false, roots);
+            var stamps = RecycleBin.CaptureVolumeStamps(roots);
+            var rejected = await store.ActOnTrashAsync(false, roots, null);
+            var noOp = await store.ActOnTrashAsync(false, [], stamps);
+            var extra = await store.ActOnTrashAsync(false, roots, [.. stamps, .. stamps]);
+            check(rejected is { Requested: 0, Failures.Count: > 0 } && extra is { Requested: 0, Failures.Count: > 0 }
+                && noOp is null && capturedRoots is null && !store.IsCleaning && store.ActiveClean is null,
+                "Missing and mismatched confirmations are rejected and explicit empty roots do nothing");
+            var first = new RecycleBinVolumeStamp(@"E:\", "one", 1, "");
+            var second = new RecycleBinVolumeStamp(@"D:\", "two", 2, "");
+            var executed = new List<string>();
+            bool secondQueried = false;
+            var swap = RecycleBin.EmptyCore([first.RootPath, second.RootPath],
+                path => { secondQueried = path == second.RootPath; return 1; },
+                path => { executed.Add(path); return 0; }, [first, second],
+                path => path == first.RootPath ? first : secondQueried ? second with { SerialNumber = 3 } : second);
+            check(swap.Requested == 1 && swap.Failures.Count == 1 && executed.SequenceEqual([first.RootPath]),
+                "Drive replacement during the second bin query preserves only the first empty");
+            var direct = store.ActOnTrashAsync(false, roots, stamps);
             await Task.Delay(400);
             check(!direct.IsCompleted && CleanupProgress.IsEmptyingVisible(), "Standalone manual empty uses the same visible busy state");
             directPending.SetResult(new TrashActionResult(0, []));
@@ -3687,14 +3753,14 @@ public sealed partial class MainWindow
                 capturedRoots = requestedRoots;
                 return Task.FromResult(new TrashActionResult(1, []));
             };
-            var directSuccess = await store.ActOnTrashAsync(false, roots);
+            var directSuccess = await store.ActOnTrashAsync(false, roots, stamps);
             check(directSuccess?.Requested == 1 && store.TrashActionMessage == "此范围的回收站已清空。"
                 && capturedRoots is not null && capturedRoots.SequenceEqual(roots),
                 "Fast standalone manual success reports the actual result and routes explicit roots");
 
             RecycleBin.TestEmptyAsync = _ => Task.FromResult(new TrashActionResult(0, ["fixture failure"]));
-            var directFailure = await store.ActOnTrashAsync(false, roots);
-            check(directFailure?.Failures.Count == 1 && store.TrashActionMessage.Contains("部分完成"), "Standalone manual failure remains visible");
+            var directFailure = await store.ActOnTrashAsync(false, roots, stamps);
+            check(directFailure?.Failures.Count == 1 && store.TrashActionMessage.Contains("已清空 0 个卷"), "Standalone manual failure remains visible");
         }
         finally
         {

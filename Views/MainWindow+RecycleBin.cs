@@ -147,7 +147,7 @@ public sealed partial class MainWindow
             }
             if (choice == ContentDialogResult.Secondary) ExplorerReveal.Show("shell:RecycleBinFolder");
             if (choice == ContentDialogResult.Primary && ReferenceEquals(context, store.CurrentScanContext))
-                await ShowTrashResult(await store.ActOnTrashAsync(true, roots));
+                await ShowTrashResult(await store.ActOnTrashAsync(true, roots, null));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { App.LogCrash("Restore Recycle Bin", ex); }
     }

@@ -151,6 +151,21 @@ internal static class ModeAndOutcomeTests
             && !HasCjk(frSummary));
         Loc.SetLanguage("zh");
 
+        var success = EntryWithPartialBeyondCap();
+        success.ItemCount = 1;
+        success.MovedEstimatedBytes = 1024;
+        HistoryRetention.TrimEntry(success);
+        var saved = JsonSerializer.Deserialize<HistoryEntry>(JsonSerializer.Serialize(success))!;
+        foreach (var (language, movement, warning) in new[] {
+            ("en", "Moved 1 item", "may have been moved"), ("fr", "1 élément(s) déplacé", "peut-être été déplacée"),
+            ("zh", "已移入回收站 1 项", "部分内容可能已移入回收站") })
+        {
+            Loc.SetLanguage(language);
+            var summary = CleanAccounting.HistorySummaryText(saved);
+            check($"One success and a trimmed 51st partial failure remain visible in {language}",
+                saved.Failures.Count == 50 && saved.MayBePartial && summary.Contains(movement) && summary.Contains(warning));
+        }
+
         // Older history files have no persisted MayBePartial flag: keep the
         // fallback to the per-failure flag so their wording stays correct.
         var node = JsonNode.Parse(JsonSerializer.Serialize(new HistoryLog { Entries = [EntryWithPartialBeyondCap()] }))!.AsObject();
@@ -180,17 +195,17 @@ internal static class ModeAndOutcomeTests
         check("A mixed known and unknown uninstall batch stays a partial measured total",
             mixed.Count == 2 && mixed.Count(volume => volume.IsMeasured) == 1 && mixed.Count(volume => !volume.IsMeasured) == 1
             && mixedSummary is { HasMeasurement: true, IsComplete: false, Delta: 2000, MeasuredVolumes: 1, UnknownVolumes: 1 }
-            && mixedZh.Contains("部分实测合计") && mixedZh.Contains("1 个未测卷")
+            && mixedZh.Contains("部分实测合计") && mixedZh.Contains("1 个未测目标")
             && CleanAccounting.VolumeSpaceSummary(mixed).Contains("Opera") && CleanAccounting.VolumeSpaceSummary(mixed).Contains("未能测量"));
 
         Loc.SetLanguage("en");
         check("English marks the unknown uninstall volume",
-            CleanAccounting.MeasuredSpaceText(mixedSummary).Contains("1 unmeasured volume(s)")
+            CleanAccounting.MeasuredSpaceText(mixedSummary).Contains("1 unmeasured target(s)")
             && CleanAccounting.VolumeSpaceSummary(mixed).Contains("Opera")
             && CleanAccounting.VolumeSpaceSummary(mixed).Contains("not measured"));
         Loc.SetLanguage("fr");
         check("French marks the unknown uninstall volume",
-            CleanAccounting.MeasuredSpaceText(mixedSummary).Contains("1 volume(s) non mesuré(s)")
+            CleanAccounting.MeasuredSpaceText(mixedSummary).Contains("1 cible(s) non mesurée(s)")
             && CleanAccounting.VolumeSpaceSummary(mixed).Contains("Opera")
             && CleanAccounting.VolumeSpaceSummary(mixed).Contains("non mesurée"));
         Loc.SetLanguage("zh");
@@ -211,6 +226,19 @@ internal static class ModeAndOutcomeTests
         var empties = new List<string>();
         long? Size(string root) => 100;
         int Empty(string root) { empties.Add(root); return 0; }
+
+        var second = stampB with { RootPath = @"D:\" };
+        foreach (var replacement in new RecycleBinVolumeStamp?[] { null, second with { SerialNumber = 123 }, second with { VolumeGuid = "changed" } })
+        {
+            bool queried = false;
+            var interrupted = RecycleBin.EmptyCore([@"E:\", @"D:\"],
+                root => { queried = root == @"D:\" && empties.Count == 1; return 1; }, Empty, [stampA, second],
+                root => root == @"E:\" ? stampA : queried ? replacement : second);
+            check("A drive swapped or removed during the second query stops after the first empty",
+                queried && interrupted.Requested == 1 && interrupted.Failures.Single().Contains(@"D:\")
+                && empties.SequenceEqual([@"E:\"]));
+            empties.Clear();
+        }
 
         var matched = RecycleBin.EmptyCore([@"E:\"], Size, Empty, [stampA], Capture);
         check("Emptying proceeds only when the frozen volume GUID and serial still match",
@@ -409,13 +437,12 @@ internal static class ModeAndOutcomeTests
             [@"\\server\share\folder", @"\\?\UNC\server\share\folder", @"\\.\pipe\fixture"], ParentProbe, _ => @"C:\");
         var unsupportedDeltas = unsupported.Complete();
         check("UNC, extended UNC and device paths produce explicit unknown volume records",
-            unsupported.Targets.Count == 3 && unsupported.Targets.All(target => target.VolumeGuid is null)
-            && unsupportedDeltas.Count == 3 && unsupportedDeltas.All(delta => !delta.IsMeasured)
+            unsupported.Targets.Count == 2 && unsupported.Targets.All(target => target.VolumeGuid is null)
+            && unsupportedDeltas.Count == 2 && unsupportedDeltas.All(delta => !delta.IsMeasured)
             && unsupported.Targets.Any(target => target.RootPath == @"\\server\share\folder")
-            && unsupported.Targets.Any(target => target.RootPath == @"\\?\UNC\server\share\folder")
             && unsupported.Targets.Any(target => target.RootPath == @"\\.\pipe\fixture")
             && CleanAccounting.SummarizeMeasuredSpace([new HistoryEntry { Volumes = unsupportedDeltas.ToList() }])
-                is { HasMeasurement: false, IsComplete: false, UnknownVolumes: 3 });
+                is { HasMeasurement: false, IsComplete: false, UnknownVolumes: 2 });
 
         var normalizationFailure = VolumeSpaceSampler.Begin(["C:\\bad\0path"], ParentProbe, _ => @"C:\");
         check("A normalization failure is recorded as an explicit unknown volume instead of skipped",
@@ -642,7 +669,7 @@ internal static class ModeAndOutcomeTests
         var partialUnknownZh = CleanAccounting.MeasuredSpaceText(partialUnknown);
         check("Chinese partial history labels unknown volumes and the measured subset",
             partialUnknownZh.Contains("部分实测合计") && partialUnknownZh.Contains(CleanAccounting.SignedBytes(1500))
-            && partialUnknownZh.Contains("1 个未测卷") && !partialUnknownZh.Contains("目标盘可用空间实测变化："));
+            && partialUnknownZh.Contains("1 个未测目标") && !partialUnknownZh.Contains("目标盘可用空间实测变化："));
         var partialLegacyZh = CleanAccounting.MeasuredSpaceText(partialLegacy);
         check("Chinese partial history labels legacy records without measurement",
             partialLegacyZh.Contains("部分实测合计") && partialLegacyZh.Contains("1 条无实测记录"));
@@ -652,7 +679,7 @@ internal static class ModeAndOutcomeTests
         var lifetimeZh = CleanAccounting.LifetimeSummary([Entry(measuredA, unknownVolume), new HistoryEntry()]);
         check("Chinese lifetime summary combines logical size with the partial measured total",
             lifetimeZh.Contains("估算处理大小") && lifetimeZh.Contains("部分实测合计")
-            && lifetimeZh.Contains("1 个未测卷") && lifetimeZh.Contains("1 条无实测记录"));
+            && lifetimeZh.Contains("1 个未测目标") && lifetimeZh.Contains("1 条无实测记录"));
 
         Loc.SetLanguage("en");
         var completeEn = CleanAccounting.MeasuredSpaceText(complete);
@@ -664,7 +691,7 @@ internal static class ModeAndOutcomeTests
         var noneEn = CleanAccounting.MeasuredSpaceText(none);
         check("English partial and unknown history is localized without CJK",
             partialUnknownEn.Contains("Partial measured total")
-            && partialUnknownEn.Contains("1 unmeasured volume(s)")
+            && partialUnknownEn.Contains("1 unmeasured target(s)")
             && partialUnknownEn.Contains(CleanAccounting.SignedBytes(1500))
             && partialLegacyEn.Contains("Partial measured total")
             && partialLegacyEn.Contains("1 record(s) without measurement")
@@ -687,7 +714,7 @@ internal static class ModeAndOutcomeTests
         var noneFr = CleanAccounting.MeasuredSpaceText(none);
         check("French partial and unknown history is idiomatic without CJK",
             partialUnknownFr.Contains("Total partiel mesuré")
-            && partialUnknownFr.Contains("1 volume(s) non mesuré(s)")
+            && partialUnknownFr.Contains("1 cible(s) non mesurée(s)")
             && partialUnknownFr.Contains(CleanAccounting.SignedBytes(1500))
             && partialLegacyFr.Contains("Total partiel mesuré")
             && partialLegacyFr.Contains("1 enregistrement(s) sans mesure")

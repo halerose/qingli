@@ -46,8 +46,6 @@ public sealed partial class PurgeStore
         if (!CanRunClean || apps.Count == 0) return null;
         var scope = CreateScope();
         var context = _scopeSession.Current;
-        IsCleaning = true;
-        NotifyScope();
 
         long freedAppBytes = 0;
         int uninstalledApps = 0;
@@ -77,12 +75,19 @@ public sealed partial class PurgeStore
 
         try
         {
-            CleanOutcome outcome;
+            long cleanedBytes = 0;
+            int cleanedCount = 0;
+            bool cancelled = false;
+            string? currentApp = null;
             try
             {
+                IsCleaning = true;
+                NotifyScope();
                 for (int i = 0; i < apps.Count; i++)
                 {
+                    context.Token.ThrowIfCancellationRequested();
                     var app = apps[i];
+                    currentApp = app.DisplayName;
                     CleaningLabel = Loc.Format(
                         $"Désinstallation de {app.DisplayName} ({i + 1}/{apps.Count})…",
                         $"Uninstalling {app.DisplayName} ({i + 1}/{apps.Count})…");
@@ -108,8 +113,7 @@ public sealed partial class PurgeStore
                     }
                 }
 
-                long cleanedBytes = 0;
-                int cleanedCount = 0;
+                currentApp = null;
                 if (cleanLeftovers && cleanupCandidates.Count > 0)
                 {
                     var cleanupPlan = await Task.Run(() => UninstallLeftoverRules.Revalidate(
@@ -146,19 +150,22 @@ public sealed partial class PurgeStore
                             "Automatically cleaning caches and leftover data…");
                         var cleaned = await FileDeleter.ExecutePlanAsync(new(targets, [], false), scope,
                             new CleanProgress(targets.Count), token: context.Token);
+                        cancelled = cleaned.Cancelled;
                         cleanedBytes = cleaned.FreedBytes;
                         cleanedCount = cleaned.MovedCount;
                         movedPaths.AddRange(cleaned.MovedPaths);
                         failures.AddRange(cleaned.Failures);
                     }
                 }
-
-                outcome = new CleanOutcome(
-                    freedAppBytes + cleanedBytes,
-                    uninstalledApps + cleanedCount,
-                    movedPaths,
-                    failures,
-                    IsMixedUninstall: true);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+            }
+            catch (Exception ex)
+            {
+                failures.Add(new CleanFailure(currentApp ?? Loc.T("Désinstallation et nettoyage",
+                    "Uninstall and clean", "卸载与清理"), ex.Message));
             }
             finally
             {
@@ -166,13 +173,10 @@ public sealed partial class PurgeStore
                 catch { volumes = VolumeSpaceSampler.IncludeUnlocatedVolumes(null, unlocatedAppNames); }
             }
 
-            outcome = outcome with
-            {
-                Action = CleanAction.Mixed,
-                MovedEstimatedBytes = outcome.FreedBytes,
-                Volumes = volumes,
-                Cancelled = context.Token.IsCancellationRequested,
-            };
+            var outcome = new CleanOutcome(freedAppBytes + cleanedBytes, uninstalledApps + cleanedCount,
+                movedPaths, failures, IsMixedUninstall: true, Action: CleanAction.Mixed,
+                MovedEstimatedBytes: freedAppBytes + cleanedBytes, Volumes: volumes,
+                Cancelled: cancelled || context.Token.IsCancellationRequested);
             RecordOutcome(outcome, "uninstall");
             OnUi(() =>
             {
@@ -199,9 +203,12 @@ public sealed partial class PurgeStore
         }
         finally
         {
-            IsCleaning = false;
-            CleaningLabel = "";
-            NotifyScope();
+            try { IsCleaning = false; }
+            finally
+            {
+                try { CleaningLabel = ""; }
+                finally { NotifyScope(); }
+            }
         }
     }
 
@@ -238,8 +245,15 @@ public sealed partial class PurgeStore
         });
     }
 
+#if PURGE_UX_TEST
+    internal static Func<InstalledAppItem, bool>? TestUninstall { get; set; }
+#endif
+
     private static async Task<bool> RunSingleUninstallAsync(InstalledAppItem app, bool preferUnattended)
     {
+#if PURGE_UX_TEST
+        if (TestUninstall is { } test) return test(app);
+#endif
         Process? proc = null;
         try
         {

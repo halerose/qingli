@@ -79,6 +79,9 @@ public static class VolumeSpaceSampler
             {
                 // UNC, device and unparseable paths stay visible as explicit
                 // unknown volumes instead of disappearing from the measurement.
+                if (trimmed.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)
+                    || trimmed.StartsWith(@"\??\UNC\", StringComparison.OrdinalIgnoreCase))
+                    trimmed = @"\\" + trimmed[8..];
                 var unsupportedKey = "unsupported:" + trimmed;
                 if (unknownSeen.Add(unsupportedKey))
                     roots.Add(new ResolvedVolumeRoot(trimmed, false, unsupportedKey));

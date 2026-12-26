@@ -147,9 +147,9 @@ public static partial class FileDeleter
         }
 
         FileSystemInfo info = Directory.Exists(full) ? new DirectoryInfo(full) : new FileInfo(full);
-        // Recycle-only entry points authorize direct targets through the same
-        // catalog/allowlist evaluation the careful adapter performs. Direct
-        // paths have no catalog entry, so a single-target entry describes it.
+        // The caller selects eligible global caches from the scanned Dev items.
+        // This synthetic entry only describes the target for the adapter's path
+        // and identity checks. It cannot establish trusted Dev catalog membership.
         CatalogEntry? recycleEntry = null;
         if (carefulRecycle)
         {

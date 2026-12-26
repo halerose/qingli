@@ -11,7 +11,8 @@ public sealed partial class HistoryEntry
     public Visibility FailureDetailsVisibility => Failures.Count > 0 || Skipped.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     [JsonIgnore]
-    public string FailureDetailsLabel => Loc.T("Voir les éléments non nettoyés", "View items not cleaned", "查看未清理项");
+    public string FailureDetailsLabel => HasPartialUncertainty ? Loc.T("Voir les détails", "View details", "查看详情")
+        : Loc.T("Voir les éléments non nettoyés", "View items not cleaned", "查看未清理项");
 
     [JsonIgnore]
     public string FailureDetailsText => string.Join("\n", Failures.Count > 0 ? Failures.Select(CleanResultText.Detail) : Skipped);

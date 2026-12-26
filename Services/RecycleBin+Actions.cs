@@ -77,41 +77,47 @@ public static partial class RecycleBin
         return failures;
     }
 
-    public static Task<TrashActionResult> EmptyAsync(IReadOnlyList<string> roots, IReadOnlyList<RecycleBinVolumeStamp>? frozenStamps = null) =>
+    internal static bool HasExactConfirmation(IReadOnlyList<string> roots, IReadOnlyList<RecycleBinVolumeStamp>? stamps)
+    {
+        if (roots.Count == 0 || stamps is null || stamps.Count != roots.Count) return false;
+        var remaining = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in roots)
+            if (VolumeSpaceSampler.NormalizeRoot(root) is not { } normalized ||
+                !normalized.Equals(root, StringComparison.OrdinalIgnoreCase) || !remaining.Add(root)) return false;
+        return stamps.All(stamp => stamp is { HasIdentity: true } && remaining.Remove(stamp.RootPath));
+    }
+
+    private static TrashActionResult InvalidConfirmation() => new(0, [Loc.T(
+        "Confirmation des volumes manquante ou incorrecte. Aucun vidage effectué.",
+        "Missing or mismatched volume confirmation. Nothing was emptied.", "卷确认信息缺失或不匹配，未清空任何内容。")]);
+
+    public static Task<TrashActionResult> EmptyAsync(IReadOnlyList<string> roots, IReadOnlyList<RecycleBinVolumeStamp> frozenStamps)
+    {
+        var requested = roots.ToArray();
+        var stamps = frozenStamps?.ToArray();
+        if (requested.Length == 0) return Task.FromResult(new TrashActionResult(0, []));
+        if (!HasExactConfirmation(requested, stamps)) return Task.FromResult(InvalidConfirmation());
 #if PURGE_UX_TEST
-        TestEmptyAsync is { } test ? test(roots) :
+        if (TestEmptyAsync is { } test) return test(requested);
 #endif
-        Task.Run(() =>
-        EmptyCore(roots, CountKnown, root => SHEmptyRecycleBin(IntPtr.Zero, root, 1 | 2 | 4), frozenStamps));
+        return Task.Run(() => EmptyCore(requested, CountKnown,
+            root => SHEmptyRecycleBin(IntPtr.Zero, root, 1 | 2 | 4), stamps!));
+    }
 
     internal static TrashActionResult EmptyCore(IEnumerable<string> roots, Func<string, long?> size, Func<string, int> empty,
-        IReadOnlyList<RecycleBinVolumeStamp>? frozenStamps = null,
+        IReadOnlyList<RecycleBinVolumeStamp> frozenStamps,
         Func<string, RecycleBinVolumeStamp?>? captureStamp = null)
     {
+        var validRoots = roots.ToArray();
+        if (validRoots.Length == 0) return new(0, []);
+        if (!HasExactConfirmation(validRoots, frozenStamps)) return InvalidConfirmation();
+        var stampByRoot = frozenStamps.ToDictionary(stamp => stamp.RootPath, StringComparer.OrdinalIgnoreCase);
+        var captureCurrent = captureStamp ?? (root => CaptureVolumeStamp(root));
+        var preflight = VerifyVolumeStamps(frozenStamps, captureCurrent);
+        if (preflight.Count > 0) return new(0, preflight);
+
         var failures = new List<string>();
         int requested = 0;
-        var validRoots = ValidRoots(roots);
-        var stampByRoot = frozenStamps?.ToDictionary(stamp => stamp.RootPath, StringComparer.OrdinalIgnoreCase);
-        var captureCurrent = captureStamp ?? (root => CaptureVolumeStamp(root));
-        if (frozenStamps is not null)
-        {
-            foreach (var root in validRoots)
-            {
-                if (stampByRoot is null || !stampByRoot.TryGetValue(root, out var frozen))
-                {
-                    failures.Add($"{root} — {Loc.T("aucune confirmation pour ce volume ; rien n’a été vidé",
-                        "no confirmation for this volume; nothing was emptied", "此卷未经确认，未清空任何内容")}");
-                    continue;
-                }
-                // Re-verify the frozen volume GUID and serial number before any
-                // root is emptied: a reused drive letter or a replaced or removed
-                // volume must never inherit the old confirmation.
-                if (!MatchesStamp(frozen, captureCurrent(root)))
-                    failures.Add($"{root} — {Loc.T("volume changé depuis la confirmation ; rien n’a été vidé",
-                        "volume changed since confirmation; nothing was emptied", "卷已在确认后发生变化，未清空任何内容")}");
-            }
-            if (failures.Count > 0) return new TrashActionResult(0, failures);
-        }
         foreach (var root in validRoots)
         {
             long? count = size(root);
@@ -121,6 +127,17 @@ public static partial class RecycleBin
                 continue;
             }
             if (count == 0) continue;
+            // The query or an earlier empty can outlive a drive-letter assignment.
+            // SHEmptyRecycleBin takes a path, so user mode cannot atomically pin
+            // the verified volume across this last check and the Shell call.
+            if (!MatchesStamp(stampByRoot[root], captureCurrent(root)))
+            {
+                failures.Add($"{root} — " + Loc.T(
+                    $"Volume modifié ou absent. Arrêt après {requested} volume(s) vidé(s).",
+                    $"Volume changed or missing. Stopped after emptying {requested} volume(s).",
+                    $"卷已更换或消失，已停止。此前已清空 {requested} 个卷。"));
+                break;
+            }
             int result = empty(root);
             if (result < 0) failures.Add($"{root} (0x{result:X8})");
             else requested++;

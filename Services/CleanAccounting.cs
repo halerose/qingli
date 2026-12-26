@@ -72,6 +72,15 @@ public static class CleanAccounting
         int unknownCount = 0, bool isMaintenance = false, bool isMixedUninstall = false,
         bool hasPartialUncertainty = false)
     {
+        if (hasPartialUncertainty)
+        {
+            if (action == CleanAction.RecycleBin && !isMaintenance && !isMixedUninstall && movedCount == 0)
+                return WithUnknownCount(PartialMovementSummary(0), unknownCount);
+            return MovementSummary(action, movedCount, movedBytes, deletedCount, deletedBytes, unknownCount,
+                isMaintenance, isMixedUninstall) + Loc.T(
+                " ; une partie du contenu a peut-être été déplacée vers la Corbeille",
+                "; some contents may have been moved to the Recycle Bin", "；部分内容可能已移入回收站");
+        }
         if (isMaintenance)
         {
             string size = ByteFormatter.Format(movedBytes);
@@ -98,10 +107,8 @@ public static class CleanAccounting
                 $"Permanently deleted {deletedCount} item(s), logical size {size}",
                 $"已永久删除 {deletedCount} 项，逻辑大小 {size}"), unknownCount);
         }
-        if (movedCount <= 0 && (movedBytes <= 0 || hasPartialUncertainty))
+        if (movedCount <= 0 && movedBytes <= 0)
         {
-            if (hasPartialUncertainty)
-                return WithUnknownCount(PartialMovementSummary(0), unknownCount);
             return Loc.T("Aucun élément déplacé vers la Corbeille", "No items moved to Recycle Bin", "没有项目移入回收站");
         }
         {
@@ -206,9 +213,9 @@ public static class CleanAccounting
         var details = new List<string>();
         if (summary.UnknownVolumes > 0)
             details.Add(Loc.T(
-                $"{summary.UnknownVolumes} volume(s) non mesuré(s)",
-                $"{summary.UnknownVolumes} unmeasured volume(s)",
-                $"{summary.UnknownVolumes} 个未测卷"));
+                $"{summary.UnknownVolumes} cible(s) non mesurée(s)",
+                $"{summary.UnknownVolumes} unmeasured target(s)",
+                $"{summary.UnknownVolumes} 个未测目标"));
         if (summary.UnmeasuredRecords > 0)
             details.Add(Loc.T(
                 $"{summary.UnmeasuredRecords} enregistrement(s) sans mesure",
