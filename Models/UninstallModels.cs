@@ -76,6 +76,7 @@ public sealed partial class InstalledAppItem : ObservableObject
         : Loc.T("Choisissez le disque d'installation, ou Tous les disques, pour désinstaller l'application.",
             "Choose the installation drive, or All drives, to uninstall this application.");
     public string UninstallActionText => Loc.T("Désinstaller", "Uninstall");
+    public string UninstallAccessibleName => Loc.Format($"Désinstaller {DisplayName}", $"Uninstall {DisplayName}");
     public string SelectLabel => Loc.Format($"Sélectionner {DisplayName}", $"Select {DisplayName}");
     public required long AppBytes { get; init; }
     public required List<AppLeftoverItem> Leftovers { get; init; }
@@ -85,14 +86,27 @@ public sealed partial class InstalledAppItem : ObservableObject
     partial void OnIsSelectedChanged(bool value)
     {
         OnPropertyChanged(nameof(CardBorderBrush));
+        OnPropertyChanged(nameof(CardBackgroundBrush));
     }
 
     public Brush CardBorderBrush => ThemeBrushes.Get(IsSelected ? "ActionPrimary" : "BorderSubtle");
+    public Brush CardBackgroundBrush => ThemeBrushes.Get(IsSelected ? "SurfaceRaised" : "SurfaceCard");
 
     public long LeftoverBytes => Leftovers.Sum(l => l.Bytes);
     public long TotalBytes => AppBytes + LeftoverBytes;
     public LeftoverSplitCounts LeftoverSplit => UninstallLeftoverRules.Count(Leftovers.Select(l => l.IsExactMatch));
     public string TotalSizeText => ByteFormatter.Format(TotalBytes);
+    public string LeftoverCountsText
+    {
+        get
+        {
+            var split = LeftoverSplit;
+            return Loc.Format(
+                $"Exact : {split.ExactMatch} · à confirmer : {split.NeedsConfirmation}",
+                $"Exact: {split.ExactMatch} · confirm: {split.NeedsConfirmation}");
+        }
+    }
+    public Visibility LeftoverCountsVisibility => LeftoverSplit.Total > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public string Subtitle
     {
@@ -114,15 +128,19 @@ public sealed partial class InstalledAppItem : ObservableObject
     {
         OnPropertyChanged(nameof(UninstallHint));
         OnPropertyChanged(nameof(UninstallActionText));
+        OnPropertyChanged(nameof(UninstallAccessibleName));
         OnPropertyChanged(nameof(SelectLabel));
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(TotalSizeText));
+        OnPropertyChanged(nameof(LeftoverCountsText));
+        OnPropertyChanged(nameof(LeftoverCountsVisibility));
         foreach (var leftover in Leftovers) leftover.RefreshLocalizedText();
     }
 
     public void RefreshTheme()
     {
         OnPropertyChanged(nameof(CardBorderBrush));
+        OnPropertyChanged(nameof(CardBackgroundBrush));
         foreach (var leftover in Leftovers) leftover.RefreshTheme();
     }
 }
@@ -155,8 +173,8 @@ public sealed partial class OrphanLeftoverItem : ObservableObject
     public string BadgeText => Loc.T("Résidu possible · à vérifier", "Possible leftover · check first");
     public string ModifiedText => Loc.T("Modifié ", "Modified ") + RelativeDate.Format(LastModified);
     public string EvidenceText => Loc.T(
-        "Plus de 30 jours sans modification · aucune application installée correspondante",
-        "30+ days unchanged · no matching installed app");
+        "Dossier de niveau supérieur inchangé depuis plus de 30 jours (les fichiers internes peuvent être plus récents) · aucune application installée correspondante · taille ≥ 512 Ko · vérifiez la date de modification récente et le contenu avant de supprimer",
+        "Top-level folder unchanged for 30+ days (internal files may be newer) · no matching installed app · size ≥ 512 KB · check recent modification time and contents before deleting");
     public string SelectLabel => Loc.Format($"Sélectionner {FolderName}", $"Select {FolderName}");
     public string RevealLabel => Loc.Format($"Ouvrir l’emplacement de {FolderName}", $"Open location of {FolderName}");
 

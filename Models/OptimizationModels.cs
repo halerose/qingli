@@ -185,6 +185,9 @@ public sealed partial class MaintenanceTaskItem : ObservableObject
     public string RunButtonText => IsRunning
         ? Loc.T("En cours…", "Running…")
         : Loc.T("Exécuter", "Run");
+    public string RunButtonAccessibleName => IsRunning
+        ? Loc.Format($"Exécution de {Title} en cours…", $"Running {Title}…")
+        : Loc.Format($"Exécuter {Title}", $"Run {Title}");
     public bool CanRun => !IsRunning;
 
     public Brush IconBgBrush => ThemeBrushes.Get("StatusSafeFill");
@@ -193,6 +196,7 @@ public sealed partial class MaintenanceTaskItem : ObservableObject
     partial void OnIsRunningChanged(bool value)
     {
         OnPropertyChanged(nameof(RunButtonText));
+        OnPropertyChanged(nameof(RunButtonAccessibleName));
         OnPropertyChanged(nameof(CanRun));
     }
 
@@ -223,6 +227,7 @@ public sealed partial class MaintenanceTaskItem : ObservableObject
         OnPropertyChanged(nameof(StatusBgBrush));
         OnPropertyChanged(nameof(StatusFgBrush));
         OnPropertyChanged(nameof(RunButtonText));
+        OnPropertyChanged(nameof(RunButtonAccessibleName));
         OnPropertyChanged(nameof(IconBgBrush));
         OnPropertyChanged(nameof(IconFgBrush));
     }

@@ -179,7 +179,8 @@ public static class UninstallScanner
                 var tok = NormalizeToken(dir.Name);
                 if (tok.Length < 4 || appTokens.Any(a => a.Contains(tok, StringComparison.OrdinalIgnoreCase) || tok.Contains(a, StringComparison.OrdinalIgnoreCase)))
                     continue;
-                // Only consider folders untouched for longer than the documented age as candidate orphans
+                // The age gate checks only the top-level folder timestamp; files inside may be
+                // newer and the newest internal modification stays visible as LastModified.
                 if (dir.LastWriteTime > DateTime.Now.AddDays(-UninstallLeftoverRules.PossibleLeftoverMinAgeDays)) continue;
 
                 var (bytes, mod) = FolderSizing.Measure(dir.FullName, token);

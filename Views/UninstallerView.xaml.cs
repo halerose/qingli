@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using PurgeWin.Controls;
 using PurgeWin.Models;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
@@ -15,6 +16,7 @@ public sealed partial class UninstallerView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
     private bool _subscribed;
+    private readonly HashSet<Border> _hoveredCardBorders = [];
 
     public UninstallerView()
     {
@@ -25,6 +27,7 @@ public sealed partial class UninstallerView : UserControl
         CliListView.ItemsSource = Store.FilteredCliTools;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        ActualThemeChanged += (_, _) => { if (IsLoaded) OnThemeChanged(); };
         SyncUi();
     }
 
@@ -49,6 +52,7 @@ public sealed partial class UninstallerView : UserControl
         Store.FilteredCliTools.CollectionChanged += OnFilteredCollectionChanged;
         Loc.LanguageChanged += OnLanguageChanged;
         ThemeBrushes.ThemeChanged += OnThemeChanged;
+        LiquidMotion.SettingsChanged += OnThemeChanged;
     }
 
     private void Unsubscribe()
@@ -61,6 +65,7 @@ public sealed partial class UninstallerView : UserControl
         Store.FilteredCliTools.CollectionChanged -= OnFilteredCollectionChanged;
         Loc.LanguageChanged -= OnLanguageChanged;
         ThemeBrushes.ThemeChanged -= OnThemeChanged;
+        LiquidMotion.SettingsChanged -= OnThemeChanged;
     }
 
     private void OnStorePropertyChanged(object? sender, PropertyChangedEventArgs e) => SyncUi();
@@ -81,7 +86,21 @@ public sealed partial class UninstallerView : UserControl
         foreach (var app in Store.InstalledApps) app.RefreshTheme();
         foreach (var orphan in Store.OrphanLeftovers) orphan.RefreshTheme();
         foreach (var cli in Store.CliTools) cli.RefreshTheme();
+        RefreshCardVisuals();
         SyncUi();
+    }
+
+    private void RefreshCardVisuals()
+    {
+        _hoveredCardBorders.RemoveWhere(border => !border.IsLoaded);
+        foreach (var app in Store.FilteredInstalledApps)
+        {
+            if (AppsGridView.ContainerFromItem(app) is not GridViewItem { ContentTemplateRoot: Border border }) continue;
+            if (_hoveredCardBorders.Contains(border))
+                ApplyHoverVisual(border);
+            else
+                ApplyRestingVisual(border, app);
+        }
     }
 
     private void SyncUi()
@@ -159,8 +178,8 @@ public sealed partial class UninstallerView : UserControl
 
         LeftoverNotice.Visibility = isLeftovers ? Visibility.Visible : Visibility.Collapsed;
         TxtLeftoverNotice.Text = Loc.T(
-            "Ce ne sont que des résidus possibles, pas des éléments confirmés inutiles. Purge ne les liste que si : plus de 30 jours sans modification, aucune application installée du même nom et taille ≥ 512 Ko. Vérifiez avant de supprimer.",
-            "These are possible leftovers, not confirmed junk. Purge lists them only when: not modified for over 30 days, no installed app with a matching name, and size ≥ 512 KB. Check before deleting.");
+            "Ce ne sont que des résidus possibles, pas des éléments confirmés inutiles. Purge ne les liste que lorsque le dossier de niveau supérieur n’a pas été modifié depuis plus de 30 jours (les fichiers internes peuvent avoir été modifiés plus récemment), qu’aucune application installée correspondante n’a été trouvée et que la taille est ≥ 512 Ko. Vérifiez la date de modification récente et le contenu avant de supprimer.",
+            "These are possible leftovers, not confirmed junk. Purge lists them only when: the top-level folder has been unchanged for over 30 days (internal files may still have newer modifications), no matching installed app was found, and the size is ≥ 512 KB. Check the recent modification time and contents before deleting.");
 
         int activeCount = Store.UninstallSubTab switch
         {
@@ -274,8 +293,8 @@ public sealed partial class UninstallerView : UserControl
     {
         if (sender is Border border)
         {
-            border.BorderBrush = ThemeBrushes.Get(border, "ActionPrimary");
-            border.Background = ThemeBrushes.Get(border, "SurfaceCardHover");
+            _hoveredCardBorders.Add(border);
+            ApplyHoverVisual(border);
         }
     }
 
@@ -283,16 +302,23 @@ public sealed partial class UninstallerView : UserControl
     {
         if (sender is Border border)
         {
-            if (border.DataContext is InstalledAppItem { IsSelected: true })
-            {
-                border.BorderBrush = ThemeBrushes.Get(border, "ActionPrimary");
-                border.Background = ThemeBrushes.Get(border, "SurfaceRaised");
-            }
-            else
-            {
-                border.BorderBrush = ThemeBrushes.Get(border, "BorderSubtle");
-                border.Background = ThemeBrushes.Get(border, "SurfaceCard");
-            }
+            _hoveredCardBorders.Remove(border);
+            border.ClearValue(Border.BackgroundProperty);
+            border.ClearValue(Border.BorderBrushProperty);
+            if (border.DataContext is InstalledAppItem app)
+                ApplyRestingVisual(border, app);
         }
+    }
+
+    private static void ApplyHoverVisual(Border border)
+    {
+        border.BorderBrush = ThemeBrushes.Get(border, "ActionPrimary");
+        border.Background = ThemeBrushes.Get(border, "SurfaceCardHover");
+    }
+
+    private static void ApplyRestingVisual(Border border, InstalledAppItem app)
+    {
+        border.BorderBrush = ThemeBrushes.Get(border, app.IsSelected ? "ActionPrimary" : "BorderSubtle");
+        border.Background = ThemeBrushes.Get(border, app.IsSelected ? "SurfaceRaised" : "SurfaceCard");
     }
 }

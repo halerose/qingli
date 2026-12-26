@@ -24,13 +24,17 @@ public static class UninstallReviewDialog
     {
         if (xamlRoot is null || apps.Count == 0) return false;
 
-        var entries = apps
-            .Select(app => (App: app, Split: UninstallLeftoverRules.Partition(app.Leftovers, leftover => leftover.IsExactMatch)))
+        var selectedKeys = apps.Select(app => app.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var selectedPlans = apps.Select(app => ToPlanApp(app, willUninstall: app.CanUninstall)).ToList();
+        var otherInstalledPlans = store.InstalledApps
+            .Where(app => !selectedKeys.Contains(app.Key))
+            .Select(app => ToPlanApp(app, willUninstall: false))
             .ToList();
+        var cleanupPlan = UninstallLeftoverRules.PlanCleanup(selectedPlans, otherInstalledPlans);
+        var entries = apps.Select((app, index) => (App: app, Plan: cleanupPlan.Apps[index])).ToList();
         long totalBytes = apps.Sum(a => a.TotalBytes);
-        int exactFolders = entries.Sum(e => e.Split.ExactMatches.Count);
-        long exactBytes = entries.Sum(e => e.Split.ExactMatches.Sum(l => l.Bytes));
-        bool anyCanUninstall = apps.Any(a => a.CanUninstall);
+        int exactFolders = cleanupPlan.CleanableExactLeftoverCount;
+        long exactBytes = cleanupPlan.CleanableExactLeftoverBytes;
 
         var panel = new StackPanel { Spacing = 12, MinWidth = 380, MaxWidth = 420 };
 
@@ -38,27 +42,28 @@ public static class UninstallReviewDialog
         {
             Text = apps.Count == 1
                 ? Loc.T(
-                    "Purge va désinstaller cette application. Après la désinstallation, seuls les dossiers de données en correspondance exacte sont nettoyés automatiquement ; les dossiers à confirmer ne sont pas supprimés et servent seulement à vérifier ou ouvrir leur emplacement.",
-                    "Purge will uninstall this application. After uninstallation, only exactly matched data folders are cleaned automatically; folders marked for confirmation are not deleted and are shown only so you can review them or open their location.")
+                    "Purge va désinstaller cette application si possible. Choisissez ci-dessous si les dossiers de données en correspondance exacte éligibles sont aussi nettoyés ; les dossiers à confirmer ne sont jamais supprimés automatiquement et servent seulement à vérifier ou ouvrir leur emplacement.",
+                    "Purge will uninstall this application when possible. Choose below whether eligible exact-match data folders are also cleaned; folders marked for confirmation are never deleted automatically and are shown only so you can review them or open their location.")
                 : Loc.Format(
-                    $"Purge va désinstaller ces {apps.Count} applications à la suite. Après la désinstallation, seuls les dossiers de données en correspondance exacte sont nettoyés automatiquement ; les dossiers à confirmer ne sont pas supprimés et servent seulement à vérifier ou ouvrir leur emplacement.",
-                    $"Purge will uninstall all {apps.Count} selected applications sequentially. After uninstallation, only exactly matched data folders are cleaned automatically; folders marked for confirmation are not deleted and are shown only so you can review them or open their location."),
+                    $"Purge va désinstaller ces {apps.Count} applications à la suite si possible. Choisissez ci-dessous si les dossiers de données en correspondance exacte éligibles sont aussi nettoyés ; les dossiers à confirmer ne sont jamais supprimés automatiquement et servent seulement à vérifier ou ouvrir leur emplacement.",
+                    $"Purge will uninstall all {apps.Count} selected applications sequentially when possible. Choose below whether eligible exact-match data folders are also cleaned; folders marked for confirmation are never deleted automatically and are shown only so you can review them or open their location."),
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = ThemeBrushes.Get("TextSecondary"),
         });
 
-        void AddLeftoverGroup(StackPanel card, string heading, Brush headingBrush, IReadOnlyList<AppLeftoverItem> leftovers, bool canOpen)
+        TextBlock AddLeftoverGroup(StackPanel card, string heading, Brush headingBrush, IReadOnlyList<AppLeftoverItem> leftovers, bool canOpen)
         {
             var group = new StackPanel { Spacing = 3 };
-            group.Children.Add(new TextBlock
+            var headingText = new TextBlock
             {
                 Text = heading,
                 FontSize = 11,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = headingBrush,
                 TextWrapping = TextWrapping.Wrap,
-            });
+            };
+            group.Children.Add(headingText);
             foreach (var leftover in leftovers)
             {
                 var row = new Grid { ColumnSpacing = 8 };
@@ -111,10 +116,24 @@ public static class UninstallReviewDialog
                 group.Children.Add(row);
             }
             card.Children.Add(group);
+            return headingText;
         }
 
+        List<AppLeftoverItem> ResolveLeftovers(InstalledAppItem app, IReadOnlyList<UninstallLeftoverCandidate> candidates)
+        {
+            var resolved = new List<AppLeftoverItem>(candidates.Count);
+            foreach (var candidate in candidates)
+            {
+                var item = app.Leftovers.FirstOrDefault(leftover =>
+                    string.Equals(leftover.Path, candidate.Path, StringComparison.OrdinalIgnoreCase));
+                if (item is not null) resolved.Add(item);
+            }
+            return resolved;
+        }
+
+        var exactHeadings = new List<(TextBlock Heading, int Count, long Bytes)>();
         var listStack = new StackPanel { Spacing = 8 };
-        foreach (var (app, split) in entries)
+        foreach (var (app, plan) in entries)
         {
             var card = new StackPanel { Spacing = 6 };
 
@@ -141,27 +160,26 @@ public static class UninstallReviewDialog
             header.Children.Add(headerSize);
             card.Children.Add(header);
 
-            if (split.ExactMatches.Count > 0)
+            if (plan.CleanableExactLeftovers.Count > 0)
             {
-                long groupBytes = split.ExactMatches.Sum(l => l.Bytes);
-                AddLeftoverGroup(card,
-                    Loc.Format(
-                        $"Correspondance exacte · nettoyé automatiquement après désinstallation ({split.ExactMatches.Count} dossier(s) · {ByteFormatter.Format(groupBytes)})",
-                        $"Exact match · cleaned automatically after uninstall ({split.ExactMatches.Count} folder(s) · {ByteFormatter.Format(groupBytes)})"),
+                long groupBytes = plan.CleanableExactLeftovers.Sum(l => l.Bytes);
+                var heading = AddLeftoverGroup(card,
+                    UninstallLeftoverRules.ExactGroupHeading(cleanLeftovers: true, plan.CleanableExactLeftovers.Count, groupBytes),
                     ThemeBrushes.Get("StatusSafeText"),
-                    split.ExactMatches,
+                    ResolveLeftovers(app, plan.CleanableExactLeftovers),
                     canOpen: false);
+                exactHeadings.Add((heading, plan.CleanableExactLeftovers.Count, groupBytes));
             }
 
-            if (split.NeedsConfirmation.Count > 0)
+            if (plan.ManualLeftovers.Count > 0)
             {
-                long groupBytes = split.NeedsConfirmation.Sum(l => l.Bytes);
+                long groupBytes = plan.ManualLeftovers.Sum(l => l.Bytes);
                 AddLeftoverGroup(card,
                     Loc.Format(
-                        $"À confirmer · non supprimé automatiquement — à vérifier ou ouvrir l’emplacement ({split.NeedsConfirmation.Count} dossier(s) · {ByteFormatter.Format(groupBytes)})",
-                        $"Needs confirmation · not deleted automatically — review or open location ({split.NeedsConfirmation.Count} folder(s) · {ByteFormatter.Format(groupBytes)})"),
+                        $"À confirmer · non supprimé automatiquement — à vérifier ou ouvrir l’emplacement ({plan.ManualLeftovers.Count} dossier(s) · {ByteFormatter.Format(groupBytes)})",
+                        $"Needs confirmation · not deleted automatically — review or open location ({plan.ManualLeftovers.Count} folder(s) · {ByteFormatter.Format(groupBytes)})"),
                     ThemeBrushes.Get("StatusCheckText"),
-                    split.NeedsConfirmation,
+                    ResolveLeftovers(app, plan.ManualLeftovers),
                     canOpen: true);
             }
 
@@ -187,7 +205,7 @@ public static class UninstallReviewDialog
             Content = exactFolders > 0
                 ? Loc.Format(
                     $"Nettoyer aussi les dossiers de données en correspondance exacte et les caches correspondants ({exactFolders} dossier(s) · {ByteFormatter.Format(exactBytes)})",
-                    $"Also clean exact-match data folders and matching caches ({exactFolders} folder(s) · {ByteFormatter.Format(exactBytes)})")
+                    $"Also clean eligible exact-match data folders and matching caches ({exactFolders} folder(s) · {ByteFormatter.Format(exactBytes)})")
                 : Loc.T(
                     "Nettoyer aussi les caches correspondants après la désinstallation",
                     "Also clean matching caches after uninstall"),
@@ -206,11 +224,21 @@ public static class UninstallReviewDialog
         };
         panel.Children.Add(silentCheck);
 
+        var disabledReasonText = new TextBlock
+        {
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ThemeBrushes.Get("StatusCheckText"),
+            Visibility = Visibility.Collapsed,
+        };
+        panel.Children.Add(disabledReasonText);
+
         var title = apps.Count == 1
             ? Loc.Format($"Désinstaller {apps[0].DisplayName} ?", $"Uninstall {apps[0].DisplayName}?")
             : Loc.Format($"Désinstaller {apps.Count} applications ({ByteFormatter.Format(totalBytes)}) ?",
                     $"Uninstall {apps.Count} applications ({ByteFormatter.Format(totalBytes)})?");
 
+        var initialPlan = UninstallLeftoverRules.PlanDialog(selectedPlans, otherInstalledPlans, cleanLeftovers: true);
         var dialog = new ContentDialog
         {
             XamlRoot = xamlRoot,
@@ -220,10 +248,34 @@ public static class UninstallReviewDialog
             PrimaryButtonText = apps.Count == 1
                 ? Loc.T("Désinstaller et nettoyer", "Uninstall & clean")
                 : Loc.Format($"Tout désinstaller ({apps.Count})", $"Uninstall all ({apps.Count})"),
-            IsPrimaryButtonEnabled = anyCanUninstall || exactFolders > 0,
+            IsPrimaryButtonEnabled = initialPlan.PrimaryButtonEnabled,
             CloseButtonText = Loc.T("Annuler", "Cancel"),
             DefaultButton = ContentDialogButton.Primary,
         };
+
+        void ApplyDialogState()
+        {
+            bool cleanLeftovers = cleanLeftoversCheck.IsChecked == true;
+            var plan = UninstallLeftoverRules.PlanDialog(selectedPlans, otherInstalledPlans, cleanLeftovers);
+            foreach (var (heading, count, bytes) in exactHeadings)
+                heading.Text = UninstallLeftoverRules.ExactGroupHeading(cleanLeftovers, count, bytes);
+            dialog.IsPrimaryButtonEnabled = plan.PrimaryButtonEnabled;
+            if (plan.DisabledReason == UninstallDialogDisabledReason.None)
+            {
+                disabledReasonText.Text = "";
+                disabledReasonText.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                disabledReasonText.Text = UninstallLeftoverRules.DisabledReasonText(plan.DisabledReason);
+                disabledReasonText.Visibility = Visibility.Visible;
+            }
+        }
+
+        cleanLeftoversCheck.Checked += (_, _) => ApplyDialogState();
+        cleanLeftoversCheck.Unchecked += (_, _) => ApplyDialogState();
+        ApplyDialogState();
+
         if (!ThemeBrushes.IsHighContrast)
             dialog.Style = (Style)Application.Current.Resources["PurgeDialogStyle"];
 
@@ -235,4 +287,11 @@ public static class UninstallReviewDialog
             preferUnattended: silentCheck.IsChecked == true);
         return true;
     }
+
+    private static UninstallPlanApp ToPlanApp(InstalledAppItem app, bool willUninstall) => new(
+        app.Key,
+        app.InstallLocation,
+        willUninstall,
+        app.Leftovers.Select(leftover =>
+            new UninstallLeftoverCandidate(leftover.Path, leftover.IsExactMatch, leftover.Bytes)).ToList());
 }

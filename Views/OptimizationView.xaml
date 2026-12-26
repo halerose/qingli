@@ -184,7 +184,7 @@
 
                                 <c:PurgeButton Grid.Column="3" Click="OnRunSingleTaskClick" IsEnabled="{x:Bind CanRun, Mode=OneWay}"
                                                Content="{x:Bind RunButtonText, Mode=OneWay}" Variant="Secondary" Size="Compact"
-                                               AutomationProperties.Name="{x:Bind RunButtonText, Mode=OneWay}"
+                                               AutomationProperties.Name="{x:Bind RunButtonAccessibleName, Mode=OneWay}"
                                                VerticalAlignment="Center"/>
                             </Grid>
                         </Border>
