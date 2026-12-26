@@ -81,6 +81,10 @@ Check("Interrupted item is not counted as finished", interrupted.Snapshot.Proces
 Loc.SetLanguage("zh-CN");
 Check("Simplified Chinese language tags normalize to zh", Loc.CurrentLanguage == "zh");
 Check("Simplified Chinese translates UI strings", Loc.T("Vue d'ensemble", "Overview") == "总览");
+Check("Simplified Chinese translates the Clean navigation and subpage bar",
+    Loc.T("Nettoyer", "Clean") == "清理" && Loc.T("Plus", "More") == "更多"
+    && Loc.T("Retour au nettoyage", "Back to Clean") == "返回清理"
+    && Loc.T("Gérer la Corbeille", "Manage Recycle Bin") == "回收站管理");
 string sampleFileSize = "4 GB";
 Check("Simplified Chinese formats scan counts", Loc.Format("3 fichiers", $"{3} files · {sampleFileSize} total") == "3 个文件 · 共 4 GB");
 Check("Simplified Chinese preserves English fallback", Loc.T("Inconnu", "A string missing from the catalog") == "A string missing from the catalog");
@@ -243,6 +247,7 @@ Check("Installer targets existing folder with correct scope", plan.ArgumentList.
 Check("Installer waits for parent and requests relaunch", plan.ArgumentList.Contains("/PURGEPID=123") && plan.ArgumentList.Contains("/PURGEUPDATE=1"));
 Check("Update never reboots Windows or force-closes applications", plan.ArgumentList.Contains("/NORESTART") && plan.ArgumentList.Contains("/NOCLOSEAPPLICATIONS"));
 await ScopeTests.Run(Check);
+CleanStateTests.Run(Check);
 CacheLayerTests.Run(Check);
 LocalizationTests.Run(Check);
 DevLargeFilesTests.Run(Check);

@@ -52,16 +52,8 @@
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="CommonStates">
                 <VisualState x:Name="Normal"/>
-                <VisualState x:Name="PointerOver">
-                  <VisualState.Setters>
-                    <Setter Target="ContentPresenter.Opacity" Value="0.82"/>
-                  </VisualState.Setters>
-                </VisualState>
-                <VisualState x:Name="Pressed">
-                  <VisualState.Setters>
-                    <Setter Target="ContentPresenter.Opacity" Value="0.62"/>
-                  </VisualState.Setters>
-                </VisualState>
+                <VisualState x:Name="PointerOver"/>
+                <VisualState x:Name="Pressed"/>
                 <VisualState x:Name="Disabled">
                   <VisualState.Setters>
                     <Setter Target="ContentPresenter.Opacity" Value="0.45"/>

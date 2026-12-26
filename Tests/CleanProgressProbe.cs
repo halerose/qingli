@@ -24,7 +24,7 @@ public sealed partial class MainWindow
             bool expectBeta = Environment.GetCommandLineArgs().Contains("--expect-beta");
             Check((BadgePrerelease.Visibility == Visibility.Visible) == expectBeta, "Assembly version controls badge visibility");
 
-            var sidebar = (Grid)VisualTreeHelper.GetParent(BtnOpenRecycleBin);
+            var sidebar = (Grid)VisualTreeHelper.GetParent(NavMore);
             var navigation = sidebar.Children.OfType<ScrollViewer>().Single();
             foreach (int width in new[] { 1040, 860 })
             {
@@ -104,7 +104,7 @@ public sealed partial class MainWindow
             if (Environment.GetEnvironmentVariable("PURGE_GUIDE_TEST_DRIVE") is { Length: > 0 } guideDrive)
             {
                 // Exercise the documented Overview-to-drive route on a disposable drive only.
-                foreach (var (language, expected) in new[] { ("en", "Overview"), ("fr", "Vue d'ensemble"), ("zh", "总览") })
+                foreach (var (language, expected) in new[] { ("en", "Clean"), ("fr", "Nettoyer"), ("zh", "清理") })
                 {
                     store.CancelScan();
                     store.Settings.SelectedDrive = DriveVolumeItem.AllDrivesKey;
@@ -208,6 +208,624 @@ public sealed partial class MainWindow
         Close();
     }
 
+    private bool NavMarkerCovers(Button button)
+    {
+        if (NavSelection.FindName("Marker") is not Border { Visibility: Visibility.Visible, Opacity: > 0.95 } marker)
+            return false;
+        var bounds = marker.TransformToVisual(button).TransformBounds(new(0, 0, marker.ActualWidth, marker.ActualHeight));
+        return Math.Abs(bounds.X) < 1 && Math.Abs(bounds.Y) < 1
+            && Math.Abs(bounds.Width - button.ActualWidth) < 1 && Math.Abs(bounds.Height - button.ActualHeight) < 1;
+    }
+
+    private bool NavSidebarHighlights(Button button, TextBlock label)
+    {
+        if (!NavMarkerCovers(button) || label.Foreground is not SolidColorBrush ink) return false;
+        return ((Border)NavSelection.FindName("Marker")).Background switch
+        {
+            LinearGradientBrush gradient => gradient.GradientStops.Count > 0
+                && gradient.GradientStops.All(stop => stop.Color.A > 230 && Contrast(new(stop.Color), ink) >= 4.5),
+            SolidColorBrush fill => fill.Color.A > 230 && Contrast(fill, ink) >= 4.5,
+            _ => false
+        };
+    }
+
+    private static Windows.UI.Color CompositeColor(Windows.UI.Color top, Windows.UI.Color bottom)
+    {
+        double alpha = top.A / 255.0;
+        byte Channel(byte upper, byte lower) => (byte)Math.Round(upper * alpha + lower * (1 - alpha));
+        return Windows.UI.Color.FromArgb(255, Channel(top.R, bottom.R), Channel(top.G, bottom.G), Channel(top.B, bottom.B));
+    }
+
+    private bool SidebarSelectionContrast(Button button, TextBlock label, string theme, bool hover, bool pressed,
+        out double worst, out string detail)
+    {
+        worst = 0;
+        detail = "";
+        if (NavSelection.FindName("Marker") is not Border marker
+            || NavSelection.FindName("Reflection") is not Border reflection
+            || label.Foreground is not SolidColorBrush ink
+            || reflection.Background is not RadialGradientBrush radial
+            || radial.GradientStops.Count == 0)
+        {
+            detail = "missing lens or label brushes";
+            return false;
+        }
+        string state = pressed ? "Pressed" : hover ? "PointerOver" : "Normal";
+        VisualStateManager.GoToState(button, state, false);
+        button.UpdateLayout();
+        var presenter = FindProbeDescendant<ContentPresenter>(button);
+        if (presenter is null)
+        {
+            detail = "missing content presenter";
+            return false;
+        }
+        Windows.UI.Color[] stops = marker.Background switch
+        {
+            LinearGradientBrush gradient => gradient.GradientStops.Select(stop => stop.Color).ToArray(),
+            SolidColorBrush solid => [solid.Color],
+            _ => Array.Empty<Windows.UI.Color>()
+        };
+        if (stops.Length == 0)
+        {
+            detail = "missing lens background";
+            return false;
+        }
+        var surface = PurgeWin.Theme.ThemeBrushes.Get("SurfaceCard", theme == "dark").Color;
+        var reflectionColor = radial.GradientStops[0].Color;
+        double reflectionAlpha = reflectionColor.A / 255.0 * Controls.LiquidSelection.PointerReflectionOpacity;
+        var reflectionBrush = Windows.UI.Color.FromArgb((byte)Math.Round(reflectionAlpha * 255), 255, 255, 255);
+        double textAlpha = presenter.Opacity;
+        worst = double.MaxValue;
+        foreach (var stop in stops)
+        {
+            var baseColor = stop.A < 255 ? CompositeColor(stop, surface) : stop;
+            var reflected = CompositeColor(reflectionBrush, baseColor);
+            var text = CompositeColor(Windows.UI.Color.FromArgb((byte)Math.Round(textAlpha * 255), ink.Color.R, ink.Color.G, ink.Color.B), reflected);
+            worst = Math.Min(worst, Contrast(text, reflected));
+        }
+        detail = $"worst={worst:F2} opacity={textAlpha:F2} reflectionAlpha={reflectionAlpha:F3}";
+        VisualStateManager.GoToState(button, "Normal", false);
+        button.UpdateLayout();
+        return worst >= 4.5;
+    }
+
+    private async Task VerifySidebarSelectionContrastAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var originalTab = store.SelectedTab;
+        var originalAppearance = store.Settings.Appearance;
+        try
+        {
+            foreach (var theme in new[] { "light", "dark" })
+            {
+                PurgeWin.Theme.ThemeBrushes.ApplyAppearance(theme, this);
+                await Task.Delay(260);
+                foreach (var (tab, button, label) in new[]
+                {
+                    (AppTab.Overview, NavOverview, TxtNavOverview),
+                    (AppTab.Optimization, NavMore, TxtNavMore)
+                })
+                {
+                    store.SelectedTab = tab;
+                    await Task.Delay(440);
+                    bool passed = true;
+                    string detail = "";
+                    foreach (var (state, hover, pressed) in new[]
+                    {
+                        ("normal", false, false), ("hover", true, false), ("pressed", true, true)
+                    })
+                    {
+                        if (!SidebarSelectionContrast(button, label, theme, hover, pressed, out _, out var info))
+                        {
+                            passed = false;
+                            detail = $"{state}: {info}";
+                            break;
+                        }
+                    }
+                    check(passed,
+                        $"{theme} {button.Name} selected lens stays readable in normal, hover and pressed states" + (passed ? "" : $" ({detail})"));
+                }
+            }
+        }
+        finally
+        {
+            PurgeWin.Theme.ThemeBrushes.ApplyAppearance(originalAppearance, this);
+            store.SelectedTab = originalTab;
+            await Task.Delay(250);
+        }
+    }
+
+    private async Task VerifyHighContrastAsync(PurgeStore store, Grid sidebar, Action<bool, string> check)
+    {
+        var originalTab = store.SelectedTab;
+        var originalAppearance = store.Settings.Appearance;
+        var palette = new PurgeWin.Theme.ThemeBrushes.HighContrastPalette(
+            Window: Windows.UI.Color.FromArgb(255, 255, 255, 255),
+            WindowText: Windows.UI.Color.FromArgb(255, 0, 0, 0),
+            Highlight: Windows.UI.Color.FromArgb(255, 0, 0, 192),
+            HighlightText: Windows.UI.Color.FromArgb(255, 255, 255, 255),
+            GrayText: Windows.UI.Color.FromArgb(255, 96, 96, 96));
+        void CheckPair(Controls.PurgeButton button, bool hover, bool pressed,
+            Windows.UI.Color background, Windows.UI.Color foreground, Windows.UI.Color border, string stateName)
+        {
+            button.TestSetState(hover, pressed);
+            var transition = TransitionOf(button);
+            bool matched = button.Background is SolidColorBrush bg && bg.Color == background
+                && button.Foreground is SolidColorBrush fg && fg.Color == foreground
+                && button.BorderBrush is SolidColorBrush edge && edge.Color == border
+                && button.Opacity >= 0.95 && transition is null;
+            check(matched && Contrast(foreground, background) >= 4.5,
+                $"High contrast {button.Name} {stateName} uses paired system colors without a brush transition");
+        }
+        static Microsoft.UI.Xaml.BrushTransition? TransitionOf(Button button) =>
+            VisualTreeHelper.GetChild(button, 0) is Border root ? root.BackgroundTransition : null;
+        try
+        {
+            var system = PurgeWin.Theme.ThemeBrushes.HighContrastColors();
+            PurgeWin.Theme.ThemeBrushes.ApplyAppearance("dark", this);
+            store.SelectedTab = AppTab.AppCaches;
+            await Task.Delay(300);
+            BtnBannerDownload.TestSetState(false, false);
+            PurgeWin.Theme.ThemeBrushes.TestHighContrastOverride = true;
+            PurgeWin.Theme.ThemeBrushes.TestHighContrastPaletteOverride = palette;
+            Controls.LiquidMotion.TestNotifySettingsChanged();
+            await Task.Delay(120);
+            check(BtnBannerDownload.Background is SolidColorBrush autoBg && autoBg.Color == palette.Highlight
+                && BtnBannerDownload.Foreground is SolidColorBrush autoFg && autoFg.Color == palette.HighlightText
+                && TransitionOf(BtnBannerDownload) is null,
+                "Switching the Windows high-contrast scheme refreshes loaded buttons without interaction");
+
+            var hcResources = sidebar.Resources.ThemeDictionaries.TryGetValue("HighContrast", out var raw)
+                ? raw as ResourceDictionary : null;
+            check(hcResources is not null && hcResources.ContainsKey("GlassNavigation") && hcResources.ContainsKey("GlassLabel"),
+                "Sidebar defines high-contrast lens and label resources");
+            if (hcResources?.ContainsKey("GlassNavigation") == true && hcResources["GlassNavigation"] is SolidColorBrush hcNav
+                && hcResources.ContainsKey("GlassLabel") && hcResources["GlassLabel"] is SolidColorBrush hcLabel)
+            {
+                check(hcNav.Color == system.Highlight && hcLabel.Color == system.HighlightText
+                    && Contrast(hcLabel.Color, hcNav.Color) >= 4.5,
+                    "Sidebar high-contrast resources resolve to the paired highlight system colors");
+            }
+
+            var text = PurgeWin.Theme.ThemeBrushes.Get("TextPrimary");
+            var surface = PurgeWin.Theme.ThemeBrushes.Get("SurfaceCard");
+            var border = PurgeWin.Theme.ThemeBrushes.Get("BorderStrong");
+            var action = PurgeWin.Theme.ThemeBrushes.Get("ActionPrimary");
+            var onAction = PurgeWin.Theme.ThemeBrushes.Get("OnActionPrimary");
+            check(PurgeWin.Theme.ThemeBrushes.IsHighContrast
+                && text.Color == palette.WindowText && surface.Color == palette.Window
+                && border.Color == palette.WindowText && action.Color == palette.Highlight
+                && onAction.Color == palette.HighlightText
+                && Contrast(text.Color, surface.Color) >= 4.5
+                && Contrast(onAction.Color, action.Color) >= 4.5,
+                "High-contrast palette lookups return paired system colors instead of light/dark values");
+
+            var back = BtnBackToClean;
+            back.Refresh();
+            CheckPair(back, false, false, palette.Window, palette.WindowText, palette.WindowText, "back normal");
+            CheckPair(back, true, false, palette.Highlight, palette.HighlightText, palette.HighlightText, "back hover");
+            CheckPair(back, true, true, palette.WindowText, palette.Window, palette.WindowText, "back pressed");
+            check(TxtBackToClean.Foreground is SolidColorBrush backInk && backInk.Color == palette.Window
+                && back.BorderThickness.Equals(new Thickness(1)),
+                "High contrast back label follows its paired foreground");
+
+            var primary = BtnBannerDownload;
+            primary.Refresh();
+            CheckPair(primary, false, false, palette.Highlight, palette.HighlightText, palette.HighlightText, "primary normal");
+            CheckPair(primary, true, false, palette.HighlightText, palette.Highlight, palette.HighlightText, "primary hover");
+            CheckPair(primary, true, true, palette.WindowText, palette.Window, palette.WindowText, "primary pressed");
+
+            PurgeWin.Theme.ThemeBrushes.TestHighContrastOverride = null;
+            PurgeWin.Theme.ThemeBrushes.TestHighContrastPaletteOverride = null;
+            BtnBackToClean.TestSetState(false, false);
+            BtnBannerDownload.TestSetState(false, false);
+            await Task.Delay(120);
+            check(TransitionOf(BtnBackToClean) is BrushTransition { } restored
+                && restored.Duration == TimeSpan.FromMilliseconds(140),
+                "Leaving high contrast restores the 140 ms button background transition");
+        }
+        finally
+        {
+            PurgeWin.Theme.ThemeBrushes.TestHighContrastOverride = null;
+            PurgeWin.Theme.ThemeBrushes.TestHighContrastPaletteOverride = null;
+            BtnBackToClean.TestSetState(false, false);
+            BtnBannerDownload.TestSetState(false, false);
+            PurgeWin.Theme.ThemeBrushes.ApplyAppearance(originalAppearance, this);
+            store.SelectedTab = originalTab;
+            await Task.Delay(250);
+        }
+    }
+
+    private bool NavMarkerMatchesViewport(Button button, ScrollViewer scroll)
+    {
+        if (NavSelection.FindName("Marker") is not Border marker) return false;
+        var target = button.TransformToVisual(NavSelection).TransformBounds(
+            new Windows.Foundation.Rect(0, 0, button.ActualWidth, button.ActualHeight));
+        var viewport = scroll.TransformToVisual(NavSelection).TransformBounds(
+            new Windows.Foundation.Rect(0, 0, scroll.ViewportWidth, scroll.ViewportHeight));
+        double left = Math.Max(target.X, viewport.X), top = Math.Max(target.Y, viewport.Y);
+        double right = Math.Min(target.X + target.Width, viewport.X + viewport.Width);
+        double bottom = Math.Min(target.Y + target.Height, viewport.Y + viewport.Height);
+        double expectedWidth = Math.Max(0, right - left), expectedHeight = Math.Max(0, bottom - top);
+        if (expectedWidth <= 0.01 || expectedHeight <= 0.01)
+            return marker.Visibility != Visibility.Visible
+                || (marker.Clip is RectangleGeometry clip && (clip.Rect.Width <= 0.01 || clip.Rect.Height <= 0.01));
+        if (marker.Visibility != Visibility.Visible || marker.Opacity < 0.95) return false;
+        if (marker.RenderTransform is not CompositeTransform transform) return false;
+        var local = marker.Clip is RectangleGeometry geometry
+            ? geometry.Rect
+            : new Windows.Foundation.Rect(0, 0, marker.Width, marker.Height);
+        var visible = new Windows.Foundation.Rect(transform.TranslateX + local.X, transform.TranslateY + local.Y,
+            local.Width, local.Height);
+        return Math.Abs(visible.X - left) < 1 && Math.Abs(visible.Y - top) < 1
+            && Math.Abs(visible.Width - expectedWidth) < 1 && Math.Abs(visible.Height - expectedHeight) < 1;
+    }
+
+    private bool NavMarkerVisibleWithinViewport(ScrollViewer scroll)
+    {
+        if (NavSelection.FindName("Marker") is not Border marker) return false;
+        if (marker.Visibility != Visibility.Visible) return true;
+        var viewport = scroll.TransformToVisual(NavSelection).TransformBounds(
+            new Windows.Foundation.Rect(0, 0, scroll.ViewportWidth, scroll.ViewportHeight));
+        if (marker.RenderTransform is not CompositeTransform transform) return false;
+        var local = marker.Clip is RectangleGeometry geometry
+            ? geometry.Rect
+            : new Windows.Foundation.Rect(0, 0, marker.Width, marker.Height);
+        var visible = new Windows.Foundation.Rect(
+            transform.TranslateX + local.X * transform.ScaleX,
+            transform.TranslateY + local.Y * transform.ScaleY,
+            local.Width * transform.ScaleX,
+            local.Height * transform.ScaleY);
+        return visible.Width <= 0.01 || visible.Height <= 0.01
+            || (visible.X >= viewport.X - 1 && visible.Y >= viewport.Y - 1
+                && visible.X + visible.Width <= viewport.X + viewport.Width + 1
+                && visible.Y + visible.Height <= viewport.Y + viewport.Height + 1);
+    }
+
+    private async Task VerifySidebarScrollAlignmentAsync(PurgeStore store, Grid sidebar, Action<bool, string> check)
+    {
+        var scroll = sidebar.Children.OfType<ScrollViewer>().Single();
+        double originalHeight = scroll.Height;
+        try
+        {
+            scroll.Height = 64;
+            await Task.Delay(300);
+            check(scroll.ScrollableHeight > 0, "Constrained sidebar exposes a scrollable navigation region");
+            store.SelectedTab = AppTab.Settings;
+            await Task.Delay(480);
+            scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+            await Task.Delay(380);
+            check(scroll.VerticalOffset > 0 && NavMarkerMatchesViewport(NavSettings, scroll),
+                "Scrolling the sidebar keeps the selected lens aligned with its target");
+            store.SelectedTab = AppTab.Overview;
+            await Task.Delay(480);
+            check(NavMarkerMatchesViewport(NavOverview, scroll),
+                "Selecting an out-of-view entry hides its lens instead of drawing it over another row");
+            scroll.ChangeView(null, scroll.ScrollableHeight * 0.55, null, true);
+            await Task.Delay(380);
+            check(NavMarkerMatchesViewport(NavOverview, scroll),
+                "A partially visible selected entry is clipped to the sidebar viewport");
+            scroll.ChangeView(null, 0, null, true);
+            await Task.Delay(380);
+            check(NavMarkerMatchesViewport(NavOverview, scroll),
+                "Scrolling a selected entry back into view restores its full lens");
+
+            // A 360 ms navigation transfer that starts outside the scroll
+            // region and is scrolled mid-flight must stay inside the viewport.
+            store.SelectedTab = AppTab.Optimization;
+            await Task.Delay(480);
+            check(NavMarkerCovers(NavMore), "More is highlighted outside the scroll region");
+            scroll.ChangeView(null, 0, null, true);
+            await Task.Delay(180);
+            var contentTop = NavSettings.TransformToVisual((UIElement)scroll.Content).TransformPoint(default).Y;
+            double partialOffset = Math.Clamp(contentTop + NavSettings.ActualHeight * 0.5 - scroll.ViewportHeight, 0, scroll.ScrollableHeight);
+            scroll.ChangeView(null, partialOffset, null, true);
+            await Task.Delay(200);
+            var settingsRect = NavSettings.TransformToVisual(NavSelection).TransformBounds(
+                new Windows.Foundation.Rect(0, 0, NavSettings.ActualWidth, NavSettings.ActualHeight));
+            var viewport = scroll.TransformToVisual(NavSelection).TransformBounds(
+                new Windows.Foundation.Rect(0, 0, scroll.ViewportWidth, scroll.ViewportHeight));
+            bool partiallyVisible = settingsRect.Y < viewport.Y + viewport.Height - 1
+                && settingsRect.Y + settingsRect.Height > viewport.Y + 1
+                && (settingsRect.Y < viewport.Y || settingsRect.Y + settingsRect.Height > viewport.Y + viewport.Height);
+            store.SelectedTab = AppTab.Settings;
+            bool movingStarted = NavSelection.TestMoving;
+            bool confined = true;
+            for (int sample = 0; sample < 14; sample++)
+            {
+                await Task.Delay(25);
+                if (sample == 3)
+                    scroll.ChangeView(null, Math.Min(scroll.ScrollableHeight, partialOffset + 24), null, true);
+                confined &= NavMarkerVisibleWithinViewport(scroll);
+            }
+            check(movingStarted && partiallyVisible && confined,
+                "A sidebar lens moving for 360 ms stays clipped inside the viewport while the sidebar scrolls");
+            await Task.Delay(420);
+            check(NavMarkerMatchesViewport(NavSettings, scroll),
+                "A mid-animation scroll retargets the lens onto the scrolled selected entry");
+
+            // A pure position change (same size, no scroll event) still realigns.
+            store.SelectedTab = AppTab.Optimization;
+            await Task.Delay(480);
+            var originalMargin = NavMore.Margin;
+            try
+            {
+                check(NavMarkerCovers(NavMore), "More stays highlighted before a pure layout move");
+                NavMore.Margin = new Thickness(originalMargin.Left, originalMargin.Top, originalMargin.Right, originalMargin.Bottom + 24);
+                RootGrid.UpdateLayout();
+                await Task.Delay(120);
+                check(NavMarkerCovers(NavMore), "The lens realigns when its target only changes position");
+            }
+            finally
+            {
+                NavMore.Margin = originalMargin;
+                RootGrid.UpdateLayout();
+                await Task.Delay(180);
+            }
+        }
+        finally
+        {
+            scroll.ChangeView(null, 0, null, true);
+            scroll.Height = originalHeight;
+            await Task.Delay(280);
+        }
+    }
+
+    private static T? FindProbeDescendant<T>(DependencyObject? parent) where T : DependencyObject
+    {
+        if (parent is null) return null;
+        if (parent is T match) return match;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            if (FindProbeDescendant<T>(VisualTreeHelper.GetChild(parent, i)) is { } found) return found;
+        return null;
+    }
+
+    private async Task VerifyNavigationChromeAsync(PurgeStore store, Grid sidebar, Action<bool, string> check)
+    {
+        var originalTab = store.SelectedTab;
+        var originalLanguage = Loc.CurrentLanguage;
+        var originalAppearance = store.Settings.Appearance;
+        var originalSize = AppWindow.Size;
+        try
+        {
+            Loc.SetLanguage("zh");
+            store.SelectedTab = AppTab.Overview;
+            await Task.Delay(450);
+            var primary = ((StackPanel)NavOverview.Parent).Children.OfType<Button>().ToArray();
+            check(primary.SequenceEqual(new[] { NavOverview, NavDiskMap, NavSettings })
+                && TxtNavOverview.Text == "清理" && TxtNavDiskMap.Text == "磁盘地图"
+                && TxtNavSettings.Text == "设置" && TxtNavMore.Text == "更多"
+                && sidebar.FindName("TxtSecClean") is null && sidebar.FindName("TxtSecReview") is null
+                && sidebar.FindName("BtnOpenRecycleBin") is null && sidebar.FindName("BtnThemeToggle") is null
+                && sidebar.FindName("BtnLangToggle") is null,
+                "Sidebar keeps Clean, Disk Map, Settings and More without old secondary or quick controls");
+            check(MoreMenu.Items.Contains(MoreOptimizationItem) && MoreMenu.Items.Contains(MoreAboutItem)
+                && MoreMenu.Items.Contains(MoreRecycleBinItem)
+                && MoreOptimizationItem.Text == "优化与启动" && MoreAboutItem.Text == "关于"
+                && MoreRecycleBinItem.Text == "回收站管理"
+                && MoreRecycleBinItem.Items.Contains(TrashScopeLabel) && !TrashScopeLabel.IsEnabled
+                && MoreRecycleBinItem.Items.Contains(OpenTrashItem) && OpenTrashItem.Text == "在 Windows 中打开"
+                && MoreRecycleBinItem.Items.Contains(RestoreTrashItem) && RestoreTrashItem.Text == "恢复项目…"
+                && MoreRecycleBinItem.Items.Contains(AutoEmptyTrashItem) && AutoEmptyTrashItem.Text == "清理后清空…"
+                && MoreRecycleBinItem.Items.Contains(EmptyTrashItem) && EmptyTrashItem.Text == "清空回收站…"
+                && MoreMenu.MenuFlyoutPresenterStyle is not null && MoreOptimizationItem.Style is not null
+                && MoreAboutItem.Style is not null && MoreRecycleBinItem.Style is not null
+                && OpenTrashItem.Style is not null && EmptyTrashItem.Style is not null
+                && !MoreMenu.AreOpenCloseAnimationsEnabled,
+                "More menu reuses the shared menu presenter and exposes optimization, about and recycle-bin actions");
+            check(NavSidebarHighlights(NavOverview, TxtNavOverview) && CleanSubpageBar.Visibility == Visibility.Collapsed,
+                "Clean is highlighted by the sidebar lens on the home page");
+
+            MoreMenu.ShowAt(NavMore);
+            MenuFlyoutPresenter? presenter = null;
+            for (int i = 0; i < 60 && presenter is null; i++)
+            {
+                await Task.Delay(50);
+                presenter = VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)
+                    .Select(popup => FindProbeDescendant<MenuFlyoutPresenter>(popup.Child))
+                    .FirstOrDefault(found => found is not null);
+            }
+            bool invoked = false;
+            if (presenter is not null && Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(MoreOptimizationItem) is { } itemPeer
+                && itemPeer.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)
+                    is Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider itemInvoke)
+            {
+                itemInvoke.Invoke();
+                invoked = true;
+            }
+            MoreMenu.Hide();
+            await Task.Delay(500);
+            check(presenter is not null && invoked && store.SelectedTab == AppTab.Optimization
+                && NavSidebarHighlights(NavMore, TxtNavMore) && TxtNavMoreSub.Visibility == Visibility.Visible
+                && TxtNavMoreSub.Text == "优化与启动" && AutomationProperties.GetName(NavMore).Contains("优化与启动"),
+                "Opening More and choosing optimization highlights More and names the active subitem");
+            store.SelectedTab = AppTab.About;
+            await Task.Delay(500);
+            check(NavSidebarHighlights(NavMore, TxtNavMore) && TxtNavMoreSub.Text == "关于"
+                && CleanSubpageBar.Visibility == Visibility.Collapsed,
+                "About highlights More and shows its active subitem");
+
+            foreach (var (tab, category) in new[]
+            {
+                (AppTab.AppCaches, "应用缓存"),
+                (AppTab.DevTools, "开发工具"),
+                (AppTab.LargeFiles, "大文件"),
+                (AppTab.OneDrive, "OneDrive"),
+                (AppTab.Uninstaller, "应用卸载")
+            })
+            {
+                store.SelectedTab = tab;
+                await Task.Delay(450);
+                var view = DetailHost.Children.Single();
+                bool viewMatches = tab switch
+                {
+                    AppTab.AppCaches => view is AppCachesView,
+                    AppTab.DevTools => view is DevToolsView,
+                    AppTab.LargeFiles => view is LargeFilesView,
+                    AppTab.OneDrive => view is OneDriveView,
+                    _ => view is UninstallerView
+                };
+                check(viewMatches && CleanSubpageBar.Visibility == Visibility.Visible
+                    && TxtBreadcrumbRoot.Text == "清理" && TxtBreadcrumbSeparator.Text == "/"
+                    && TxtSubpageCategory.Text == category && TxtBackToClean.Text == "返回清理"
+                    && AutomationProperties.GetName(BtnBackToClean) == "返回清理"
+                    && AutomationProperties.GetName(SubpageBreadcrumb) == $"清理 / {category}"
+                    && NavSidebarHighlights(NavOverview, TxtNavOverview),
+                    $"{tab} shows its lightweight back bar and keeps Clean highlighted");
+            }
+
+            store.SelectedTab = AppTab.DiskMap;
+            await Task.Delay(500);
+            check(NavSidebarHighlights(NavDiskMap, TxtNavDiskMap) && !NavSidebarHighlights(NavOverview, TxtNavOverview)
+                && CleanSubpageBar.Visibility == Visibility.Collapsed,
+                "Disk Map highlights its own primary entry");
+            store.SelectedTab = AppTab.Settings;
+            await Task.Delay(500);
+            check(NavSidebarHighlights(NavSettings, TxtNavSettings) && CleanSubpageBar.Visibility == Visibility.Collapsed,
+                "Settings highlights its own primary entry");
+            await VerifySidebarScrollAlignmentAsync(store, sidebar, check);
+
+            store.SelectedTab = AppTab.AppCaches;
+            await Task.Delay(500);
+            foreach (var (language, root, back, category) in new[]
+            {
+                ("en", "Clean", "Back to Clean", "App Caches"),
+                ("fr", "Nettoyer", "Retour au nettoyage", "Caches d'applications"),
+                ("zh", "清理", "返回清理", "应用缓存")
+            })
+            {
+                Loc.SetLanguage(language);
+                await Task.Delay(180);
+                check(CleanSubpageBar.Visibility == Visibility.Visible && TxtBreadcrumbRoot.Text == root
+                    && TxtSubpageCategory.Text == category && TxtBackToClean.Text == back
+                    && AutomationProperties.GetName(BtnBackToClean) == back
+                    && AutomationProperties.GetName(SubpageBreadcrumb) == $"{root} / {category}",
+                    $"Subpage back bar follows {language} in real time");
+            }
+            Loc.SetLanguage("zh");
+            await Task.Delay(180);
+            static double TextWidth(TextBlock source)
+            {
+                var measure = new TextBlock
+                {
+                    Text = source.Text, FontFamily = source.FontFamily, FontSize = source.FontSize,
+                    FontWeight = source.FontWeight, FontStyle = source.FontStyle, CharacterSpacing = source.CharacterSpacing,
+                    TextWrapping = TextWrapping.NoWrap,
+                };
+                measure.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+                return measure.DesiredSize.Width;
+            }
+            var subpages = new (AppTab Tab, string Zh, string En, string Fr)[]
+            {
+                (AppTab.AppCaches, "应用缓存", "App Caches", "Caches d'applications"),
+                (AppTab.DevTools, "开发工具", "Dev Tools", "Outils de dev"),
+                (AppTab.LargeFiles, "大文件", "Large Files", "Fichiers volumineux"),
+                (AppTab.OneDrive, "OneDrive", "OneDrive", "OneDrive"),
+                (AppTab.Uninstaller, "应用卸载", "Uninstaller", "Désinstalleur"),
+            };
+            var languages = new (string Code, string Root, string Back)[]
+            {
+                ("zh", "清理", "返回清理"),
+                ("en", "Clean", "Back to Clean"),
+                ("fr", "Nettoyer", "Retour au nettoyage"),
+            };
+            bool matrixPassed = true;
+            string matrixFailure = "";
+            foreach (int width in new[] { 1040, 860 })
+            {
+                AppWindow.Resize(new(width, 720));
+                await Task.Delay(320);
+                foreach (var (code, root, back) in languages)
+                {
+                    Loc.SetLanguage(code);
+                    await Task.Delay(130);
+                    foreach (var (tab, zh, en, fr) in subpages)
+                    {
+                        store.SelectedTab = tab;
+                        await Task.Delay(110);
+                        string category = code switch { "zh" => zh, "en" => en, _ => fr };
+                        var breadcrumbRight = TxtSubpageCategory.TransformToVisual(CleanSubpageBar)
+                            .TransformPoint(new Windows.Foundation.Point(TxtSubpageCategory.ActualWidth, 0)).X;
+                        bool fits = CleanSubpageBar.Visibility == Visibility.Visible
+                            && CleanSubpageBar.ActualWidth > 0
+                            && TxtBreadcrumbRoot.Text == root && TxtBackToClean.Text == back
+                            && TxtSubpageCategory.Text == category
+                            && TxtBackToClean.ActualWidth >= TextWidth(TxtBackToClean) - 1
+                            && TxtBreadcrumbRoot.ActualWidth >= TextWidth(TxtBreadcrumbRoot) - 1
+                            && TxtSubpageCategory.ActualWidth >= TextWidth(TxtSubpageCategory) - 1
+                            && TxtSubpageCategory.ActualWidth > 0
+                            && BtnBackToClean.ActualWidth >= BtnBackToClean.DesiredSize.Width - 1
+                            && breadcrumbRight <= CleanSubpageBar.ActualWidth - CleanSubpageBar.Padding.Right + 1;
+                        if (!fits)
+                        {
+                            matrixPassed = false;
+                            matrixFailure = $"{tab}/{code}/{width}";
+                            break;
+                        }
+                    }
+                    if (!matrixPassed) break;
+                }
+                if (!matrixPassed) break;
+            }
+            check(matrixPassed,
+                "All five Clean subpages fit the back bar in zh/en/fr at 1040 and 860px without clipping"
+                + (matrixPassed ? "" : $" ({matrixFailure})"));
+            AppWindow.Resize(originalSize);
+            Loc.SetLanguage("zh");
+            await Task.Delay(250);
+
+            foreach (var theme in new[] { "light", "dark" })
+            {
+                Theme.ThemeBrushes.ApplyAppearance(theme, this);
+                await Task.Delay(260);
+                var background = ((SolidColorBrush)CleanSubpageBar.Background).Color;
+                var rootInk = ((SolidColorBrush)TxtBreadcrumbRoot.Foreground).Color;
+                var categoryInk = ((SolidColorBrush)TxtSubpageCategory.Foreground).Color;
+                var backInk = ((SolidColorBrush)BtnBackToClean.Foreground).Color;
+                check(Contrast(rootInk, background) >= 4.5 && Contrast(categoryInk, background) >= 4.5
+                    && Contrast(backInk, background) >= 4.5,
+                    $"Clean subpage back bar keeps readable contrast in {theme}");
+            }
+            Theme.ThemeBrushes.ApplyAppearance(originalAppearance, this);
+            await Task.Delay(180);
+            await VerifySidebarSelectionContrastAsync(store, check);
+            await VerifyHighContrastAsync(store, sidebar, check);
+
+            var backPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(BtnBackToClean);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)backPeer.GetPattern(
+                Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+            await Task.Delay(300);
+            check(store.SelectedTab == AppTab.Overview && CleanSubpageBar.Visibility == Visibility.Collapsed
+                && DetailHost.Children.OfType<OverviewView>().Any() && NavSidebarHighlights(NavOverview, TxtNavOverview),
+                "Back to Clean returns to the Clean home and its sidebar parent");
+
+            _updateOverride = new UpdateState(UpdateStage.Available, new UpdateInfo("9.9.9", "Purge 9.9.9", "", "", null));
+            RefreshUpdateUI();
+            check(BadgeNavMoreUpdate.Visibility == Visibility.Visible && MoreAboutItem.Text.Contains("9.9.9")
+                && MoreAboutItem.Text.Contains("有可用更新")
+                && AutomationProperties.GetName(BadgeNavMoreUpdate) == "有可用更新"
+                && UpdateBanner.Visibility == Visibility.Visible,
+                "An available update moves its badge to More and marks the About item");
+            store.SelectedTab = AppTab.About;
+            await Task.Delay(250);
+            check(UpdateBanner.Visibility == Visibility.Collapsed && BadgeNavMoreUpdate.Visibility == Visibility.Visible,
+                "About hides the top update banner while the More badge remains");
+            _updateOverride = new UpdateState();
+            RefreshUpdateUI();
+            check(BadgeNavMoreUpdate.Visibility == Visibility.Collapsed && MoreAboutItem.Text == "关于",
+                "No update hides the More badge and restores the plain About item");
+        }
+        finally
+        {
+            _updateOverride = null;
+            AppWindow.Resize(originalSize);
+            Theme.ThemeBrushes.ApplyAppearance(originalAppearance, this);
+            Loc.SetLanguage(originalLanguage);
+            store.SelectedTab = originalTab;
+            RefreshUpdateUI();
+            await Task.Delay(250);
+        }
+    }
+
     private async Task RunCleanProgressProbeAsync()
     {
         var store = PurgeStore.Shared;
@@ -217,13 +835,11 @@ public sealed partial class MainWindow
         {
             await Task.Delay(300);
             Loc.SetLanguage("zh");
-            for (int i = 0; i < 50 && VisualTreeHelper.GetParent(BtnOpenRecycleBin) is null; i++) await Task.Delay(100);
-            var sidebar = (Grid)VisualTreeHelper.GetParent(BtnOpenRecycleBin);
-            var navigation = sidebar.Children.OfType<ScrollViewer>().Single();
-            var origin = new Windows.Foundation.Point();
-            double navigationBottom = navigation.TransformToVisual(sidebar).TransformPoint(origin).Y + navigation.ActualHeight;
-            double recycleBinTop = BtnOpenRecycleBin.TransformToVisual(sidebar).TransformPoint(origin).Y;
-            Check(navigationBottom <= recycleBinTop, "Recycle Bin stays below the sidebar navigation");
+            for (int i = 0; i < 50 && VisualTreeHelper.GetParent(NavOverview) is null; i++) await Task.Delay(100);
+            var sidebar = (Grid)VisualTreeHelper.GetParent(NavMore);
+            Check(sidebar.Children.OfType<ScrollViewer>().SingleOrDefault() is not null,
+                "Sidebar navigation scroll region remains present");
+            await VerifyNavigationChromeAsync(store, sidebar, Check);
 
             var content = (Grid)VisualTreeHelper.GetParent(DetailHost);
             int pageRow = Grid.GetRow(DetailHost);
@@ -231,6 +847,8 @@ public sealed partial class MainWindow
                 "Page and cleanup card share the fill-height viewport");
             Check(CleanupProgress.Visibility == Visibility.Collapsed, "Cleanup card stays hidden while idle");
             VerifySafeCleanEstimate(store, Check);
+            await VerifyInterruptedScanGatingAsync(store, Check);
+            await VerifyScopeCacheDuringScanAsync(store, Check);
             await CleanupProgress.VerifyProgressAsync(store, DetailHost, Check);
             await VerifyEmptyingAsync(store, Check);
             await VerifyRefreshAfterMixedCleanAsync(store, Check);
@@ -525,6 +1143,8 @@ public sealed partial class MainWindow
         var devPhase = store.DevPhase;
         try
         {
+            store.CachePhase = ScanPhase.Done;
+            store.DevPhase = ScanPhase.Done;
             store.CacheItems.Add(safeCache);
             store.CacheItems.Add(shader);
             store.SetAutoEmptyRecycleBin(false);
@@ -578,6 +1198,10 @@ public sealed partial class MainWindow
             store.CacheItems.Remove(safeCache);
             store.RefreshAllFilteredViews();
             Loc.SetLanguage("zh");
+            check(estimate.Text == "0 KB" && !button.IsEnabled && AutomationProperties.GetName(button) == "清理并清空回收站（0 KB）",
+                "Completed scan shows a zero estimate without enabling cleanup");
+            store.CachePhase = ScanPhase.NotScanned;
+            store.DevPhase = ScanPhase.NotScanned;
             check(estimate.Text == "—" && !button.IsEnabled && AutomationProperties.GetName(button) == "清理并清空回收站",
                 "Estimate is unavailable before scanning");
             var incomplete = new CacheItem { Entry = new() { Tag = "safe" }, Paths = [], Bytes = 100, LastModified = DateTime.Now };
@@ -585,10 +1209,6 @@ public sealed partial class MainWindow
             store.RefreshAllFilteredViews();
             check(estimate.Text == "—", "Missing target measurements never produce a misleading estimate");
             store.CacheItems.Remove(incomplete);
-            store.CachePhase = ScanPhase.Done;
-            store.DevPhase = ScanPhase.Done;
-            check(estimate.Text == "0 KB" && !button.IsEnabled && AutomationProperties.GetName(button) == "清理并清空回收站（0 KB）",
-                "Completed scan shows a zero estimate without enabling cleanup");
         }
         finally
         {
@@ -597,10 +1217,295 @@ public sealed partial class MainWindow
             store.DevItems.Remove(safeDev);
             store.DevItems.Remove(project);
             store.DevItems.Remove(overlappingDev);
+            store.CachePhase = ScanPhase.NotScanned;
+            store.DevPhase = ScanPhase.NotScanned;
             store.CachePhase = cachePhase;
             store.DevPhase = devPhase;
             store.SetAutoEmptyRecycleBin(wasAutoEmpty);
             Loc.SetLanguage("zh");
+        }
+    }
+
+    private async Task VerifyInterruptedScanGatingAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var originalCache = store.CacheItems.ToArray();
+        var originalDev = store.DevItems.ToArray();
+        var originalLarge = store.LargeFileItems.ToArray();
+        var originalOneDrive = store.OneDriveItems.ToArray();
+        var originalApps = store.InstalledApps.ToArray();
+        var originalOrphans = store.OrphanLeftovers.ToArray();
+        var originalCli = store.CliTools.ToArray();
+        var originalPhases = new[] { store.CachePhase, store.DevPhase, store.LargePhase, store.OneDrivePhase,
+            store.UninstallPhase, store.OptimizationPhase, store.EverythingElsePhase };
+        var originalLastScan = store.LastScan;
+        bool originalAutoEmpty = store.AutoEmptyRecycleBin;
+        var categories = new[] { CleanCategory.AppCaches, CleanCategory.DevTools, CleanCategory.LargeFiles,
+            CleanCategory.OneDrive, CleanCategory.Uninstaller };
+        int moves = 0;
+        try
+        {
+            store.SetAutoEmptyRecycleBin(false);
+            store.CacheItems.Clear();
+            store.DevItems.Clear();
+            store.InvalidateAnalysis();
+            store.LastScan = null;
+            store.SelectedTab = AppTab.Overview;
+            await Task.Delay(160);
+            var overview = DetailHost.Children.OfType<OverviewView>().Single();
+            var estimate = (TextBlock)overview.FindName("TxtEstimate");
+            var button = (Button)overview.FindName("BtnCleanSafe");
+            var subtitles = new[] { "TxtCachesSubtitle", "TxtDevSubtitle", "TxtLargeSubtitle",
+                    "TxtOneDriveSubtitle", "TxtUninstallSubtitle" }
+                .Select(name => (TextBlock)overview.FindName(name)).ToArray();
+            var sizes = new[] { "TxtCachesSize", "TxtDevSize", "TxtLargeSize", "TxtOneDriveSize", "TxtUninstallSize" }
+                .Select(name => (TextBlock)overview.FindName(name)).ToArray();
+            static bool IsStatusOnly(string text) =>
+                !string.IsNullOrWhiteSpace(text) && !text.Any(char.IsDigit) && !text.Contains('%') && !text.Contains('·');
+            bool MatchesStatus()
+            {
+                for (int i = 0; i < categories.Length; i++)
+                    if (!IsStatusOnly(subtitles[i].Text) || subtitles[i].Text != store.CategoryStatusText(categories[i]))
+                        return false;
+                return sizes.All(size => size.Text == "—") && categories.All(category => !store.CanViewCleanCategory(category));
+            }
+            var safeCache = new CacheItem
+            {
+                Entry = new() { Key = "fixture-gating", Tag = "safe", DisplayNameEn = "Gating" },
+                Paths = [], Bytes = 1_000_000, LastModified = DateTime.Now,
+                CleanupTargets = [new(@"C:\fixture-gating", 1_000_000)]
+            };
+            var safeDev = new DevItem
+            {
+                Id = "fixture-gating-dev", Title = "Gating dev", Subtitle = "", Explanation = "",
+                Paths = [], Bytes = 500_000, LastModified = DateTime.Now, Level = SafetyLevel.Safe,
+                Section = DevSectionKind.GlobalCache, CleanupTargets = [new(@"C:\fixture-gating-dev", 500_000)]
+            };
+            store.CacheItems.Add(safeCache);
+            store.DevItems.Add(safeDev);
+            store.RefreshAllFilteredViews();
+            store.RefreshAutomaticCleanupEstimate();
+            check(!store.CleanHome.CanView(CleanCategory.AppCaches) && !store.CleanHome.CanView(CleanCategory.DevTools)
+                && !store.CanViewCleanEstimate && !store.CanAutoCleanSafeItems
+                && store.SafeBytes == 0 && store.SafeCount == 0 && !store.HasAutomaticCleanupCandidates
+                && estimate.Text == "—" && !button.IsEnabled
+                && ((TextBlock)overview.FindName("TxtCachesSize")).Text == "—"
+                && ((TextBlock)overview.FindName("TxtDevSize")).Text == "—",
+                "Unqualified scan state cannot bypass CanView to show or enable the home estimate");
+            check(MatchesStatus() && subtitles.All(subtitle => subtitle.Text == Loc.T(
+                    "Pas encore analysé sur ce périmètre", "This scope has not been scanned yet")),
+                "Every home category subtitle stays status-only before scanning");
+            FileDeleter.TestMoveDetailed = _ => { moves++; return new(0, false, false); };
+            var blocked = await store.CleanSafeItemsAsync();
+            check(blocked is null && moves == 0 && !store.IsCleaning,
+                "Home one-click cleanup refuses an incomplete scan state");
+
+            store.CachePhase = ScanPhase.Done;
+            store.DevPhase = ScanPhase.Done;
+            await Task.Delay(120);
+            check(store.CanViewCleanEstimate && store.CanAutoCleanSafeItems
+                && store.HasAutomaticCleanupCandidates && store.SafeBytes == 1_500_000 && store.SafeCount == 2
+                && estimate.Text == ByteFormatter.Format(1_500_000) && button.IsEnabled,
+                "Qualified completed scan restores the home estimate and enables cleanup");
+
+            store.CachePhase = ScanPhase.Scanning;
+            store.CacheItems.Add(new CacheItem
+            {
+                Entry = new() { Key = "fixture-partial", Tag = "safe" }, Paths = [],
+                Bytes = 9_000_000, LastModified = DateTime.Now, CleanupTargets = [new(@"C:\fixture-partial", 9_000_000)]
+            });
+            store.RefreshAllFilteredViews();
+            check(!store.CanViewCleanCategory(CleanCategory.AppCaches) && store.SafeCacheBytes == 0
+                && store.SafeBytes == 500_000 && store.SafeCount == 1
+                && estimate.Text == "—" && !button.IsEnabled,
+                "In-progress streamed results do not contribute to the home estimate");
+            store.CancelScan();
+            await Task.Delay(120);
+            check(store.CachePhase == ScanPhase.NotScanned && store.CacheItems.Count == 0
+                && !store.CanViewCleanCategory(CleanCategory.AppCaches)
+                && store.SafeCacheBytes == 0 && store.SafeBytes == 500_000
+                && estimate.Text == "—" && !button.IsEnabled,
+                "Stopping a scan clears partial results and hides the incomplete estimate");
+            moves = 0;
+            var interrupted = await store.CleanSafeItemsAsync();
+            check(interrupted is null && moves == 0,
+                "Interrupted scan cannot trigger home one-click cleanup");
+
+            store.CachePhase = ScanPhase.Done;
+            store.DevPhase = ScanPhase.Scanning;
+            check(!store.CanAutoCleanSafeItems && !store.CanViewCleanEstimate
+                && !store.HasAutomaticCleanupCandidates && estimate.Text == "—" && !button.IsEnabled,
+                "A partially qualified scan does not enable home one-click cleanup");
+            moves = 0;
+            var partial = await store.CleanSafeItemsAsync();
+            check(partial is null && moves == 0, "Partially qualified scan cannot clean home items");
+
+            store.CacheItems.Add(new CacheItem
+            {
+                Entry = new() { Key = "fixture-partial-cache", Tag = "safe" }, Paths = [],
+                Bytes = 8_000_000, LastModified = DateTime.Now, CleanupTargets = [new(@"C:\fixture-partial-cache", 8_000_000)]
+            });
+            store.LargeFileItems.Add(new LargeFileItem
+            {
+                FullPath = @"C:\fixture-large-probe", Name = "Fixture large", FolderDisplay = "Fixture",
+                Bytes = 9_000_000, LastModified = DateTime.Now, Category = LargeFileCategory.Other
+            });
+            store.OneDriveItems.Add(new OneDriveFileItem
+            {
+                FullPath = @"C:\fixture-cloud-probe", Name = "Fixture cloud", FolderDisplay = "Fixture",
+                Bytes = 7_000_000, LastModified = DateTime.Now, Category = LargeFileCategory.Other
+            });
+            store.InstalledApps.Add(new InstalledAppItem
+            {
+                Key = "fixture-app-probe", DisplayName = "Fixture app", Publisher = "", DisplayVersion = "",
+                AppBytes = 6_000_000, Leftovers = []
+            });
+            store.RefreshAllFilteredViews();
+            store.CachePhase = ScanPhase.Scanning;
+            store.DevPhase = ScanPhase.Scanning;
+            store.LargePhase = ScanPhase.Scanning;
+            store.OneDrivePhase = ScanPhase.Scanning;
+            store.UninstallPhase = ScanPhase.Scanning;
+            await Task.Delay(120);
+            check(MatchesStatus(),
+                "All five home category subtitles stay status-only while scans stream partial results");
+            store.CancelScan();
+            await Task.Delay(120);
+            check(MatchesStatus() && subtitles.All(subtitle => subtitle.Text == store.ScanError),
+                "All five home category subtitles show only the stopped status with no partial metrics");
+        }
+        finally
+        {
+            FileDeleter.TestMoveDetailed = null;
+            store.CacheItems.Clear();
+            foreach (var item in originalCache) store.CacheItems.Add(item);
+            store.DevItems.Clear();
+            foreach (var item in originalDev) store.DevItems.Add(item);
+            store.LargeFileItems.Clear();
+            foreach (var item in originalLarge) store.LargeFileItems.Add(item);
+            store.OneDriveItems.Clear();
+            foreach (var item in originalOneDrive) store.OneDriveItems.Add(item);
+            store.InstalledApps.Clear();
+            foreach (var item in originalApps) store.InstalledApps.Add(item);
+            store.OrphanLeftovers.Clear();
+            foreach (var item in originalOrphans) store.OrphanLeftovers.Add(item);
+            store.CliTools.Clear();
+            foreach (var item in originalCli) store.CliTools.Add(item);
+            store.CachePhase = ScanPhase.NotScanned; store.DevPhase = ScanPhase.NotScanned;
+            store.LargePhase = ScanPhase.NotScanned; store.OneDrivePhase = ScanPhase.NotScanned;
+            store.UninstallPhase = ScanPhase.NotScanned; store.OptimizationPhase = ScanPhase.NotScanned;
+            store.EverythingElsePhase = ScanPhase.NotScanned;
+            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
+            store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
+            store.EverythingElsePhase = originalPhases[6];
+            store.LastScan = originalLastScan;
+            store.SetAutoEmptyRecycleBin(originalAutoEmpty);
+            store.RefreshAllFilteredViews();
+            store.RefreshAutomaticCleanupEstimate();
+        }
+    }
+
+    private async Task VerifyScopeCacheDuringScanAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var originalDrive = store.Settings.SelectedDrive;
+        var originalCache = store.CacheItems.ToArray();
+        var originalDev = store.DevItems.ToArray();
+        var originalPhases = new[] { store.CachePhase, store.DevPhase, store.LargePhase, store.OneDrivePhase,
+            store.UninstallPhase, store.OptimizationPhase, store.EverythingElsePhase };
+        var originalLastScan = store.LastScan;
+        var originalSkip = store.TestSkipScopeScan;
+        try
+        {
+            store.TestSkipScopeScan = true;
+            store.RefreshDisk();
+            var drive = store.Drives.FirstOrDefault(d => !d.IsAllDrives && d.IsAvailable)?.Key;
+            if (drive is null) { check(false, "A local drive exists for the scope cache probe"); return; }
+            var alternate = DriveVolumeItem.AllDrivesKey;
+            store.Settings.SelectedDrive = alternate;
+            store.InvalidateAnalysis();
+            await Task.Delay(120);
+
+            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase =
+                store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.Done;
+            store.LastScan = DateTime.Now;
+            store.CacheItems.Add(new CacheItem
+            {
+                Entry = new() { Key = "fixture-partial", Tag = "safe" }, Paths = [], Bytes = 7_000_000,
+                LastModified = DateTime.Now, CleanupTargets = [new(@"C:\fixture-partial", 7_000_000)]
+            });
+            store.CachePhase = ScanPhase.Scanning;
+            store.SetDrive(drive);
+            store.SetDrive(alternate);
+            await Task.Delay(120);
+            check(!store.TestHasScopeSnapshot(alternate)
+                && store.CacheItems.Count == 0 && store.CachePhase == ScanPhase.NotScanned
+                && store.LastScan is null && !store.IsCacheFresh()
+                && !store.CanViewCleanCategory(CleanCategory.AppCaches) && !store.CanAutoCleanSafeItems,
+                "Switching drives during a scan never caches partial rows or a stale LastScan");
+            check(store.HasActiveDrives && store.Settings.SelectedDrive == alternate,
+                "Switching back restores the requested scope so the pending scan is not skipped");
+
+            store.CacheItems.Clear();
+            store.DevItems.Clear();
+            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase =
+                store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.Done;
+            store.LastScan = DateTime.Now;
+            store.CacheItems.Add(new CacheItem
+            {
+                Entry = new() { Key = "fixture-complete", Tag = "safe" }, Paths = [], Bytes = 3_000_000,
+                LastModified = DateTime.Now, CleanupTargets = [new(@"C:\fixture-complete", 3_000_000)]
+            });
+            store.RefreshAllFilteredViews();
+            store.SetDrive(drive);
+            await Task.Delay(120);
+            check(store.TestHasScopeSnapshot(alternate), "A completed scope is cached when leaving it");
+            store.SetDrive(alternate);
+            await Task.Delay(120);
+            check(store.CacheItems.Any(item => item.Entry.Key == "fixture-complete")
+                && store.CachePhase == ScanPhase.Done
+                && store.CanViewCleanCategory(CleanCategory.AppCaches)
+                && store.CanAutoCleanSafeItems && store.IsCacheFresh(),
+                "A completed scope snapshot restores its rows, qualification and freshness");
+
+            // Full regression: a recent complete snapshot exists, then a rescan
+            // starts and the drive is switched away and back mid-scan.
+            check(store.TestHasScopeSnapshot(alternate) && store.IsCacheFresh(),
+                "The completed snapshot is available before the rescan starts");
+            store.CachePhase = ScanPhase.Scanning;
+            check(!store.TestHasScopeSnapshot(alternate) && !store.IsCacheFresh(),
+                "Starting a rescan invalidates the completed scope snapshot immediately");
+            store.SetDrive(drive);
+            store.SetDrive(alternate);
+            await Task.Delay(120);
+            check(!store.TestHasScopeSnapshot(alternate) && store.CacheItems.Count == 0
+                && store.CachePhase == ScanPhase.NotScanned && store.LastScan is null
+                && !store.IsCacheFresh() && store.TestWouldAutoScan
+                && !store.CanViewCleanCategory(CleanCategory.AppCaches) && !store.CanAutoCleanSafeItems,
+                "An interrupted rescan cannot revive the old snapshot or skip the catch-up scan");
+        }
+        finally
+        {
+            store.TestSkipScopeScan = true;
+            store.Settings.SelectedDrive = originalDrive;
+            store.InvalidateAnalysis();
+            store.RefreshDisk();
+            store.CacheItems.Clear();
+            foreach (var item in originalCache) store.CacheItems.Add(item);
+            store.DevItems.Clear();
+            foreach (var item in originalDev) store.DevItems.Add(item);
+            store.CachePhase = ScanPhase.NotScanned; store.DevPhase = ScanPhase.NotScanned;
+            store.LargePhase = ScanPhase.NotScanned; store.OneDrivePhase = ScanPhase.NotScanned;
+            store.UninstallPhase = ScanPhase.NotScanned; store.OptimizationPhase = ScanPhase.NotScanned;
+            store.EverythingElsePhase = ScanPhase.NotScanned;
+            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
+            store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
+            store.EverythingElsePhase = originalPhases[6];
+            store.LastScan = originalLastScan;
+            store.TestSkipScopeScan = originalSkip;
+            store.SaveSettings();
+            store.RefreshAllFilteredViews();
+            store.RefreshAutomaticCleanupEstimate();
         }
     }
 
@@ -670,6 +1575,16 @@ public sealed partial class MainWindow
             await Task.Delay(150);
             check(attached && Controls.LiquidMotion.TestSubscriberCount == listeners,
                 "Unloading a scope bar removes its motion settings subscription");
+
+            int buttonListeners = Controls.LiquidMotion.TestSubscriberCount;
+            var extraButton = new Controls.PurgeButton();
+            RootGrid.Children.Add(extraButton);
+            await Task.Delay(150);
+            bool buttonAttached = Controls.LiquidMotion.TestSubscriberCount == buttonListeners + 1;
+            RootGrid.Children.Remove(extraButton);
+            await Task.Delay(150);
+            check(buttonAttached && Controls.LiquidMotion.TestSubscriberCount == buttonListeners,
+                "Unloading a purge button removes its theme settings subscription");
         }
         finally
         {
@@ -1064,11 +1979,12 @@ public sealed partial class MainWindow
                 moved = path;
                 return new(0, false, false);
             };
-            Invoke(NavAppCaches);
+            store.SelectedTab = AppTab.AppCaches;
             await Task.Delay(200);
             var view = (FrameworkElement)DetailHost.Children.Single();
             var button = (Button)view.FindName("BtnCleanSelected");
-            check(TxtNavCaches.Text == "应用缓存" && button.IsEnabled && Equals(button.Content, "检查并清理"),
+            check(CleanSubpageBar.Visibility == Visibility.Visible && TxtSubpageCategory.Text == "应用缓存"
+                && button.IsEnabled && Equals(button.Content, "检查并清理"),
                 "Chinese Application Caches shows Check and clean for a selected temporary-file row");
             Invoke(button);
             for (int i = 0; i < 120 && !store.ShowCelebration; i++) await Task.Delay(75);
@@ -1179,6 +2095,8 @@ public sealed partial class MainWindow
         var originalEntries = CacheCatalog.TestEntries;
         var originalCaches = store.CacheItems.ToArray();
         var originalDev = store.DevItems.ToArray();
+        var originalCachePhase = store.CachePhase;
+        var originalDevPhase = store.DevPhase;
         bool autoEmpty = store.AutoEmptyRecycleBin;
         try
         {
@@ -1201,6 +2119,8 @@ public sealed partial class MainWindow
                 store.CacheItems.Add(new CacheItem { Entry = entry, Paths = entry.Paths, Bytes = 80_000, LastModified = DateTime.Now,
                     CleanupTargets = [new(entry.Paths[0], 80_000)] });
             store.SetAutoEmptyRecycleBin(false);
+            store.CachePhase = ScanPhase.Done;
+            store.DevPhase = ScanPhase.Done;
             AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Running;
             store.RefreshAutomaticCleanupEstimate();
             check(store.SafeBytes == 80_000 && store.SafeCount == 1,
@@ -1271,6 +2191,10 @@ public sealed partial class MainWindow
             foreach (var item in originalCaches) store.CacheItems.Add(item);
             store.DevItems.Clear();
             foreach (var item in originalDev) store.DevItems.Add(item);
+            store.CachePhase = ScanPhase.NotScanned;
+            store.DevPhase = ScanPhase.NotScanned;
+            store.CachePhase = originalCachePhase;
+            store.DevPhase = originalDevPhase;
             store.SetAutoEmptyRecycleBin(autoEmpty);
             store.RefreshAutomaticCleanupEstimate();
             AppData.Save("settings.json", originalSettings);
@@ -1341,7 +2265,7 @@ public sealed partial class MainWindow
                 ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
             }
 
-            Invoke(NavAppCaches);
+            store.SelectedTab = AppTab.AppCaches;
             await Task.Delay(220);
             var view = DetailHost.Children.OfType<AppCachesView>().Single();
             var list = (ListView)view.FindName("ItemsList");

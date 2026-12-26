@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using PurgeWin.Models;
+using PurgeWin.Services;
 using PurgeWin.Utilities;
 
 namespace PurgeWin.ViewModels;
@@ -82,26 +83,45 @@ public sealed partial class PurgeStore
         _ => CliTools.Where(i => i.IsSelected).Sum(i => i.Bytes),
     };
 
-    public string CacheSubtitle => CacheItems.Count == 0
-        ? EmptyScanText(CachePhase)
+    public string CacheSubtitle => !CanViewCleanCategory(CleanCategory.AppCaches) || CacheItems.Count == 0
+        ? CategoryStatusText(CleanCategory.AppCaches)
         : Loc.T($"{CacheItems.Count} éléments · {ByteFormatter.Format(CacheBytes)} détectés",
                 $"{CacheItems.Count} items · {ByteFormatter.Format(CacheBytes)} scanned",
                 $"{CacheItems.Count} 项 · 扫描到 {ByteFormatter.Format(CacheBytes)}");
 
-    public string DevSubtitle => DevItems.Count == 0
-        ? EmptyScanText(DevPhase)
+    public string DevSubtitle => !CanViewCleanCategory(CleanCategory.DevTools) || DevItems.Count == 0
+        ? CategoryStatusText(CleanCategory.DevTools)
         : Loc.Format($"{DevItems.Count} éléments · {ByteFormatter.Format(DevBytes)} récupérables",
                 $"{DevItems.Count} items · {ByteFormatter.Format(DevBytes)} reclaimable");
 
-    public string LargeSubtitle => LargeFileItems.Count == 0
-        ? EmptyScanText(LargePhase)
+    public string LargeSubtitle => !CanViewCleanCategory(CleanCategory.LargeFiles) || LargeFileItems.Count == 0
+        ? CategoryStatusText(CleanCategory.LargeFiles)
         : Loc.Format($"{LargeFileItems.Count} fichiers · {ByteFormatter.Format(LargeFileBytes)} au total",
                 $"{LargeFileItems.Count} files · {ByteFormatter.Format(LargeFileBytes)} total");
 
-    public string UninstallSubtitle => (InstalledApps.Count + OrphanLeftovers.Count + CliTools.Count) == 0
-        ? EmptyScanText(UninstallPhase)
+    public string UninstallSubtitle => !CanViewCleanCategory(CleanCategory.Uninstaller)
+        || (InstalledApps.Count + OrphanLeftovers.Count + CliTools.Count) == 0
+        ? CategoryStatusText(CleanCategory.Uninstaller)
         : Loc.Format($"{InstalledApps.Count} apps · {OrphanLeftovers.Count} restes possibles · {CliTools.Count} outils CLI",
                 $"{InstalledApps.Count} apps · {OrphanLeftovers.Count} possible leftovers · {CliTools.Count} CLI tools");
+
+    internal string CategoryStatusText(CleanCategory category) => ScanStatusText(CategoryPhase(category));
+
+    private ScanPhase CategoryPhase(CleanCategory category) => category switch
+    {
+        CleanCategory.AppCaches => CachePhase,
+        CleanCategory.DevTools => DevPhase,
+        CleanCategory.LargeFiles => LargePhase,
+        CleanCategory.OneDrive => OneDrivePhase,
+        CleanCategory.Uninstaller => UninstallPhase,
+        CleanCategory.Optimization => OptimizationPhase,
+        _ => EverythingElsePhase,
+    };
+
+    private string ScanStatusText(ScanPhase phase) =>
+        phase == ScanPhase.NotScanned && _scanNotice != ScanNotice.None && !string.IsNullOrEmpty(ScanError)
+            ? ScanError
+            : EmptyScanText(phase);
 
     private static string EmptyScanText(ScanPhase phase) => phase switch
     {

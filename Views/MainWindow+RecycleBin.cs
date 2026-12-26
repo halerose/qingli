@@ -9,22 +9,25 @@ namespace PurgeWin.Views;
 
 public sealed partial class MainWindow
 {
-    private void ApplyTrashMenuAppearance()
+    private void ApplyMoreMenuAppearance()
     {
         var resources = Application.Current.Resources;
         bool standardTheme = !new AccessibilitySettings().HighContrast;
-        TrashMenu.MenuFlyoutPresenterStyle = standardTheme ? (Style)resources["PurgeMenuPresenter"] : null;
-        TrashScopeLabel.Style = standardTheme ? (Style)resources["PurgeMenuScope"] : null;
-        OpenTrashItem.Style = RestoreTrashItem.Style = AutoEmptyTrashItem.Style =
+        MoreMenu.MenuFlyoutPresenterStyle = standardTheme ? (Style)resources["PurgeMenuPresenter"] : null;
+        MoreRecycleBinItem.Style = standardTheme ? (Style)resources["PurgeMenuSubItem"] : null;
+        MoreOptimizationItem.Style = MoreAboutItem.Style = OpenTrashItem.Style = RestoreTrashItem.Style = AutoEmptyTrashItem.Style =
             standardTheme ? (Style)resources["PurgeMenuAction"] : null;
+        TrashScopeLabel.Style = standardTheme ? (Style)resources["PurgeMenuScope"] : null;
         EmptyTrashItem.Style = standardTheme ? (Style)resources["PurgeMenuDestructiveAction"] : null;
-        TrashMenuDivider.Style = standardTheme ? (Style)resources["PurgeMenuDivider"] : null;
+        MoreMenuDivider.Style = TrashMenuDivider.Style = standardTheme ? (Style)resources["PurgeMenuDivider"] : null;
     }
 
-    private void OnTrashMenuOpening(object? sender, object e)
+    private void SyncMoreMenuTexts()
     {
         var store = PurgeStore.Shared;
-        store.RefreshDisk();
+        MoreOptimizationItem.Text = Loc.T("Optimisation & Démarrage", "Optimization & Startup");
+        MoreAboutItem.Text = AboutMenuItemText(CurrentUpdateState);
+        MoreRecycleBinItem.Text = Loc.T("Gérer la Corbeille", "Manage Recycle Bin");
         TrashScopeLabel.Text = Loc.T("Corbeille · ", "Recycle Bin · ") + store.ScopeTitle;
         OpenTrashItem.Text = Loc.T("Ouvrir dans Windows", "Open in Windows");
         RestoreTrashItem.Text = Loc.T("Restaurer les éléments…", "Restore items…");
@@ -32,6 +35,21 @@ public sealed partial class MainWindow
         AutoEmptyTrashItem.Text = Loc.T("Vider après nettoyage…", "Empty after cleaning…");
         AutoEmptyTrashItem.IsChecked = store.AutoEmptyRecycleBin;
         RestoreTrashItem.IsEnabled = EmptyTrashItem.IsEnabled = store.HasActiveDrives && !store.IsCleaning && !store.IsScanning;
+    }
+
+    private static string AboutMenuItemText(UpdateState state)
+    {
+        if (!state.HasUpdate) return Loc.T("À propos", "About");
+        string version = state.Info?.LatestVersion ?? "";
+        return Loc.Format($"À propos · Mise à jour {version} disponible", $"About · Update {version} available");
+    }
+
+    private void OnMoreMenuOpening(object? sender, object e)
+    {
+        var store = PurgeStore.Shared;
+        store.RefreshDisk();
+        SyncMoreMenuTexts();
+        ApplyMoreMenuAppearance();
     }
 
     private void OnOpenTrashInWindows(object sender, RoutedEventArgs e) => ExplorerReveal.Show("shell:RecycleBinFolder");

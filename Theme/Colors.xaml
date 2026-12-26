@@ -233,6 +233,34 @@
       <SolidColorBrush x:Key="StatusManualText" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="StatusDangerFill" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="StatusDangerText" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="StatusUnsureFill" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="StatusUnsureText" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="SurfaceBase" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="SurfacePrimary" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="SurfaceElevated" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="SurfaceRaised" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="SurfaceCardHover" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="FillSecondaryHover" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="FillSecondaryPressed" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="BorderStrong" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ActionPrimary" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ActionPrimaryHover" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ActionPrimaryPressed" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="OnActionPrimary" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+      <SolidColorBrush x:Key="ActionDestructive" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ActionDestructiveHover" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ActionDestructivePressed" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ActionSafe" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ActionSafeHover" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ActionSafePressed" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="OnActionSafe" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+      <SolidColorBrush x:Key="ActionSafeDisabled" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="OnActionSafeDisabled" Color="{ThemeResource SystemColorGrayTextColor}"/>
+      <SolidColorBrush x:Key="ActionInk" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ActionInkHover" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ActionInkPressed" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="OnActionInk" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+      <SolidColorBrush x:Key="AccentCelebrate" Color="{ThemeResource SystemColorHighlightColor}"/>
     </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>
 </ResourceDictionary>

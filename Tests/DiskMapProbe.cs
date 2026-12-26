@@ -199,13 +199,13 @@ public sealed partial class MainWindow
             big = FindTile(documents)!;
             photos = FindTile("照片与视频")!;
             results["Initial display and theme changes do not play an entrance"] = view.MapEntranceCount == 0;
-            results["Disk Map sits in Review above Large Files"] =
-                TxtSecReview.Text == "审阅" && TxtNavLarge.Text == "大文件"
+            results["Clean, Disk Map and Settings form the primary sidebar"] =
+                TxtNavOverview.Text == "清理" && TxtNavDiskMap.Text == "磁盘地图" && TxtNavSettings.Text == "设置"
                 && NavDiskMap.Parent is StackPanel sidebar
-                && sidebar.Children.IndexOf(NavDiskMap) == sidebar.Children.IndexOf(TxtSecReview) + 1
-                && sidebar.Children.IndexOf(NavLargeFiles) == sidebar.Children.IndexOf(NavDiskMap) + 1;
+                && sidebar.Children.IndexOf(NavOverview) < sidebar.Children.IndexOf(NavDiskMap)
+                && sidebar.Children.IndexOf(NavDiskMap) < sidebar.Children.IndexOf(NavSettings);
             results["The sidebar opens and highlights a standalone disk-map page"] =
-                TxtNavOverview.Text == "总览" && TxtNavDiskMap.Text == "磁盘地图"
+                TxtNavOverview.Text == "清理" && TxtNavDiskMap.Text == "磁盘地图"
                 && AutomationProperties.GetName(NavDiskMap) == TxtNavDiskMap.Text
                 && store.SelectedTab == AppTab.DiskMap && Text("PageTitle") == TxtNavDiskMap.Text
                 && SidebarHighlights(NavDiskMap, TxtNavDiskMap) && !SidebarHighlights(NavOverview, TxtNavOverview)

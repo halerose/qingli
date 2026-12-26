@@ -4,6 +4,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace PurgeWin.Theme;
 
@@ -82,6 +83,50 @@ public static class ThemeBrushes
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    public readonly record struct HighContrastPalette(Color Window, Color WindowText, Color Highlight,
+        Color HighlightText, Color GrayText);
+
+    private const int SysColorWindow = 5;
+    private const int SysColorWindowText = 8;
+    private const int SysColorHighlight = 13;
+    private const int SysColorHighlightText = 14;
+    private const int SysColorGrayText = 17;
+
+    [DllImport("user32.dll")]
+    private static extern uint GetSysColor(int index);
+
+#if PURGE_UX_TEST
+    internal static bool? TestHighContrastOverride { get; set; }
+    internal static HighContrastPalette? TestHighContrastPaletteOverride { get; set; }
+#endif
+
+    public static bool IsHighContrast
+    {
+        get
+        {
+#if PURGE_UX_TEST
+            if (TestHighContrastOverride is { } forced) return forced;
+#endif
+            try { return new AccessibilitySettings().HighContrast; }
+            catch { return false; }
+        }
+    }
+
+    public static HighContrastPalette HighContrastColors()
+    {
+#if PURGE_UX_TEST
+        if (TestHighContrastPaletteOverride is { } forced) return forced;
+#endif
+        return new(SystemColor(SysColorWindow), SystemColor(SysColorWindowText), SystemColor(SysColorHighlight),
+            SystemColor(SysColorHighlightText), SystemColor(SysColorGrayText));
+    }
+
+    private static Color SystemColor(int index)
+    {
+        uint value = GetSysColor(index);
+        return Color.FromArgb(255, (byte)(value & 0xFF), (byte)((value >> 8) & 0xFF), (byte)((value >> 16) & 0xFF));
+    }
 
     private static volatile bool _cachedIsDark = true;
 
@@ -162,6 +207,11 @@ public static class ThemeBrushes
 
     public static SolidColorBrush Get(string key, bool? isDark = null)
     {
+        if (IsHighContrast)
+        {
+            var colors = HighContrastColors();
+            return new SolidColorBrush(HighContrastColor(key, colors));
+        }
         var dark = isDark ?? IsDarkTheme();
         if (Palette.TryGetValue(key, out var pair))
         {
@@ -170,6 +220,23 @@ public static class ThemeBrushes
         }
         return new SolidColorBrush(Colors.Transparent);
     }
+
+    private static Color HighContrastColor(string key, in HighContrastPalette colors) => key switch
+    {
+        "SurfaceBase" or "SurfacePrimary" or "SurfaceCard" or "SurfaceElevated" or "SurfaceRaised"
+            or "SurfaceCardHover" or "FillSecondary" or "FillSecondaryHover" or "FillSecondaryPressed"
+            or "OverviewTile" or "ActionSafeDisabled" or "StatusSafeFill" or "StatusCheckFill"
+            or "StatusManualFill" or "StatusDangerFill" or "StatusUnsureFill" => colors.Window,
+        "BorderSubtle" or "Hairline" or "BorderStrong" or "OverviewRule" or "OverviewFree" => colors.WindowText,
+        "ActionPrimary" or "ActionPrimaryHover" or "ActionPrimaryPressed"
+            or "ActionInk" or "ActionInkHover" or "ActionInkPressed"
+            or "ActionSafe" or "ActionSafeHover" or "ActionSafePressed"
+            or "ActionDestructive" or "ActionDestructiveHover" or "ActionDestructivePressed"
+            or "AccentCelebrate" => colors.Highlight,
+        "OnActionPrimary" or "OnActionInk" or "OnActionSafe" => colors.HighlightText,
+        "OnActionSafeDisabled" => colors.GrayText,
+        _ => colors.WindowText,
+    };
 
     public static Color FromHex(uint hex, byte alpha = 255) =>
         Color.FromArgb(
