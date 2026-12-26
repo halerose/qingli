@@ -14,6 +14,4 @@ public static class CleanupEntryPointPolicy
 
     public static CleanupDisposition ResolveDisposition(CleanupOrigin origin, CleanupMode mode) =>
         AllowsPermanentDeletion(origin, mode) ? CleanupDisposition.PermanentDelete : CleanupDisposition.RecycleBin;
-
-    public static bool ShouldAutoEmptyRecycleBinAfterClean(CleanupOrigin origin, CleanupMode mode) => false;
 }

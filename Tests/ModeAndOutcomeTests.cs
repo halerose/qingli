@@ -21,6 +21,7 @@ internal static class ModeAndOutcomeTests
             CheckConfirmationGuard(check);
             CheckEntryPoints(check);
             CheckAccounting(check);
+            CheckMeasuredSpaceSummary(check);
         }
         finally
         {
@@ -128,7 +129,7 @@ internal static class ModeAndOutcomeTests
                 if (throwSecond) throw new UnauthorizedAccessException("after failed");
                 return second ?? default;
             }
-            var session = VolumeSpaceSampler.Begin([@"C:\target\path"], Probe);
+            var session = VolumeSpaceSampler.Begin([@"C:\target\path"], Probe, _ => @"C:\");
             return session.Complete().Single();
         }
 
@@ -152,10 +153,66 @@ internal static class ModeAndOutcomeTests
         var beforeFailed = Run(default, new VolumeSpaceProbe(@"\\?\Volume{volume-a}\", 123, 6000), throwFirst: true);
         check("Sampling exceptions never escape and leave the measurement unknown",
             afterFailed.Delta is null && beforeFailed.Delta is null && beforeFailed.BeforeFreeBytes is null);
-        check("Measured deltas sum only known measurements",
-            CleanAccounting.SumMeasuredDelta([positive, afterFailed, negative]) == -500
-            && CleanAccounting.SumMeasuredDelta([afterFailed]) is null
-            && CleanAccounting.SumMeasuredDelta([]) is null);
+
+        var probedMounts = new List<string>();
+        var mounted = VolumeSpaceSampler.Begin(
+            [@"C:\Mounted\Other\data"],
+            mount =>
+            {
+                probedMounts.Add(mount);
+                return mount.Equals(@"C:\Mounted\Other\", StringComparison.OrdinalIgnoreCase)
+                    ? new VolumeSpaceProbe(@"\\?\Volume{mounted}\", 55, 9000)
+                    : new VolumeSpaceProbe(@"\\?\Volume{parent}\", 11, 1000);
+            },
+            _ => @"C:\Mounted\Other\");
+        check("A folder-mounted path resolves to the real volume mount point, not the parent drive",
+            mounted.Targets.Count == 1 && mounted.Targets[0].RootPath == @"C:\Mounted\Other\"
+            && mounted.Targets[0].VolumeGuid == @"\\?\Volume{mounted}\"
+            && probedMounts.SequenceEqual([@"C:\Mounted\Other\"]));
+        var mountedDeltas = mounted.Complete();
+        check("The mounted volume keeps its real identity after cleanup",
+            mountedDeltas.Count == 1 && mountedDeltas[0].VolumeGuid == @"\\?\Volume{mounted}\"
+            && mountedDeltas[0].SerialNumber == 55 && mountedDeltas[0].Delta == 0);
+
+        int sharedCalls = 0;
+        var sharedVolume = VolumeSpaceSampler.Begin(
+            [@"C:\one\a", @"C:\two\b", @"D:\alias\c"],
+            mount =>
+            {
+                sharedCalls++;
+                return new VolumeSpaceProbe(@"\\?\Volume{shared}\", 42, 7000);
+            },
+            path => path.StartsWith(@"D:\", StringComparison.OrdinalIgnoreCase) ? @"D:\" : @"C:\");
+        int callsAfterBegin = sharedCalls;
+        var sharedDeltas = sharedVolume.Complete();
+        check("Paths and drive aliases of one physical volume are deduplicated by GUID and serial",
+            sharedVolume.Targets.Count == 1 && sharedVolume.Targets[0].RootPath == @"C:\"
+            && sharedDeltas.Count == 1 && sharedCalls == callsAfterBegin + 1);
+
+        var differentSerial = VolumeSpaceSampler.Begin(
+            [@"X:\one", @"Y:\two"],
+            mount => mount.StartsWith(@"X:", StringComparison.OrdinalIgnoreCase)
+                ? new VolumeSpaceProbe(@"\\?\Volume{same}\", 1, 1000)
+                : new VolumeSpaceProbe(@"\\?\Volume{same}\", 2, 2000),
+            path => path.StartsWith(@"X:", StringComparison.OrdinalIgnoreCase) ? @"X:\" : @"Y:\");
+        var differentGuid = VolumeSpaceSampler.Begin(
+            [@"X:\one", @"Y:\two"],
+            mount => mount.StartsWith(@"X:", StringComparison.OrdinalIgnoreCase)
+                ? new VolumeSpaceProbe(@"\\?\Volume{first}\", 7, 1000)
+                : new VolumeSpaceProbe(@"\\?\Volume{second}\", 7, 1000),
+            path => path.StartsWith(@"X:", StringComparison.OrdinalIgnoreCase) ? @"X:\" : @"Y:\");
+        check("Volume identity requires both the GUID and the serial number to match",
+            differentSerial.Targets.Count == 2 && differentGuid.Targets.Count == 2);
+
+        var unresolved = VolumeSpaceSampler.Begin(
+            [@"C:\unknown\path"],
+            _ => new VolumeSpaceProbe(@"\\?\Volume{parent}\", 9, 5000),
+            _ => null);
+        var unresolvedDelta = unresolved.Complete().Single();
+        check("Failed mount-point resolution falls back conservatively and marks the volume unknown",
+            unresolved.Targets.Count == 1 && unresolved.Targets[0].RootPath == @"C:\"
+            && unresolved.Targets[0].VolumeGuid is null && unresolved.Targets[0].SerialNumber == 0
+            && unresolvedDelta.Delta is null && !unresolvedDelta.IsMeasured);
     }
 
     private static void CheckConfirmationGuard(Action<string, bool> check)
@@ -215,10 +272,8 @@ internal static class ModeAndOutcomeTests
     {
         CleanupOrigin[] isolated = [CleanupOrigin.TrayQuickClean, CleanupOrigin.OnboardingQuickClean, CleanupOrigin.ScheduledClean];
         CleanupMode[] modes = [CleanupMode.Careful, CleanupMode.Safe];
-        check("Tray, onboarding and scheduled entry points stay recycle-only with zero auto-empty in both modes",
+        check("Tray, onboarding and scheduled entry points stay recycle-only in both modes",
             isolated.All(origin => CleanupEntryPointPolicy.IsRecycleOnly(origin)
-                && CleanupEntryPointPolicy.ShouldAutoEmptyRecycleBinAfterClean(origin, CleanupMode.Careful) == false
-                && CleanupEntryPointPolicy.ShouldAutoEmptyRecycleBinAfterClean(origin, CleanupMode.Safe) == false
                 && modes.All(mode => CleanupEntryPointPolicy.ResolveDisposition(origin, mode) == CleanupDisposition.RecycleBin
                     && !CleanupEntryPointPolicy.AllowsPermanentDeletion(origin, mode))));
         check("Unknown origin is recycle-only", CleanupEntryPointPolicy.IsRecycleOnly(CleanupOrigin.Unknown)
@@ -229,8 +284,7 @@ internal static class ModeAndOutcomeTests
                 && CleanupEntryPointPolicy.ResolveDisposition(origin, CleanupMode.Careful) == CleanupDisposition.RecycleBin
                 && !CleanupEntryPointPolicy.AllowsPermanentDeletion(origin, CleanupMode.Careful)
                 && CleanupEntryPointPolicy.ResolveDisposition(origin, CleanupMode.Safe) == CleanupDisposition.PermanentDelete
-                && CleanupEntryPointPolicy.AllowsPermanentDeletion(origin, CleanupMode.Safe)
-                && !CleanupEntryPointPolicy.ShouldAutoEmptyRecycleBinAfterClean(origin, CleanupMode.Safe)));
+                && CleanupEntryPointPolicy.AllowsPermanentDeletion(origin, CleanupMode.Safe)));
     }
 
     private static void CheckAccounting(Action<string, bool> check)
@@ -254,6 +308,19 @@ internal static class ModeAndOutcomeTests
         check("Unknown volume measurement stays explicit",
             CleanAccounting.VolumeSpaceSummary([unknownVolume]).Contains("未能测量")
             && CleanAccounting.VolumeSpaceSummary(null).Contains("未能测量"));
+        var partialFailure = new CleanFailure(@"C:\fixture\folder", "", CleanFailureKind.PartialMove, MayBePartial: true);
+        var partialOutcome = new CleanOutcome(0, 0, [], [partialFailure], SkippedCount: 0, FailedCount: 1,
+            Action: CleanAction.RecycleBin, Volumes: [volume]);
+        var partialZh = CleanAccounting.DispositionSummary(partialOutcome);
+        var partialSubtitleZh = CleanAccounting.OutcomeSubtitle(partialOutcome);
+        var partialHistoryZh = CleanAccounting.HistoryDisposition(CleanAction.RecycleBin, 0, 0, 0, 0, 0, 0,
+            isMixedUninstall: false, hasPartialUncertainty: true);
+        check("Partial-move uncertainty with zero confirmed moves never claims nothing moved",
+            partialZh.Contains("已确认移入回收站 0 项") && partialZh.Contains("部分内容可能已移入回收站")
+            && !partialZh.Contains("没有项目移入回收站")
+            && partialSubtitleZh.Contains("已确认移入回收站 0 项") && !partialSubtitleZh.Contains("没有项目移入回收站")
+            && partialHistoryZh.Contains("已确认移入回收站 0 项") && !partialHistoryZh.Contains("没有项目移入回收站")
+            && CleanAccounting.DispositionSummary(new CleanOutcome(0, 0, [], [])) == "没有项目移入回收站");
 
         Loc.SetLanguage("en");
         check("English accounting names recycle, permanent deletion and measured volume changes",
@@ -275,12 +342,135 @@ internal static class ModeAndOutcomeTests
                 Action: CleanAction.Maintenance, MovedEstimatedBytes: 500)).Contains("2 maintenance task(s) processed")
             && CleanAccounting.DispositionSummary(new CleanOutcome(500, 2, [], [], IsMixedUninstall: true,
                 Action: CleanAction.Mixed, MovedEstimatedBytes: 500)).Contains("2 item(s) processed"));
+        var partialEn = CleanAccounting.DispositionSummary(partialOutcome);
+        var partialSubtitleEn = CleanAccounting.OutcomeSubtitle(partialOutcome);
+        var partialHistoryEn = CleanAccounting.HistoryDisposition(CleanAction.RecycleBin, 0, 0, 0, 0, 0, 0,
+            isMixedUninstall: false, hasPartialUncertainty: true);
+        check("English partial-move wording confirms zero moves and keeps the uncertainty",
+            partialEn.Contains("Confirmed 0 item(s) moved to the Recycle Bin") && partialEn.Contains("may have been moved")
+            && !partialEn.Contains("No items moved to Recycle Bin")
+            && partialSubtitleEn.Contains("Confirmed 0 item(s)") && partialHistoryEn.Contains("Confirmed 0 item(s)")
+            && !partialHistoryEn.Contains("No items moved") && !HasCjk(partialEn) && !HasCjk(partialSubtitleEn));
+        check("English unknown-volume text is localized",
+            CleanAccounting.SignedBytes(null) == "not measured"
+            && CleanAccounting.VolumeSpaceSummary([unknownVolume]).Contains("not measured")
+            && !HasCjk(CleanAccounting.VolumeSpaceSummary([unknownVolume])));
+
         Loc.SetLanguage("fr");
         check("French accounting is localized",
             CleanAccounting.DispositionSummary(recycle).Contains("99 élément(s) déplacé(s) vers la Corbeille")
             && CleanAccounting.VolumeSpaceSummary(recycle.Volumes).Contains("Variation mesurée de l'espace libre"));
+        var frenchUnknown = CleanAccounting.VolumeSpaceSummary([unknownVolume]);
+        var frenchUnknownEmpty = CleanAccounting.VolumeSpaceSummary(null);
+        check("French unknown-volume text is idiomatic and contains no CJK",
+            CleanAccounting.SignedBytes(null) == "non mesurée"
+            && frenchUnknown.Contains("non mesurée") && frenchUnknownEmpty.Contains("non mesurée")
+            && !HasCjk(frenchUnknown) && !HasCjk(frenchUnknownEmpty));
+        var partialFr = CleanAccounting.DispositionSummary(partialOutcome);
+        var partialSubtitleFr = CleanAccounting.OutcomeSubtitle(partialOutcome);
+        var partialHistoryFr = CleanAccounting.HistoryDisposition(CleanAction.RecycleBin, 0, 0, 0, 0, 0, 0,
+            isMixedUninstall: false, hasPartialUncertainty: true);
+        check("French partial-move wording confirms zero moves without CJK",
+            partialFr.Contains("0 élément(s) confirmé(s) déplacé(s) vers la Corbeille")
+            && partialFr.Contains("peut-être été déplacée")
+            && !partialFr.Contains("Aucun élément déplacé vers la Corbeille")
+            && partialSubtitleFr.Contains("0 élément(s) confirmé(s)") && !partialSubtitleFr.Contains("Aucun élément")
+            && partialHistoryFr.Contains("0 élément(s) confirmé(s)") && !partialHistoryFr.Contains("Aucun élément")
+            && !HasCjk(partialFr) && !HasCjk(partialSubtitleFr) && !HasCjk(partialHistoryFr));
         Loc.SetLanguage("zh");
     }
+
+    private static void CheckMeasuredSpaceSummary(Action<string, bool> check)
+    {
+        var measuredA = new VolumeSpaceDelta(@"C:\", @"\\?\Volume{a}\", 1, 1000, 2500);
+        var measuredB = new VolumeSpaceDelta(@"D:\", @"\\?\Volume{b}\", 2, 5000, 3000);
+        var unknownVolume = new VolumeSpaceDelta(@"E:\", "", 0, null, null);
+        static HistoryEntry Entry(params VolumeSpaceDelta[] volumes) => new() { Volumes = [.. volumes] };
+
+        var complete = CleanAccounting.SummarizeMeasuredSpace([Entry(measuredA), Entry(measuredB)]);
+        check("All-known history measurements form a complete measured total",
+            complete is { HasMeasurement: true, IsComplete: true, Delta: -500, MeasuredVolumes: 2,
+                UnknownVolumes: 0, UnmeasuredRecords: 0 });
+        var partialUnknown = CleanAccounting.SummarizeMeasuredSpace([Entry(measuredA, unknownVolume)]);
+        check("An unknown volume makes the history total a partial measured total",
+            partialUnknown is { HasMeasurement: true, IsComplete: false, Delta: 1500, MeasuredVolumes: 1,
+                UnknownVolumes: 1, UnmeasuredRecords: 0 });
+        var partialLegacy = CleanAccounting.SummarizeMeasuredSpace([Entry(measuredA), new HistoryEntry()]);
+        check("Legacy records without volumes make the history total partial",
+            partialLegacy is { HasMeasurement: true, IsComplete: false, Delta: 1500, MeasuredVolumes: 1,
+                UnknownVolumes: 0, UnmeasuredRecords: 1 });
+        var none = CleanAccounting.SummarizeMeasuredSpace([Entry(unknownVolume), new HistoryEntry()]);
+        check("All-unknown history has no measured total",
+            none is { HasMeasurement: false, IsComplete: false, Delta: null, MeasuredVolumes: 0,
+                UnknownVolumes: 1, UnmeasuredRecords: 1 });
+
+        var completeZh = CleanAccounting.MeasuredSpaceText(complete);
+        check("Complete measured history uses the measured-change label",
+            completeZh.Contains("目标盘可用空间实测变化") && completeZh.Contains(CleanAccounting.SignedBytes(-500))
+            && !completeZh.Contains("部分实测合计"));
+        var partialUnknownZh = CleanAccounting.MeasuredSpaceText(partialUnknown);
+        check("Chinese partial history labels unknown volumes and the measured subset",
+            partialUnknownZh.Contains("部分实测合计") && partialUnknownZh.Contains(CleanAccounting.SignedBytes(1500))
+            && partialUnknownZh.Contains("1 个未测卷") && !partialUnknownZh.Contains("目标盘可用空间实测变化："));
+        var partialLegacyZh = CleanAccounting.MeasuredSpaceText(partialLegacy);
+        check("Chinese partial history labels legacy records without measurement",
+            partialLegacyZh.Contains("部分实测合计") && partialLegacyZh.Contains("1 条无实测记录"));
+        var noneZh = CleanAccounting.MeasuredSpaceText(none);
+        check("All-unknown Chinese history shows the not-measured hint",
+            noneZh.Contains("未能测量") && !noneZh.Contains("部分实测合计"));
+        var lifetimeZh = CleanAccounting.LifetimeSummary([Entry(measuredA, unknownVolume), new HistoryEntry()]);
+        check("Chinese lifetime summary combines logical size with the partial measured total",
+            lifetimeZh.Contains("估算处理大小") && lifetimeZh.Contains("部分实测合计")
+            && lifetimeZh.Contains("1 个未测卷") && lifetimeZh.Contains("1 条无实测记录"));
+
+        Loc.SetLanguage("en");
+        var completeEn = CleanAccounting.MeasuredSpaceText(complete);
+        check("English complete measured history uses the measured-change label",
+            completeEn.Contains("Measured free-space change") && completeEn.Contains(CleanAccounting.SignedBytes(-500))
+            && !completeEn.Contains("Partial measured total") && !HasCjk(completeEn));
+        var partialUnknownEn = CleanAccounting.MeasuredSpaceText(partialUnknown);
+        var partialLegacyEn = CleanAccounting.MeasuredSpaceText(partialLegacy);
+        var noneEn = CleanAccounting.MeasuredSpaceText(none);
+        check("English partial and unknown history is localized without CJK",
+            partialUnknownEn.Contains("Partial measured total")
+            && partialUnknownEn.Contains("1 unmeasured volume(s)")
+            && partialUnknownEn.Contains(CleanAccounting.SignedBytes(1500))
+            && partialLegacyEn.Contains("Partial measured total")
+            && partialLegacyEn.Contains("1 record(s) without measurement")
+            && noneEn.Contains("Measured free-space change: not measured")
+            && !noneEn.Contains("Partial measured total")
+            && !HasCjk(partialUnknownEn) && !HasCjk(partialLegacyEn) && !HasCjk(noneEn));
+        var lifetimeEn = CleanAccounting.LifetimeSummary([Entry(measuredA, unknownVolume)]);
+        check("English lifetime summary is localized without CJK",
+            lifetimeEn.Contains("Estimated processed size") && lifetimeEn.Contains("Partial measured total")
+            && !HasCjk(lifetimeEn));
+
+        Loc.SetLanguage("fr");
+        var completeFr = CleanAccounting.MeasuredSpaceText(complete);
+        check("French complete measured history uses the measured-change label without CJK",
+            completeFr.Contains("Variation mesurée de l'espace libre")
+            && completeFr.Contains(CleanAccounting.SignedBytes(-500))
+            && !completeFr.Contains("Total partiel mesuré") && !HasCjk(completeFr));
+        var partialUnknownFr = CleanAccounting.MeasuredSpaceText(partialUnknown);
+        var partialLegacyFr = CleanAccounting.MeasuredSpaceText(partialLegacy);
+        var noneFr = CleanAccounting.MeasuredSpaceText(none);
+        check("French partial and unknown history is idiomatic without CJK",
+            partialUnknownFr.Contains("Total partiel mesuré")
+            && partialUnknownFr.Contains("1 volume(s) non mesuré(s)")
+            && partialUnknownFr.Contains(CleanAccounting.SignedBytes(1500))
+            && partialLegacyFr.Contains("Total partiel mesuré")
+            && partialLegacyFr.Contains("1 enregistrement(s) sans mesure")
+            && noneFr.Contains("non mesurée") && !noneFr.Contains("Total partiel mesuré")
+            && !HasCjk(partialUnknownFr) && !HasCjk(partialLegacyFr) && !HasCjk(noneFr));
+        var lifetimeFr = CleanAccounting.LifetimeSummary([Entry(measuredA, unknownVolume)]);
+        check("French lifetime summary is localized without CJK",
+            lifetimeFr.Contains("Taille estimée traitée") && lifetimeFr.Contains("Total partiel mesuré")
+            && !HasCjk(lifetimeFr));
+        Loc.SetLanguage("zh");
+    }
+
+    private static bool HasCjk(string text) => text.Any(ch =>
+        ch is (>= '\u2E80' and <= '\u9FFF') or (>= '\uF900' and <= '\uFAFF') or (>= '\uFF00' and <= '\uFFEF'));
 
     private sealed class FakeSelectable : INotifyPropertyChanged
     {

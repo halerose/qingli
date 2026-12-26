@@ -25,9 +25,7 @@ public sealed partial class HistoryEntry
     }, Loc.FormattingCulture);
 
     [JsonIgnore]
-    public long LogicalBytes => Action == CleanAction.PermanentDelete
-        ? DeletedLogicalBytes
-        : MovedEstimatedBytes > 0 ? MovedEstimatedBytes : FreedBytes;
+    public long LogicalBytes => CleanAccounting.HistoryLogicalBytes(this);
 
     [JsonIgnore]
     public string FreedText => Action == CleanAction.PermanentDelete
@@ -54,7 +52,8 @@ public sealed partial class HistoryEntry
                 return Loc.T($"{ItemCount} tâche(s) de maintenance · {mode}",
                     $"{ItemCount} maintenance task(s) · {mode}", $"{ItemCount} 项维护任务 · {mode}");
             string movement = CleanAccounting.HistoryDisposition(Action, ItemCount, FreedBytes, MovedEstimatedBytes,
-                DeletedCount, DeletedLogicalBytes, UnknownCount, isMixedUninstall: Trigger == "uninstall");
+                DeletedCount, DeletedLogicalBytes, UnknownCount, isMixedUninstall: Trigger == "uninstall",
+                hasPartialUncertainty: Failures.Any(failure => failure.MayBePartial));
             string status = RecycleBinEmptied ? Loc.T(" · Corbeille vidée", " · Recycle Bin emptied", " · 回收站已清空")
                 : RecycleBinEmptyRequested ? Loc.T(" · Corbeille non entièrement vidée", " · Recycle Bin not completely emptied", " · 回收站未能完全清空") : "";
             return $"{movement}{status} · {mode}";

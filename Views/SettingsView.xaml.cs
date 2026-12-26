@@ -154,19 +154,7 @@ public sealed partial class SettingsView : UserControl
         TxtSecHistory.Text = Loc.T("Historique des nettoyages", "Cleaning History");
         TxtHistoryEmpty.Text = Loc.T("Aucun nettoyage effectué pour le moment.", "No cleanups recorded yet.");
         var history = PurgeStore.Shared.History;
-        if (history.Entries.Count == 0) TxtLifetimeTotal.Text = "";
-        else
-        {
-            long logical = history.Entries.Sum(entry => entry.LogicalBytes);
-            long? measured = CleanAccounting.SumMeasuredDelta(history.Entries.SelectMany(entry => entry.Volumes ?? []));
-            string measuredText = measured is long delta
-                ? CleanAccounting.SignedBytes(delta)
-                : Loc.T("未能测量", "not measured", "未能测量");
-            TxtLifetimeTotal.Text = Loc.T(
-                $"Taille estimée traitée (non mesurée) : {ByteFormatter.Format(logical)} · Variation mesurée de l'espace libre : {measuredText}",
-                $"Estimated processed size (not measured): {ByteFormatter.Format(logical)} · Measured free-space change: {measuredText}",
-                $"估算处理大小（非实测释放）：{ByteFormatter.Format(logical)} · 目标盘可用空间实测变化：{measuredText}");
-        }
+        TxtLifetimeTotal.Text = history.Entries.Count == 0 ? "" : CleanAccounting.LifetimeSummary(history.Entries);
         // HistoryEntry does not raise property changes. Recreate the item
         // templates so computed summaries use the newly selected locale.
         HistoryList.ItemsSource = null;

@@ -6,12 +6,6 @@ namespace PurgeWin.Services;
 /// Formats structured results in the current language, including older history.
 internal static class CleanResultText
 {
-    internal static string DispositionSummary(CleanOutcome outcome) => CleanAccounting.DispositionSummary(outcome);
-
-    internal static string VolumeSpaceSummary(IReadOnlyList<VolumeSpaceDelta>? volumes) => CleanAccounting.VolumeSpaceSummary(volumes);
-
-    internal static long EstimatedLogicalBytes(CleanOutcome outcome) => CleanAccounting.EstimatedLogicalBytes(outcome);
-
     internal static CleanRetentionReason GroupReason(CleanFailure failure) =>
         failure.RetentionReason ?? (failure.Kind switch
         {

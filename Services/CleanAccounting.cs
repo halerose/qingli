@@ -3,6 +3,16 @@ using PurgeWin.Utilities;
 
 namespace PurgeWin.Services;
 
+public readonly record struct MeasuredSpaceSummary(
+    long? Delta,
+    int MeasuredVolumes,
+    int UnknownVolumes,
+    int UnmeasuredRecords)
+{
+    public bool HasMeasurement => Delta is not null;
+    public bool IsComplete => Delta is not null && UnknownVolumes == 0 && UnmeasuredRecords == 0;
+}
+
 public static class CleanAccounting
 {
     public static long EstimatedLogicalBytes(CleanOutcome outcome) =>
@@ -10,26 +20,36 @@ public static class CleanAccounting
             ? outcome.DeletedLogicalBytes
             : outcome.MovedEstimatedBytes > 0 ? outcome.MovedEstimatedBytes : outcome.FreedBytes;
 
+    public static long HistoryLogicalBytes(HistoryEntry entry) =>
+        entry.Action == CleanAction.PermanentDelete
+            ? entry.DeletedLogicalBytes
+            : entry.MovedEstimatedBytes > 0 ? entry.MovedEstimatedBytes : entry.FreedBytes;
+
     public static bool HasMovement(CleanOutcome outcome) =>
         outcome.Action == CleanAction.PermanentDelete ? outcome.DeletedCount > 0 : outcome.MovedCount > 0;
+
+    private static bool HasPartialUncertainty(CleanOutcome outcome) =>
+        outcome.Failures.Any(failure => failure.MayBePartial);
 
     public static string DispositionSummary(CleanOutcome outcome) => MovementSummary(
         outcome.Action, outcome.MovedCount, EstimatedLogicalBytes(outcome),
         outcome.DeletedCount, outcome.DeletedLogicalBytes, outcome.UnknownCount,
-        outcome.IsMaintenance, outcome.IsMixedUninstall);
+        outcome.IsMaintenance, outcome.IsMixedUninstall, HasPartialUncertainty(outcome));
 
     public static string HistoryDisposition(
         CleanAction action, int itemCount, long freedBytes, long movedEstimatedBytes,
-        int deletedCount, long deletedLogicalBytes, int unknownCount, bool isMixedUninstall)
+        int deletedCount, long deletedLogicalBytes, int unknownCount, bool isMixedUninstall,
+        bool hasPartialUncertainty = false)
     {
         long movedBytes = movedEstimatedBytes > 0 ? movedEstimatedBytes : freedBytes;
         return MovementSummary(action, itemCount, movedBytes, deletedCount, deletedLogicalBytes,
-            unknownCount, isMaintenance: false, isMixedUninstall);
+            unknownCount, isMaintenance: false, isMixedUninstall, hasPartialUncertainty);
     }
 
     public static string MovementSummary(
         CleanAction action, int movedCount, long movedBytes, int deletedCount, long deletedBytes,
-        int unknownCount = 0, bool isMaintenance = false, bool isMixedUninstall = false)
+        int unknownCount = 0, bool isMaintenance = false, bool isMixedUninstall = false,
+        bool hasPartialUncertainty = false)
     {
         if (isMaintenance)
         {
@@ -57,8 +77,12 @@ public static class CleanAccounting
                 $"Permanently deleted {deletedCount} item(s), logical size {size}",
                 $"已永久删除 {deletedCount} 项，逻辑大小 {size}"), unknownCount);
         }
-        if (movedCount <= 0 && movedBytes <= 0)
+        if (movedCount <= 0 && (movedBytes <= 0 || hasPartialUncertainty))
+        {
+            if (hasPartialUncertainty)
+                return WithUnknownCount(PartialMovementSummary(0), unknownCount);
             return Loc.T("Aucun élément déplacé vers la Corbeille", "No items moved to Recycle Bin", "没有项目移入回收站");
+        }
         {
             string size = ByteFormatter.Format(movedBytes);
             return WithUnknownCount(Loc.T(
@@ -67,6 +91,11 @@ public static class CleanAccounting
                 $"已移入回收站 {movedCount} 项，估算大小 {size}"), unknownCount);
         }
     }
+
+    private static string PartialMovementSummary(int confirmedCount) => Loc.T(
+        $"{confirmedCount} élément(s) confirmé(s) déplacé(s) vers la Corbeille ; une partie du contenu a peut-être été déplacée vers la Corbeille",
+        $"Confirmed {confirmedCount} item(s) moved to the Recycle Bin; some contents may have been moved to the Recycle Bin",
+        $"已确认移入回收站 {confirmedCount} 项；部分内容可能已移入回收站");
 
     private static string WithUnknownCount(string text, int unknownCount) => unknownCount <= 0 ? text
         : text + Loc.T(
@@ -81,14 +110,16 @@ public static class CleanAccounting
         if (outcome.Action == CleanAction.PermanentDelete)
             return Loc.T("Suppression définitive (taille logique)", "Permanently deleted (logical size)", "已永久删除（逻辑大小）");
         if (!HasMovement(outcome))
-            return Loc.T("Aucun élément déplacé vers la Corbeille", "No items moved to the Recycle Bin", "没有项目移入回收站");
+            return HasPartialUncertainty(outcome)
+                ? PartialMovementSummary(0)
+                : Loc.T("Aucun élément déplacé vers la Corbeille", "No items moved to the Recycle Bin", "没有项目移入回收站");
         return Loc.T("Déplacés vers la Corbeille (taille estimée, espace non encore libéré)",
             "Moved to Recycle Bin (estimated size; space not yet freed)", "已移入回收站（大小为估算，空间尚未释放）");
     }
 
     public static string SignedBytes(long? delta)
     {
-        if (delta is not long value) return Loc.T("未能测量", "not measured", "未能测量");
+        if (delta is not long value) return Loc.T("non mesurée", "not measured", "未能测量");
         if (value == 0) return "0";
         return (value > 0 ? "+" : "-") + ByteFormatter.Format(Math.Abs(value));
     }
@@ -97,7 +128,7 @@ public static class CleanAccounting
     {
         string details;
         if (volumes is null || volumes.Count == 0)
-            details = Loc.T("未能测量", "not measured", "未能测量");
+            details = Loc.T("non mesurée", "not measured", "未能测量");
         else
             details = string.Join(Loc.T(" ; ", "; ", "；"),
                 volumes.Select(volume => $"{volume.RootPath.TrimEnd('\\', '/')} {SignedBytes(volume.Delta)}"));
@@ -107,18 +138,78 @@ public static class CleanAccounting
             $"目标盘可用空间实测变化：{details}（受并发写入、压缩和延迟释放影响）");
     }
 
-    public static long? SumMeasuredDelta(IEnumerable<VolumeSpaceDelta>? volumes)
+    public static MeasuredSpaceSummary SummarizeMeasuredSpace(IEnumerable<HistoryEntry>? entries)
     {
-        if (volumes is null) return null;
-        bool any = false;
+        if (entries is null) return default;
         long total = 0;
-        foreach (var volume in volumes)
+        int measured = 0, unknown = 0, records = 0;
+        bool overflow = false;
+        foreach (var entry in entries)
         {
-            if (volume.Delta is not long delta) continue;
-            any = true;
-            try { total = checked(total + delta); }
-            catch (OverflowException) { return null; }
+            var volumes = entry.Volumes;
+            if (volumes is null || volumes.Count == 0)
+            {
+                records++;
+                continue;
+            }
+            foreach (var volume in volumes)
+            {
+                if (volume.Delta is long delta)
+                {
+                    measured++;
+                    if (!overflow)
+                    {
+                        try { total = checked(total + delta); }
+                        catch (OverflowException) { overflow = true; }
+                    }
+                }
+                else unknown++;
+            }
         }
-        return any ? total : null;
+        return new(overflow || measured == 0 ? null : total, measured, unknown, records);
+    }
+
+    public static string MeasuredSpaceText(MeasuredSpaceSummary summary)
+    {
+        if (summary.Delta is not long delta)
+            return Loc.T(
+                "Variation mesurée de l'espace libre : non mesurée",
+                "Measured free-space change: not measured",
+                "目标盘可用空间实测变化：未能测量");
+        string amount = SignedBytes(delta);
+        if (summary.IsComplete)
+            return Loc.T(
+                $"Variation mesurée de l'espace libre : {amount}",
+                $"Measured free-space change: {amount}",
+                $"目标盘可用空间实测变化：{amount}");
+        var details = new List<string>();
+        if (summary.UnknownVolumes > 0)
+            details.Add(Loc.T(
+                $"{summary.UnknownVolumes} volume(s) non mesuré(s)",
+                $"{summary.UnknownVolumes} unmeasured volume(s)",
+                $"{summary.UnknownVolumes} 个未测卷"));
+        if (summary.UnmeasuredRecords > 0)
+            details.Add(Loc.T(
+                $"{summary.UnmeasuredRecords} enregistrement(s) sans mesure",
+                $"{summary.UnmeasuredRecords} record(s) without measurement",
+                $"{summary.UnmeasuredRecords} 条无实测记录"));
+        string included = string.Join(Loc.T(", ", ", ", "，"), details);
+        return Loc.T(
+            $"Total partiel mesuré : {amount} (inclut {included})",
+            $"Partial measured total: {amount} (includes {included})",
+            $"部分实测合计：{amount}（含 {included}）");
+    }
+
+    public static string LifetimeSummary(IEnumerable<HistoryEntry>? entries)
+    {
+        var list = entries?.ToList() ?? [];
+        long logical = 0;
+        foreach (var entry in list) logical = checked(logical + HistoryLogicalBytes(entry));
+        string estimated = ByteFormatter.Format(logical);
+        string measured = MeasuredSpaceText(SummarizeMeasuredSpace(list));
+        return Loc.T(
+            $"Taille estimée traitée (non mesurée) : {estimated} · {measured}",
+            $"Estimated processed size (not measured): {estimated} · {measured}",
+            $"估算处理大小（非实测释放）：{estimated} · {measured}");
     }
 }

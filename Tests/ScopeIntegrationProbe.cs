@@ -57,10 +57,7 @@ internal static class ScopeIntegrationProbe
             results["Legacy auto-empty true is ignored and default mode stays Careful"] =
                 legacySettings?.SelectedDrive == "ALL"
                 && typeof(AppSettings).GetProperty("EmptyRecycleBinAfterCleaning") is null
-                && store.Mode == CleanupMode.Careful && store.ModeRevision == 0
-                && !CleanupEntryPointPolicy.ShouldAutoEmptyRecycleBinAfterClean(CleanupOrigin.TrayQuickClean, CleanupMode.Safe)
-                && !CleanupEntryPointPolicy.ShouldAutoEmptyRecycleBinAfterClean(CleanupOrigin.OnboardingQuickClean, CleanupMode.Safe)
-                && !CleanupEntryPointPolicy.ShouldAutoEmptyRecycleBinAfterClean(CleanupOrigin.ScheduledClean, CleanupMode.Safe);
+                && store.Mode == CleanupMode.Careful && store.ModeRevision == 0;
         }
         catch (Exception ex) { metrics["error"] = ex.ToString(); results["probe"] = false; }
         await File.WriteAllTextAsync(Path.Combine(AppData.Folder, "scope-probe.json"), JsonSerializer.Serialize(new { results, metrics }, new JsonSerializerOptions { WriteIndented = true }));

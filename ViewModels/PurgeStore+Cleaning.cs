@@ -128,68 +128,73 @@ public sealed partial class PurgeStore
             .Select(i => i.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var run = new CleanProgress(0);
         ActiveClean = run;
+        _isRefreshingAfterClean = true;
         IsCleaning = true;
         NotifyScope();
         CleanOutcome outcome;
         IReadOnlyList<VolumeSpaceDelta> volumes = [];
+        bool cleaningReleased = false;
         try
         {
-            var plan = await FileDeleter.PlanAsync(caches, paths, scope, context.Token,
-                automatic: trigger == "safe" || recycleOnly, temporary: temporary);
-            VolumeSpaceSession? volumeSession = null;
-            try { volumeSession = VolumeSpaceSampler.Begin(plan.Targets.Select(t => t.Path)); }
-            catch { }
             try
             {
-                outcome = await FileDeleter.ExecutePlanAsync(plan, scope, run, duplicateKeepers, gitWorktrees, context.Token);
+                var plan = await FileDeleter.PlanAsync(caches, paths, scope, context.Token,
+                    automatic: trigger == "safe" || recycleOnly, temporary: temporary);
+                VolumeSpaceSession? volumeSession = null;
+                try { volumeSession = VolumeSpaceSampler.Begin(plan.Targets.Select(t => t.Path)); }
+                catch { }
+                try
+                {
+                    outcome = await FileDeleter.ExecutePlanAsync(plan, scope, run, duplicateKeepers, gitWorktrees, context.Token);
+                }
+                finally
+                {
+                    try { volumes = volumeSession?.Complete() ?? []; }
+                    catch { volumes = []; }
+                }
+                outcome = outcome with
+                {
+                    Action = CleanAction.RecycleBin,
+                    MovedEstimatedBytes = outcome.FreedBytes,
+                    Volumes = volumes,
+                    Cancelled = context.Token.IsCancellationRequested,
+                };
+                run.SetStage(CleanStage.Refreshing);
+                RecordOutcome(outcome, trigger, showCelebration: false, refreshDisk: false);
+                if (!context.Token.IsCancellationRequested) ClearSelections();
+                var movedPaths = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (ModeRevision == modeRevision)
+                {
+                    foreach (var item in LargeFileItems.Where(i => selectedLargePaths.Contains(i.FullPath)
+                        && !movedPaths.Contains(i.FullPath) && (File.Exists(i.FullPath) || Directory.Exists(i.FullPath))))
+                        item.IsSelected = true;
+                }
             }
-            finally
+            catch (OperationCanceledException) when (context.Token.IsCancellationRequested)
             {
-                try { volumes = volumeSession?.Complete() ?? []; }
-                catch { volumes = []; }
+                return null;
             }
-            outcome = outcome with
-            {
-                Action = CleanAction.RecycleBin,
-                MovedEstimatedBytes = outcome.FreedBytes,
-                Volumes = volumes,
-                Cancelled = context.Token.IsCancellationRequested,
-            };
+
+            // The refresh lock is already held, so clearing IsCleaning can notify
+            // synchronous listeners without opening a window for a mode switch.
+            cleaningReleased = true;
+            IsCleaning = false;
+            CleaningLabel = "";
+            NotifyScope();
             run.SetStage(CleanStage.Refreshing);
-            RecordOutcome(outcome, trigger, showCelebration: false, refreshDisk: false);
-            if (!context.Token.IsCancellationRequested) ClearSelections();
-            var movedPaths = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (ModeRevision == modeRevision)
-            {
-                foreach (var item in LargeFileItems.Where(i => selectedLargePaths.Contains(i.FullPath)
-                    && !movedPaths.Contains(i.FullPath) && (File.Exists(i.FullPath) || Directory.Exists(i.FullPath))))
-                    item.IsSelected = true;
-            }
-        }
-        catch (OperationCanceledException) when (context.Token.IsCancellationRequested)
-        {
-            ActiveClean = null;
-            return null;
-        }
-        catch
-        {
-            ActiveClean = null;
-            throw;
-        }
-        finally { IsCleaning = false; CleaningLabel = ""; NotifyScope(); }
-        try
-        {
-            run.SetStage(CleanStage.Refreshing);
-            _isRefreshingAfterClean = true;
-            try { await RefreshAfterCleanAsync(context, caches, paths, outcome); }
-            finally { _isRefreshingAfterClean = false; }
-            if (ReferenceEquals(ActiveClean, run)) ActiveClean = null;
+            await RefreshAfterCleanAsync(context, caches, paths, outcome);
             if (CleanAccounting.HasMovement(outcome) || outcome.FreedBytes > 0 || outcome.Failures.Count > 0 || outcome.SkippedCount > 0)
                 ShowCelebration = true;
             return outcome;
         }
         finally
         {
+            if (!cleaningReleased)
+            {
+                IsCleaning = false;
+                CleaningLabel = "";
+                NotifyScope();
+            }
             _isRefreshingAfterClean = false;
             if (ReferenceEquals(ActiveClean, run)) ActiveClean = null;
         }
@@ -231,7 +236,7 @@ public sealed partial class PurgeStore
                     NotifyTotals();
                 });
             }
-            RefreshDisk(outcome.Volumes);
+            RefreshDisk();
             diskRefreshed = true;
             SaveScopeSnapshot();
             SaveScanCache();
@@ -241,7 +246,7 @@ public sealed partial class PurgeStore
         {
             if (cacheSaveDeferred && _scopeSession.IsCurrent(context) && CachePhase == ScanPhase.Done)
                 SaveScanCache();
-            if (!diskRefreshed) RefreshDisk(outcome.Volumes);
+            if (!diskRefreshed) RefreshDisk();
         }
     }
 
@@ -287,7 +292,7 @@ public sealed partial class PurgeStore
         LastCleanOutcome = outcome;
         if (showCelebration && (CleanAccounting.HasMovement(outcome) || outcome.FreedBytes > 0 || outcome.Failures.Count > 0))
             ShowCelebration = true;
-        if (refreshDisk) RefreshDisk(outcome.Volumes);
+        if (refreshDisk) RefreshDisk();
     }
 
     public void DismissCelebration() => ShowCelebration = false;

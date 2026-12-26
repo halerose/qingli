@@ -52,7 +52,9 @@ public sealed partial class MainWindow
 
     private void OnOpenTrashInWindows(object sender, RoutedEventArgs e) => ExplorerReveal.Show("shell:RecycleBinFolder");
 
-    private async void OnEmptyTrash(object sender, RoutedEventArgs e)
+    private async void OnEmptyTrash(object sender, RoutedEventArgs e) => await ConfirmEmptyRecycleBinAsync();
+
+    internal async Task ConfirmEmptyRecycleBinAsync()
     {
         var store = PurgeStore.Shared;
         var roots = store.ActiveDriveRoots.ToArray();

@@ -43,8 +43,7 @@ public sealed partial class CelebrationOverlay : UserControl
         TxtFreedBytes.Visibility = hasMovement ? Visibility.Visible : Visibility.Collapsed;
         TxtFreedBytes.Text = ByteFormatter.Format(logicalBytes);
         TxtSubtitle.Text = CleanAccounting.OutcomeSubtitle(outcome);
-        TxtSubtitle.Visibility = !hasMovement && outcome.Failures.Any(f => f.MayBePartial)
-            ? Visibility.Collapsed : Visibility.Visible;
+        TxtSubtitle.Visibility = Visibility.Visible;
         var counts = new List<string>();
         if (outcome.Action == CleanAction.PermanentDelete && outcome.DeletedCount > 0)
             counts.Add(Loc.T($"{outcome.DeletedCount} élément(s) supprimé(s) définitivement",
@@ -63,7 +62,8 @@ public sealed partial class CelebrationOverlay : UserControl
         TxtDisposition.Text = CleanAccounting.DispositionSummary(outcome);
         TxtDisposition.Visibility = TxtDisposition.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TxtVolumeSpace.Text = CleanAccounting.VolumeSpaceSummary(outcome.Volumes);
-        TxtVolumeSpace.Visibility = hasMovement ? Visibility.Visible : Visibility.Collapsed;
+        bool hasMeasuredVolume = outcome.Volumes is { Count: > 0 } && outcome.Volumes.Any(volume => volume.IsMeasured);
+        TxtVolumeSpace.Visibility = hasMovement || hasMeasuredVolume ? Visibility.Visible : Visibility.Collapsed;
         TxtFailureSummary.Text = CleanResultText.Summary(outcome.Failures, skipped, failed);
         TxtFailureSummary.Visibility = TxtFailureSummary.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var retained = CleanResultText.SummarizeRetained(outcome.Failures).ToList();

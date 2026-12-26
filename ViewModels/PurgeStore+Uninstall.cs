@@ -183,7 +183,7 @@ public sealed partial class PurgeStore
             {
                 await ScanUninstallerAsync();
                 if (cleanedMatchingCaches) await ScanAppCachesAsync();
-                RefreshDisk(volumes);
+                RefreshDisk();
                 SaveScopeSnapshot();
                 SaveScanCache();
             }

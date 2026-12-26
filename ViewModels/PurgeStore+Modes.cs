@@ -18,7 +18,7 @@ public sealed partial class PurgeStore
 
     public bool TrySwitchMode(CleanupMode target)
     {
-        bool blocked = IsCleaning || IsScanning || _isRefreshingAfterClean;
+        bool blocked = IsCleaning || IsScanning || _isRefreshingAfterClean || ActiveClean is not null;
         if (!_modeState.TrySwitch(target, blocked, out bool changed)) return false;
         if (!changed) return true;
         ResetForModeSwitch();

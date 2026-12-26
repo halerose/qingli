@@ -45,16 +45,19 @@ public sealed class TrayIconService : IDisposable
     private readonly IntPtr _hWnd;
     private readonly AppWindow _appWindow;
     private readonly Action<AppTab>? _navigate;
+    private readonly Action? _emptyRecycleBin;
     private readonly SubclassProc _subclassProc;
     private IntPtr _hIcon = IntPtr.Zero;
     private bool _installed, _disposed;
     public bool IsExiting { get; private set; }
 
-    public TrayIconService(IntPtr hWnd, AppWindow appWindow, Action<AppTab>? navigate = null)
+    public TrayIconService(IntPtr hWnd, AppWindow appWindow, Action<AppTab>? navigate = null,
+        Action? emptyRecycleBin = null)
     {
         _hWnd = hWnd;
         _appWindow = appWindow;
         _navigate = navigate;
+        _emptyRecycleBin = emptyRecycleBin;
         _subclassProc = WndProc;
         Install();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Dispose();
@@ -185,7 +188,7 @@ public sealed class TrayIconService : IDisposable
                 return IntPtr.Zero;
             }
             if (cmdId == CMD_CACHES) { _navigate?.Invoke(AppTab.AppCaches); return IntPtr.Zero; }
-            if (cmdId == CMD_TRASH) { ShowWindow(); _ = PurgeStore.Shared.ActOnTrashAsync(restore: false); return IntPtr.Zero; }
+            if (cmdId == CMD_TRASH) { ShowWindow(); if (_emptyRecycleBin is not null) _emptyRecycleBin(); return IntPtr.Zero; }
             if (cmdId == CMD_UNINSTALLER) { _navigate?.Invoke(AppTab.Uninstaller); return IntPtr.Zero; }
             if (cmdId == CMD_LARGE) { _navigate?.Invoke(AppTab.LargeFiles); return IntPtr.Zero; }
             if (cmdId == CMD_ONEDRIVE) { _navigate?.Invoke(AppTab.OneDrive); return IntPtr.Zero; }

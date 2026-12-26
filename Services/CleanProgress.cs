@@ -33,14 +33,6 @@ public sealed class CleanProgress(int total)
         if (stage is CleanStage.EmptyingBin or CleanStage.Refreshing or CleanStage.Deleting) PhaseChanged?.Invoke();
     }
 
-    internal void SetEmptyingResult(bool succeeded)
-    {
-        lock (_gate) _current = _current with { Stage = CleanStage.Refreshing,
-            BinResult = succeeded ? BinEmptyResult.Emptied : BinEmptyResult.Incomplete };
-        Observe();
-        PhaseChanged?.Invoke();
-    }
-
     internal void SetTotal(int total)
     {
         lock (_gate) _current = _current with { Total = total, Stage = CleanStage.Cleaning };

@@ -1,4 +1,7 @@
 #if PURGE_UX_TEST
+using System.ComponentModel;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -846,6 +849,8 @@ public sealed partial class MainWindow
             await VerifyScopeCacheDuringScanAsync(store, Check);
             await CleanupProgress.VerifyProgressAsync(store, DetailHost, Check);
             await VerifyEmptyingAsync(store, Check);
+            await VerifyTrayTrashConfirmationAsync(store, Check);
+            await VerifyRefreshDiskLiveSpaceAsync(store, Check);
             await VerifyRefreshAfterMixedCleanAsync(store, Check);
             await VerifyRunningConfirmationAsync(Check);
             await VerifyEntryPointsAsync(store, Check);
@@ -861,6 +866,7 @@ public sealed partial class MainWindow
             await VerifyHistoryFailureDetailsAsync(store, Check);
             await VerifyModeSwitchAsync(store, Check);
             await VerifyRecycleOnlyEntryPointsAsync(store, Check);
+            await VerifyPostCleanReentrancyAsync(store, Check);
 
             var folder = Directory.CreateTempSubdirectory("Purge-clean-progress-");
             var paths = Enumerable.Range(0, 300).Select(i => Path.Combine(folder.FullName, i + ".txt")).ToArray();
@@ -1909,6 +1915,20 @@ public sealed partial class MainWindow
                 [new("临时文件", @"C:\fixture", item.Bytes, SafetyLevel.Safe, tempKey)], () => true, _ => review.Task);
             check(!accepted && PurgeStore.Shared.Mode == CleanupMode.Careful && !PurgeStore.Shared.ShowCelebration,
                 "Closing an empty temporary review cancels without cleaning or changing mode");
+            int handlersBefore = ModeSwitchedHandlerCount(PurgeStore.Shared);
+            DeletionConfirmDialog.TestShow = _ => Task.FromResult(ContentDialogResult.None);
+            Exception? previewFailure = null;
+            try
+            {
+                await DeletionConfirmDialog.ConfirmAsync(RootGrid.XamlRoot,
+                    [new("临时文件", @"C:\fixture", item.Bytes, SafetyLevel.Safe, tempKey)], () => true,
+                    _ => Task.FromException<FileDeleter.TemporaryCleanupPlan?>(new InvalidOperationException("fixture preview failure")));
+            }
+            catch (Exception ex) { previewFailure = ex; }
+            check(previewFailure is InvalidOperationException
+                && ModeSwitchedHandlerCount(PurgeStore.Shared) == handlersBefore
+                && PurgeStore.Shared.Mode == CleanupMode.Careful && !PurgeStore.Shared.ShowCelebration,
+                "A throwing temporary preview unsubscribes mode invalidation and disposes its cancellation source");
         }
         finally
         {
@@ -2844,10 +2864,42 @@ public sealed partial class MainWindow
                 && disposition.Text.Contains("已移入回收站 1 项"),
                 "An unmeasured target volume stays explicit in the result");
             store.ShowCelebration = false;
-            store.LastCleanOutcome = new CleanOutcome(0, 0, [], [partialMove], SkippedCount: 0, FailedCount: 1);
+            var partialVolume = new VolumeSpaceDelta(@"C:\", @"\\?\Volume{fixture}\", 7, 2_000_000, 2_000_000 + 4096);
+            store.LastCleanOutcome = new CleanOutcome(0, 0, [], [partialMove], SkippedCount: 0, FailedCount: 1,
+                Action: CleanAction.RecycleBin, Volumes: [partialVolume]);
             store.ShowCelebration = true;
-            check(summary.Text.Contains("可能已移入") && subtitle.Visibility == Visibility.Collapsed,
-                "A possible partial move is disclosed without claiming nothing moved");
+            var partialEntry = new HistoryEntry
+            {
+                Trigger = "manual", ItemCount = 0, Failures = [partialMove],
+                Action = CleanAction.RecycleBin, Volumes = [partialVolume]
+            };
+            check(summary.Text.Contains("可能已移入") && subtitle.Visibility == Visibility.Visible
+                && subtitle.Text.Contains("已确认移入回收站 0 项") && subtitle.Text.Contains("可能已移入回收站")
+                && disposition.Text.Contains("已确认移入回收站 0 项") && disposition.Text.Contains("可能已移入回收站")
+                && !disposition.Text.Contains("没有项目移入回收站")
+                && partialEntry.SummaryText.Contains("已确认移入回收站 0 项")
+                && !partialEntry.SummaryText.Contains("没有项目移入回收站")
+                && volumeSpace.Visibility == Visibility.Visible && volumeSpace.Text.Contains("+4 KB")
+                && volumeSpace.Text.Contains("目标盘可用空间实测变化"),
+                "A possible partial move is disclosed without claiming nothing moved and keeps the measured volume change");
+            foreach (var (partialLanguage, confirmedText, uncertainText, forbidden) in new[]
+            {
+                ("en", "Confirmed 0 item(s) moved to the Recycle Bin", "may have been moved", "No items moved"),
+                ("fr", "0 élément(s) confirmé(s) déplacé(s) vers la Corbeille", "peut-être été déplacée", "Aucun élément déplacé"),
+                ("zh", "已确认移入回收站 0 项", "部分内容可能已移入回收站", "没有项目移入回收站")
+            })
+            {
+                Loc.SetLanguage(partialLanguage);
+                check(disposition.Text.Contains(confirmedText) && disposition.Text.Contains(uncertainText)
+                    && subtitle.Text.Contains(confirmedText) && subtitle.Text.Contains(uncertainText)
+                    && partialEntry.SummaryText.Contains(confirmedText) && partialEntry.SummaryText.Contains(uncertainText)
+                    && !disposition.Text.Contains(forbidden) && !subtitle.Text.Contains(forbidden)
+                    && !partialEntry.SummaryText.Contains(forbidden)
+                    && (partialLanguage != "fr" || !disposition.Text.Any(ch => ch is >= '\u4e00' and <= '\u9fff'))
+                    && volumeSpace.Visibility == Visibility.Visible,
+                    $"{partialLanguage} partial-move wording confirms zero moves and keeps uncertainty");
+            }
+            Loc.SetLanguage("zh");
             store.ShowCelebration = false;
             store.LastCleanOutcome = new CleanOutcome(0, 0, [], [], Action: CleanAction.PermanentDelete,
                 DeletedCount: 3, DeletedLogicalBytes: 2048);
@@ -2980,6 +3032,10 @@ public sealed partial class MainWindow
             check(!store.TrySwitchMode(CleanupMode.Safe) && store.Mode == CleanupMode.Careful,
                 "Mode switch is refused during post-clean refresh");
             store.TestRefreshingAfterClean = false;
+            store.ActiveClean = new CleanProgress(0);
+            check(!store.TrySwitchMode(CleanupMode.Safe) && store.Mode == CleanupMode.Careful,
+                "Mode switch is refused while a cleanup progress handle remains active");
+            store.ActiveClean = null;
             store.CachePhase = ScanPhase.Scanning;
             check(!store.TrySwitchMode(CleanupMode.Safe) && store.Mode == CleanupMode.Careful,
                 "Mode switch is refused while a scan is running");
@@ -3068,6 +3124,7 @@ public sealed partial class MainWindow
             store.ModeSwitched -= OnModeSwitched;
             store.IsCleaning = false;
             store.TestRefreshingAfterClean = false;
+            store.ActiveClean = null;
             store.CacheItems.Clear();
             foreach (var item in originalCaches) store.CacheItems.Add(item);
             store.DevItems.Clear();
@@ -3338,6 +3395,175 @@ public sealed partial class MainWindow
             folder.Delete();
         }
     }
+
+    private static int ModeSwitchedHandlerCount(PurgeStore store) =>
+        (typeof(PurgeStore).GetField(nameof(PurgeStore.ModeSwitched), BindingFlags.Instance | BindingFlags.NonPublic)
+            ?.GetValue(store) as Delegate)?.GetInvocationList().Length ?? 0;
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    private async Task VerifyTrayTrashConfirmationAsync(PurgeStore store, Action<bool, string> check)
+    {
+        const uint WM_COMMAND = 0x0111;
+        const int CMD_TRASH = 1004;
+        var priorEmpty = RecycleBin.TestEmptyAsync;
+        var priorLanguage = Loc.CurrentLanguage;
+        bool emptyCalled = false;
+        ContentDialog? confirmation = null;
+        try
+        {
+            Loc.SetLanguage("zh");
+            RecycleBin.TestEmptyAsync = _ =>
+            {
+                emptyCalled = true;
+                return Task.FromResult(new TrashActionResult(1, []));
+            };
+            var hWnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            PostMessage(hWnd, WM_COMMAND, (IntPtr)CMD_TRASH, IntPtr.Zero);
+            for (int i = 0; i < 80 && confirmation is null; i++)
+            {
+                await Task.Delay(50);
+                confirmation = VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)
+                    .Select(popup => FindProbeDescendant<ContentDialog>(popup.Child))
+                    .FirstOrDefault(found => found is not null);
+            }
+            bool sharedConfirmation = confirmation is { DefaultButton: ContentDialogButton.Close }
+                && Equals(confirmation.CloseButtonText, Loc.T("Annuler", "Cancel"))
+                && Equals(confirmation.PrimaryButtonText, Loc.T("Vider définitivement", "Permanently empty"))
+                && !emptyCalled;
+            check(sharedConfirmation,
+                "Tray Empty Recycle Bin shows the shared cancellation-first confirmation without emptying");
+            confirmation?.Hide();
+            await Task.Delay(250);
+            check(!emptyCalled, "Cancelling the tray Recycle Bin confirmation never empties");
+        }
+        finally
+        {
+            confirmation?.Hide();
+            RecycleBin.TestEmptyAsync = priorEmpty;
+            Loc.SetLanguage(priorLanguage);
+        }
+    }
+
+    private async Task VerifyRefreshDiskLiveSpaceAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var priorHistory = store.History.Entries.ToList();
+        var priorOutcome = store.LastCleanOutcome;
+        var priorCelebration = store.ShowCelebration;
+        try
+        {
+            await Task.Delay(50);
+            var drive = DriveInfo.GetDrives().FirstOrDefault(candidate => candidate.IsReady
+                && candidate.DriveType is DriveType.Fixed or DriveType.Removable);
+            if (drive is null)
+            {
+                check(false, "A ready drive is available for the live disk refresh probe");
+                return;
+            }
+            var root = drive.RootDirectory.FullName;
+            const long staleFree = 900_000_000_000_000L;
+            var stale = new VolumeSpaceDelta(root, @"\\?\Volume{stale-probe}\", 987_654_321, 1, staleFree);
+            store.RecordOutcome(new CleanOutcome(0, 0, [], [], Action: CleanAction.RecycleBin, Volumes: [stale]), "manual");
+            var refreshed = store.Drives.FirstOrDefault(item => item.Key.Equals(root, StringComparison.OrdinalIgnoreCase));
+            long live = new DriveInfo(root).AvailableFreeSpace;
+            check(refreshed is not null && refreshed.FreeBytes != staleFree
+                && Math.Abs(refreshed.FreeBytes - live) < 512L * 1024 * 1024,
+                "Post-clean disk refresh keeps live free space instead of a stale same-drive sample");
+            const long replacedFree = 123_456_789_012L;
+            var replaced = new VolumeSpaceDelta(root, @"\\?\Volume{new-volume}\", 123_456_789, 1, replacedFree);
+            store.RecordOutcome(new CleanOutcome(0, 0, [], [], Action: CleanAction.RecycleBin, Volumes: [replaced]), "manual");
+            refreshed = store.Drives.FirstOrDefault(item => item.Key.Equals(root, StringComparison.OrdinalIgnoreCase));
+            live = new DriveInfo(root).AvailableFreeSpace;
+            check(refreshed is not null && refreshed.FreeBytes != replacedFree
+                && Math.Abs(refreshed.FreeBytes - live) < 512L * 1024 * 1024,
+                "A reused drive letter with a new volume identity keeps live free space");
+        }
+        finally
+        {
+            store.History.Entries.Clear();
+            store.History.Entries.AddRange(priorHistory);
+            AppData.Save("history.json", store.History);
+            store.LastCleanOutcome = priorOutcome;
+            store.ShowCelebration = priorCelebration;
+            store.RefreshDisk();
+        }
+    }
+
+    private async Task VerifyPostCleanReentrancyAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var root = Directory.CreateTempSubdirectory("Purge-reentrancy-");
+        var fixture = Path.Combine(root.FullName, "fixture.txt");
+        var originalOutcome = store.LastCleanOutcome;
+        var originalCelebration = store.ShowCelebration;
+        var originalHistory = store.History.Entries.ToList();
+        var originalMode = store.Mode;
+        var originalRevision = store.ModeRevision;
+        int attempts = 0, rejected = 0, phaseAttempts = 0, phaseRejected = 0;
+        bool gapAttempted = false;
+        CleanProgress? attachedRun = null;
+        void AttachRun(CleanProgress run)
+        {
+            if (ReferenceEquals(run, attachedRun)) return;
+            attachedRun = run;
+            run.PhaseChanged += () =>
+            {
+                if (run.Snapshot.Stage != CleanStage.Refreshing) return;
+                phaseAttempts++;
+                if (!store.TrySwitchMode(CleanupMode.Safe)) phaseRejected++;
+            };
+        }
+        void OnPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (store.ActiveClean is not { } active) return;
+            AttachRun(active);
+            if (e.PropertyName == nameof(PurgeStore.IsCleaning) && !store.IsCleaning) gapAttempted = true;
+            attempts++;
+            if (!store.TrySwitchMode(CleanupMode.Safe)) rejected++;
+        }
+        try
+        {
+            Loc.SetLanguage("zh");
+            File.WriteAllText(fixture, "fixture");
+            for (int i = 0; i < 100 && (store.IsScanning || store.IsCleaning || store.ActiveClean is not null); i++)
+                await Task.Delay(25);
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                if (string.Equals(path, fixture, StringComparison.OrdinalIgnoreCase)) File.Delete(path);
+                return new(0, false, false);
+            };
+            store.PropertyChanged += OnPropertyChanged;
+            var outcome = await store.CleanFixtureAsync(fixture);
+            store.PropertyChanged -= OnPropertyChanged;
+            bool cleanOk = outcome is { MovedCount: 1 } && !File.Exists(fixture);
+            bool callbacksBlocked = attempts > 0 && rejected == attempts && gapAttempted
+                && phaseAttempts > 0 && phaseRejected == phaseAttempts
+                && store.Mode == originalMode && store.ModeRevision == originalRevision
+                && store.ActiveClean is null && !store.IsCleaning;
+            check(cleanOk && callbacksBlocked,
+                "Synchronous property and progress listeners cannot switch modes during cleaning handoff or refresh"
+                + (cleanOk && callbacksBlocked ? "" :
+                    $" [outcome={(outcome is null ? "null" : $"{outcome.MovedCount}/{outcome.FreedBytes}")};attempts={attempts};rejected={rejected};gap={gapAttempted};phase={phaseAttempts}/{phaseRejected};mode={store.Mode};rev={store.ModeRevision}/{originalRevision};active={store.ActiveClean is not null};cleaning={store.IsCleaning};scanning={store.IsScanning}]"));
+        }
+        finally
+        {
+            store.PropertyChanged -= OnPropertyChanged;
+            FileDeleter.TestMoveDetailed = null;
+            store.DismissCelebration();
+            store.LastCleanOutcome = originalOutcome;
+            store.ShowCelebration = originalCelebration;
+            store.History.Entries.Clear();
+            store.History.Entries.AddRange(originalHistory);
+            AppData.Save("history.json", store.History);
+            if (store.ActiveClean is not null) store.ActiveClean = null;
+            if (store.IsCleaning) { store.IsCleaning = false; store.CleaningLabel = ""; }
+            if (store.Mode != originalMode)
+            {
+                try { store.TrySwitchMode(originalMode); } catch { }
+            }
+            if (Directory.Exists(root.FullName)) root.Delete(true);
+        }
+    }
 }
 }
 
@@ -3459,11 +3685,6 @@ public sealed partial class CleanProgressFlyout
         Loc.SetLanguage("fr"); RefreshProgress();
         check(ProgressHint.Text == "Vidage de la Corbeille", "Emptying hint is localized in French");
         Loc.SetLanguage("zh"); RefreshProgress();
-        run.SetEmptyingResult(true);
-        check(ProgressHint.Text == "回收站已清空 · 正在刷新结果", "Fast success is retained during refresh");
-        run.SetStage(CleanStage.EmptyingBin);
-        run.SetEmptyingResult(false);
-        check(ProgressHint.Text == "回收站未能完全清空 · 正在刷新结果", "Emptying failure is retained during refresh");
         MotionOverride = null;
         store.ActiveClean = null;
         await Task.Delay(100);

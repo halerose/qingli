@@ -164,7 +164,7 @@ public static class DeletionConfirmDialog
         var modeRevision = store.ModeRevision;
         var mode = store.Mode;
         var categoryVersion = PermanentPolicy.CategoryVersion;
-        using var reviewCancellation = new CancellationTokenSource();
+        var reviewCancellation = new CancellationTokenSource();
         bool modeInvalidated = false;
 
         bool StillValid() => !modeInvalidated
@@ -213,11 +213,12 @@ public static class DeletionConfirmDialog
             catch { }
         }
 
-        var review = UpdateReviewAsync();
-        ContentDialogResult result;
         store.ModeSwitched += OnModeSwitched;
+        Task review = Task.CompletedTask;
+        ContentDialogResult result;
         try
         {
+            review = UpdateReviewAsync();
             showing = true;
             result =
 #if PURGE_UX_TEST
@@ -228,9 +229,16 @@ public static class DeletionConfirmDialog
         finally
         {
             showing = false;
-            reviewCancellation.Cancel();
-            await review;
-            store.ModeSwitched -= OnModeSwitched;
+            try
+            {
+                reviewCancellation.Cancel();
+                await review;
+            }
+            finally
+            {
+                store.ModeSwitched -= OnModeSwitched;
+                reviewCancellation.Dispose();
+            }
         }
         if (result != ContentDialogResult.Primary || !dlg.IsPrimaryButtonEnabled || !StillValid()) return false;
         if (closeRunningCheck?.IsChecked == true && runningApps.Apps.Count > 0)
