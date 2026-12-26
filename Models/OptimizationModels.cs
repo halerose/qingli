@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -7,16 +8,33 @@ using PurgeWin.Utilities;
 
 namespace PurgeWin.Models;
 
-public enum OptimizationSubTab { StartupApps, Maintenance }
-
-public enum StartupSourceKind
+/// <summary>Startup apps grouped by where Windows loads them from.</summary>
+public sealed partial class StartupGroupItem : ObservableObject
 {
-    CurrentUserRun,
-    LocalMachineRun,
-    LocalMachineRun32,
-    UserStartupFolder,
-    CommonStartupFolder,
-    PackagedTask,
+    public required StartupSourceGroup Group { get; init; }
+    public ObservableCollection<StartupAppItem> Items { get; } = [];
+
+    public StartupGroupItem()
+    {
+        Items.CollectionChanged += (_, _) => OnPropertyChanged(nameof(CountText));
+    }
+
+    public string Title => Group switch
+    {
+        StartupSourceGroup.CurrentUser => Loc.T("Utilisateur actuel", "Current user"),
+        StartupSourceGroup.SystemAllUsers => Loc.T("Système / tous les utilisateurs", "System / all users"),
+        _ => Loc.T("Store / applications empaquetées", "Store / packaged apps"),
+    };
+
+    public string CountText => Items.Count.ToString();
+    public Visibility AdminNoteVisibility => StartupSourceGrouping.RequiresAdminNote(Group) ? Visibility.Visible : Visibility.Collapsed;
+    public string AdminNoteText => Loc.T("Peut nécessiter des droits administrateur", "May require administrator rights");
+
+    public void RefreshLocalizedText()
+    {
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(AdminNoteText));
+    }
 }
 
 /// <summary>Represents a registered Windows startup application.</summary>
@@ -76,6 +94,8 @@ public sealed partial class StartupAppItem : ObservableObject
     public Visibility ToggleActionsVisibility => !IsPackagedTask || CanToggle ? Visibility.Visible : Visibility.Collapsed;
     public Visibility PackagedActionVisibility => IsPackagedTask && !CanToggle ? Visibility.Visible : Visibility.Collapsed;
     public string StartupSettingsLabel => Loc.T("Paramètres de démarrage de Windows", "Windows startup settings");
+    public string RevealLabel => Loc.T("Afficher dans l’Explorateur", "Show in Explorer");
+    public string RevealAccessibleName => Loc.Format($"Afficher {DisplayName} dans l’Explorateur", $"Show {DisplayName} in Explorer");
 
     public string SourceBadgeText => SourceKind switch
     {
@@ -92,8 +112,17 @@ public sealed partial class StartupAppItem : ObservableObject
             ? Loc.T("Actif au démarrage", "Enabled at login")
             : Loc.T("Désactivé", "Disabled");
 
-    public Brush StatusBgBrush => ThemeBrushes.Get(IsEnabled ? "StatusCheckFill" : "FillSecondary");
-    public Brush StatusFgBrush => ThemeBrushes.Get(IsEnabled ? "StatusCheckText" : "TextTertiary");
+    public Brush StatusBgBrush => !HasKnownState
+        ? ThemeBrushes.Get("StatusCheckFill")
+        : IsEnabled
+            ? ThemeBrushes.Get("FillSecondary")
+            : ThemeBrushes.Get("StatusUnsureFill");
+
+    public Brush StatusFgBrush => !HasKnownState
+        ? ThemeBrushes.Get("StatusCheckText")
+        : IsEnabled
+            ? ThemeBrushes.Get("TextPrimary")
+            : ThemeBrushes.Get("StatusUnsureText");
 
     public string Subtitle
     {
@@ -128,6 +157,8 @@ public sealed partial class StartupAppItem : ObservableObject
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(ToggleTooltip));
         OnPropertyChanged(nameof(StartupSettingsLabel));
+        OnPropertyChanged(nameof(RevealLabel));
+        OnPropertyChanged(nameof(RevealAccessibleName));
     }
 }
 
@@ -151,11 +182,14 @@ public sealed partial class MaintenanceTaskItem : ObservableObject
     public string Description => Loc.T(DescriptionFr, DescriptionEn);
     public string StatusText => Loc.T(LastResultFr, LastResultEn);
     public Visibility StatusVisibility => string.IsNullOrEmpty(StatusText) ? Visibility.Collapsed : Visibility.Visible;
-    public Brush StatusBgBrush => ThemeBrushes.Get(LastSucceeded ? "StatusSafeFill" : "StatusCheckFill");
-    public Brush StatusFgBrush => ThemeBrushes.Get(LastSucceeded ? "StatusSafeText" : "StatusCheckText");
+    public Brush StatusBgBrush => ThemeBrushes.Get(LastSucceeded ? "StatusSafeFill" : "StatusDangerFill");
+    public Brush StatusFgBrush => ThemeBrushes.Get(LastSucceeded ? "StatusSafeText" : "StatusDangerText");
     public string RunButtonText => IsRunning
         ? Loc.T("En cours…", "Running…")
         : Loc.T("Exécuter", "Run");
+    public string RunButtonAccessibleName => IsRunning
+        ? Loc.Format($"Exécution de {Title} en cours…", $"Running {Title}…")
+        : Loc.Format($"Exécuter {Title}", $"Run {Title}");
     public bool CanRun => !IsRunning;
 
     public Brush IconBgBrush => ThemeBrushes.Get("StatusSafeFill");
@@ -164,6 +198,7 @@ public sealed partial class MaintenanceTaskItem : ObservableObject
     partial void OnIsRunningChanged(bool value)
     {
         OnPropertyChanged(nameof(RunButtonText));
+        OnPropertyChanged(nameof(RunButtonAccessibleName));
         OnPropertyChanged(nameof(CanRun));
     }
 
@@ -194,6 +229,7 @@ public sealed partial class MaintenanceTaskItem : ObservableObject
         OnPropertyChanged(nameof(StatusBgBrush));
         OnPropertyChanged(nameof(StatusFgBrush));
         OnPropertyChanged(nameof(RunButtonText));
+        OnPropertyChanged(nameof(RunButtonAccessibleName));
         OnPropertyChanged(nameof(IconBgBrush));
         OnPropertyChanged(nameof(IconFgBrush));
     }

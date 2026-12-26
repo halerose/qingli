@@ -23,6 +23,8 @@
     <Compile Include="..\Services\CleanProgress.cs" Link="Services\CleanProgress.cs" />
     <Compile Include="..\Services\PathExpander.cs" Link="Services\PathExpander.cs" />
     <Compile Include="..\Services\DeletionSafetyPolicy.cs" Link="Services\DeletionSafetyPolicy.cs" />
+    <Compile Include="..\Services\CleanTargetIdentity.cs" Link="Services\CleanTargetIdentity.cs" />
+    <Compile Include="..\Services\UninstallScanner.Registry.cs" Link="Services\UninstallScanner.Registry.cs" />
     <Compile Include="..\Services\UninstallCommand.cs" Link="Services\UninstallCommand.cs" />
     <Compile Include="..\Services\DuplicateFileVerifier.cs" Link="Services\DuplicateFileVerifier.cs" />
     <Compile Include="..\Services\GitWorktreeInspector.cs" Link="Services\GitWorktreeInspector.cs" />
@@ -31,6 +33,8 @@
     <Compile Include="..\Services\StartupScanPath.cs" Link="Services\StartupScanPath.cs" />
     <Compile Include="..\Services\StartupApproval.cs" Link="Services\StartupApproval.cs" />
     <Compile Include="..\Models\Safety.cs" Link="Models\Safety.cs" />
+    <Compile Include="..\Models\OptimizationGrouping.cs" Link="Models\OptimizationGrouping.cs" />
+    <Compile Include="..\Models\UninstallLeftoverRules.cs" Link="Models\UninstallLeftoverRules.cs" />
     <Compile Include="..\Models\LargeFileCategory.cs" Link="Models\LargeFileCategory.cs" />
     <Compile Include="..\Models\LargeFileDisplay.cs" Link="Models\LargeFileDisplay.cs" />
     <Compile Include="..\Models\DevSelection.cs" Link="Models\DevSelection.cs" />
