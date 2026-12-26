@@ -251,6 +251,7 @@ CleanStateTests.Run(Check);
 CacheLayerTests.Run(Check);
 PermanentPolicyTests.Run(Check);
 LocalizationTests.Run(Check);
+DevLargeFilesTests.Run(Check);
 ReleaseChannelTests.Run(Check);
 LiquidEasingTests.Run(Check);
 CleanupEstimateTests.Run(Check);

@@ -135,8 +135,9 @@ public static class LargeFileScanner
                     {
                         FullPath = file.FullName,
                         Name = file.Name,
-                        FolderDisplay = $"{rootLabelFr} ({Path.GetDirectoryName(file.FullName)})",
-                        FolderDisplayEn = $"{rootLabelEn} ({Path.GetDirectoryName(file.FullName)})",
+                        FolderDisplay = rootLabelFr,
+                        FolderDisplayEn = rootLabelEn,
+                        FolderPath = Path.GetDirectoryName(file.FullName),
                         Bytes = file.Length,
                         LastModified = file.LastWriteTime,
                         Category = category,

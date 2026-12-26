@@ -1,30 +1,78 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Controls;
+using PurgeWin.Models;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
 
 namespace PurgeWin.Views;
 
+public sealed partial class DevRowTemplateSelector : DataTemplateSelector
+{
+    public DataTemplate HeaderTemplate { get; set; } = null!;
+    public DataTemplate RowTemplate { get; set; } = null!;
+
+    protected override DataTemplate SelectTemplateCore(object item) =>
+        item is DevItemGroup ? HeaderTemplate : RowTemplate;
+
+    protected override DataTemplate SelectTemplateCore(object item, DependencyObject container) =>
+        SelectTemplateCore(item);
+}
+
 public sealed partial class DevToolsView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
+    private bool _isUpdatingSelectAll;
 
     public DevToolsView()
     {
         InitializeComponent();
-        DevListView.ItemsSource = Store.FilteredDevItems;
-        Store.PropertyChanged += (_, _) => SyncUi();
-        Store.FilteredDevItems.CollectionChanged += (_, _) => SyncUi();
-        Loc.LanguageChanged += SyncUi;
-        ThemeBrushes.ThemeChanged += SyncUi;
+        DevListView.ItemsSource = Store.FilteredDevRows;
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        var store = Store;
+        store.PropertyChanged -= OnStorePropertyChanged;
+        store.PropertyChanged += OnStorePropertyChanged;
+        store.FilteredDevItems.CollectionChanged -= OnFilteredDevItemsChanged;
+        store.FilteredDevItems.CollectionChanged += OnFilteredDevItemsChanged;
+        store.FilteredDevRows.CollectionChanged -= OnFilteredDevRowsChanged;
+        store.FilteredDevRows.CollectionChanged += OnFilteredDevRowsChanged;
+        Loc.LanguageChanged -= OnLanguageChanged;
+        Loc.LanguageChanged += OnLanguageChanged;
+        ThemeBrushes.ThemeChanged -= OnThemeChanged;
+        ThemeBrushes.ThemeChanged += OnThemeChanged;
         SyncUi();
     }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        var store = Store;
+        store.PropertyChanged -= OnStorePropertyChanged;
+        store.FilteredDevItems.CollectionChanged -= OnFilteredDevItemsChanged;
+        store.FilteredDevRows.CollectionChanged -= OnFilteredDevRowsChanged;
+        Loc.LanguageChanged -= OnLanguageChanged;
+        ThemeBrushes.ThemeChanged -= OnThemeChanged;
+    }
+
+    private void OnStorePropertyChanged(object? sender, PropertyChangedEventArgs e) => SyncUi();
+    private void OnFilteredDevItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncUi();
+    private void OnFilteredDevRowsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncUi();
+    private void OnLanguageChanged() => SyncUi();
+    private void OnThemeChanged() => SyncUi();
 
     private void SyncUi()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(SyncUi); return; }
+        if (!IsLoaded) return;
+
         PageTitle.Text = Loc.T("Outils de dev", "Dev Tools");
         SubtitleText.Text = Store.DevSubtitle;
 
@@ -47,30 +95,45 @@ public sealed partial class DevToolsView : UserControl
         }
         CleanSelectedBtn.IsEnabled = Store.SelectedDevCount > 0 && !Store.IsScanning && !Store.IsCleaning;
 
-        FilterAllBtn.Content = Loc.T("Tout", "All");
-        FilterGlobalBtn.Content = Loc.T("Caches globaux", "Global Caches");
-        FilterProjectsBtn.Content = Loc.T("Projets de dev", "Dev Projects");
-        FilterAvdBtn.Content = Loc.T("Émulateurs Android", "Android Emulators");
-        FilterWorktreesBtn.Content = Loc.T("Worktrees IA", "AI Worktrees");
+        var globalTab = $"{Loc.T("Caches globaux", "Global Caches")} ({Store.DevGlobalCacheCount}) · {ByteFormatter.Format(Store.DevGlobalCacheBytes)}";
+        var projectTab = $"{Loc.T("Artefacts de build", "Project build artifacts")} ({Store.DevProjectArtifactCount}) · {ByteFormatter.Format(Store.DevProjectArtifactBytes)}";
+        var onDemandTab = $"{Loc.T("Émulateurs et espaces IA", "Emulators & AI workspaces")} ({Store.DevOnDemandCount}) · {ByteFormatter.Format(Store.DevOnDemandBytes)}";
+        TabGlobalBtn.Content = globalTab;
+        TabProjectBtn.Content = projectTab;
+        TabOnDemandBtn.Content = onDemandTab;
+        AutomationProperties.SetName(TabGlobalBtn, globalTab);
+        AutomationProperties.SetName(TabProjectBtn, projectTab);
+        AutomationProperties.SetName(TabOnDemandBtn, onDemandTab);
 
-        var activeFilter = Store.DevFilter switch
+        TabSelection.Select(Store.DevFilter switch
         {
-            DevSectionFilter.GlobalCache => FilterGlobalBtn,
-            DevSectionFilter.ProjectArtifact => FilterProjectsBtn,
-            DevSectionFilter.AndroidAvd => FilterAvdBtn,
-            DevSectionFilter.OrphanWorktree => FilterWorktreesBtn,
-            _ => FilterAllBtn
+            DevSectionFilter.GlobalCache => TabGlobalBtn,
+            DevSectionFilter.ProjectArtifact => TabProjectBtn,
+            DevSectionFilter.OnDemand or DevSectionFilter.AndroidAvd or DevSectionFilter.OrphanWorktree => TabOnDemandBtn,
+            _ => null
+        });
+
+        TabHintText.Text = Store.DevFilter switch
+        {
+            DevSectionFilter.ProjectArtifact => Loc.T(
+                "Regroupés par langage. Les caches de build sont régénérés au prochain build ; les dossiers de dépendances et les environnements virtuels Python (comme node_modules, .venv/venv) nécessitent une réinstallation des dépendances après nettoyage.",
+                "Grouped by language. Build caches regenerate on the next build; dependency folders and Python virtual environments (such as node_modules, .venv/venv) need their dependencies reinstalled after cleaning."),
+            DevSectionFilter.OnDemand or DevSectionFilter.AndroidAvd or DevSectionFilter.OrphanWorktree => Loc.T(
+                "À vérifier au cas par cas : émulateurs Android et espaces de travail IA. Les éléments protégés par Git restent verrouillés et ne peuvent pas être sélectionnés.",
+                "Check as needed: Android emulators and AI workspaces. Git-protected items stay locked and cannot be selected."),
+            _ => Loc.T(
+                "Regroupés par langage et outil. Les éléments marqués « Sûr à nettoyer » se reconstruisent automatiquement.",
+                "Grouped by language and tool. Items marked safe to clean rebuild automatically.")
         };
-        if (activeFilter.Variant != PurgeButtonVariant.Secondary) LiquidMotion.Pop(activeFilter);
-        FilterAllBtn.Variant = Store.DevFilter == DevSectionFilter.All ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
-        FilterGlobalBtn.Variant = Store.DevFilter == DevSectionFilter.GlobalCache ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
-        FilterProjectsBtn.Variant = Store.DevFilter == DevSectionFilter.ProjectArtifact ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
-        FilterAvdBtn.Variant = Store.DevFilter == DevSectionFilter.AndroidAvd ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
-        FilterWorktreesBtn.Variant = Store.DevFilter == DevSectionFilter.OrphanWorktree ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
 
         SelectAllCheck.Content = Loc.T("Tout sélectionner", "Select All");
+        AutomationProperties.SetName(SelectAllCheck, Loc.T("Tout sélectionner", "Select All"));
+        _isUpdatingSelectAll = true;
+        SelectAllCheck.IsChecked = Store.IsAllDevSelected;
+        _isUpdatingSelectAll = false;
         SelectionSummary.Text = Store.SelectedDevSummaryText;
         SortLabel.Text = Loc.T("Trier par :", "Sort by:");
+        AutomationProperties.SetName(SortCombo, Loc.T("Trier par :", "Sort by:"));
         SortLargestItem.Content = Loc.T("Plus volumineux", "Largest");
         SortNameItem.Content = Loc.T("Nom", "Name");
         SortDateItem.Content = Loc.T("Date de modification", "Date Modified");
@@ -88,24 +151,31 @@ public sealed partial class DevToolsView : UserControl
 
     private async void OnCleanSelectedClick(object sender, RoutedEventArgs e)
     {
-        var selected = Store.DevItems.Where(i => i.IsSelected).ToList();
+        var selected = Store.SelectedDevItems.ToList();
         if (selected.Count == 0) return;
         var candidates = selected.Select(i =>
             new DeletionConfirmDialog.Candidate(i.Title, i.Subtitle, i.Bytes, i.Level, i.Id)).ToList();
-        using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.DevItems.Where(i => i.IsSelected)));
-        guard.Watch(Store.DevItems, selections: true);
+        using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.SelectedDevItems));
+        guard.Watch(Store.FilteredDevItems, selections: true);
         if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid) && guard.IsValid())
             await Store.CleanSelectedDevAsync();
     }
 
-    private void OnFilterAllClick(object sender, RoutedEventArgs e) { Store.DevFilter = DevSectionFilter.All; Store.ApplyDevFilter(); }
-    private void OnFilterGlobalClick(object sender, RoutedEventArgs e) { Store.DevFilter = DevSectionFilter.GlobalCache; Store.ApplyDevFilter(); }
-    private void OnFilterProjectsClick(object sender, RoutedEventArgs e) { Store.DevFilter = DevSectionFilter.ProjectArtifact; Store.ApplyDevFilter(); }
-    private void OnFilterAvdClick(object sender, RoutedEventArgs e) { Store.DevFilter = DevSectionFilter.AndroidAvd; Store.ApplyDevFilter(); }
-    private void OnFilterWorktreesClick(object sender, RoutedEventArgs e) { Store.DevFilter = DevSectionFilter.OrphanWorktree; Store.ApplyDevFilter(); }
+    private void TabGlobal_Click(object sender, RoutedEventArgs e) => SetDevFilter(DevSectionFilter.GlobalCache);
+    private void TabProject_Click(object sender, RoutedEventArgs e) => SetDevFilter(DevSectionFilter.ProjectArtifact);
+    private void TabOnDemand_Click(object sender, RoutedEventArgs e) => SetDevFilter(DevSectionFilter.OnDemand);
 
-    private void OnSelectAllClick(object sender, RoutedEventArgs e) =>
+    private void SetDevFilter(DevSectionFilter filter)
+    {
+        Store.DevFilter = filter;
+        Store.ApplyDevFilter();
+    }
+
+    private void OnSelectAllClick(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingSelectAll) return;
         Store.SelectAllDev(SelectAllCheck.IsChecked == true);
+    }
 
     private void OnSortChanged(object sender, SelectionChangedEventArgs e)
     {

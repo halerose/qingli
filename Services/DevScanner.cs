@@ -49,7 +49,7 @@ public static class DevScanner
                     Id = spec.Id, Title = spec.TitleFr, TitleEn = spec.TitleEn, Subtitle = paths[0],
                     Explanation = spec.ExplainFr, ExplanationEn = spec.ExplainEn,
                     Paths = paths, Bytes = bytes, LastModified = newest, CleanupTargets = cleanupTargets, Level = spec.Level,
-                    Section = DevSectionKind.GlobalCache, Icon = spec.Icon,
+                    Section = DevSectionKind.GlobalCache, Group = DevGroupInfo.ForGlobal(spec.Id), Icon = spec.Icon,
                 });
             }
 
@@ -82,7 +82,7 @@ public static class DevScanner
                 Explanation = "Image système et données de l'émulateur Android. À vérifier avant suppression.",
                 ExplanationEn = "Android Emulator system image and userdata. Check before removing.",
                 Paths = paths, Bytes = bytes, LastModified = mod, Level = SafetyLevel.Medium,
-                Section = DevSectionKind.AndroidAvd, Icon = "android",
+                Section = DevSectionKind.AndroidAvd, Group = DevGroup.AndroidEmulator, Icon = "android",
             });
         }
     }
@@ -136,7 +136,7 @@ public static class DevScanner
                         Explanation = $"Artefact de build ({rule.Folder}). Reconstructible via : {rule.Reinstall}",
                         ExplanationEn = $"Build artifact ({rule.Folder}). Rebuild with: {rule.Reinstall}",
                         Paths = [artifactPath], Bytes = bytes, LastModified = mod, Level = rule.Level,
-                        Section = DevSectionKind.ProjectArtifact, Icon = rule.Icon,
+                        Section = DevSectionKind.ProjectArtifact, Group = DevGroupInfo.ForProject(rule.Folder), Icon = rule.Icon,
                         ProjectRoot = projectDir, ReinstallHint = rule.Reinstall,
                     });
                 }
@@ -188,7 +188,7 @@ public static class DevScanner
                         Explanation = "Worktree Git potentiellement actif. Les modifications non enregistrées ou non vérifiables sont protégées.",
                         ExplanationEn = "Potentially active Git worktree. Uncommitted or unverifiable changes are protected.",
                         Paths = [dir], Bytes = bytes, LastModified = mod, Level = SafetyLevel.Medium,
-                        Section = DevSectionKind.OrphanWorktree, Icon = "git",
+                        Section = DevSectionKind.OrphanWorktree, Group = DevGroup.AiWorkspace, Icon = "git",
                         GitState = gitState,
                     });
                 }
