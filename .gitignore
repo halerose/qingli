@@ -46,7 +46,9 @@ CLAUDE.md
 GEMINI.md
 CODEX.md
 .cursorrules
-.cursor*
+.cursorignore
+.cursorindexingignore
+.cursor/
 .claude*
 .agents*
 .codex*
@@ -55,7 +57,9 @@ CODEX.md
 .clinerules*
 .roomodes
 .roo/
-.github/copilot-instructions.md
-.github/instructions/
-.github/prompts/
-.github/agents/
+.commandcode/
+.oil-ui/
+**/.github/copilot-instructions.md
+**/.github/instructions/
+**/.github/prompts/
+**/.github/agents/

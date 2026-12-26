@@ -3,6 +3,7 @@ name: Verify Purge changes
 on:
   pull_request:
     branches: [main, beta]
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main, beta]
   workflow_dispatch:
@@ -44,6 +45,22 @@ jobs:
       - name: Verify repository consistency
         shell: pwsh
         run: .\scripts\Test-RepoConsistency.ps1
+
+      - name: Run pull request policy unit tests
+        shell: pwsh
+        run: .\scripts\Test-PrPolicyTests.ps1
+
+      - name: Verify pull request policy
+        shell: pwsh
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            .\scripts\Test-PrPolicy.ps1 -RequirePrTitle
+          } else {
+            .\scripts\Test-PrPolicy.ps1
+          }
 
       - name: Verify installer update handoff
         shell: pwsh
