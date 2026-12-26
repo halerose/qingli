@@ -220,6 +220,10 @@ try {
     $missingRepository = Join-Path $tempRoot 'missing-repository'
     Assert-Rejected 'git ls-files -z non-zero exit' { & $policyScript -RepositoryRoot $missingRepository } @('git ls-files -z', 'exit code')
 
+    # The missing-repository case intentionally leaves git's exit code nonzero.
+    # GitHub Actions propagates LASTEXITCODE even after the expected error was caught.
+    $global:LASTEXITCODE = 0
+
     Write-Output 'PASS: all PR policy checks verified.'
 } finally {
     [Environment]::SetEnvironmentVariable('PR_TITLE', $savedPrTitle, 'Process')
