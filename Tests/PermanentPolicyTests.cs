@@ -6,8 +6,10 @@ using PurgeWin.Services;
 
 internal static class PermanentPolicyTests
 {
-    private static readonly string DefaultRoot =
-        Path.GetPathRoot(AppContext.BaseDirectory) ?? throw new InvalidOperationException("Current drive root is unavailable");
+    private static readonly string DefaultRoot = Path.GetPathRoot(
+        Environment.GetEnvironmentVariable("LOCALAPPDATA")
+        ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
+        ?? throw new InvalidOperationException("Current environment root is unavailable");
     private static readonly PathScope DefaultScope = new([DefaultRoot], []);
 
     public static void Run(Action<string, bool> check)
