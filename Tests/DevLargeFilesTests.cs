@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using PurgeWin.Models;
 using PurgeWin.Utilities;
 
@@ -14,6 +15,9 @@ internal static class DevLargeFilesTests
             RunLargeFileCategoryChecks(check);
             RunSpecialExplanationChecks(check, root);
             RunDevGroupMappingChecks(check, root);
+            RunDevSelectionChecks(check, root);
+            RunLargeFileDisplayChecks(check, root);
+            RunSegmentContrastChecks(check, root);
         }
         finally
         {
@@ -127,6 +131,243 @@ internal static class DevLargeFilesTests
         check("Android emulator and AI workspace items carry their on-demand groups",
             Regex.IsMatch(scanner, @"Section\s*=\s*DevSectionKind\.AndroidAvd[\s\S]{0,160}?Group\s*=\s*DevGroup\.AndroidEmulator")
             && Regex.IsMatch(scanner, @"Section\s*=\s*DevSectionKind\.OrphanWorktree[\s\S]{0,160}?Group\s*=\s*DevGroup\.AiWorkspace"));
+
+        var expectedGlobalGroups = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["dev-npm"] = "NodeJs",
+            ["dev-pnpm"] = "NodeJs",
+            ["dev-yarn"] = "NodeJs",
+            ["dev-bun"] = "NodeJs",
+            ["dev-nuget-http"] = "DotNetJavaRustGo",
+            ["dev-pip"] = "Python",
+            ["dev-uv"] = "Python",
+            ["dev-gradle"] = "DotNetJavaRustGo",
+            ["dev-cargo"] = "DotNetJavaRustGo",
+            ["dev-go"] = "DotNetJavaRustGo",
+            ["dev-playwright"] = "EditorsAndTestTools",
+            ["dev-vscode"] = "EditorsAndTestTools",
+            ["dev-cursor"] = "EditorsAndTestTools",
+            ["dev-jetbrains"] = "EditorsAndTestTools",
+            ["dev-composer"] = "OtherLanguages",
+        };
+        var expectedProjectGroups = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["node_modules"] = "ProjectFrontendNode",
+            [".next"] = "ProjectFrontendNode",
+            [".nuxt"] = "ProjectFrontendNode",
+            [".svelte-kit"] = "ProjectFrontendNode",
+            [".astro"] = "ProjectFrontendNode",
+            [".turbo"] = "ProjectFrontendNode",
+            ["target"] = "ProjectRust",
+            [".venv"] = "ProjectPython",
+            ["venv"] = "ProjectPython",
+            [".pytest_cache"] = "ProjectPython",
+            [".gradle"] = "ProjectJavaKotlin",
+        };
+        var parsedGlobalRules = globalEntries.Select(ParseRuleIdentityAndGroup).ToList();
+        var parsedProjectRules = projectEntries.Select(ParseRuleIdentityAndGroup).ToList();
+        check("Global cache rules declare exactly one identifier and one DevGroup",
+            parsedGlobalRules.Count == globalEntries.Count
+            && parsedGlobalRules.All(rule => rule.Key.Length > 0 && rule.Group.Length > 0)
+            && globalEntries.All(entry => Regex.Matches(entry, @"DevGroup\.(\w+)").Count == 1));
+        check("Project artifact rules declare exactly one folder and one DevGroup",
+            parsedProjectRules.Count == projectEntries.Count
+            && parsedProjectRules.All(rule => rule.Key.Length > 0 && rule.Group.Length > 0)
+            && projectEntries.All(entry => Regex.Matches(entry, @"DevGroup\.(\w+)").Count == 1));
+        check("Global cache rule identifiers match the reviewed set",
+            parsedGlobalRules.Select(rule => rule.Key).ToHashSet(StringComparer.Ordinal).SetEquals(expectedGlobalGroups.Keys));
+        check("Project artifact rule folders match the reviewed set",
+            parsedProjectRules.Select(rule => rule.Key).ToHashSet(StringComparer.Ordinal).SetEquals(expectedProjectGroups.Keys));
+        foreach (var (key, expectedGroup) in expectedGlobalGroups)
+        {
+            var matches = parsedGlobalRules.Where(rule => rule.Key == key).ToList();
+            check($"Global cache rule '{key}' maps to DevGroup.{expectedGroup}",
+                matches.Count == 1 && matches[0].Group == expectedGroup);
+        }
+        foreach (var (key, expectedGroup) in expectedProjectGroups)
+        {
+            var matches = parsedProjectRules.Where(rule => rule.Key == key).ToList();
+            check($"Project artifact rule '{key}' maps to DevGroup.{expectedGroup}",
+                matches.Count == 1 && matches[0].Group == expectedGroup);
+        }
+    }
+
+    private static (string Key, string Group) ParseRuleIdentityAndGroup(string entry)
+    {
+        var keyMatch = Regex.Match(entry, "^\\s*\"(?<key>[^\"]+)\"");
+        var groupMatch = Regex.Match(entry, @"DevGroup\.(\w+)");
+        return (keyMatch.Success ? keyMatch.Groups["key"].Value : "",
+            groupMatch.Success ? groupMatch.Groups[1].Value : "");
+    }
+
+    private static void RunDevSelectionChecks(Action<string, bool> check, string root)
+    {
+        var globalTab = new[]
+        {
+            (CanSelect: true, IsSelected: true),
+            (CanSelect: true, IsSelected: true),
+            (CanSelect: false, IsSelected: false),
+        };
+        var projectTab = new[]
+        {
+            (CanSelect: true, IsSelected: false),
+            (CanSelect: true, IsSelected: false),
+        };
+        check("Dev select-all is checked when every selectable visible item of the tab is selected",
+            DevTabSelection.SelectAllState(globalTab) == true);
+        check("Dev select-all recalculates as unchecked after switching to a tab with nothing selected",
+            DevTabSelection.SelectAllState(projectTab) == false);
+        check("Dev select-all is indeterminate when only some visible items are selected",
+            DevTabSelection.SelectAllState([(CanSelect: true, IsSelected: true), (CanSelect: true, IsSelected: false)]) == null);
+        check("Dev select-all stays unchecked when nothing is selectable and ignores protected items",
+            DevTabSelection.SelectAllState([(CanSelect: false, IsSelected: false)]) == false
+            && DevTabSelection.SelectAllState([]) == false);
+        check("Dev select-all never selects protected items",
+            !DevTabSelection.ShouldSelect(canSelect: false, selectAll: true)
+            && DevTabSelection.ShouldSelect(canSelect: true, selectAll: true)
+            && !DevTabSelection.ShouldSelect(canSelect: true, selectAll: false));
+        check("Switching back to a tab with selections recalculates select-all as checked again",
+            DevTabSelection.SelectAllState(globalTab) == true && DevTabSelection.SelectAllState(projectTab) == false);
+
+        var filter = File.ReadAllText(Path.Combine(root, "ViewModels", "PurgeStore+Filter.cs"));
+        var cleaning = File.ReadAllText(Path.Combine(root, "ViewModels", "PurgeStore+Cleaning.cs"));
+        var view = File.ReadAllText(Path.Combine(root, "Views", "DevToolsView.xaml.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "Views", "DevToolsView.xaml"));
+        check("Dev selection summary and clean action only count the current tab's visible items",
+            filter.Contains("public int SelectedDevCount => FilteredDevItems.Count(i => i.IsSelected);")
+            && filter.Contains("public long SelectedDevBytes => FilteredDevItems.Where(i => i.IsSelected).Sum(i => i.Bytes);")
+            && cleaning.Contains("var selected = SelectedDevItems.ToList();"));
+        check("Dev select-all state recalculates from the visible tab on every selection change",
+            filter.Contains("IsAllDevSelected = DevTabSelection.SelectAllState(FilteredDevItems.Select(i => (i.CanSelect, i.IsSelected)))")
+            && Regex.IsMatch(filter, @"public void NotifyDevSelection\(\)\s*\{\s*UpdateDevSelectAllState\(\);")
+            && Regex.IsMatch(filter, @"ApplyDevFilter[\s\S]*FilteredDevItems\.ReplaceAll\(filtered\);\s*NotifyDevSelection\(\);"));
+        check("Dev groups and filtered items refresh with one bulk reset instead of per-row notifications",
+            filter.Contains("public BulkObservableCollection<DevItemGroup> FilteredDevGroups { get; } = [];")
+            && filter.Contains("FilteredDevGroups.ReplaceAll(groups);"));
+        check("Dev select-all checkbox is three-state and reflects the recalculated store state",
+            Regex.IsMatch(xaml, @"x:Name=""SelectAllCheck""[^>]*IsThreeState=""True""")
+            && view.Contains("SelectAllCheck.IsChecked = Store.IsAllDevSelected;")
+            && view.Contains("Store.SelectAllDev(SelectAllCheck.IsChecked == true);"));
+        check("DevToolsView subscribes and unsubscribes named handlers on Loaded and Unloaded",
+            Regex.IsMatch(view, @"Loaded \+= OnLoaded;[\s\S]*Unloaded \+= OnUnloaded;")
+            && view.Contains("store.PropertyChanged -= OnStorePropertyChanged;")
+            && view.Contains("store.FilteredDevItems.CollectionChanged -= OnFilteredDevItemsChanged;")
+            && view.Contains("store.FilteredDevGroups.CollectionChanged -= OnFilteredDevGroupsChanged;")
+            && view.Contains("Loc.LanguageChanged -= OnLanguageChanged;")
+            && view.Contains("ThemeBrushes.ThemeChanged -= OnThemeChanged;"));
+        var largeFilesView = File.ReadAllText(Path.Combine(root, "Views", "LargeFilesView.xaml.cs"));
+        check("LargeFilesView shares the same Loaded and Unloaded handler lifecycle",
+            Regex.IsMatch(largeFilesView, @"Loaded \+= OnLoaded;[\s\S]*Unloaded \+= OnUnloaded;")
+            && largeFilesView.Contains("store.PropertyChanged -= OnStorePropertyChanged;")
+            && largeFilesView.Contains("store.FilteredLargeFiles.CollectionChanged -= OnFilteredLargeFilesChanged;")
+            && largeFilesView.Contains("Loc.LanguageChanged -= OnLanguageChanged;")
+            && largeFilesView.Contains("ThemeBrushes.ThemeChanged -= OnThemeChanged;"));
+    }
+
+    private static void RunLargeFileDisplayChecks(Action<string, bool> check, string root)
+    {
+        var originalLanguage = Loc.CurrentLanguage;
+        try
+        {
+            var path = @"C:\Users\me\Downloads";
+            var expected = new (string Fr, string En, string Zh)[]
+            {
+                ("Téléchargements", "Downloads", "下载"),
+                ("Bureau", "Desktop", "桌面"),
+                ("Documents", "Documents", "文档"),
+                ("Vidéos", "Videos", "视频"),
+                ("Musique", "Music", "音乐"),
+                ("Images", "Pictures", "图片"),
+                ("Modèle IA", "AI model", "AI 模型"),
+            };
+            foreach (var (fr, en, zh) in expected)
+            {
+                Loc.SetLanguage("zh");
+                var label = Loc.T(fr, en);
+                check($"Large file folder label '{en}' has a dedicated Chinese translation", label == zh);
+                check($"Large file folder display localizes '{en}' before appending the real path",
+                    LargeFileDisplay.WithPath(label, path) == $"{zh} ({path})");
+                Loc.SetLanguage("en");
+                check($"Large file folder display keeps the English label and path for '{en}'",
+                    LargeFileDisplay.WithPath(Loc.T(fr, en), path) == $"{en} ({path})");
+                Loc.SetLanguage("fr");
+                check($"Large file folder display keeps the French label and path for '{fr}'",
+                    LargeFileDisplay.WithPath(Loc.T(fr, en), path) == $"{fr} ({path})");
+            }
+            Loc.SetLanguage("zh");
+            check("Large file folder display omits the path when there is none",
+                LargeFileDisplay.WithPath("Hugging Face Hub", null) == "Hugging Face Hub"
+                && LargeFileDisplay.WithPath("Hugging Face Hub", "") == "Hugging Face Hub");
+
+            var legacyKey = LargeFileDisplay.LegacySpecialLabelEn("Store Ollama");
+            check("Legacy cached Store Ollama label maps to its English catalog key", legacyKey == "Ollama store");
+            check("Legacy cached Store Ollama entry shows its Chinese name without rescanning",
+                Loc.T("Store Ollama", legacyKey ?? "Store Ollama") == "Ollama 模型库");
+            check("Legacy Store Ollama explanation keeps its Chinese translation",
+                Loc.T("Poids de modèles téléchargés par Ollama.", "Model weights downloaded by Ollama.") == "Ollama 下载的模型权重。");
+            var restored = LargeFileDisplay.RestoreFolderDisplay(
+                "Téléchargements (C:\\Users\\me\\Downloads)", "Downloads (C:\\Users\\me\\Downloads)", null);
+            check("Legacy cached folder display splits its label and path",
+                restored.LabelFr == "Téléchargements" && restored.LabelEn == "Downloads"
+                && restored.Path == @"C:\Users\me\Downloads");
+            check("Legacy cached folder display localizes the label and keeps the path",
+                LargeFileDisplay.WithPath(Loc.T(restored.LabelFr, restored.LabelEn ?? restored.LabelFr), restored.Path)
+                    == @"下载 (C:\Users\me\Downloads)");
+            var restoredNew = LargeFileDisplay.RestoreFolderDisplay("Téléchargements", "Downloads", @"C:\Users\me\Downloads");
+            check("Restored folder display keeps separately stored labels and paths intact",
+                restoredNew.LabelFr == "Téléchargements" && restoredNew.LabelEn == "Downloads"
+                && restoredNew.Path == @"C:\Users\me\Downloads");
+
+            var scanner = File.ReadAllText(Path.Combine(root, "Services", "LargeFileScanner.cs"));
+            var aiScanner = File.ReadAllText(Path.Combine(root, "Services", "DuplicateAndAiScanner.cs"));
+            var model = File.ReadAllText(Path.Combine(root, "Models", "LargeFileModels.cs"));
+            var cache = File.ReadAllText(Path.Combine(root, "ViewModels", "PurgeStore+ScopeCache.cs"));
+            check("Large file scanner passes folder labels and path separately instead of concatenating them before Loc.T",
+                scanner.Contains("FolderDisplay = rootLabelFr,")
+                && scanner.Contains("FolderDisplayEn = rootLabelEn,")
+                && scanner.Contains("FolderPath = Path.GetDirectoryName(file.FullName),")
+                && !scanner.Contains("FolderDisplay = $\"{rootLabelFr}"));
+            check("AI model scanner stores its folder label and store path separately",
+                aiScanner.Contains("FolderDisplay = \"Modèle IA\",")
+                && aiScanner.Contains("FolderDisplayEn = \"AI model\", FolderPath = Path.GetFileName(store),"));
+            check("Large file model localizes the label before appending FolderPath",
+                model.Contains("LargeFileDisplay.WithPath(Loc.T(_folderFr, FolderDisplayEn ?? _folderFr), FolderPath)")
+                && model.Contains("public string? FolderPath { get; init; }"));
+            check("Large file model and cache restore apply the legacy Store Ollama fallback",
+                model.Contains("LargeFileDisplay.LegacySpecialLabelEn(_specialLabelFr)")
+                && cache.Contains("LargeFileDisplay.LegacySpecialLabelEn(d.SpecialLabel)")
+                && cache.Contains("LargeFileDisplay.RestoreFolderDisplay(d.FolderDisplay, d.FolderDisplayEn, d.FolderPath)")
+                && cache.Contains("string? FolderPath = null);"));
+        }
+        finally
+        {
+            Loc.SetLanguage(originalLanguage);
+        }
+    }
+
+    private static void RunSegmentContrastChecks(Action<string, bool> check, string root)
+    {
+        var document = XDocument.Load(Path.Combine(root, "Theme", "ButtonHover.xaml"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var template = document.Descendants().SingleOrDefault(e => e.Name.LocalName == "ControlTemplate"
+            && (string?)e.Attribute(x + "Key") == "LiquidSegmentButtonTemplate");
+        check("Liquid segment buttons use a dedicated template for pointer states", template is not null);
+        if (template is not null)
+        {
+            foreach (var stateName in new[] { "Normal", "PointerOver", "Pressed" })
+            {
+                var state = template.Descendants().FirstOrDefault(e => e.Name.LocalName == "VisualState"
+                    && (string?)e.Attribute(x + "Name") == stateName);
+                check($"Liquid segment {stateName} state keeps label text at full opacity",
+                    state is not null && !state.Descendants().Any(d => d.Name.LocalName == "Setter"));
+            }
+        }
+        var style = document.Descendants().SingleOrDefault(e => e.Name.LocalName == "Style"
+            && (string?)e.Attribute(x + "Key") == "LiquidSegmentButton");
+        check("LiquidSegmentButton style applies the full-opacity template",
+            style is not null && style.Descendants().Any(e => e.Name.LocalName == "Setter"
+                && (string?)e.Attribute("Property") == "Template"
+                && ((string?)e.Attribute("Value"))?.Contains("LiquidSegmentButtonTemplate") == true));
     }
 
     private static bool HasValidGroup(string entry, HashSet<string> enumMembers, HashSet<string> allowedGroups)

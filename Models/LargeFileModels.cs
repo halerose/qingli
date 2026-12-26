@@ -1,7 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Media;
-using PurgeWin.Theme;
 using PurgeWin.Utilities;
 
 namespace PurgeWin.Models;
@@ -18,13 +16,23 @@ public sealed partial class LargeFileItem : ObservableObject
     public required string Name { get => NameEn is { } english ? Loc.T(_nameFr, english) : _nameFr; init => _nameFr = value; }
     public string NameFr => _nameFr;
     public string? NameEn { get; init; }
-    public required string FolderDisplay { get => Loc.T(_folderFr, FolderDisplayEn ?? _folderFr); init => _folderFr = value; }
+    public required string FolderDisplay { get => LargeFileDisplay.WithPath(Loc.T(_folderFr, FolderDisplayEn ?? _folderFr), FolderPath); init => _folderFr = value; }
     public string FolderDisplayFr => _folderFr;
     public string? FolderDisplayEn { get; init; }
+    public string? FolderPath { get; init; }
     public required long Bytes { get; init; }
     public required DateTime LastModified { get; init; }
     public required LargeFileCategory Category { get; init; }
-    public string? SpecialLabel { get => _specialLabelFr is null ? null : Loc.T(_specialLabelFr, SpecialLabelEn ?? _specialLabelFr); init => _specialLabelFr = value; }
+    public string? SpecialLabel
+    {
+        get
+        {
+            if (_specialLabelFr is null) return null;
+            var english = SpecialLabelEn ?? LargeFileDisplay.LegacySpecialLabelEn(_specialLabelFr);
+            return english is null ? _specialLabelFr : Loc.T(_specialLabelFr, english);
+        }
+        init => _specialLabelFr = value;
+    }
     public string? SpecialLabelFr => _specialLabelFr;
     public string? SpecialLabelEn { get; init; }
     public string? SpecialExplanation { get => _specialExplanationFr is null ? null : Loc.T(_specialExplanationFr, SpecialExplanationEn ?? _specialExplanationFr); init => _specialExplanationFr = value; }
@@ -44,12 +52,16 @@ public sealed partial class LargeFileItem : ObservableObject
     private void RefreshDuplicateBadge()
     {
         OnPropertyChanged(nameof(IsDuplicate));
+        OnPropertyChanged(nameof(IsDuplicateWarning));
         OnPropertyChanged(nameof(BadgeText));
-        OnPropertyChanged(nameof(BadgeBgBrush));
-        OnPropertyChanged(nameof(BadgeFgBrush));
+        OnPropertyChanged(nameof(DuplicateBadgeVisibility));
+        OnPropertyChanged(nameof(NeutralBadgeVisibility));
     }
 
     public bool IsDuplicate => !string.IsNullOrEmpty(DuplicateGroupId);
+    public bool IsDuplicateWarning => IsDuplicate && !IsDuplicateKeeper;
+    public Visibility DuplicateBadgeVisibility => IsDuplicateWarning ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility NeutralBadgeVisibility => IsDuplicateWarning ? Visibility.Collapsed : Visibility.Visible;
     public string SizeText => ByteFormatter.Format(Bytes);
     public string AgeText => Loc.T("Modifié ", "Modified ") + RelativeDate.Format(LastModified);
     public string Subtitle => $"{FolderDisplay} · {AgeText}";
@@ -67,12 +79,6 @@ public sealed partial class LargeFileItem : ObservableObject
             return CategoryDisplay(Category);
         }
     }
-
-    public Brush BadgeBgBrush => ThemeBrushes.Get(
-        IsDuplicate && !IsDuplicateKeeper ? "StatusCheckFill" : "FillSecondary");
-
-    public Brush BadgeFgBrush => ThemeBrushes.Get(
-        IsDuplicate && !IsDuplicateKeeper ? "StatusCheckText" : "TextSecondary");
 
     public Visibility CloudActionVisibility => IsOneDriveSynced ? Visibility.Visible : Visibility.Collapsed;
     public Visibility SpecialExplanationVisibility => string.IsNullOrWhiteSpace(SpecialExplanation) ? Visibility.Collapsed : Visibility.Visible;

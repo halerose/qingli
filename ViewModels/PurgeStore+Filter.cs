@@ -17,6 +17,7 @@ public sealed partial class PurgeStore
 
     [ObservableProperty] public partial DevSectionFilter DevFilter { get; set; } = DevSectionFilter.GlobalCache;
     [ObservableProperty] public partial SortOrder DevSort { get; set; } = SortOrder.Largest;
+    [ObservableProperty] public partial bool? IsAllDevSelected { get; set; } = false;
 
     [ObservableProperty] public partial LargeFileCategory LargeCategory { get; set; } = LargeFileCategory.All;
     [ObservableProperty] public partial long LargeMinBytes { get; set; } = LargeFileScannerThreshold;
@@ -31,8 +32,8 @@ public sealed partial class PurgeStore
     private const long LargeFileScannerThreshold = 5L * 1024 * 1024;
 
     public ObservableCollection<CacheItem> FilteredCacheItems { get; } = [];
-    public ObservableCollection<DevItem> FilteredDevItems { get; } = [];
-    public ObservableCollection<DevItemGroup> FilteredDevGroups { get; } = [];
+    public BulkObservableCollection<DevItem> FilteredDevItems { get; } = [];
+    public BulkObservableCollection<DevItemGroup> FilteredDevGroups { get; } = [];
     public ObservableCollection<LargeFileItem> FilteredLargeFiles { get; } = [];
     public ObservableCollection<InstalledAppItem> FilteredInstalledApps { get; } = [];
     public ObservableCollection<OrphanLeftoverItem> FilteredOrphanLeftovers { get; } = [];
@@ -52,8 +53,9 @@ public sealed partial class PurgeStore
     public int SelectedCount => CacheItems.Count(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry));
     public long SelectedBytes => CacheItems.Where(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry)).Sum(i => i.Bytes);
 
-    public int SelectedDevCount => DevItems.Count(i => i.IsSelected);
-    public long SelectedDevBytes => DevItems.Where(i => i.IsSelected).Sum(i => i.Bytes);
+    public int SelectedDevCount => FilteredDevItems.Count(i => i.IsSelected);
+    public long SelectedDevBytes => FilteredDevItems.Where(i => i.IsSelected).Sum(i => i.Bytes);
+    public IReadOnlyList<DevItem> SelectedDevItems => FilteredDevItems.Where(i => i.IsSelected).ToList();
 
     public int DevGlobalCacheCount => DevItems.Count(i => i.Section == DevSectionKind.GlobalCache);
     public long DevGlobalCacheBytes => DevItems.Where(i => i.Section == DevSectionKind.GlobalCache).Sum(i => i.Bytes);
@@ -163,17 +165,17 @@ public sealed partial class PurgeStore
         };
         var filtered = items.ToList();
 
-        FilteredDevGroups.Clear();
+        var groups = new List<DevItemGroup>();
         foreach (var group in GroupsForDevFilter(DevFilter))
         {
             var members = filtered.Where(i => i.Group == group).ToList();
-            if (members.Count > 0) FilteredDevGroups.Add(new DevItemGroup { Key = group, Items = members });
+            if (members.Count > 0) groups.Add(new DevItemGroup { Key = group, Items = members });
         }
         var ungrouped = filtered.Where(i => i.Group == DevGroup.Unspecified).ToList();
-        if (ungrouped.Count > 0) FilteredDevGroups.Add(new DevItemGroup { Key = DevGroup.Unspecified, Items = ungrouped });
+        if (ungrouped.Count > 0) groups.Add(new DevItemGroup { Key = DevGroup.Unspecified, Items = ungrouped });
 
-        FilteredDevItems.Clear();
-        foreach (var item in filtered) FilteredDevItems.Add(item);
+        FilteredDevGroups.ReplaceAll(groups);
+        FilteredDevItems.ReplaceAll(filtered);
         NotifyDevSelection();
     }
 
@@ -261,7 +263,8 @@ public sealed partial class PurgeStore
 
     public void SelectAllDev(bool select)
     {
-        foreach (var item in FilteredDevItems) item.IsSelected = select && item.CanSelect;
+        foreach (var item in FilteredDevItems)
+            item.IsSelected = DevTabSelection.ShouldSelect(item.CanSelect, select);
         NotifyDevSelection();
     }
 
@@ -275,6 +278,7 @@ public sealed partial class PurgeStore
 
     public void NotifyDevSelection()
     {
+        UpdateDevSelectAllState();
         OnPropertyChanged(nameof(SelectedDevCount));
         OnPropertyChanged(nameof(SelectedDevBytes));
         OnPropertyChanged(nameof(SelectedDevSummaryText));
@@ -339,4 +343,7 @@ public sealed partial class PurgeStore
             IsAllSelected = sel == selectable.Count ? true : sel == 0 ? false : null;
         }
     }
+
+    private void UpdateDevSelectAllState() =>
+        IsAllDevSelected = DevTabSelection.SelectAllState(FilteredDevItems.Select(i => (i.CanSelect, i.IsSelected)));
 }

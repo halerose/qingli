@@ -1,3 +1,5 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -17,16 +19,43 @@ public sealed partial class LargeFilesView : UserControl
     {
         InitializeComponent();
         FilesListView.ItemsSource = Store.FilteredLargeFiles;
-        Store.PropertyChanged += (_, _) => SyncUi();
-        Store.FilteredLargeFiles.CollectionChanged += (_, _) => SyncUi();
-        Loc.LanguageChanged += SyncUi;
-        ThemeBrushes.ThemeChanged += SyncUi;
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        var store = Store;
+        store.PropertyChanged -= OnStorePropertyChanged;
+        store.PropertyChanged += OnStorePropertyChanged;
+        store.FilteredLargeFiles.CollectionChanged -= OnFilteredLargeFilesChanged;
+        store.FilteredLargeFiles.CollectionChanged += OnFilteredLargeFilesChanged;
+        Loc.LanguageChanged -= OnLanguageChanged;
+        Loc.LanguageChanged += OnLanguageChanged;
+        ThemeBrushes.ThemeChanged -= OnThemeChanged;
+        ThemeBrushes.ThemeChanged += OnThemeChanged;
         SyncUi();
     }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        var store = Store;
+        store.PropertyChanged -= OnStorePropertyChanged;
+        store.FilteredLargeFiles.CollectionChanged -= OnFilteredLargeFilesChanged;
+        Loc.LanguageChanged -= OnLanguageChanged;
+        ThemeBrushes.ThemeChanged -= OnThemeChanged;
+    }
+
+    private void OnStorePropertyChanged(object? sender, PropertyChangedEventArgs e) => SyncUi();
+    private void OnFilteredLargeFilesChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncUi();
+    private void OnLanguageChanged() => SyncUi();
+    private void OnThemeChanged() => SyncUi();
 
     private void SyncUi()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(SyncUi); return; }
+        if (!IsLoaded) return;
+
         PageTitle.Text = Loc.T("Fichiers volumineux", "Large Files");
         SubtitleText.Text = Store.LargeSubtitle;
 

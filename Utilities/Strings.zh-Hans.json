@@ -589,7 +589,7 @@
   "Project build artifacts": "项目构建产物",
   "Emulators & AI workspaces": "模拟器与 AI 工作区",
   "Grouped by language and tool. Items marked safe to clean rebuild automatically.": "按语言和工具分组。标记为「可放心清理」的项目会自动重建。",
-  "Grouped by language. Projects can regenerate these folders on the next build.": "按语言分组。项目会在下次构建时重新生成这些文件夹。",
+  "Grouped by language. Build caches regenerate on the next build; dependency folders and Python virtual environments (such as node_modules, .venv/venv) need their dependencies reinstalled after cleaning.": "按语言分组。构建缓存会在下次构建时重新生成；依赖目录与 Python 虚拟环境（如 node_modules、.venv/venv）清理后需要重新安装依赖。",
   "Check as needed: Android emulators and AI workspaces. Git-protected items stay locked and cannot be selected.": "按需检查：Android 模拟器和 AI 工作区仅在需要时清理。受 Git 保护的条目会被锁定，无法选择。",
   "JS / Node": "JS / Node",
   "Python": "Python",
@@ -626,5 +626,10 @@
   "Unfinished download": "未完成的下载",
   "Installer disk image": "安装镜像",
   "Virtual machine disk": "虚拟机硬盘",
-  "Old installer": "旧安装程序"
+  "Old installer": "旧安装程序",
+  "Downloads": "下载",
+  "Desktop": "桌面",
+  "Documents": "文档",
+  "Pictures": "图片",
+  "Music": "音乐"
 }

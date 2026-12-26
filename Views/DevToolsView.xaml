@@ -74,7 +74,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <CheckBox x:Name="SelectAllCheck" Grid.Column="0" Content="Tout sélectionner" Click="OnSelectAllClick" MinWidth="0"/>
+                <CheckBox x:Name="SelectAllCheck" Grid.Column="0" Content="Tout sélectionner" IsThreeState="True" Click="OnSelectAllClick" MinWidth="0"/>
                 <TextBlock x:Name="SelectionSummary" Grid.Column="1" Style="{StaticResource PurgeCaption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
             </Grid>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">

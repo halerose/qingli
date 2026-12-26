@@ -111,9 +111,16 @@
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
-                                        <Border Grid.Column="0" CornerRadius="{StaticResource RadiusXs}" Padding="6,2" Background="{x:Bind BadgeBgBrush}" VerticalAlignment="Center">
-                                            <TextBlock Text="{x:Bind BadgeText, Mode=OneWay}" Style="{StaticResource MicroText}" Foreground="{x:Bind BadgeFgBrush}"/>
-                                        </Border>
+                                        <Grid Grid.Column="0" VerticalAlignment="Center">
+                                            <Border CornerRadius="{StaticResource RadiusXs}" Padding="6,2" Background="{ThemeResource StatusCheckFill}"
+                                                    Visibility="{x:Bind DuplicateBadgeVisibility, Mode=OneWay}">
+                                                <TextBlock Text="{x:Bind BadgeText, Mode=OneWay}" Style="{StaticResource MicroText}" Foreground="{ThemeResource StatusCheckText}"/>
+                                            </Border>
+                                            <Border CornerRadius="{StaticResource RadiusXs}" Padding="6,2" Background="{ThemeResource FillSecondary}"
+                                                    Visibility="{x:Bind NeutralBadgeVisibility, Mode=OneWay}">
+                                                <TextBlock Text="{x:Bind BadgeText, Mode=OneWay}" Style="{StaticResource MicroText}" Foreground="{ThemeResource TextSecondary}"/>
+                                            </Border>
+                                        </Grid>
                                         <TextBlock Grid.Column="1" Text="{x:Bind Name, Mode=OneWay}" Style="{StaticResource PurgeBody}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                                     </Grid>
                                     <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" Style="{StaticResource PurgeCaption}" TextTrimming="CharacterEllipsis"/>

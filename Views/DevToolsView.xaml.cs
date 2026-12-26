@@ -1,3 +1,5 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -11,22 +13,53 @@ namespace PurgeWin.Views;
 public sealed partial class DevToolsView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
+    private bool _isUpdatingSelectAll;
 
     public DevToolsView()
     {
         InitializeComponent();
         DevListView.ItemsSource = Store.FilteredDevGroups;
-        Store.PropertyChanged += (_, _) => SyncUi();
-        Store.FilteredDevItems.CollectionChanged += (_, _) => SyncUi();
-        Store.FilteredDevGroups.CollectionChanged += (_, _) => SyncUi();
-        Loc.LanguageChanged += SyncUi;
-        ThemeBrushes.ThemeChanged += SyncUi;
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        var store = Store;
+        store.PropertyChanged -= OnStorePropertyChanged;
+        store.PropertyChanged += OnStorePropertyChanged;
+        store.FilteredDevItems.CollectionChanged -= OnFilteredDevItemsChanged;
+        store.FilteredDevItems.CollectionChanged += OnFilteredDevItemsChanged;
+        store.FilteredDevGroups.CollectionChanged -= OnFilteredDevGroupsChanged;
+        store.FilteredDevGroups.CollectionChanged += OnFilteredDevGroupsChanged;
+        Loc.LanguageChanged -= OnLanguageChanged;
+        Loc.LanguageChanged += OnLanguageChanged;
+        ThemeBrushes.ThemeChanged -= OnThemeChanged;
+        ThemeBrushes.ThemeChanged += OnThemeChanged;
         SyncUi();
     }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        var store = Store;
+        store.PropertyChanged -= OnStorePropertyChanged;
+        store.FilteredDevItems.CollectionChanged -= OnFilteredDevItemsChanged;
+        store.FilteredDevGroups.CollectionChanged -= OnFilteredDevGroupsChanged;
+        Loc.LanguageChanged -= OnLanguageChanged;
+        ThemeBrushes.ThemeChanged -= OnThemeChanged;
+    }
+
+    private void OnStorePropertyChanged(object? sender, PropertyChangedEventArgs e) => SyncUi();
+    private void OnFilteredDevItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncUi();
+    private void OnFilteredDevGroupsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncUi();
+    private void OnLanguageChanged() => SyncUi();
+    private void OnThemeChanged() => SyncUi();
 
     private void SyncUi()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(SyncUi); return; }
+        if (!IsLoaded) return;
+
         PageTitle.Text = Loc.T("Outils de dev", "Dev Tools");
         SubtitleText.Text = Store.DevSubtitle;
 
@@ -70,8 +103,8 @@ public sealed partial class DevToolsView : UserControl
         TabHintText.Text = Store.DevFilter switch
         {
             DevSectionFilter.ProjectArtifact => Loc.T(
-                "Regroupés par langage. Les projets peuvent régénérer ces dossiers au prochain build.",
-                "Grouped by language. Projects can regenerate these folders on the next build."),
+                "Regroupés par langage. Les caches de build sont régénérés au prochain build ; les dossiers de dépendances et les environnements virtuels Python (comme node_modules, .venv/venv) nécessitent une réinstallation des dépendances après nettoyage.",
+                "Grouped by language. Build caches regenerate on the next build; dependency folders and Python virtual environments (such as node_modules, .venv/venv) need their dependencies reinstalled after cleaning."),
             DevSectionFilter.OnDemand or DevSectionFilter.AndroidAvd or DevSectionFilter.OrphanWorktree => Loc.T(
                 "À vérifier au cas par cas : émulateurs Android et espaces de travail IA. Les éléments protégés par Git restent verrouillés et ne peuvent pas être sélectionnés.",
                 "Check as needed: Android emulators and AI workspaces. Git-protected items stay locked and cannot be selected."),
@@ -82,6 +115,9 @@ public sealed partial class DevToolsView : UserControl
 
         SelectAllCheck.Content = Loc.T("Tout sélectionner", "Select All");
         AutomationProperties.SetName(SelectAllCheck, Loc.T("Tout sélectionner", "Select All"));
+        _isUpdatingSelectAll = true;
+        SelectAllCheck.IsChecked = Store.IsAllDevSelected;
+        _isUpdatingSelectAll = false;
         SelectionSummary.Text = Store.SelectedDevSummaryText;
         SortLabel.Text = Loc.T("Trier par :", "Sort by:");
         AutomationProperties.SetName(SortCombo, Loc.T("Trier par :", "Sort by:"));
@@ -102,12 +138,12 @@ public sealed partial class DevToolsView : UserControl
 
     private async void OnCleanSelectedClick(object sender, RoutedEventArgs e)
     {
-        var selected = Store.DevItems.Where(i => i.IsSelected).ToList();
+        var selected = Store.SelectedDevItems.ToList();
         if (selected.Count == 0) return;
         var candidates = selected.Select(i =>
             new DeletionConfirmDialog.Candidate(i.Title, i.Subtitle, i.Bytes, i.Level, i.Id)).ToList();
-        using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.DevItems.Where(i => i.IsSelected)));
-        guard.Watch(Store.DevItems, selections: true);
+        using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.SelectedDevItems));
+        guard.Watch(Store.FilteredDevItems, selections: true);
         if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid) && guard.IsValid())
             await Store.CleanSelectedDevAsync();
     }
@@ -122,8 +158,11 @@ public sealed partial class DevToolsView : UserControl
         Store.ApplyDevFilter();
     }
 
-    private void OnSelectAllClick(object sender, RoutedEventArgs e) =>
+    private void OnSelectAllClick(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingSelectAll) return;
         Store.SelectAllDev(SelectAllCheck.IsChecked == true);
+    }
 
     private void OnSortChanged(object sender, SelectionChangedEventArgs e)
     {
