@@ -18,6 +18,7 @@ internal static class DevLargeFilesTests
             RunSpecialExplanationChecks(check, root);
             RunDevGroupMappingChecks(check, root);
             RunDevSelectionChecks(check, root);
+            RunDevFilteredListChecks(check);
             RunBulkNotificationChecks(check, root);
             RunLargeFileDisplayChecks(check, root);
             RunSegmentContrastChecks(check, root);
@@ -103,7 +104,7 @@ internal static class DevLargeFilesTests
 
     private static void RunDevGroupMappingChecks(Action<string, bool> check, string root)
     {
-        var devModels = File.ReadAllText(Path.Combine(root, "Models", "DevModels.cs"));
+        var devModels = File.ReadAllText(Path.Combine(root, "Models", "DevGroups.cs"));
         var enumMatch = Regex.Match(devModels, @"public\s+enum\s+DevGroup\s*\{(?<body>[^}]*)\}", RegexOptions.Singleline);
         var enumMembers = enumMatch.Success
             ? enumMatch.Groups["body"].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -243,10 +244,13 @@ internal static class DevLargeFilesTests
         check("Dev select-all state recalculates from the visible tab on every selection change",
             filter.Contains("IsAllDevSelected = DevTabSelection.SelectAllState(FilteredDevItems.Select(i => (i.CanSelect, i.IsSelected)))")
             && Regex.IsMatch(filter, @"public void NotifyDevSelection\(\)\s*\{\s*UpdateDevSelectAllState\(\);")
-            && Regex.IsMatch(filter, @"ApplyDevFilter[\s\S]*FilteredDevItems\.ReplaceAll\(filtered\);\s*NotifyDevSelection\(\);"));
-        check("Dev groups and filtered items refresh with one bulk reset instead of per-row notifications",
-            filter.Contains("public BulkObservableCollection<DevItemGroup> FilteredDevGroups { get; } = [];")
-            && filter.Contains("FilteredDevGroups.ReplaceAll(groups);"));
+            && filter.Contains("_filteredDev.Replace(items.ToList(), GroupsForDevFilter(DevFilter));"));
+        var list = XDocument.Parse(xaml).Descendants().Single(node => node.Name.LocalName == "ListView");
+        check("Dev headers and items share one virtualizing panel without nested item controls",
+            view.Contains("DevListView.ItemsSource = Store.FilteredDevRows;")
+            && list.Descendants().Any(node => node.Name.LocalName == "ItemsStackPanel")
+            && list.Descendants().Any(node => node.Name.LocalName == "DevRowTemplateSelector")
+            && !list.Descendants().Any(node => node.Name.LocalName is "ItemsControl" or "ListView"));
         check("Dev select-all checkbox is three-state and reflects the recalculated store state",
             Regex.IsMatch(xaml, @"x:Name=""SelectAllCheck""[^>]*IsThreeState=""True""")
             && view.Contains("SelectAllCheck.IsChecked = Store.IsAllDevSelected;")
@@ -255,7 +259,7 @@ internal static class DevLargeFilesTests
             Regex.IsMatch(view, @"Loaded \+= OnLoaded;[\s\S]*Unloaded \+= OnUnloaded;")
             && view.Contains("store.PropertyChanged -= OnStorePropertyChanged;")
             && view.Contains("store.FilteredDevItems.CollectionChanged -= OnFilteredDevItemsChanged;")
-            && view.Contains("store.FilteredDevGroups.CollectionChanged -= OnFilteredDevGroupsChanged;")
+            && view.Contains("store.FilteredDevRows.CollectionChanged -= OnFilteredDevRowsChanged;")
             && view.Contains("Loc.LanguageChanged -= OnLanguageChanged;")
             && view.Contains("ThemeBrushes.ThemeChanged -= OnThemeChanged;"));
         var largeFilesView = File.ReadAllText(Path.Combine(root, "Views", "LargeFilesView.xaml.cs"));
@@ -265,6 +269,57 @@ internal static class DevLargeFilesTests
             && largeFilesView.Contains("store.FilteredLargeFiles.CollectionChanged -= OnFilteredLargeFilesChanged;")
             && largeFilesView.Contains("Loc.LanguageChanged -= OnLanguageChanged;")
             && largeFilesView.Contains("ThemeBrushes.ThemeChanged -= OnThemeChanged;"));
+    }
+
+    private static void RunDevFilteredListChecks(Action<string, bool> check)
+    {
+        var source = Enumerable.Range(1, 1000).Reverse()
+            .Select(n => new FakeDevSelectionItem { Group = DevGroup.ProjectRust, Bytes = n, IsSelected = true })
+            .ToList();
+        var node = new FakeDevSelectionItem { Group = DevGroup.ProjectFrontendNode, Bytes = 5, IsSelected = true };
+        var other = new FakeDevSelectionItem { Bytes = 1, IsSelected = true };
+        source.Add(node);
+        source.Add(other);
+
+        int summaries = 0;
+        bool? all = false;
+        long selectedBytes = 0;
+        DevFilteredList<FakeDevSelectionItem> visible = null!;
+        visible = new(Notify);
+        void Notify()
+        {
+            summaries++;
+            all = DevTabSelection.SelectAllState(visible.Items.Select(i => (i.CanSelect, i.IsSelected)));
+            selectedBytes = visible.Items.Where(i => i.IsSelected).Sum(i => i.Bytes);
+        }
+        var selection = new DevSelectionController(Notify);
+        selection.Synchronize(source);
+        var rowChanges = new List<NotifyCollectionChangedAction>();
+        var itemChanges = new List<NotifyCollectionChangedAction>();
+        visible.Rows.CollectionChanged += (_, e) => rowChanges.Add(e.Action);
+        visible.Items.CollectionChanged += (_, e) => itemChanges.Add(e.Action);
+
+        visible.Replace(source, DevGroupInfo.ProjectGroups);
+        check("Dev rows preserve group order, sorted item identities, totals and the fallback group",
+            visible.Rows.Count == 1005 && visible.Items.SequenceEqual(source)
+            && visible.Rows[0] is DevItemGroup { Key: DevGroup.ProjectFrontendNode, Count: 1, Bytes: 5 }
+            && visible.Rows[1] == node
+            && visible.Rows[2] is DevItemGroup { Key: DevGroup.ProjectRust, Count: 1000, Bytes: 500500 }
+            && visible.Rows.Skip(3).Take(1000).SequenceEqual(source.Take(1000))
+            && visible.Rows[^2] is DevItemGroup { Key: DevGroup.Unspecified, Count: 1, Bytes: 1 }
+            && visible.Rows[^1] == other);
+        check("One dev filter pass resets rows and items once and publishes one selection summary",
+            rowChanges is [NotifyCollectionChangedAction.Reset] && itemChanges is [NotifyCollectionChangedAction.Reset]
+            && summaries == 1 && all == true && selectedBytes == 500506);
+
+        visible.ClearForScan(source, selection);
+        check("Before the first rescan batch there are no dev rows, headers, selected bytes or listeners",
+            source.Count == 0 && visible.Rows.Count == 0 && visible.Items.Count == 0 && selection.AttachedCount == 0
+            && rowChanges is [NotifyCollectionChangedAction.Reset, NotifyCollectionChangedAction.Reset]
+            && itemChanges is [NotifyCollectionChangedAction.Reset, NotifyCollectionChangedAction.Reset]
+            && summaries == 2 && all == false && selectedBytes == 0);
+        node.IsSelected = false;
+        check("Old dev rows cannot notify the store during a rescan", summaries == 2);
     }
 
     private static void RunBulkNotificationChecks(Action<string, bool> check, string root)
@@ -329,14 +384,16 @@ internal static class DevLargeFilesTests
             && filter.Contains("OnPropertyChanged(string.Empty);")
             && store.Contains("_devSelection.Attach(item)")
             && store.Contains("_devSelection.Synchronize(snapshot)")
-            && store.Contains("_devSelection.Clear()")
+            && store.Contains("ClearForScan(c, stamp, () => _filteredDev.ClearForScan(DevItems, _devSelection))")
             && !store.Contains("nameof(DevItem.IsSelected)"));
     }
 
     private sealed record FakeLargeFile(string Name, long Bytes, bool Keep);
 
-    private sealed class FakeDevSelectionItem : IDevSelectableItem
+    private sealed class FakeDevSelectionItem : IDevGroupedItem
     {
+        public DevGroup Group { get; init; }
+        public long Bytes { get; init; }
         private bool _isSelected;
 
         public bool CanSelect { get; init; } = true;

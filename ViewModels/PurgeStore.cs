@@ -59,6 +59,7 @@ public sealed partial class PurgeStore : ObservableObject
     private PurgeStore()
     {
         _devSelection = new DevSelectionController(NotifyDevSelection);
+        _filteredDev = new DevFilteredList<DevItem>(NotifyDevSelection);
         CacheItems.CollectionChanged += (_, _) => _safeEstimate = null;
         DevItems.CollectionChanged += (_, _) => _safeEstimate = null;
         Settings = AppData.Load<AppSettings>("settings.json");
@@ -298,18 +299,17 @@ public sealed partial class PurgeStore : ObservableObject
         };
     }
 
-    private void ClearForScan<T>(ObservableCollection<T> collection, ScanContext context, ScanVersionStamp stamp, Action? beforeClear = null) =>
+    private void ClearForScan(ScanContext context, ScanVersionStamp stamp, Action clear) =>
         OnUi(() =>
         {
             if (!_scopeSession.IsCurrent(context) || !IsCurrentCleanScan(stamp)) return;
-            beforeClear?.Invoke();
-            collection.Clear();
+            clear();
         });
 
     public Task ScanAppCachesAsync() => ScanAppCachesAsync(saveScanCache: true);
 
     private Task ScanAppCachesAsync(bool saveScanCache) => RunScanAsync(Loc.T("Caches d'apps", "App Caches"), CleanCategory.AppCaches, p => CachePhase = p,
-        (c, stamp) => { ClearForScan(CacheItems, c, stamp); return CacheScanner.ScanAsync(StreamLive(CacheItems, c, stamp, item => item.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(CacheItem.IsSelected)) NotifySelection(); }), c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), c.Token, c.Scope.Roots); },
+        (c, stamp) => { ClearForScan(c, stamp, CacheItems.Clear); return CacheScanner.ScanAsync(StreamLive(CacheItems, c, stamp, item => item.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(CacheItem.IsSelected)) NotifySelection(); }), c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), c.Token, c.Scope.Roots); },
         items =>
         {
             Replace(CacheItems, items, item => item.PropertyChanged += (_, e) =>
@@ -318,8 +318,13 @@ public sealed partial class PurgeStore : ObservableObject
         }, saveScanCache);
 
     public Task ScanDevToolsAsync() => RunScanAsync(Loc.T("Outils de dev", "Dev Tools"), CleanCategory.DevTools, p => DevPhase = p,
-        (c, stamp) => { ClearForScan(DevItems, c, stamp, _devSelection.Clear); return DevScanner.ScanAsync(StreamLive(DevItems, c, stamp, item => _devSelection.Attach(item)), c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase),
-            Settings.StaleProjectDays, Settings.CustomProjectRoots.ToArray(), c.Scope.Roots, c.Token); },
+        (c, stamp) =>
+        {
+            ClearForScan(c, stamp, () => _filteredDev.ClearForScan(DevItems, _devSelection));
+            return DevScanner.ScanAsync(StreamLive(DevItems, c, stamp, item => _devSelection.Attach(item)),
+                c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), Settings.StaleProjectDays,
+                Settings.CustomProjectRoots.ToArray(), c.Scope.Roots, c.Token);
+        },
         items =>
         {
             var snapshot = items.ToArray();
@@ -328,7 +333,7 @@ public sealed partial class PurgeStore : ObservableObject
         });
 
     public Task ScanLargeFilesAsync() => RunScanAsync(Loc.T("Fichiers volumineux", "Large Files"), CleanCategory.LargeFiles, p => LargePhase = p,
-        (c, stamp) => { ClearForScan(LargeFileItems, c, stamp); return LargeFileScanner.ScanAsync(StreamLive(LargeFileItems, c, stamp, item => item.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(LargeFileItem.IsSelected)) NotifyLargeSelection(); }), c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), c.Scope.Roots, c.Token); },
+        (c, stamp) => { ClearForScan(c, stamp, LargeFileItems.Clear); return LargeFileScanner.ScanAsync(StreamLive(LargeFileItems, c, stamp, item => item.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(LargeFileItem.IsSelected)) NotifyLargeSelection(); }), c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), c.Scope.Roots, c.Token); },
         items => Replace(LargeFileItems, items, item => item.PropertyChanged += (_, e) =>
         { if (e.PropertyName == nameof(LargeFileItem.IsSelected)) NotifyLargeSelection(); }));
 

@@ -38,8 +38,9 @@ public sealed partial class PurgeStore
     private const long LargeFileScannerThreshold = 5L * 1024 * 1024;
 
     public ObservableCollection<CacheItem> FilteredCacheItems { get; } = [];
-    public BulkObservableCollection<DevItem> FilteredDevItems { get; } = [];
-    public BulkObservableCollection<DevItemGroup> FilteredDevGroups { get; } = [];
+    private readonly DevFilteredList<DevItem> _filteredDev;
+    public BulkObservableCollection<DevItem> FilteredDevItems => _filteredDev.Items;
+    public BulkObservableCollection<object> FilteredDevRows => _filteredDev.Rows;
     public BulkObservableCollection<LargeFileItem> FilteredLargeFiles { get; } = [];
     public ObservableCollection<InstalledAppItem> FilteredInstalledApps { get; } = [];
     public ObservableCollection<OrphanLeftoverItem> FilteredOrphanLeftovers { get; } = [];
@@ -188,20 +189,7 @@ public sealed partial class PurgeStore
             SortOrder.DateModified => items.OrderByDescending(i => i.LastModified),
             _ => items.OrderByDescending(i => i.Bytes)
         };
-        var filtered = items.ToList();
-
-        var groups = new List<DevItemGroup>();
-        foreach (var group in GroupsForDevFilter(DevFilter))
-        {
-            var members = filtered.Where(i => i.Group == group).ToList();
-            if (members.Count > 0) groups.Add(new DevItemGroup { Key = group, Items = members });
-        }
-        var ungrouped = filtered.Where(i => i.Group == DevGroup.Unspecified).ToList();
-        if (ungrouped.Count > 0) groups.Add(new DevItemGroup { Key = DevGroup.Unspecified, Items = ungrouped });
-
-        FilteredDevGroups.ReplaceAll(groups);
-        FilteredDevItems.ReplaceAll(filtered);
-        NotifyDevSelection();
+        _filteredDev.Replace(items.ToList(), GroupsForDevFilter(DevFilter));
     }
 
     private static IReadOnlyList<DevGroup> GroupsForDevFilter(DevSectionFilter filter) => filter switch

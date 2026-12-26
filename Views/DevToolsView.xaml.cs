@@ -4,11 +4,24 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Controls;
+using PurgeWin.Models;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
 
 namespace PurgeWin.Views;
+
+public sealed partial class DevRowTemplateSelector : DataTemplateSelector
+{
+    public DataTemplate HeaderTemplate { get; set; } = null!;
+    public DataTemplate RowTemplate { get; set; } = null!;
+
+    protected override DataTemplate SelectTemplateCore(object item) =>
+        item is DevItemGroup ? HeaderTemplate : RowTemplate;
+
+    protected override DataTemplate SelectTemplateCore(object item, DependencyObject container) =>
+        SelectTemplateCore(item);
+}
 
 public sealed partial class DevToolsView : UserControl
 {
@@ -18,7 +31,7 @@ public sealed partial class DevToolsView : UserControl
     public DevToolsView()
     {
         InitializeComponent();
-        DevListView.ItemsSource = Store.FilteredDevGroups;
+        DevListView.ItemsSource = Store.FilteredDevRows;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -30,8 +43,8 @@ public sealed partial class DevToolsView : UserControl
         store.PropertyChanged += OnStorePropertyChanged;
         store.FilteredDevItems.CollectionChanged -= OnFilteredDevItemsChanged;
         store.FilteredDevItems.CollectionChanged += OnFilteredDevItemsChanged;
-        store.FilteredDevGroups.CollectionChanged -= OnFilteredDevGroupsChanged;
-        store.FilteredDevGroups.CollectionChanged += OnFilteredDevGroupsChanged;
+        store.FilteredDevRows.CollectionChanged -= OnFilteredDevRowsChanged;
+        store.FilteredDevRows.CollectionChanged += OnFilteredDevRowsChanged;
         Loc.LanguageChanged -= OnLanguageChanged;
         Loc.LanguageChanged += OnLanguageChanged;
         ThemeBrushes.ThemeChanged -= OnThemeChanged;
@@ -44,14 +57,14 @@ public sealed partial class DevToolsView : UserControl
         var store = Store;
         store.PropertyChanged -= OnStorePropertyChanged;
         store.FilteredDevItems.CollectionChanged -= OnFilteredDevItemsChanged;
-        store.FilteredDevGroups.CollectionChanged -= OnFilteredDevGroupsChanged;
+        store.FilteredDevRows.CollectionChanged -= OnFilteredDevRowsChanged;
         Loc.LanguageChanged -= OnLanguageChanged;
         ThemeBrushes.ThemeChanged -= OnThemeChanged;
     }
 
     private void OnStorePropertyChanged(object? sender, PropertyChangedEventArgs e) => SyncUi();
     private void OnFilteredDevItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncUi();
-    private void OnFilteredDevGroupsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncUi();
+    private void OnFilteredDevRowsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncUi();
     private void OnLanguageChanged() => SyncUi();
     private void OnThemeChanged() => SyncUi();
 

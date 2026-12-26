@@ -9,86 +9,9 @@ namespace PurgeWin.Models;
 
 public enum DevSectionKind { GlobalCache, AndroidAvd, ProjectArtifact, OrphanWorktree }
 
-public enum DevGroup
-{
-    Unspecified,
-    NodeJs,
-    Python,
-    DotNetJavaRustGo,
-    OtherLanguages,
-    EditorsAndTestTools,
-    ProjectFrontendNode,
-    ProjectPython,
-    ProjectRust,
-    ProjectJavaKotlin,
-    AndroidEmulator,
-    AiWorkspace,
-}
-
-public static class DevGroupInfo
-{
-    public static IReadOnlyList<DevGroup> GlobalCacheGroups { get; } =
-        [DevGroup.NodeJs, DevGroup.Python, DevGroup.DotNetJavaRustGo, DevGroup.OtherLanguages, DevGroup.EditorsAndTestTools];
-
-    public static IReadOnlyList<DevGroup> ProjectGroups { get; } =
-        [DevGroup.ProjectFrontendNode, DevGroup.ProjectPython, DevGroup.ProjectRust, DevGroup.ProjectJavaKotlin];
-
-    public static IReadOnlyList<DevGroup> OnDemandGroups { get; } =
-        [DevGroup.AndroidEmulator, DevGroup.AiWorkspace];
-
-    public static IReadOnlyList<DevGroup> AllGroups { get; } =
-        [.. GlobalCacheGroups, .. ProjectGroups, .. OnDemandGroups];
-
-    public static string Title(DevGroup group) => group switch
-    {
-        DevGroup.NodeJs => Loc.T("JS / Node", "JS / Node"),
-        DevGroup.Python => Loc.T("Python", "Python"),
-        DevGroup.DotNetJavaRustGo => Loc.T(".NET / Java / Rust / Go", ".NET / Java / Rust / Go"),
-        DevGroup.OtherLanguages => Loc.T("Autres langages", "Other languages"),
-        DevGroup.EditorsAndTestTools => Loc.T("Éditeurs et outils de test", "Editors & test tools"),
-        DevGroup.ProjectFrontendNode => Loc.T("Frontend / Node", "Frontend / Node"),
-        DevGroup.ProjectPython => Loc.T("Python", "Python"),
-        DevGroup.ProjectRust => Loc.T("Rust", "Rust"),
-        DevGroup.ProjectJavaKotlin => Loc.T("Java / Kotlin", "Java / Kotlin"),
-        DevGroup.AndroidEmulator => Loc.T("Émulateurs Android", "Android Emulators"),
-        DevGroup.AiWorkspace => Loc.T("Espaces de travail IA", "AI workspaces"),
-        _ => Loc.T("Autre", "Other"),
-    };
-
-    public static string Description(DevGroup group) => group switch
-    {
-        DevGroup.NodeJs => "npm · pnpm · Yarn · Bun",
-        DevGroup.Python => "pip · uv",
-        DevGroup.DotNetJavaRustGo => "NuGet · Gradle · Cargo · Go",
-        DevGroup.OtherLanguages => "Composer",
-        DevGroup.EditorsAndTestTools => "VS Code · Cursor · JetBrains · Playwright",
-        DevGroup.ProjectFrontendNode => "node_modules · Next.js · Nuxt · SvelteKit · Astro · Turbo",
-        DevGroup.ProjectPython => ".venv · venv · pytest",
-        DevGroup.ProjectRust => "Cargo target",
-        DevGroup.ProjectJavaKotlin => "Gradle",
-        DevGroup.AndroidEmulator => "AVD",
-        DevGroup.AiWorkspace => "Claude · Codex · Cursor",
-        _ => "",
-    };
-}
-
-/// One visual group inside a Dev Tools tab (language/tool heading plus its items).
-public sealed class DevItemGroup
-{
-    public required DevGroup Key { get; init; }
-    public required IReadOnlyList<DevItem> Items { get; init; }
-    public string Title => DevGroupInfo.Title(Key);
-    public string Description => DevGroupInfo.Description(Key);
-    public int Count => Items.Count;
-    public long Bytes => Items.Sum(i => i.Bytes);
-    public string SummaryText => Loc.Format(
-        $"{Count} éléments · {ByteFormatter.Format(Bytes)}",
-        $"{Count} items · {ByteFormatter.Format(Bytes)}");
-}
-
 /// One row in Dev Tools (global cache, Android emulator, project artifact, or
 /// orphaned AI worktree). Represents a developer cache, build artifact, Android AVD, or AI worktree.
-public sealed partial class DevItem : ObservableObject, IDevSelectableItem
+public sealed partial class DevItem : ObservableObject, IDevGroupedItem
 {
     public required string Id { get; init; }
     private string _titleFr = "";
