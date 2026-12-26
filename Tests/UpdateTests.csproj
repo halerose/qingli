@@ -31,6 +31,9 @@
     <Compile Include="..\Services\StartupScanPath.cs" Link="Services\StartupScanPath.cs" />
     <Compile Include="..\Services\StartupApproval.cs" Link="Services\StartupApproval.cs" />
     <Compile Include="..\Models\Safety.cs" Link="Models\Safety.cs" />
+    <Compile Include="..\Models\CleanupMode.cs" Link="Models\CleanupMode.cs" />
+    <Compile Include="..\Services\DevCatalogRules.cs" Link="Services\DevCatalogRules.cs" />
+    <Compile Include="..\Services\PermanentPolicy.cs" Link="Services\PermanentPolicy.cs" />
     <Compile Include="..\Services\FolderExplorer.cs" Link="Services\FolderExplorer.cs" />
     <Compile Include="..\Services\EverythingElseScanner.cs" Link="Services\EverythingElseScanner.cs" />
     <Compile Include="..\Services\RecycleBin*.cs" Link="Services\%(Filename)%(Extension)" />
