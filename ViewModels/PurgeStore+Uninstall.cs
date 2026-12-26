@@ -56,9 +56,16 @@ public sealed partial class PurgeStore
         var uninstalledKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var cleanupCandidates = new List<InstalledAppItem>();
         bool cleanedMatchingCaches = false;
-        var samplePaths = apps.Select(app => app.InstallLocation)
-            .Where(location => !string.IsNullOrWhiteSpace(location))
-            .Select(location => location!)
+        var locatedInstallPaths = new List<string>();
+        var unlocatedAppNames = new List<string>();
+        foreach (var app in apps)
+        {
+            if (VolumeSpaceSampler.CanLocateTargetVolume(app.InstallLocation))
+                locatedInstallPaths.Add(app.InstallLocation!.Trim());
+            else
+                unlocatedAppNames.Add(app.DisplayName);
+        }
+        var samplePaths = locatedInstallPaths
             .Concat(apps.SelectMany(app => app.Leftovers.Where(l => l.IsExactMatch).Select(l => l.Path)));
         if (cleanLeftovers)
             samplePaths = samplePaths.Concat(reviewedPlan.CleanablePaths)
@@ -155,8 +162,8 @@ public sealed partial class PurgeStore
             }
             finally
             {
-                try { volumes = volumeSession?.Complete() ?? []; }
-                catch { volumes = []; }
+                try { volumes = VolumeSpaceSampler.IncludeUnlocatedVolumes(volumeSession?.Complete(), unlocatedAppNames); }
+                catch { volumes = VolumeSpaceSampler.IncludeUnlocatedVolumes(null, unlocatedAppNames); }
             }
 
             outcome = outcome with

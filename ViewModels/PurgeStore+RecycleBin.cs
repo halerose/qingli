@@ -16,11 +16,27 @@ public sealed partial class PurgeStore
         OnPropertyChanged(nameof(TrashActionMessage));
     }
 
-    public async Task<TrashActionResult?> ActOnTrashAsync(bool restore, IReadOnlyList<string>? roots = null)
+    public async Task<TrashActionResult?> ActOnTrashAsync(bool restore, IReadOnlyList<string>? roots = null,
+        IReadOnlyList<RecycleBinVolumeStamp>? frozenStamps = null)
     {
         if (IsCleaning || IsScanning || ActiveClean is not null || !HasActiveDrives) return null;
         var scopedRoots = roots is { Count: > 0 } ? RecycleBin.ValidRoots(roots) : ActiveDriveRoots;
         if (scopedRoots.Count == 0) return null;
+        IReadOnlyList<RecycleBinVolumeStamp>? stamps = null;
+        if (!restore)
+        {
+            stamps = frozenStamps ?? RecycleBin.CaptureVolumeStamps(scopedRoots);
+            var identityFailures = RecycleBin.VerifyVolumeStamps(stamps);
+            if (stamps.Count != scopedRoots.Count || identityFailures.Count > 0)
+            {
+                SetTrashActionMessage(
+                    "Les volumes ont changé depuis la confirmation. Aucun vidage n'a été effectué ; confirmez à nouveau.",
+                    "Volumes changed since confirmation. Nothing was emptied; confirm again.",
+                    "卷已在确认后发生变化，未清空任何内容；请重新确认。");
+                return new TrashActionResult(0, identityFailures.Count > 0 ? identityFailures
+                    : [Loc.T("Identité de volume indisponible", "Volume identity unavailable", "未能确认卷身份")]);
+            }
+        }
         var run = restore ? null : new CleanProgress(0);
         run?.SetStage(CleanStage.EmptyingBin);
         if (run is not null) ActiveClean = run;
@@ -30,7 +46,7 @@ public sealed partial class PurgeStore
         NotifyScope();
         try
         {
-            var result = restore ? await RecycleBin.RestoreAsync(scopedRoots) : await RecycleBin.EmptyAsync(scopedRoots);
+            var result = restore ? await RecycleBin.RestoreAsync(scopedRoots) : await RecycleBin.EmptyAsync(scopedRoots, stamps);
             if (result.Failures.Count > 0)
                 SetTrashActionMessage("Opération partielle. Certains éléments nécessitent une action dans Windows.",
                     "Partial operation. Some items need attention in Windows.",

@@ -866,7 +866,9 @@ public sealed partial class MainWindow
             await VerifyHistoryFailureDetailsAsync(store, Check);
             await VerifyModeSwitchAsync(store, Check);
             await VerifyRecycleOnlyEntryPointsAsync(store, Check);
+            await VerifyUninstallVolumeAccountingAsync(store, Check);
             await VerifyPostCleanReentrancyAsync(store, Check);
+            await VerifyThrowingListenerRecoveryAsync(store, Check);
 
             var folder = Directory.CreateTempSubdirectory("Purge-clean-progress-");
             var paths = Enumerable.Range(0, 300).Select(i => Path.Combine(folder.FullName, i + ".txt")).ToArray();
@@ -2103,6 +2105,9 @@ public sealed partial class MainWindow
         var originalDev = store.DevItems.ToArray();
         var originalCachePhase = store.CachePhase;
         var originalDevPhase = store.DevPhase;
+        var originalVolumePolicy = CarefulRecycleAdapter.TestVolumePolicyProbe;
+        var originalUsage = CarefulRecycleAdapter.TestRecycleBinUsageProbe;
+        var originalOperation = CarefulRecycleAdapter.TestRecycleOperation;
         try
         {
             CatalogEntry Entry(string key, string folder, bool manualOnly = false, string mode = "folder")
@@ -2171,6 +2176,16 @@ public sealed partial class MainWindow
             File.WriteAllText(Path.Combine(AppData.Folder, "settings.json"), legacyNode.ToJsonString());
             calls.Clear();
             RecycleBin.TestEmptyAsync = _ => throw new InvalidOperationException("Auto-empty is retired");
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096);
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
+            CarefulRecycleAdapter.TestRecycleOperation = path =>
+            {
+                calls.Add(path);
+                return path == available
+                    ? new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "")
+                    : new CarefulRecycleResult(false, false, CarefulRecycleError.RecycleTargetNotInRecycleBin,
+                        unchecked((int)0x80004005), "The recycled item could not be verified in the Recycle Bin");
+            };
             await SystemIntegration.RunHeadlessScheduledCleanAsync();
             var scheduled = AppData.Load<HistoryLog>("history.json").Entries.FirstOrDefault();
             check(calls.SequenceEqual([available]) && scheduled is { Trigger: "scheduled", ItemCount: 1, SkippedCount: 1,
@@ -2196,6 +2211,9 @@ public sealed partial class MainWindow
         finally
         {
             FileDeleter.TestMoveDetailed = null;
+            CarefulRecycleAdapter.TestVolumePolicyProbe = originalVolumePolicy;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = originalUsage;
+            CarefulRecycleAdapter.TestRecycleOperation = originalOperation;
             DeletionConfirmDialog.TestShow = null;
             DeletionConfirmDialog.TestClose = null;
             AutomaticCleanupPolicy.TestEdgeActivity = null;
@@ -2901,6 +2919,26 @@ public sealed partial class MainWindow
             }
             Loc.SetLanguage("zh");
             store.ShowCelebration = false;
+            store.LastCleanOutcome = new CleanOutcome(0, 0, [], [partialMove], SkippedCount: 0, FailedCount: 1,
+                Action: CleanAction.RecycleBin, Volumes: null);
+            store.ShowCelebration = true;
+            check(volumeSpace.Visibility == Visibility.Visible && volumeSpace.Text.Contains("未能测量")
+                && disposition.Text.Contains("已确认移入回收站 0 项") && !disposition.Text.Contains("没有项目移入回收站"),
+                "Zero confirmed moves with a possible partial move keeps the not-measured volume hint visible");
+            foreach (var (hintLanguage, notMeasured, confirmed) in new[]
+            {
+                ("en", "not measured", "Confirmed 0 item(s)"),
+                ("fr", "non mesurée", "0 élément(s) confirmé(s)"),
+                ("zh", "未能测量", "已确认移入回收站 0 项")
+            })
+            {
+                Loc.SetLanguage(hintLanguage);
+                check(volumeSpace.Visibility == Visibility.Visible && volumeSpace.Text.Contains(notMeasured)
+                    && disposition.Text.Contains(confirmed),
+                    $"{hintLanguage} partial-move outcome with no measured volume shows the unknown hint");
+            }
+            Loc.SetLanguage("zh");
+            store.ShowCelebration = false;
             store.LastCleanOutcome = new CleanOutcome(0, 0, [], [], Action: CleanAction.PermanentDelete,
                 DeletedCount: 3, DeletedLogicalBytes: 2048);
             store.ShowCelebration = true;
@@ -2916,7 +2954,20 @@ public sealed partial class MainWindow
     {
         var path = @"C:\fixture\busy-cache";
         var entry = new HistoryEntry { Date = DateTime.Now, Failures = [new(path, "", CleanFailureKind.Sharing, 0x20)] };
+        var volumeEntry = new HistoryEntry
+        {
+            Date = DateTime.Now, Trigger = "scheduled", ItemCount = 0, Action = CleanAction.RecycleBin,
+            Failures = [new(@"C:\fixture\partial-folder", "", CleanFailureKind.MoveError, MayBePartial: true)],
+            Volumes =
+            [
+                new VolumeSpaceDelta(@"C:\", @"\\?\Volume{fixture-a}\", 11, 1000, 1000),
+                new VolumeSpaceDelta(@"D:\", "", 0, null, null),
+                new VolumeSpaceDelta(@"Opera", "", 0, null, null),
+                new VolumeSpaceDelta(@"\\server\share\folder", "", 0, null, null),
+            ],
+        };
         store.History.Entries.Insert(0, entry);
+        store.History.Entries.Insert(0, volumeEntry);
         ContentDialog? dialog = null;
         try
         {
@@ -2930,39 +2981,67 @@ public sealed partial class MainWindow
             var button = FindChild<Button>(container, "HistoryFailureButton");
             check(button is { IsEnabled: true, Visibility: Visibility.Visible } && Equals(button.Content, "查看未清理项"),
                 "A cleanup with recorded failures has a localized entry in Settings history");
-            if (button is null) return;
-            button.StartBringIntoView();
-            var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(button);
-            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
-            for (int i = 0; i < 20 && dialog is null; i++)
+            if (button is not null)
             {
-                await Task.Delay(50);
-                dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)
-                    .Select(popup => FindChild<ContentDialog>(popup.Child)).FirstOrDefault(popup => popup is not null);
+                button.StartBringIntoView();
+                var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(button);
+                ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
+                for (int i = 0; i < 20 && dialog is null; i++)
+                {
+                    await Task.Delay(50);
+                    dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)
+                        .Select(popup => FindChild<ContentDialog>(popup.Child)).FirstOrDefault(popup => popup is not null);
+                }
+                check(dialog?.Content is ScrollViewer { Content: StackPanel groups } &&
+                    groups.Children.OfType<Expander>().Any(group => group.Header.ToString()!.Contains("正在使用") &&
+                        group.Content is TextBlock { IsTextSelectionEnabled: true } text &&
+                        text.Text.Contains(path) && text.Text.Contains("0x20")),
+                    "History groups copyable paths and raw error codes by reason");
+                dialog?.Hide();
+                await Task.Delay(200);
             }
-            check(dialog?.Content is ScrollViewer { Content: StackPanel groups } &&
-                groups.Children.OfType<Expander>().Any(group => group.Header.ToString()!.Contains("正在使用") &&
-                    group.Content is TextBlock { IsTextSelectionEnabled: true } text &&
-                    text.Text.Contains(path) && text.Text.Contains("0x20")),
-                "History groups copyable paths and raw error codes by reason");
             var legacy = new HistoryEntry { Skipped = ["old path and error"] };
             check(legacy.FailureDetailsText == "old path and error" && legacy.FailureDetailsVisibility == Visibility.Visible
                 && new HistoryEntry().FailureDetailsVisibility == Visibility.Collapsed,
                 "Older history keeps its details and successful records hide the action");
+
+            var lifetime = (TextBlock)_settingsView!.FindName("TxtLifetimeTotal");
+            check(lifetime.TextWrapping == TextWrapping.Wrap && lifetime.TextTrimming == TextTrimming.None
+                && lifetime.Text.Contains("部分实测合计") && lifetime.Text.Contains("3 个未测卷")
+                && lifetime.ActualWidth <= RootGrid.ActualWidth,
+                "Lifetime history total wraps without ellipsis and keeps every unknown-volume hint");
+            ListViewItem? volumeContainer = null;
+            list.ScrollIntoView(volumeEntry);
+            for (int i = 0; i < 20 && volumeContainer is null; i++)
+            {
+                await Task.Delay(50);
+                volumeContainer = list.ContainerFromItem(volumeEntry) as ListViewItem;
+            }
+            var volumeBlock = FindChild<TextBlock>(volumeContainer,
+                predicate: text => text.Text.Contains("Opera") && text.Text.Contains("未能测量"));
+            var summaryBlock = FindChild<TextBlock>(volumeContainer,
+                predicate: text => text.Text.Contains("已确认移入回收站 0 项"));
+            check(volumeBlock is { TextWrapping: TextWrapping.Wrap, TextTrimming: TextTrimming.None, MaxLines: 0 }
+                && volumeBlock.Text.Contains("D:") && volumeBlock.Text.Contains("Opera")
+                && volumeBlock.Text.Contains(@"\\server\share\folder") && volumeBlock.Text.Contains("未能测量")
+                && summaryBlock is { TextWrapping: TextWrapping.Wrap, TextTrimming: TextTrimming.None }
+                && volumeContainer is not null && volumeContainer.ActualWidth <= list.ActualWidth + 1,
+                "History volume details wrap without a two-line cap and keep the full unknown-volume text");
         }
         finally
         {
             dialog?.Hide();
             store.History.Entries.Remove(entry);
+            store.History.Entries.Remove(volumeEntry);
             store.SelectedTab = AppTab.Overview;
         }
 
-        static T? FindChild<T>(DependencyObject? parent, string? name = null) where T : FrameworkElement
+        static T? FindChild<T>(DependencyObject? parent, string? name = null, Func<T, bool>? predicate = null) where T : FrameworkElement
         {
             if (parent is null) return null;
-            if (parent is T match && (name is null || match.Name == name)) return match;
+            if (parent is T match && (name is null || match.Name == name) && (predicate is null || predicate(match))) return match;
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-                if (FindChild<T>(VisualTreeHelper.GetChild(parent, i), name) is { } child) return child;
+                if (FindChild<T>(VisualTreeHelper.GetChild(parent, i), name, predicate) is { } child) return child;
             return null;
         }
     }
@@ -3162,6 +3241,9 @@ public sealed partial class MainWindow
         var originalDev = store.DevItems.ToArray();
         var originalCachePhase = store.CachePhase;
         var originalDevPhase = store.DevPhase;
+        var originalVolumePolicy = CarefulRecycleAdapter.TestVolumePolicyProbe;
+        var originalUsage = CarefulRecycleAdapter.TestRecycleBinUsageProbe;
+        var originalOperation = CarefulRecycleAdapter.TestRecycleOperation;
         bool emptyCalled = false;
         try
         {
@@ -3174,33 +3256,48 @@ public sealed partial class MainWindow
                     check(store.TrySwitchMode(mode), $"Fixture can enter {mode} mode for isolated entry points");
                 foreach (var origin in origins)
                 {
-                    string folder = Directory.CreateDirectory(Path.Combine(root.FullName, $"{mode}-{origin}")).FullName;
-                    File.WriteAllBytes(Path.Combine(folder, "cache.bin"), new byte[2048]);
+                    string cacheFolder = Directory.CreateDirectory(Path.Combine(root.FullName, $"{mode}-{origin}-cache")).FullName;
+                    string devFolder = Directory.CreateDirectory(Path.Combine(root.FullName, $"{mode}-{origin}-dev")).FullName;
+                    File.WriteAllBytes(Path.Combine(cacheFolder, "cache.bin"), new byte[2048]);
+                    File.WriteAllBytes(Path.Combine(devFolder, "dev.bin"), new byte[1024]);
                     var entry = new CatalogEntry
                     {
-                        Key = "fixture-isolated", Tag = "safe", Mode = "folder", Paths = [folder], DisplayNameEn = "Fixture"
+                        Key = "fixture-isolated", Tag = "safe", Mode = "folder", Paths = [cacheFolder], DisplayNameEn = "Fixture"
                     };
                     CacheCatalog.TestEntries = [entry];
                     store.CacheItems.Clear();
-                    store.CacheItems.Add(new CacheItem { Entry = entry, Paths = [folder], Bytes = 2048, LastModified = DateTime.Now });
+                    store.CacheItems.Add(new CacheItem { Entry = entry, Paths = [cacheFolder], Bytes = 2048, LastModified = DateTime.Now });
                     store.DevItems.Clear();
+                    store.DevItems.Add(new DevItem
+                    {
+                        Id = "fixture-isolated-dev", Title = "Fixture dev", Subtitle = "", Explanation = "",
+                        Paths = [devFolder], Bytes = 1024, LastModified = DateTime.Now, Level = SafetyLevel.Safe,
+                        Section = DevSectionKind.GlobalCache,
+                    });
                     store.CachePhase = ScanPhase.NotScanned;
                     store.DevPhase = ScanPhase.NotScanned;
                     store.CachePhase = ScanPhase.Done;
                     store.DevPhase = ScanPhase.Done;
                     store.RefreshAutomaticCleanupEstimate();
                     var moved = new List<string>();
-                    FileDeleter.TestMoveDetailed = path => { moved.Add(path); Directory.Delete(path, true); return new RecycleBin.MoveResult(0, false, false); };
+                    CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096);
+                    CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
+                    CarefulRecycleAdapter.TestRecycleOperation = path =>
+                    {
+                        moved.Add(path);
+                        if (Directory.Exists(path)) Directory.Delete(path, true); else File.Delete(path);
+                        return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+                    };
                     emptyCalled = false;
                     var outcome = await store.CleanSafeToRecycleBinAsync(origin);
-                    FileDeleter.TestMoveDetailed = null;
-                    bool isolatedOk = outcome is { MovedCount: 1, Action: CleanAction.RecycleBin, RecycleBinEmptyRequested: false,
-                            RecycleBinEmptied: false } && moved.Count == 1 && !emptyCalled
-                        && outcome.MovedEstimatedBytes == 2048 && outcome.Volumes is not null;
+                    bool isolatedOk = outcome is { MovedCount: 2, Action: CleanAction.RecycleBin, RecycleBinEmptyRequested: false,
+                            RecycleBinEmptied: false, DeletedCount: 0 } && moved.Count == 2 && !emptyCalled
+                        && outcome.Failures.Count == 0 && outcome.MovedPaths.Contains(cacheFolder) && outcome.MovedPaths.Contains(devFolder)
+                        && outcome.MovedEstimatedBytes == 3072 && outcome.Volumes is not null;
                     check(isolatedOk, isolatedOk
-                        ? $"{origin} in {mode} mode is recycle-only with zero auto-empty"
-                        : $"{origin} in {mode} mode is recycle-only with zero auto-empty" +
-                          $" [outcome={(outcome is null ? "null" : $"{outcome.MovedCount}/{outcome.FreedBytes}/{outcome.MovedEstimatedBytes}/{outcome.Action}")};moved={moved.Count};empty={emptyCalled};canAuto={store.CanAutoCleanSafeItems};scanning={store.IsScanning};cleaning={store.IsCleaning};active={store.ActiveClean is not null};mode={store.Mode};rev={store.ModeRevision};phases={store.CachePhase}/{store.DevPhase}]");
+                        ? $"{origin} in {mode} mode routes app cache and dev cache through the careful recycle-only adapter"
+                        : $"{origin} in {mode} mode routes app cache and dev cache through the careful recycle-only adapter" +
+                          $" [outcome={(outcome is null ? "null" : $"{outcome.MovedCount}/{outcome.FreedBytes}/{outcome.MovedEstimatedBytes}/{outcome.Action}/{outcome.DeletedCount}")};moved={moved.Count};empty={emptyCalled};canAuto={store.CanAutoCleanSafeItems};scanning={store.IsScanning};cleaning={store.IsCleaning};active={store.ActiveClean is not null};mode={store.Mode};rev={store.ModeRevision};phases={store.CachePhase}/{store.DevPhase}]");
                 }
             }
             string homeFolder = Directory.CreateDirectory(Path.Combine(root.FullName, "home-origin")).FullName;
@@ -3211,6 +3308,7 @@ public sealed partial class MainWindow
             };
             CacheCatalog.TestEntries = [homeEntry];
             store.CacheItems.Clear();
+            store.DevItems.Clear();
             var homeItem = new CacheItem { Entry = homeEntry, Paths = [homeFolder], Bytes = 512, LastModified = DateTime.Now, IsSelected = true };
             store.CacheItems.Add(homeItem);
             store.CachePhase = ScanPhase.NotScanned;
@@ -3222,11 +3320,70 @@ public sealed partial class MainWindow
             check(await store.CleanSafeToRecycleBinAsync(CleanupOrigin.InteractiveCleanHome) is null
                 && homeMoved == 0 && store.CacheItems.Contains(homeItem),
                 "Home interactive origin does not use the recycle-only isolated entry point");
-            if (store.Mode != CleanupMode.Careful) store.TrySwitchMode(CleanupMode.Careful);
+
+            if (store.Mode != CleanupMode.Careful) check(store.TrySwitchMode(CleanupMode.Careful), "Fixture returns to Careful mode for gate refusals");
+            string refusalFolder = Directory.CreateDirectory(Path.Combine(root.FullName, "refusal-cache")).FullName;
+            File.WriteAllBytes(Path.Combine(refusalFolder, "cache.bin"), new byte[80_000]);
+            var refusalEntry = new CatalogEntry
+            {
+                Key = "fixture-isolated", Tag = "safe", Mode = "folder", Paths = [refusalFolder], DisplayNameEn = "Fixture"
+            };
+            CacheCatalog.TestEntries = [refusalEntry];
+            store.CacheItems.Clear();
+            store.DevItems.Clear();
+            store.CacheItems.Add(new CacheItem { Entry = refusalEntry, Paths = [refusalFolder], Bytes = 80_000, LastModified = DateTime.Now });
+            store.CachePhase = ScanPhase.Done;
+            store.DevPhase = ScanPhase.Done;
+            store.RefreshAutomaticCleanupEstimate();
+            int operations = 0;
+            CarefulRecycleAdapter.TestRecycleOperation = _ =>
+            {
+                Interlocked.Increment(ref operations);
+                return new CarefulRecycleResult(false, false, CarefulRecycleError.OperationFailed, unchecked((int)0x80004005), "unexpected");
+            };
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 1, 4096);
+            emptyCalled = false;
+            var disabled = await store.CleanSafeToRecycleBinAsync(CleanupOrigin.TrayQuickClean);
+            bool disabledOk = disabled is { MovedCount: 0, DeletedCount: 0 } && disabled.Failures.Count == 1
+                && !disabled.Failures[0].MayBePartial && operations == 0 && !emptyCalled
+                && Directory.Exists(refusalFolder) && File.Exists(Path.Combine(refusalFolder, "cache.bin"));
+            check(disabledOk, disabledOk
+                ? "A disabled Recycle Bin refuses a recycle-only entry with no permanent fallback or success count"
+                : "A disabled Recycle Bin refuses a recycle-only entry with no permanent fallback or success count" +
+                  $" [outcome={(disabled is null ? "null" : $"{disabled.MovedCount}/{disabled.Failures.Count}/{disabled.DeletedCount}")};ops={operations};mayPartial={(disabled is { Failures.Count: > 0 } ? disabled.Failures[0].MayBePartial : false)};exists={Directory.Exists(refusalFolder)};canAuto={store.CanAutoCleanSafeItems};items={store.CacheItems.Count};phases={store.CachePhase}/{store.DevPhase};cleaning={store.IsCleaning};scanning={store.IsScanning}]");
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 1);
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 2L * 1024 * 1024, 0);
+            var full = await store.CleanSafeToRecycleBinAsync(CleanupOrigin.TrayQuickClean);
+            bool fullOk = full is { MovedCount: 0, DeletedCount: 0 } && full.Failures.Count == 1
+                && !full.Failures[0].MayBePartial && operations == 0 && !emptyCalled
+                && Directory.Exists(refusalFolder) && File.Exists(Path.Combine(refusalFolder, "cache.bin"));
+            check(fullOk, fullOk
+                ? "A full Recycle Bin refuses a recycle-only entry with no permanent fallback or success count"
+                : "A full Recycle Bin refuses a recycle-only entry with no permanent fallback or success count" +
+                  $" [outcome={(full is null ? "null" : $"{full.MovedCount}/{full.Failures.Count}/{full.DeletedCount}")};ops={operations};exists={Directory.Exists(refusalFolder)};canAuto={store.CanAutoCleanSafeItems};items={store.CacheItems.Count};phases={store.CachePhase}/{store.DevPhase};cleaning={store.IsCleaning};scanning={store.IsScanning}]");
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096);
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
+            CarefulRecycleAdapter.TestRecycleOperation = _ =>
+                new CarefulRecycleResult(false, false, CarefulRecycleError.RecycleTargetNotInRecycleBin, unchecked((int)0x80004005),
+                    "The recycled item could not be verified in the Recycle Bin");
+            var unverified = await store.CleanSafeToRecycleBinAsync(CleanupOrigin.TrayQuickClean);
+            bool unverifiedOk = unverified is { MovedCount: 0, DeletedCount: 0 } && unverified.Failures.Count == 1
+                && unverified.Failures[0].MayBePartial && !emptyCalled
+                && Directory.Exists(refusalFolder) && File.Exists(Path.Combine(refusalFolder, "cache.bin"));
+            check(unverifiedOk, unverifiedOk
+                ? "A failed recycle verification is refused, recorded as a possibly partial failure and never counted as moved"
+                : "A failed recycle verification is refused, recorded as a possibly partial failure and never counted as moved" +
+                  $" [outcome={(unverified is null ? "null" : $"{unverified.MovedCount}/{unverified.Failures.Count}/{unverified.DeletedCount}")};mayPartial={(unverified is { Failures.Count: > 0 } ? unverified.Failures[0].MayBePartial : false)};exists={Directory.Exists(refusalFolder)};canAuto={store.CanAutoCleanSafeItems};items={store.CacheItems.Count};phases={store.CachePhase}/{store.DevPhase}]");
+            store.DismissCelebration();
+            store.LastCleanOutcome = null;
         }
         finally
         {
             FileDeleter.TestMoveDetailed = null;
+            CarefulRecycleAdapter.TestVolumePolicyProbe = originalVolumePolicy;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = originalUsage;
+            CarefulRecycleAdapter.TestRecycleOperation = originalOperation;
             RecycleBin.TestEmptyAsync = null;
             CacheCatalog.TestEntries = originalEntries;
             store.CacheItems.Clear();
@@ -3240,6 +3397,161 @@ public sealed partial class MainWindow
             store.RefreshAllFilteredViews();
             store.RefreshAutomaticCleanupEstimate();
             root.Delete(true);
+        }
+    }
+
+    private async Task VerifyUninstallVolumeAccountingAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var root = Directory.CreateTempSubdirectory("Purge-uninstall-volume-");
+        var originalCaches = store.CacheItems.ToArray();
+        var originalDev = store.DevItems.ToArray();
+        var originalApps = store.InstalledApps.ToArray();
+        var originalLeftovers = store.OrphanLeftovers.ToArray();
+        var originalCli = store.CliTools.ToArray();
+        var originalPhases = new[] { store.CachePhase, store.DevPhase, store.LargePhase, store.OneDrivePhase,
+            store.UninstallPhase, store.OptimizationPhase, store.EverythingElsePhase };
+        var originalHistory = store.History.Entries.ToList();
+        var originalSettings = AppData.Load<AppSettings>("settings.json");
+        var originalLastScan = store.LastScan;
+        var originalSkip = store.TestSkipScopeScan;
+        var priorOutcome = store.LastCleanOutcome;
+        var priorCelebration = store.ShowCelebration;
+        try
+        {
+            store.TestSkipScopeScan = true;
+            Loc.SetLanguage("zh");
+            for (int i = 0; i < 100 && (store.IsScanning || store.IsCleaning || store.ActiveClean is not null); i++)
+                await Task.Delay(25);
+            var plan = UninstallLeftoverRules.PlanCleanup([], [], []).Freeze();
+            var noPathApp = new InstalledAppItem
+            {
+                Key = "fixture-no-path", DisplayName = "Fixture no path", Publisher = "", DisplayVersion = "",
+                AppBytes = 1000, Leftovers = [], InstallLocation = null, UninstallString = null,
+            };
+            var pure = await store.UninstallAppsAndCleanAsync([noPathApp], plan, cleanLeftovers: false, preferUnattended: false);
+            var pureVolumes = pure?.Volumes?.ToList() ?? [];
+            var pureSummary = CleanAccounting.SummarizeMeasuredSpace([new HistoryEntry { Volumes = pureVolumes }]);
+            check(pureVolumes.Count == 1 && pureVolumes[0] is { RootPath: "Fixture no path", VolumeGuid: "", Delta: null }
+                && pureSummary is { HasMeasurement: false, IsComplete: false, MeasuredVolumes: 0, UnknownVolumes: 1 }
+                && CleanAccounting.MeasuredSpaceText(pureSummary).Contains("未能测量"),
+                "A pure no-install-location uninstall batch records an explicit unknown volume");
+            string? locatedRoot = Directory.CreateDirectory(Path.Combine(root.FullName, "installed")).FullName;
+            var locatedApp = new InstalledAppItem
+            {
+                Key = "fixture-located", DisplayName = "Fixture located", Publisher = "", DisplayVersion = "",
+                AppBytes = 2000, Leftovers = [], InstallLocation = locatedRoot, UninstallString = null,
+            };
+            var mixed = await store.UninstallAppsAndCleanAsync([locatedApp, noPathApp], plan, cleanLeftovers: false, preferUnattended: false);
+            var mixedVolumes = mixed?.Volumes?.ToList() ?? [];
+            var mixedSummary = CleanAccounting.SummarizeMeasuredSpace([new HistoryEntry { Volumes = mixedVolumes }]);
+            check(mixedVolumes.Count == 2 && mixedVolumes.Count(volume => volume.IsMeasured) == 1
+                && mixedVolumes.Count(volume => !volume.IsMeasured) == 1
+                && mixedVolumes.Any(volume => volume.RootPath == "Fixture no path" && volume.Delta is null)
+                && mixedSummary is { HasMeasurement: true, IsComplete: false, UnknownVolumes: 1, MeasuredVolumes: 1 }
+                && CleanAccounting.MeasuredSpaceText(mixedSummary).Contains("部分实测合计")
+                && CleanAccounting.MeasuredSpaceText(mixedSummary).Contains("1 个未测卷"),
+                "A mixed known and unknown install-location uninstall batch stays a partial measured total");
+            var recorded = store.History.Entries.FirstOrDefault(entry => entry.Trigger == "uninstall");
+            check(recorded is not null && recorded.Volumes.Any(volume => !volume.IsMeasured)
+                && CleanAccounting.SummarizeMeasuredSpace([recorded]) is { IsComplete: false, UnknownVolumes: 1 },
+                "Uninstall history keeps the unlocalized volume marker as partial");
+        }
+        finally
+        {
+            store.TestSkipScopeScan = originalSkip;
+            store.DismissCelebration();
+            store.LastCleanOutcome = priorOutcome;
+            store.ShowCelebration = priorCelebration;
+            store.History.Entries.Clear();
+            store.History.Entries.AddRange(originalHistory);
+            AppData.Save("history.json", store.History);
+            store.CacheItems.Clear();
+            foreach (var item in originalCaches) store.CacheItems.Add(item);
+            store.DevItems.Clear();
+            foreach (var item in originalDev) store.DevItems.Add(item);
+            store.InstalledApps.Clear();
+            foreach (var item in originalApps) store.InstalledApps.Add(item);
+            store.OrphanLeftovers.Clear();
+            foreach (var item in originalLeftovers) store.OrphanLeftovers.Add(item);
+            store.CliTools.Clear();
+            foreach (var item in originalCli) store.CliTools.Add(item);
+            store.CachePhase = ScanPhase.NotScanned; store.DevPhase = ScanPhase.NotScanned;
+            store.LargePhase = ScanPhase.NotScanned; store.OneDrivePhase = ScanPhase.NotScanned;
+            store.UninstallPhase = ScanPhase.NotScanned; store.OptimizationPhase = ScanPhase.NotScanned;
+            store.EverythingElsePhase = ScanPhase.NotScanned;
+            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
+            store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
+            store.EverythingElsePhase = originalPhases[6];
+            store.LastScan = originalLastScan;
+            AppData.Save("settings.json", originalSettings);
+            store.RefreshAllFilteredViews();
+            root.Delete(true);
+        }
+    }
+
+    private async Task VerifyThrowingListenerRecoveryAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var root = Directory.CreateTempSubdirectory("Purge-throwing-listener-");
+        var fixture = Path.Combine(root.FullName, "fixture.txt");
+        var originalOutcome = store.LastCleanOutcome;
+        var originalCelebration = store.ShowCelebration;
+        var originalHistory = store.History.Entries.ToList();
+        var originalMode = store.Mode;
+        int thrown = 0;
+        void ThrowOnStateChange(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(PurgeStore.IsCleaning) or nameof(PurgeStore.ActiveClean)
+                or nameof(PurgeStore.ScopeTitle) or nameof(PurgeStore.CleaningLabel))
+            {
+                thrown++;
+                throw new InvalidOperationException("fixture listener failure");
+            }
+        }
+        try
+        {
+            Loc.SetLanguage("zh");
+            for (int i = 0; i < 100 && (store.IsScanning || store.IsCleaning || store.ActiveClean is not null); i++)
+                await Task.Delay(25);
+            File.WriteAllText(fixture, "fixture");
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                if (string.Equals(path, fixture, StringComparison.OrdinalIgnoreCase)) File.Delete(path);
+                return new(0, false, false);
+            };
+            store.PropertyChanged += ThrowOnStateChange;
+            // A throwing listener during ActiveClean/IsCleaning notifications
+            // escapes RunCleanAsync, but the outer finally must still release
+            // IsCleaning, the refresh lock and ActiveClean so a mode switch works.
+            Exception? observed = null;
+            try { await store.CleanFixtureAsync(fixture); }
+            catch (Exception ex) { observed = ex; }
+            store.PropertyChanged -= ThrowOnStateChange;
+            bool reset = !store.IsCleaning && store.ActiveClean is null && !store.TestRefreshingAfterClean
+                && store.CleaningLabel == "";
+            bool switched = store.TrySwitchMode(CleanupMode.Safe) && store.Mode == CleanupMode.Safe;
+            bool switchedBack = store.TrySwitchMode(originalMode) && store.Mode == originalMode;
+            bool ok = observed is InvalidOperationException && thrown > 0 && reset && switched && switchedBack;
+            check(ok, ok
+                ? "A throwing PropertyChanged listener cannot leak the clean lock and mode switching recovers"
+                : "A throwing PropertyChanged listener cannot leak the clean lock and mode switching recovers" +
+                  $" [observed={observed?.GetType().Name};thrown={thrown};cleaning={store.IsCleaning};active={store.ActiveClean is not null};refreshing={store.TestRefreshingAfterClean};label={store.CleaningLabel};mode={store.Mode};switched={switched};back={switchedBack}]");
+        }
+        finally
+        {
+            store.PropertyChanged -= ThrowOnStateChange;
+            FileDeleter.TestMoveDetailed = null;
+            store.DismissCelebration();
+            store.LastCleanOutcome = originalOutcome;
+            store.ShowCelebration = originalCelebration;
+            store.History.Entries.Clear();
+            store.History.Entries.AddRange(originalHistory);
+            AppData.Save("history.json", store.History);
+            if (store.ActiveClean is not null) store.ActiveClean = null;
+            if (store.IsCleaning) { store.IsCleaning = false; store.CleaningLabel = ""; }
+            store.TestRefreshingAfterClean = false;
+            if (store.Mode != originalMode) store.TrySwitchMode(originalMode);
+            if (Directory.Exists(root.FullName)) root.Delete(true);
         }
     }
 
@@ -3408,42 +3720,158 @@ public sealed partial class MainWindow
         const uint WM_COMMAND = 0x0111;
         const int CMD_TRASH = 1004;
         var priorEmpty = RecycleBin.TestEmptyAsync;
+        var priorProbe = RecycleBin.TestVolumeProbe;
         var priorLanguage = Loc.CurrentLanguage;
         bool emptyCalled = false;
-        ContentDialog? confirmation = null;
+        var hWnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        ContentDialog? FindDialog(Func<ContentDialog, bool>? predicate = null) =>
+            VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)
+                .Select(popup => FindProbeDescendant<ContentDialog>(popup.Child))
+                .FirstOrDefault(dialog => dialog is not null && (predicate is null || predicate(dialog)));
+        int OpenDialogCount() => VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)
+            .Count(popup => FindProbeDescendant<ContentDialog>(popup.Child) is not null);
+        async Task<ContentDialog?> WaitDialog(Func<ContentDialog, bool>? predicate = null)
+        {
+            for (int i = 0; i < 80; i++)
+            {
+                var found = FindDialog(predicate);
+                if (found is not null) return found;
+                await Task.Delay(50);
+            }
+            return null;
+        }
         try
         {
             Loc.SetLanguage("zh");
+            var jumpTerm = Loc.T("Vider définitivement", "Permanently empty");
             RecycleBin.TestEmptyAsync = _ =>
             {
                 emptyCalled = true;
                 return Task.FromResult(new TrashActionResult(1, []));
             };
-            var hWnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            var probe = new VolumeSpaceProbe(@"\\?\Volume{fixture-first}\", 101, 1000);
+            RecycleBin.TestVolumeProbe = _ => probe;
+
+            // A tray click restores a hidden window and shows the shared,
+            // cancellation-first confirmation; a duplicate click brings the
+            // window forward and reuses the single open dialog.
+            AppWindow.Hide();
+            await Task.Delay(150);
             PostMessage(hWnd, WM_COMMAND, (IntPtr)CMD_TRASH, IntPtr.Zero);
-            for (int i = 0; i < 80 && confirmation is null; i++)
-            {
-                await Task.Delay(50);
-                confirmation = VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)
-                    .Select(popup => FindProbeDescendant<ContentDialog>(popup.Child))
-                    .FirstOrDefault(found => found is not null);
-            }
+            var confirmation = await WaitDialog();
+            bool restored = AppWindow.IsVisible && confirmation is not null;
+            PostMessage(hWnd, WM_COMMAND, (IntPtr)CMD_TRASH, IntPtr.Zero);
+            await Task.Delay(250);
             bool sharedConfirmation = confirmation is { DefaultButton: ContentDialogButton.Close }
                 && Equals(confirmation.CloseButtonText, Loc.T("Annuler", "Cancel"))
-                && Equals(confirmation.PrimaryButtonText, Loc.T("Vider définitivement", "Permanently empty"))
-                && !emptyCalled;
-            check(sharedConfirmation,
-                "Tray Empty Recycle Bin shows the shared cancellation-first confirmation without emptying");
+                && Equals(confirmation.PrimaryButtonText, jumpTerm)
+                && !emptyCalled && OpenDialogCount() == 1;
+            check(restored && sharedConfirmation,
+                "Tray Empty Recycle Bin restores the window, shows one confirmation and ignores duplicate clicks without emptying");
             confirmation?.Hide();
             await Task.Delay(250);
             check(!emptyCalled, "Cancelling the tray Recycle Bin confirmation never empties");
+
+            // Same drive letter swapped while the confirmation dialog is open:
+            // the snapshot was frozen when the dialog opened, so confirming must
+            // re-verify the volume identity and abort.
+            emptyCalled = false;
+            probe = new VolumeSpaceProbe(@"\\?\Volume{fixture-first}\", 101, 1000);
+            PostMessage(hWnd, WM_COMMAND, (IntPtr)CMD_TRASH, IntPtr.Zero);
+            confirmation = await WaitDialog();
+            probe = new VolumeSpaceProbe(@"\\?\Volume{fixture-second}\", 202, 2000);
+            var (swappedInvoked, swappedDetail) = confirmation is not null
+                ? await InvokeDialogButtonAsync(confirmation, jumpTerm) : (false, "no confirmation");
+            var resultDialog = await WaitDialog(dialog => Equals(dialog.CloseButtonText, "OK"));
+            bool swappedAborted = !emptyCalled && swappedInvoked
+                && resultDialog?.Content is TextBlock { Text: string swappedText } && swappedText.Contains("确认后发生变化");
+            check(swappedAborted,
+                "A same-drive-letter volume swap during confirmation aborts the empty and reports it" +
+                (swappedAborted ? "" : $" [invoked={swappedInvoked};detail={swappedDetail};empty={emptyCalled};result={(resultDialog?.Content as TextBlock)?.Text ?? "null"}]"));
+            resultDialog?.Hide();
+            await Task.Delay(250);
+
+            // Volume disappeared while the confirmation dialog is open.
+            emptyCalled = false;
+            probe = new VolumeSpaceProbe(@"\\?\Volume{fixture-first}\", 101, 1000);
+            PostMessage(hWnd, WM_COMMAND, (IntPtr)CMD_TRASH, IntPtr.Zero);
+            confirmation = await WaitDialog();
+            probe = default;
+            var (missingInvoked, missingDetail) = confirmation is not null
+                ? await InvokeDialogButtonAsync(confirmation, jumpTerm) : (false, "no confirmation");
+            resultDialog = await WaitDialog(dialog => Equals(dialog.CloseButtonText, "OK") && !ReferenceEquals(dialog, resultDialog));
+            bool missingAborted = !emptyCalled && missingInvoked
+                && resultDialog?.Content is TextBlock { Text: string missingText } && missingText.Contains("确认后发生变化");
+            check(missingAborted,
+                "A volume that disappears during confirmation aborts the empty and reports it" +
+                (missingAborted ? "" : $" [invoked={missingInvoked};detail={missingDetail};empty={emptyCalled};result={(resultDialog?.Content as TextBlock)?.Text ?? "null"}]"));
+            resultDialog?.Hide();
+            await Task.Delay(250);
+
+            // Another ContentDialog already occupies the XamlRoot: the tray
+            // confirmation must neither throw nor bypass confirmation.
+            emptyCalled = false;
+            var blocker = new ContentDialog
+            {
+                XamlRoot = RootGrid.XamlRoot, Title = "Fixture dialog",
+                Content = new TextBlock { Text = "Occupied" }, CloseButtonText = "OK",
+            };
+            var blockerTask = blocker.ShowAsync().AsTask();
+            await Task.Delay(250);
+            PostMessage(hWnd, WM_COMMAND, (IntPtr)CMD_TRASH, IntPtr.Zero);
+            await Task.Delay(400);
+            bool conflictHandled = !emptyCalled && !blockerTask.IsCompleted && OpenDialogCount() == 1;
+            blocker.Hide();
+            await blockerTask;
+            await Task.Delay(200);
+            check(conflictHandled,
+                "A tray confirmation neither throws nor bypasses confirmation while another dialog is open" +
+                (conflictHandled ? "" : $" [empty={emptyCalled};blocker={blockerTask.Status};dialogs={OpenDialogCount()}]"));
         }
         finally
         {
-            confirmation?.Hide();
+            FindDialog()?.Hide();
             RecycleBin.TestEmptyAsync = priorEmpty;
+            RecycleBin.TestVolumeProbe = priorProbe;
             Loc.SetLanguage(priorLanguage);
         }
+    }
+
+    private static async Task<(bool Invoked, string Detail)> InvokeDialogButtonAsync(ContentDialog dialog, string label)
+    {
+        for (int i = 0; i < 40; i++)
+        {
+            var buttons = ButtonsInOpenPopups(dialog.XamlRoot).ToList();
+            var button = buttons.FirstOrDefault(candidate => candidate.Name == "PrimaryButton")
+                ?? buttons.FirstOrDefault(candidate => Equals(candidate.Content, label)
+                    || Equals(candidate.Content?.ToString(), label));
+            if (button is not null)
+            {
+                var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(button);
+                if (peer.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)
+                    is Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider invoke)
+                {
+                    invoke.Invoke();
+                    return (true, $"{button.Name}:{button.Content}");
+                }
+            }
+            await Task.Delay(50);
+        }
+        return (false, string.Join("|", ButtonsInOpenPopups(dialog.XamlRoot).Select(candidate => $"{candidate.Name}:{candidate.Content}")));
+    }
+
+    private static IEnumerable<Button> ButtonsInOpenPopups(XamlRoot? root)
+    {
+        if (root is null) yield break;
+        static IEnumerable<Button> Walk(DependencyObject? parent)
+        {
+            if (parent is null) yield break;
+            if (parent is Button button) yield return button;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                foreach (var child in Walk(VisualTreeHelper.GetChild(parent, i))) yield return child;
+        }
+        foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(root))
+            foreach (var button in Walk(popup.Child)) yield return button;
     }
 
     private async Task VerifyRefreshDiskLiveSpaceAsync(PurgeStore store, Action<bool, string> check)

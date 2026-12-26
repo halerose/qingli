@@ -36,7 +36,7 @@ public sealed class VolumeSpaceSession
 
 public static class VolumeSpaceSampler
 {
-    private readonly record struct ResolvedVolumeRoot(string Root, bool Resolved);
+    private readonly record struct ResolvedVolumeRoot(string Root, bool Resolved, string UnknownKey = "");
 
     [DllImport("kernel32.dll", EntryPoint = "GetVolumePathNameW", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
     private static extern bool GetVolumePathName(
@@ -59,7 +59,8 @@ public static class VolumeSpaceSampler
 
     public static IReadOnlyList<string> ResolveRoots(IEnumerable<string>? targetPaths,
         Func<string, string?>? resolveMountPoint = null) =>
-        ResolveVolumeRoots(targetPaths, resolveMountPoint).Select(item => item.Root).ToList();
+        ResolveVolumeRoots(targetPaths, resolveMountPoint).Where(item => item.Resolved)
+            .Select(item => item.Root).ToList();
 
     private static IReadOnlyList<ResolvedVolumeRoot> ResolveVolumeRoots(IEnumerable<string>? targetPaths,
         Func<string, string?>? resolveMountPoint)
@@ -67,20 +68,46 @@ public static class VolumeSpaceSampler
         var roots = new List<ResolvedVolumeRoot>();
         if (targetPaths is null) return roots;
         var resolver = resolveMountPoint ?? ResolveMountPointPath;
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in targetPaths)
+        var resolvedSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unknownSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in targetPaths)
         {
-            if (string.IsNullOrWhiteSpace(path)) continue;
-            var normalized = NormalizeTargetPath(path);
-            if (normalized is null) continue;
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var trimmed = raw.Trim();
+            var normalized = NormalizeTargetPath(trimmed);
+            if (normalized is null)
+            {
+                // UNC, device and unparseable paths stay visible as explicit
+                // unknown volumes instead of disappearing from the measurement.
+                var unsupportedKey = "unsupported:" + trimmed;
+                if (unknownSeen.Add(unsupportedKey))
+                    roots.Add(new ResolvedVolumeRoot(trimmed, false, unsupportedKey));
+                continue;
+            }
             string? resolved = null;
             try { resolved = resolver(normalized); }
             catch { }
             var mount = NormalizeMountPoint(resolved);
-            bool resolvedOk = mount is not null;
-            mount ??= NormalizeRoot(Path.GetPathRoot(normalized));
-            if (mount is null || !seen.Add(mount)) continue;
-            roots.Add(new ResolvedVolumeRoot(mount, resolvedOk));
+            if (mount is not null)
+            {
+                if (resolvedSeen.Add(mount))
+                    roots.Add(new ResolvedVolumeRoot(mount, true, ""));
+                continue;
+            }
+            var fallback = NormalizeRoot(Path.GetPathRoot(normalized));
+            if (fallback is null)
+            {
+                var unsupportedKey = "unsupported:" + normalized;
+                if (unknownSeen.Add(unsupportedKey))
+                    roots.Add(new ResolvedVolumeRoot(normalized, false, unsupportedKey));
+                continue;
+            }
+            // A failed mount-point lookup falls back to the guessed drive root
+            // for probing, but keeps its own unknown key so it can never be
+            // swallowed by a successfully resolved root of the same letter.
+            var unresolvedKey = "unresolved:" + normalized;
+            if (unknownSeen.Add(unresolvedKey))
+                roots.Add(new ResolvedVolumeRoot(fallback, false, unresolvedKey));
         }
         return roots;
     }
@@ -90,6 +117,11 @@ public static class VolumeSpaceSampler
         try
         {
             var value = path.Trim();
+            if (value.StartsWith(@"\\?\", StringComparison.Ordinal) || value.StartsWith(@"\??\", StringComparison.Ordinal))
+            {
+                value = value[4..];
+                if (value.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)) return null;
+            }
             if (value.Length < 3 || !char.IsAsciiLetter(value[0]) || value[1] != ':' || value[2] is not ('\\' or '/'))
                 return null;
             return Path.GetFullPath(value);
@@ -114,6 +146,11 @@ public static class VolumeSpaceSampler
     {
         if (string.IsNullOrWhiteSpace(root)) return null;
         var value = root.Trim();
+        if (value.StartsWith(@"\\?\", StringComparison.Ordinal) || value.StartsWith(@"\??\", StringComparison.Ordinal))
+        {
+            value = value[4..];
+            if (value.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)) return null;
+        }
         if (value.Length == 2 && char.IsAsciiLetter(value[0]) && value[1] == ':') value += "\\";
         if (value.Length < 3 || !char.IsAsciiLetter(value[0]) || value[1] != ':' || value[2] is not ('\\' or '/'))
             return null;
@@ -133,8 +170,19 @@ public static class VolumeSpaceSampler
         if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(path)) return null;
         try
         {
-            var buffer = new StringBuilder(1024);
-            return GetVolumePathName(path, buffer, (uint)buffer.Capacity) ? buffer.ToString() : null;
+            // Long paths need the extended prefix for the Win32 call, and the
+            // mount-point buffer grows on demand instead of a fixed 1024 cap.
+            var isExtended = path.StartsWith(@"\\?\", StringComparison.Ordinal);
+            var callPath = isExtended || path.Length < 240 ? path : @"\\?\" + path;
+            var capacity = Math.Clamp(path.Length + 2, 1024, 32768);
+            while (capacity <= 32768)
+            {
+                var buffer = new StringBuilder(capacity);
+                if (GetVolumePathName(callPath, buffer, (uint)capacity)) return buffer.ToString();
+                if (capacity == 32768) break;
+                capacity = Math.Min(capacity * 2, 32768);
+            }
+            return null;
         }
         catch { return null; }
     }
@@ -173,23 +221,50 @@ public static class VolumeSpaceSampler
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var resolved in ResolveVolumeRoots(targetPaths, resolveMountPoint))
             {
-                var target = resolved.Resolved ? Freeze(resolved.Root, sampler) : FreezeUnresolved(resolved.Root, sampler);
-                if (!seen.Add(IdentityKey(target))) continue;
-                targets.Add(target);
+                if (resolved.Resolved)
+                {
+                    var target = Freeze(resolved.Root, sampler);
+                    if (!seen.Add(IdentityKey(target))) continue;
+                    targets.Add(target);
+                }
+                else
+                {
+                    var target = FreezeUnresolved(resolved.Root, sampler);
+                    // Unknown records live in their own key space so a guessed
+                    // drive root can never collide with a measured volume.
+                    if (!seen.Add("unknown:" + resolved.UnknownKey)) continue;
+                    targets.Add(target);
+                }
             }
         }
         catch { }
         return new VolumeSpaceSession(targets, sampler);
     }
 
-    public static long? ComputeDelta(VolumeSpaceTarget before, VolumeSpaceProbe after)
+    public static VolumeSpaceDelta UnlocatedVolume(string? label) =>
+        new(string.IsNullOrWhiteSpace(label) ? "?" : label.Trim(), "", 0, null, null);
+
+    public static bool CanLocateTargetVolume(string? path, Func<string, string?>? resolveMountPoint = null)
     {
-        if (string.IsNullOrEmpty(before.VolumeGuid) || string.IsNullOrWhiteSpace(after.VolumeGuid)) return null;
-        if (!string.Equals(before.VolumeGuid, after.VolumeGuid, StringComparison.OrdinalIgnoreCase)) return null;
-        if (before.SerialNumber != after.SerialNumber) return null;
-        if (before.BeforeFreeBytes is not long beforeBytes || after.AvailableFreeBytes is not long afterBytes) return null;
-        try { return checked(afterBytes - beforeBytes); }
-        catch (OverflowException) { return null; }
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var normalized = NormalizeTargetPath(path);
+        if (normalized is null) return false;
+        try
+        {
+            var mount = NormalizeMountPoint((resolveMountPoint ?? ResolveMountPointPath)(normalized));
+            return mount is not null;
+        }
+        catch { return false; }
+    }
+
+    public static IReadOnlyList<VolumeSpaceDelta> IncludeUnlocatedVolumes(
+        IReadOnlyList<VolumeSpaceDelta>? volumes, IEnumerable<string?>? labels)
+    {
+        var result = volumes is null ? new List<VolumeSpaceDelta>() : new List<VolumeSpaceDelta>(volumes);
+        if (labels is not null)
+            foreach (var label in labels)
+                result.Add(UnlocatedVolume(label));
+        return result;
     }
 
     public static VolumeSpaceDelta ToDelta(VolumeSpaceTarget before, VolumeSpaceProbe? after)

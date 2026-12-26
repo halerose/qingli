@@ -143,8 +143,6 @@ public sealed partial class CleanProgressFlyout : UserControl
             CleanStage.Cleaning => Loc.Format($"Nettoyage de {title}", $"Cleaning {title}"),
             CleanStage.WaitingForApps => Loc.T("Attente de la fermeture des applications", "Waiting for apps to close", "正在等待应用关闭"),
             CleanStage.EmptyingBin => Loc.T("Vidage de la Corbeille", "Emptying Recycle Bin", "正在清空回收站"),
-            CleanStage.Refreshing when state.BinResult == BinEmptyResult.Emptied => Loc.T("Corbeille vidée · Actualisation des résultats", "Recycle Bin emptied · Refreshing results", "回收站已清空 · 正在刷新结果"),
-            CleanStage.Refreshing when state.BinResult == BinEmptyResult.Incomplete => Loc.T("Corbeille non entièrement vidée · Actualisation des résultats", "Recycle Bin not fully emptied · Refreshing results", "回收站未能完全清空 · 正在刷新结果"),
             CleanStage.Refreshing => Loc.T("Actualisation des résultats", "Refreshing results", "正在刷新结果"),
             _ => Loc.T("Inventaire des cibles à nettoyer", "Inventorying cleanup targets", "正在盘点清理目标")
         };

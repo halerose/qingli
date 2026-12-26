@@ -86,7 +86,7 @@ public static class SystemIntegration
             .SelectMany(i => i.Paths.Select(path => (i.Title, path))).ToList();
         if (safeItems.Count == 0 && devPaths.Count == 0) return;
 
-        var plan = await FileDeleter.PlanAsync(safeItems, devPaths, scope, automatic: true);
+        var plan = await FileDeleter.PlanAsync(safeItems, devPaths, scope, automatic: true, carefulRecycle: true);
         VolumeSpaceSession? volumeSession = null;
         try { volumeSession = VolumeSpaceSampler.Begin(plan.Targets.Select(t => t.Path)); }
         catch { }
@@ -121,7 +121,7 @@ public static class SystemIntegration
                 RecycleBinEmptyRequested = outcome.RecycleBinEmptyRequested,
                 Moved = outcome.MovedPaths.ToList(),
                 Skipped = outcome.Failures.Select(CleanResultText.Detail).ToList(),
-                Failures = outcome.Failures.ToList(),
+                Failures = outcome.Failures.ToList(), MayBePartial = outcome.Failures.Any(f => f.MayBePartial),
                 Moves = outcome.Moves?.ToList() ?? [],
                 Action = outcome.Action,
                 MovedEstimatedBytes = outcome.MovedEstimatedBytes,

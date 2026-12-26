@@ -36,27 +36,5 @@ public sealed partial class HistoryEntry
     public string VolumeSummaryText => CleanAccounting.VolumeSpaceSummary(Volumes);
 
     [JsonIgnore]
-    public string SummaryText
-    {
-        get
-        {
-            var mode = Trigger switch
-            {
-                "safe" => Loc.T("Nettoyage rapide sécurisé", "Quick safe clean"),
-                "scheduled" => Loc.T("Nettoyage planifié", "Scheduled clean"),
-                "uninstall" => Loc.T("Désinstallation & nettoyage", "Uninstall & clean"),
-                "optimization" => Loc.T("Maintenance système", "System Maintenance"),
-                _ => Loc.T("Nettoyage manuel", "Manual clean")
-            };
-            if (Trigger == "optimization")
-                return Loc.T($"{ItemCount} tâche(s) de maintenance · {mode}",
-                    $"{ItemCount} maintenance task(s) · {mode}", $"{ItemCount} 项维护任务 · {mode}");
-            string movement = CleanAccounting.HistoryDisposition(Action, ItemCount, FreedBytes, MovedEstimatedBytes,
-                DeletedCount, DeletedLogicalBytes, UnknownCount, isMixedUninstall: Trigger == "uninstall",
-                hasPartialUncertainty: Failures.Any(failure => failure.MayBePartial));
-            string status = RecycleBinEmptied ? Loc.T(" · Corbeille vidée", " · Recycle Bin emptied", " · 回收站已清空")
-                : RecycleBinEmptyRequested ? Loc.T(" · Corbeille non entièrement vidée", " · Recycle Bin not completely emptied", " · 回收站未能完全清空") : "";
-            return $"{movement}{status} · {mode}";
-        }
-    }
+    public string SummaryText => CleanAccounting.HistorySummaryText(this);
 }

@@ -1,10 +1,8 @@
 namespace PurgeWin.Services;
 
 public enum CleanStage { Preparing, WaitingForApps, Cleaning, Measuring, Recycling, EmptyingBin, Refreshing, CheckingTemporary, Deleting }
-public enum BinEmptyResult { NotRequested, Emptied, Incomplete }
 
-public readonly record struct CleanProgressSnapshot(CleanStage Stage, string Title, int Processed, int Total, int CacheTarget = 0,
-    BinEmptyResult BinResult = BinEmptyResult.NotRequested);
+public readonly record struct CleanProgressSnapshot(CleanStage Stage, string Title, int Processed, int Total, int CacheTarget = 0);
 
 // One writer (the sequential cleanup) and one reader (the window's display timer).
 public sealed class CleanProgress(int total)

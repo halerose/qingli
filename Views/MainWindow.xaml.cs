@@ -131,7 +131,7 @@ public sealed partial class MainWindow : Window
         if (appWindow is not null)
         {
             _appWindow = appWindow;
-            _trayIcon = new TrayIconService(hWnd, appWindow, NavigateToTab, () => _ = ConfirmEmptyRecycleBinAsync());
+            _trayIcon = new TrayIconService(hWnd, appWindow, NavigateToTab, ConfirmEmptyRecycleBinAsync);
             appWindow.Closing += OnAppWindowClosing;
             Closed += (_, _) => _trayIcon?.Dispose();
 

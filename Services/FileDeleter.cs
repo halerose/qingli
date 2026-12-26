@@ -79,7 +79,7 @@ public static partial class FileDeleter
     private static TargetResult CleanCacheTarget(CacheItem item, FileSystemInfo target, PathScope? scope,
         ref long freed, List<string> moved, List<CleanFailure> failures, CleanProgress? run,
         CleanTargetIdentity? identity = null, bool checkIdentity = false, CancellationToken token = default,
-        bool automatic = false, string? temporaryRoot = null)
+        bool automatic = false, string? temporaryRoot = null, bool carefulRecycle = false)
     {
         if (scope?.CanDelete(target.FullName) == false)
         {
@@ -99,13 +99,15 @@ public static partial class FileDeleter
         }
         bool inspect = item.Entry.Key is "edge" or "user-temp" or "gpu-driver-cache" or "directx-shader-cache";
         return MoveOne(target, ref freed, moved, failures, run, identity, checkIdentity, token,
-            inspect ? item.Entry : null, checkEdge: automatic && AutomaticCleanupPolicy.IsEdge(item.Entry));
+            inspect ? item.Entry : null, checkEdge: automatic && AutomaticCleanupPolicy.IsEdge(item.Entry),
+            recycleEntry: item.Entry, carefulRecycle: carefulRecycle, scope: scope);
     }
 
     private static TargetResult CleanDirectTarget(string rawPath, PathScope? scope,
         IReadOnlyDictionary<string, string>? duplicateKeepers, IReadOnlySet<string>? gitWorktrees,
         ref long freed, List<string> moved, List<CleanFailure> failures, CleanProgress? run,
-        CleanTargetIdentity? identity = null, bool checkIdentity = false, CancellationToken token = default)
+        CleanTargetIdentity? identity = null, bool checkIdentity = false, CancellationToken token = default,
+        bool carefulRecycle = false)
     {
         string full;
         try { full = Path.GetFullPath(rawPath).TrimEnd('\\'); }
@@ -145,12 +147,28 @@ public static partial class FileDeleter
         }
 
         FileSystemInfo info = Directory.Exists(full) ? new DirectoryInfo(full) : new FileInfo(full);
-        return MoveOne(info, ref freed, moved, failures, run, identity, checkIdentity, token);
+        // Recycle-only entry points authorize direct targets through the same
+        // catalog/allowlist evaluation the careful adapter performs. Direct
+        // paths have no catalog entry, so a single-target entry describes it.
+        CatalogEntry? recycleEntry = null;
+        if (carefulRecycle)
+        {
+            recycleEntry = info is DirectoryInfo
+                ? new CatalogEntry { Key = "direct-path", Mode = "folder", Paths = [info.FullName] }
+                : new CatalogEntry
+                {
+                    Key = "direct-path", Mode = "contents", MinAgeHours = 0,
+                    Paths = [Path.GetDirectoryName(info.FullName) ?? info.FullName],
+                };
+        }
+        return MoveOne(info, ref freed, moved, failures, run, identity, checkIdentity, token,
+            recycleEntry: recycleEntry, carefulRecycle: carefulRecycle, scope: scope);
     }
 
     private static TargetResult MoveOne(FileSystemInfo target, ref long freed, List<string> moved, List<CleanFailure> failures, CleanProgress? run,
         CleanTargetIdentity? identity = null, bool checkIdentity = false, CancellationToken token = default,
-        CatalogEntry? inspectedCache = null, bool checkEdge = false)
+        CatalogEntry? inspectedCache = null, bool checkEdge = false, CatalogEntry? recycleEntry = null,
+        bool carefulRecycle = false, PathScope? scope = null)
     {
         try
         {
@@ -192,6 +210,30 @@ public static partial class FileDeleter
             {
                 failures.Add(new(target.FullName, Loc.T("Nettoyage arrêté : sélection de disque modifiée", "Cleanup stopped: disk selection changed", "清理已停止：磁盘范围发生变化")));
                 return TargetResult.Skipped;
+            }
+            if (carefulRecycle)
+            {
+                // Recycle-only entry points (tray, onboarding, scheduled) never fall
+                // back to a Shell move that could silently delete permanently. The
+                // adapter is fail-closed on disabled/full bins and verifies the item
+                // in the Recycle Bin; every refusal stays a recorded failure.
+                var carefulResult = CarefulRecycleAdapter.Recycle(target.FullName, recycleEntry, scope);
+                if (carefulResult.Success)
+                {
+                    freed += size;
+                    moved.Add(target.FullName);
+                    return TargetResult.Moved;
+                }
+                var uncertain = carefulResult.Recycled ||
+                    carefulResult.Error is CarefulRecycleError.OperationFailed
+                        or CarefulRecycleError.OperationAborted or CarefulRecycleError.NoDeleteObserved
+                        or CarefulRecycleError.PostDeleteFailed or CarefulRecycleError.RecycleTargetMissing
+                        or CarefulRecycleError.RecycleTargetNotInRecycleBin or CarefulRecycleError.ComFailure
+                        or CarefulRecycleError.PreDeleteTargetMismatch or CarefulRecycleError.PreDeleteRecycleFlagMissing;
+                failures.Add(new CleanFailure(target.FullName,
+                    carefulResult.Detail.Length > 0 ? carefulResult.Detail : $"Careful recycle failed ({carefulResult.Error})",
+                    CleanFailureKind.MoveError, MayBePartial: uncertain));
+                return TargetResult.Failed;
             }
 #if PURGE_UX_TEST
             if (TestMove is { } move && TestMoveDetailed is null)
@@ -346,14 +388,17 @@ public static partial class FileDeleter
 
     internal sealed record PlannedTarget(string Title, string Path, CacheItem? Cache, FileSystemInfo? Info,
         CleanTargetIdentity? Identity, string? TemporaryRoot = null, long? EstimatedBytes = null);
-    internal sealed record CleanPlan(IReadOnlyList<PlannedTarget> Targets, IReadOnlyList<CleanFailure> Failures, bool Automatic);
+    internal sealed record CleanPlan(IReadOnlyList<PlannedTarget> Targets, IReadOnlyList<CleanFailure> Failures,
+        bool Automatic, bool CarefulRecycle = false);
 
     internal static Task<CleanPlan> PlanAsync(List<CacheItem> caches, List<(string Title, string Path)> paths,
-        PathScope scope, CancellationToken token = default, bool automatic = false, TemporaryCleanupPlan? temporary = null) =>
-        Task.Run(() => CreatePlan(caches, paths, scope, token, automatic, temporary));
+        PathScope scope, CancellationToken token = default, bool automatic = false, TemporaryCleanupPlan? temporary = null,
+        bool carefulRecycle = false) =>
+        Task.Run(() => CreatePlan(caches, paths, scope, token, automatic, temporary, carefulRecycle));
 
     internal static CleanPlan CreatePlan(List<CacheItem> caches, List<(string Title, string Path)> paths, PathScope scope,
-        CancellationToken token = default, bool automatic = false, TemporaryCleanupPlan? temporary = null)
+        CancellationToken token = default, bool automatic = false, TemporaryCleanupPlan? temporary = null,
+        bool carefulRecycle = false)
     {
         var targets = new List<PlannedTarget>();
         var failures = new List<CleanFailure>();
@@ -413,7 +458,7 @@ public static partial class FileDeleter
             targets.Add(new(title, path, null, null, identity));
         }
         token.ThrowIfCancellationRequested();
-        return new(targets, failures, automatic);
+        return new(targets, failures, automatic, carefulRecycle);
     }
 
     internal static Task<CleanOutcome> ExecutePlanAsync(CleanPlan plan, PathScope scope, CleanProgress run,
@@ -445,8 +490,9 @@ public static partial class FileDeleter
                 int failureStart = failures.Count;
                 var result = target.Cache is not null && target.Info is not null
                     ? CleanCacheTarget(target.Cache, target.Info, scope, ref freed, moved, failures, run, target.Identity, true,
-                        token, plan.Automatic, target.TemporaryRoot)
-                    : CleanDirectTarget(target.Path, scope, duplicateKeepers, gitWorktrees, ref freed, moved, failures, run, target.Identity, true, token);
+                        token, plan.Automatic, target.TemporaryRoot, plan.CarefulRecycle)
+                    : CleanDirectTarget(target.Path, scope, duplicateKeepers, gitWorktrees, ref freed, moved, failures, run, target.Identity, true, token,
+                        plan.CarefulRecycle);
                 AnnotateFailures(failures, failureStart, target.Cache is not null ? CacheSource(target.Cache) : SourceForPath(target.Title, target.Path),
                     target.Cache?.Entry.Key, target.Cache is not null, result);
                 if (target.TemporaryRoot is not null)

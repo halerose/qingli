@@ -26,8 +26,6 @@ public static class AppData
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private static readonly object IoLock = new();
-    private const int MaxHistoryEntries = 100;
-    private const int MaxPathsPerHistoryEntry = 50;
 #if PURGE_UX_TEST
     internal static Action<string, long>? TestSaveObserver { get; set; }
 #endif
@@ -56,21 +54,7 @@ public static class AppData
             try
             {
                 if (value is HistoryLog log)
-                {
-                    if (log.Entries.Count > MaxHistoryEntries)
-                        log.Entries.RemoveRange(MaxHistoryEntries, log.Entries.Count - MaxHistoryEntries);
-                    foreach (var entry in log.Entries)
-                    {
-                        if (entry.Moved.Count > MaxPathsPerHistoryEntry)
-                            entry.Moved.RemoveRange(MaxPathsPerHistoryEntry, entry.Moved.Count - MaxPathsPerHistoryEntry);
-                        if (entry.Skipped.Count > MaxPathsPerHistoryEntry)
-                            entry.Skipped.RemoveRange(MaxPathsPerHistoryEntry, entry.Skipped.Count - MaxPathsPerHistoryEntry);
-                        if (entry.Failures.Count > MaxPathsPerHistoryEntry)
-                            entry.Failures.RemoveRange(MaxPathsPerHistoryEntry, entry.Failures.Count - MaxPathsPerHistoryEntry);
-                        if (entry.Moves.Count > MaxPathsPerHistoryEntry)
-                            entry.Moves.RemoveRange(MaxPathsPerHistoryEntry, entry.Moves.Count - MaxPathsPerHistoryEntry);
-                    }
-                }
+                    HistoryRetention.TrimForStorage(log);
                 var path = Path.Combine(Folder, name);
                 File.WriteAllText(tmp, JsonSerializer.Serialize(value, Json));
                 File.Move(tmp, path, overwrite: true);

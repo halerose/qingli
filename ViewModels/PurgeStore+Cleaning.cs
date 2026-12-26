@@ -127,19 +127,26 @@ public sealed partial class PurgeStore
         var selectedLargePaths = LargeFileItems.Where(i => i.IsSelected)
             .Select(i => i.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var run = new CleanProgress(0);
-        ActiveClean = run;
-        _isRefreshingAfterClean = true;
-        IsCleaning = true;
-        NotifyScope();
         CleanOutcome outcome;
         IReadOnlyList<VolumeSpaceDelta> volumes = [];
         bool cleaningReleased = false;
+        bool releasedNotified = false;
         try
         {
+            // Every state change and notification after taking the lock lives
+            // inside the outer try/finally: a throwing PropertyChanged listener
+            // must never leak the refresh lock, IsCleaning or ActiveClean.
+            ActiveClean = run;
+            _isRefreshingAfterClean = true;
+            IsCleaning = true;
+            NotifyScope();
             try
             {
+                // Tray, onboarding and scheduled cleanups are recycle-only: they
+                // go through the fail-closed CarefulRecycleAdapter, never a Shell
+                // move that could fall back to permanent deletion.
                 var plan = await FileDeleter.PlanAsync(caches, paths, scope, context.Token,
-                    automatic: trigger == "safe" || recycleOnly, temporary: temporary);
+                    automatic: trigger == "safe" || recycleOnly, temporary: temporary, carefulRecycle: recycleOnly);
                 VolumeSpaceSession? volumeSession = null;
                 try { volumeSession = VolumeSpaceSampler.Begin(plan.Targets.Select(t => t.Path)); }
                 catch { }
@@ -181,6 +188,7 @@ public sealed partial class PurgeStore
             IsCleaning = false;
             CleaningLabel = "";
             NotifyScope();
+            releasedNotified = true;
             run.SetStage(CleanStage.Refreshing);
             await RefreshAfterCleanAsync(context, caches, paths, outcome);
             if (CleanAccounting.HasMovement(outcome) || outcome.FreedBytes > 0 || outcome.Failures.Count > 0 || outcome.SkippedCount > 0)
@@ -189,15 +197,22 @@ public sealed partial class PurgeStore
         }
         finally
         {
-            if (!cleaningReleased)
-            {
-                IsCleaning = false;
-                CleaningLabel = "";
-                NotifyScope();
-            }
-            _isRefreshingAfterClean = false;
-            if (ReferenceEquals(ActiveClean, run)) ActiveClean = null;
+            ReleaseCleanState(run, cleaningReleased, releasedNotified);
         }
+    }
+
+    private void ReleaseCleanState(CleanProgress run, bool cleaningReleased, bool releasedNotified)
+    {
+        static void NotifySafely(Action action)
+        {
+            try { action(); }
+            catch (Exception) { }
+        }
+        NotifySafely(() => { if (IsCleaning) IsCleaning = false; });
+        NotifySafely(() => { if (CleaningLabel.Length > 0) CleaningLabel = ""; });
+        if (!cleaningReleased || !releasedNotified) NotifySafely(NotifyScope);
+        _isRefreshingAfterClean = false;
+        if (ReferenceEquals(ActiveClean, run)) NotifySafely(() => ActiveClean = null);
     }
 
     private async Task RefreshAfterCleanAsync(ScanContext context, List<CacheItem> caches,
@@ -283,7 +298,8 @@ public sealed partial class PurgeStore
             ItemCount = outcome.MovedCount, SkippedCount = outcome.SkippedCount, FailedCount = outcome.FailedCount,
             Moved = outcome.MovedPaths.ToList(),
             Skipped = outcome.Failures.Select(CleanResultText.Detail).ToList(),
-            Failures = outcome.Failures.ToList(), Moves = outcome.Moves?.ToList() ?? [],
+            Failures = outcome.Failures.ToList(), MayBePartial = outcome.Failures.Any(f => f.MayBePartial),
+            Moves = outcome.Moves?.ToList() ?? [],
             Retained = CleanResultText.SummarizeRetained(outcome.Failures).ToList(),
             Action = action, DeletedCount = outcome.DeletedCount, DeletedLogicalBytes = outcome.DeletedLogicalBytes,
             MovedEstimatedBytes = outcome.MovedEstimatedBytes > 0 ? outcome.MovedEstimatedBytes : outcome.FreedBytes,

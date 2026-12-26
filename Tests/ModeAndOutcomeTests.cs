@@ -17,7 +17,10 @@ internal static class ModeAndOutcomeTests
         {
             Loc.SetLanguage("zh");
             CheckSettingsAndHistory(check);
+            CheckHistoryPartialUncertainty(check);
             CheckVolumeSampler(check);
+            CheckUninstallVolumeAccounting(check);
+            CheckRecycleBinEmptyStampRecheck(check);
             CheckConfirmationGuard(check);
             CheckEntryPoints(check);
             CheckAccounting(check);
@@ -103,6 +106,162 @@ internal static class ModeAndOutcomeTests
             && restored.UnknownCount == 2 && restored.Cancelled && restored.SkippedCount == 1
             && restored.Volumes.Single() is { RootPath: @"C:\", VolumeGuid: @"\\?\Volume{test}\", SerialNumber: 42,
                 BeforeFreeBytes: 1000, AfterFreeBytes: 2500 } volume && volume.Delta == 1500 && volume.IsMeasured);
+    }
+
+    private static void CheckHistoryPartialUncertainty(Action<string, bool> check)
+    {
+        static HistoryEntry EntryWithPartialBeyondCap()
+        {
+            var failures = Enumerable.Range(0, HistoryRetention.MaxPathsPerEntry)
+                .Select(i => new CleanFailure($@"C:\fixture\ordinary-{i}", "error", CleanFailureKind.MoveError))
+                .Append(new CleanFailure(@"C:\fixture\partial-beyond-cap", "", CleanFailureKind.MoveError, MayBePartial: true))
+                .ToList();
+            return new HistoryEntry
+            {
+                Date = DateTime.Now, Trigger = "manual", ItemCount = 0, FreedBytes = 0, MovedEstimatedBytes = 0,
+                Action = CleanAction.RecycleBin, Failures = failures, SkippedCount = 0, FailedCount = failures.Count,
+            };
+        }
+
+        var log = new HistoryLog { Entries = [EntryWithPartialBeyondCap()] };
+        HistoryRetention.TrimForStorage(log);
+        var stored = log.Entries.Single();
+        var reloaded = JsonSerializer.Deserialize<HistoryLog>(JsonSerializer.Serialize(log))!.Entries.Single();
+        check("Saving a long failure list keeps MayBePartial after the 51st item is trimmed",
+            stored.Failures.Count == HistoryRetention.MaxPathsPerEntry && stored.MayBePartial
+            && stored.Failures.All(failure => !failure.MayBePartial)
+            && reloaded.Failures.Count == HistoryRetention.MaxPathsPerEntry && reloaded.MayBePartial
+            && reloaded.HasPartialUncertainty);
+
+        string zhSummary = CleanAccounting.HistorySummaryText(reloaded);
+        check("Chinese reloaded history keeps the partial-move wording after truncation",
+            zhSummary.Contains("已确认移入回收站 0 项") && zhSummary.Contains("部分内容可能已移入回收站")
+            && !zhSummary.Contains("没有项目移入回收站"));
+        Loc.SetLanguage("en");
+        string enSummary = CleanAccounting.HistorySummaryText(reloaded);
+        check("English reloaded history keeps the partial-move wording after truncation",
+            enSummary.Contains("Confirmed 0 item(s) moved to the Recycle Bin")
+            && enSummary.Contains("may have been moved") && !enSummary.Contains("No items moved")
+            && !HasCjk(enSummary));
+        Loc.SetLanguage("fr");
+        string frSummary = CleanAccounting.HistorySummaryText(reloaded);
+        check("French reloaded history keeps the partial-move wording after truncation",
+            frSummary.Contains("0 élément(s) confirmé(s) déplacé(s) vers la Corbeille")
+            && frSummary.Contains("peut-être été déplacée") && !frSummary.Contains("Aucun élément déplacé")
+            && !HasCjk(frSummary));
+        Loc.SetLanguage("zh");
+
+        // Older history files have no persisted MayBePartial flag: keep the
+        // fallback to the per-failure flag so their wording stays correct.
+        var node = JsonNode.Parse(JsonSerializer.Serialize(new HistoryLog { Entries = [EntryWithPartialBeyondCap()] }))!.AsObject();
+        node["Entries"]![0]!.AsObject().Remove("MayBePartial");
+        var legacy = JsonSerializer.Deserialize<HistoryLog>(node.ToJsonString())!.Entries.Single();
+        check("Legacy history without the persisted flag falls back to MayBePartial failures",
+            !legacy.MayBePartial && legacy.HasPartialUncertainty
+            && CleanAccounting.HistorySummaryText(legacy).Contains("已确认移入回收站 0 项")
+            && !CleanAccounting.HistorySummaryText(legacy).Contains("没有项目移入回收站"));
+    }
+
+    private static void CheckUninstallVolumeAccounting(Action<string, bool> check)
+    {
+        var measured = new VolumeSpaceDelta(@"C:\", @"\\?\Volume{apps}\", 77, 1000, 3000);
+        var onlyNoPath = VolumeSpaceSampler.IncludeUnlocatedVolumes([], ["Opera"]);
+        var onlySummary = CleanAccounting.SummarizeMeasuredSpace(
+            [new HistoryEntry { Volumes = onlyNoPath.ToList() }]);
+        check("An uninstall batch without an install location records an explicit unknown volume",
+            onlyNoPath.Count == 1 && onlyNoPath[0] is { VolumeGuid: "", Delta: null, RootPath: "Opera" }
+            && onlySummary is { HasMeasurement: false, IsComplete: false, MeasuredVolumes: 0, UnknownVolumes: 1 }
+            && CleanAccounting.MeasuredSpaceText(onlySummary).Contains("未能测量"));
+
+        var mixed = VolumeSpaceSampler.IncludeUnlocatedVolumes([measured], ["Opera"]);
+        var mixedSummary = CleanAccounting.SummarizeMeasuredSpace(
+            [new HistoryEntry { Volumes = mixed.ToList() }]);
+        string mixedZh = CleanAccounting.MeasuredSpaceText(mixedSummary);
+        check("A mixed known and unknown uninstall batch stays a partial measured total",
+            mixed.Count == 2 && mixed.Count(volume => volume.IsMeasured) == 1 && mixed.Count(volume => !volume.IsMeasured) == 1
+            && mixedSummary is { HasMeasurement: true, IsComplete: false, Delta: 2000, MeasuredVolumes: 1, UnknownVolumes: 1 }
+            && mixedZh.Contains("部分实测合计") && mixedZh.Contains("1 个未测卷")
+            && CleanAccounting.VolumeSpaceSummary(mixed).Contains("Opera") && CleanAccounting.VolumeSpaceSummary(mixed).Contains("未能测量"));
+
+        Loc.SetLanguage("en");
+        check("English marks the unknown uninstall volume",
+            CleanAccounting.MeasuredSpaceText(mixedSummary).Contains("1 unmeasured volume(s)")
+            && CleanAccounting.VolumeSpaceSummary(mixed).Contains("Opera")
+            && CleanAccounting.VolumeSpaceSummary(mixed).Contains("not measured"));
+        Loc.SetLanguage("fr");
+        check("French marks the unknown uninstall volume",
+            CleanAccounting.MeasuredSpaceText(mixedSummary).Contains("1 volume(s) non mesuré(s)")
+            && CleanAccounting.VolumeSpaceSummary(mixed).Contains("Opera")
+            && CleanAccounting.VolumeSpaceSummary(mixed).Contains("non mesurée"));
+        Loc.SetLanguage("zh");
+        check("Install-location detection rejects empty, UNC and unresolvable paths",
+            !VolumeSpaceSampler.CanLocateTargetVolume(null)
+            && !VolumeSpaceSampler.CanLocateTargetVolume("  ")
+            && !VolumeSpaceSampler.CanLocateTargetVolume(@"\\server\share\app")
+            && !VolumeSpaceSampler.CanLocateTargetVolume(@"C:\Apps\Opera", _ => null)
+            && VolumeSpaceSampler.CanLocateTargetVolume(@"C:\Apps\Opera", _ => @"C:\"));
+    }
+
+    private static void CheckRecycleBinEmptyStampRecheck(Action<string, bool> check)
+    {
+        var stampA = new RecycleBinVolumeStamp(@"E:\", @"\\?\Volume{a}\", 111, "Alpha");
+        var stampB = new RecycleBinVolumeStamp(@"E:\", @"\\?\Volume{b}\", 222, "Beta");
+        RecycleBinVolumeStamp? current = stampA;
+        RecycleBinVolumeStamp? Capture(string root) => current;
+        var empties = new List<string>();
+        long? Size(string root) => 100;
+        int Empty(string root) { empties.Add(root); return 0; }
+
+        var matched = RecycleBin.EmptyCore([@"E:\"], Size, Empty, [stampA], Capture);
+        check("Emptying proceeds only when the frozen volume GUID and serial still match",
+            matched.Requested == 1 && matched.Failures.Count == 0 && empties.SequenceEqual([@"E:\"]));
+
+        empties.Clear();
+        current = stampB;
+        var swapped = RecycleBin.EmptyCore([@"E:\"], Size, Empty, [stampA], Capture);
+        check("A reused drive letter with another volume identity aborts the empty",
+            swapped.Requested == 0 && swapped.Failures.Count == 1 && empties.Count == 0);
+
+        empties.Clear();
+        current = null;
+        var missing = RecycleBin.EmptyCore([@"E:\"], Size, Empty, [stampA], Capture);
+        check("A disappeared volume aborts the empty",
+            missing.Requested == 0 && missing.Failures.Count == 1 && empties.Count == 0);
+
+        empties.Clear();
+        current = new RecycleBinVolumeStamp(@"E:\", @"\\?\Volume{a}\", 999, "Alpha");
+        var serialChanged = RecycleBin.EmptyCore([@"E:\"], Size, Empty, [stampA], Capture);
+        check("A changed serial number alone aborts the empty",
+            serialChanged.Requested == 0 && serialChanged.Failures.Count == 1 && empties.Count == 0);
+
+        empties.Clear();
+        current = stampA;
+        var noIdentity = new RecycleBinVolumeStamp(@"E:\", "", 0, "Alpha");
+        var unidentified = RecycleBin.EmptyCore([@"E:\"], Size, Empty, [noIdentity], Capture);
+        check("A frozen volume without identity is refused before emptying",
+            unidentified.Requested == 0 && unidentified.Failures.Count == 1 && empties.Count == 0);
+
+        empties.Clear();
+        var missingStamp = RecycleBin.EmptyCore([@"E:\", @"D:\"], Size, Empty, [stampA], Capture);
+        check("Every requested root needs its own frozen confirmation before any empty",
+            missingStamp.Requested == 0 && missingStamp.Failures.Count == 1 && empties.Count == 0);
+
+        current = stampB;
+        check("VerifyVolumeStamps reports mismatched and unidentified stamps",
+            RecycleBin.VerifyVolumeStamps([stampA], Capture).Count == 1
+            && RecycleBin.VerifyVolumeStamps([stampA], _ => stampA).Count == 0
+            && RecycleBin.VerifyVolumeStamps([new RecycleBinVolumeStamp(@"E:\", "", 0, "")], _ => stampA).Count == 1);
+        var captured = RecycleBin.CaptureVolumeStamp(@"E:\", _ => new VolumeSpaceProbe(@"\\?\Volume{probe}\", 42, 1000));
+        check("CaptureVolumeStamp freezes GUID and serial from the volume probe",
+            captured is { RootPath: @"E:\", VolumeGuid: @"\\?\Volume{probe}\", SerialNumber: 42, HasIdentity: true });
+        Loc.SetLanguage("en");
+        string enSwapped = RecycleBin.EmptyCore([@"E:\"], Size, Empty, [stampA], Capture).Failures.Single();
+        Loc.SetLanguage("fr");
+        string frSwapped = RecycleBin.EmptyCore([@"E:\"], Size, Empty, [stampA], Capture).Failures.Single();
+        Loc.SetLanguage("zh");
+        check("Volume-change abort messages are localized in English and French",
+            enSwapped.Contains("volume changed since confirmation") && !HasCjk(enSwapped)
+            && frSwapped.Contains("volume changé depuis la confirmation") && !HasCjk(frSwapped));
     }
 
     private static void CheckVolumeSampler(Action<string, bool> check)
@@ -213,6 +372,78 @@ internal static class ModeAndOutcomeTests
             unresolved.Targets.Count == 1 && unresolved.Targets[0].RootPath == @"C:\"
             && unresolved.Targets[0].VolumeGuid is null && unresolved.Targets[0].SerialNumber == 0
             && unresolvedDelta.Delta is null && !unresolvedDelta.IsMeasured);
+
+        VolumeSpaceProbe ParentProbe(string _) => new(@"\\?\Volume{parent}\", 9, 5000);
+        Func<string, string?> resolvedOnly = path =>
+            path.StartsWith(@"C:\resolved", StringComparison.OrdinalIgnoreCase) ? @"C:\" : null;
+        var resolvedFirst = VolumeSpaceSampler.Begin([@"C:\resolved\path", @"C:\unresolved\path"], ParentProbe, resolvedOnly);
+        var unknownFirst = VolumeSpaceSampler.Begin([@"C:\unresolved\path", @"C:\resolved\path"], ParentProbe, resolvedOnly);
+        var resolvedFirstDeltas = resolvedFirst.Complete();
+        var unknownFirstDeltas = unknownFirst.Complete();
+        var resolvedFirstSummary = CleanAccounting.SummarizeMeasuredSpace(
+            [new HistoryEntry { Volumes = resolvedFirstDeltas.ToList() }]);
+        var unknownFirstSummary = CleanAccounting.SummarizeMeasuredSpace(
+            [new HistoryEntry { Volumes = unknownFirstDeltas.ToList() }]);
+        check("Resolved and unresolved targets in either order keep a measured volume plus an unknown marker",
+            resolvedFirst.Targets.Count == 2 && unknownFirst.Targets.Count == 2
+            && resolvedFirst.Targets.Count(target => target.VolumeGuid is not null) == 1
+            && resolvedFirst.Targets.Count(target => target.VolumeGuid is null) == 1
+            && unknownFirst.Targets.Count(target => target.VolumeGuid is not null) == 1
+            && unknownFirst.Targets.Count(target => target.VolumeGuid is null) == 1
+            && resolvedFirstDeltas.Count(volume => volume.IsMeasured) == 1
+            && resolvedFirstDeltas.Count(volume => !volume.IsMeasured) == 1
+            && unknownFirstDeltas.Count(volume => volume.IsMeasured) == 1
+            && unknownFirstDeltas.Count(volume => !volume.IsMeasured) == 1
+            && resolvedFirstSummary is { HasMeasurement: true, IsComplete: false, MeasuredVolumes: 1, UnknownVolumes: 1 }
+            && unknownFirstSummary is { HasMeasurement: true, IsComplete: false, MeasuredVolumes: 1, UnknownVolumes: 1 });
+        check("Successfully resolved roots are still deduplicated across duplicate targets",
+            VolumeSpaceSampler.Begin([@"C:\resolved\one", @"C:\resolved\two"], ParentProbe, _ => @"C:\")
+                .Targets.Count == 1);
+
+        var extended = VolumeSpaceSampler.Begin([@"\\?\C:\extended\path"], ParentProbe, _ => @"C:\");
+        check("Extended \\\\?\\ drive paths are normalized and measured as their volume",
+            extended.Targets.Count == 1 && extended.Targets[0].RootPath == @"C:\"
+            && extended.Targets[0].VolumeGuid == @"\\?\Volume{parent}\");
+
+        var unsupported = VolumeSpaceSampler.Begin(
+            [@"\\server\share\folder", @"\\?\UNC\server\share\folder", @"\\.\pipe\fixture"], ParentProbe, _ => @"C:\");
+        var unsupportedDeltas = unsupported.Complete();
+        check("UNC, extended UNC and device paths produce explicit unknown volume records",
+            unsupported.Targets.Count == 3 && unsupported.Targets.All(target => target.VolumeGuid is null)
+            && unsupportedDeltas.Count == 3 && unsupportedDeltas.All(delta => !delta.IsMeasured)
+            && unsupported.Targets.Any(target => target.RootPath == @"\\server\share\folder")
+            && unsupported.Targets.Any(target => target.RootPath == @"\\?\UNC\server\share\folder")
+            && unsupported.Targets.Any(target => target.RootPath == @"\\.\pipe\fixture")
+            && CleanAccounting.SummarizeMeasuredSpace([new HistoryEntry { Volumes = unsupportedDeltas.ToList() }])
+                is { HasMeasurement: false, IsComplete: false, UnknownVolumes: 3 });
+
+        var normalizationFailure = VolumeSpaceSampler.Begin(["C:\\bad\0path"], ParentProbe, _ => @"C:\");
+        check("A normalization failure is recorded as an explicit unknown volume instead of skipped",
+            normalizationFailure.Targets.Count == 1 && normalizationFailure.Targets[0].VolumeGuid is null
+            && !normalizationFailure.Complete().Single().IsMeasured);
+
+        var longRoot = Path.Combine(Path.GetTempPath(), "Purge-long-volume-" + Guid.NewGuid().ToString("N"));
+        var longPath = longRoot;
+        for (int i = 0; i < 8; i++) longPath = Path.Combine(longPath, new string('a', 180) + i);
+        try
+        {
+            Directory.CreateDirectory(@"\\?\" + longPath);
+            var longMount = VolumeSpaceSampler.ResolveMountPointPath(longPath);
+            var expectedMount = VolumeSpaceSampler.NormalizeRoot(Path.GetPathRoot(Path.GetTempPath()));
+            check("GetVolumePathName grows its buffer for paths longer than 1024 characters",
+                longPath.Length > 1024 && VolumeSpaceSampler.NormalizeMountPoint(longMount) == expectedMount);
+            var longSession = VolumeSpaceSampler.Begin([longPath]);
+            var longDeltas = longSession.Complete();
+            bool described = longDeltas.Count == 1 && (longDeltas[0].IsMeasured
+                ? longDeltas[0].VolumeGuid.Length > 0
+                : longDeltas[0].VolumeGuid.Length == 0 && longDeltas[0].Delta is null);
+            check("A long target path is never skipped and is measured or explicitly unknown",
+                longSession.Targets.Count == 1 && described);
+        }
+        finally
+        {
+            try { Directory.Delete(@"\\?\" + longRoot, recursive: true); } catch { }
+        }
     }
 
     private static void CheckConfirmationGuard(Action<string, bool> check)

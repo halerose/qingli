@@ -63,7 +63,11 @@ public sealed partial class CelebrationOverlay : UserControl
         TxtDisposition.Visibility = TxtDisposition.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TxtVolumeSpace.Text = CleanAccounting.VolumeSpaceSummary(outcome.Volumes);
         bool hasMeasuredVolume = outcome.Volumes is { Count: > 0 } && outcome.Volumes.Any(volume => volume.IsMeasured);
-        TxtVolumeSpace.Visibility = hasMovement || hasMeasuredVolume ? Visibility.Visible : Visibility.Collapsed;
+        // Zero confirmed moves behind a possible partial move still needs the
+        // explicit "not measured / unknown" volume line instead of hiding it.
+        bool hasPartialUncertainty = CleanAccounting.HasPartialUncertainty(outcome);
+        TxtVolumeSpace.Visibility = hasMovement || hasMeasuredVolume || hasPartialUncertainty
+            ? Visibility.Visible : Visibility.Collapsed;
         TxtFailureSummary.Text = CleanResultText.Summary(outcome.Failures, skipped, failed);
         TxtFailureSummary.Visibility = TxtFailureSummary.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var retained = CleanResultText.SummarizeRetained(outcome.Failures).ToList();

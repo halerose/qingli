@@ -28,7 +28,7 @@ public static class CleanAccounting
     public static bool HasMovement(CleanOutcome outcome) =>
         outcome.Action == CleanAction.PermanentDelete ? outcome.DeletedCount > 0 : outcome.MovedCount > 0;
 
-    private static bool HasPartialUncertainty(CleanOutcome outcome) =>
+    internal static bool HasPartialUncertainty(CleanOutcome outcome) =>
         outcome.Failures.Any(failure => failure.MayBePartial);
 
     public static string DispositionSummary(CleanOutcome outcome) => MovementSummary(
@@ -44,6 +44,27 @@ public static class CleanAccounting
         long movedBytes = movedEstimatedBytes > 0 ? movedEstimatedBytes : freedBytes;
         return MovementSummary(action, itemCount, movedBytes, deletedCount, deletedLogicalBytes,
             unknownCount, isMaintenance: false, isMixedUninstall, hasPartialUncertainty);
+    }
+
+    public static string HistorySummaryText(HistoryEntry entry)
+    {
+        var mode = entry.Trigger switch
+        {
+            "safe" => Loc.T("Nettoyage rapide sécurisé", "Quick safe clean"),
+            "scheduled" => Loc.T("Nettoyage planifié", "Scheduled clean"),
+            "uninstall" => Loc.T("Désinstallation & nettoyage", "Uninstall & clean"),
+            "optimization" => Loc.T("Maintenance système", "System Maintenance"),
+            _ => Loc.T("Nettoyage manuel", "Manual clean")
+        };
+        if (entry.Trigger == "optimization")
+            return Loc.T($"{entry.ItemCount} tâche(s) de maintenance · {mode}",
+                $"{entry.ItemCount} maintenance task(s) · {mode}", $"{entry.ItemCount} 项维护任务 · {mode}");
+        string movement = HistoryDisposition(entry.Action, entry.ItemCount, entry.FreedBytes, entry.MovedEstimatedBytes,
+            entry.DeletedCount, entry.DeletedLogicalBytes, entry.UnknownCount, isMixedUninstall: entry.Trigger == "uninstall",
+            hasPartialUncertainty: entry.HasPartialUncertainty);
+        string status = entry.RecycleBinEmptied ? Loc.T(" · Corbeille vidée", " · Recycle Bin emptied", " · 回收站已清空")
+            : entry.RecycleBinEmptyRequested ? Loc.T(" · Corbeille non entièrement vidée", " · Recycle Bin not completely emptied", " · 回收站未能完全清空") : "";
+        return $"{movement}{status} · {mode}";
     }
 
     public static string MovementSummary(
