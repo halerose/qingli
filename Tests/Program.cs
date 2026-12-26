@@ -244,6 +244,7 @@ Check("Installer waits for parent and requests relaunch", plan.ArgumentList.Cont
 Check("Update never reboots Windows or force-closes applications", plan.ArgumentList.Contains("/NORESTART") && plan.ArgumentList.Contains("/NOCLOSEAPPLICATIONS"));
 await ScopeTests.Run(Check);
 CacheLayerTests.Run(Check);
+PermanentPolicyTests.Run(Check);
 LocalizationTests.Run(Check);
 ReleaseChannelTests.Run(Check);
 LiquidEasingTests.Run(Check);

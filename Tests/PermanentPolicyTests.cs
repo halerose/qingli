@@ -1,0 +1,836 @@
+using PurgeWin.Models;
+using PurgeWin.Services;
+
+internal static class PermanentPolicyTests
+{
+    private static readonly PathScope DefaultScope = new(["C:\\"], []);
+
+    public static void Run(Action<string, bool> check)
+    {
+        var catalog = LoadCatalog();
+        var byKey = catalog.ToDictionary(entry => entry.Key, StringComparer.Ordinal);
+        var rules = PermanentPolicy.CacheRules.ToDictionary(rule => rule.Id, StringComparer.Ordinal);
+        var devSpecs = DevCatalogRules.GlobalCaches.ToDictionary(spec => spec.Id, StringComparer.Ordinal);
+        var devRules = PermanentPolicy.DevRules.ToDictionary(rule => rule.Id, StringComparer.Ordinal);
+
+        CheckAllowlistShape(check, catalog, rules, devSpecs, devRules);
+        CheckCatalogEntries(check, catalog, rules);
+        CheckCacheForgeries(check, byKey, rules);
+        CheckOriginsAndModes(check, byKey, rules, devSpecs);
+        CheckEdge(check, byKey, rules);
+        CheckConditionalSubpaths(check, byKey, rules, devSpecs, devRules);
+        CheckDevRules(check, devSpecs, devRules);
+        CheckDevForbidden(check, devSpecs);
+        CheckCatalogDriftAndDuplicates(check, catalog, byKey, rules);
+        CheckApprovedPlan(check, byKey, rules, devSpecs);
+    }
+
+    private static void CheckAllowlistShape(
+        Action<string, bool> check, IReadOnlyList<CatalogEntry> catalog,
+        IReadOnlyDictionary<string, PermanentRule> rules,
+        IReadOnlyDictionary<string, DevGlobalCacheRule> devSpecs,
+        IReadOnlyDictionary<string, PermanentRule> devRules)
+    {
+        string[] ordinary =
+        [
+            "chrome", "brave", "opera", "vivaldi", "arc", "zen", "firefox", "discord", "teams", "notion", "figma",
+            "steam-htmlcache", "adobe-media-cache-files", "adobe-camera-raw", "capcut", "canva", "epic-games",
+            "battlenet", "postman", "insomnia",
+        ];
+        string[] conditional = ["slack", "zoom", "edge"];
+        string[] forbidden =
+        [
+            "user-temp", "windows-temp", "windows-update-download", "inet-cache", "crash-dumps", "wer-reports",
+            "directx-shader-cache", "gpu-driver-cache", "spotify", "davinci-resolve", "ubisoft", "telegram-temp",
+            "electron-updaters",
+        ];
+
+        var catalogKeys = new HashSet<string>(catalog.Select(entry => entry.Key), StringComparer.Ordinal);
+        check("Shipped catalog contains all 36 unique entries", catalog.Count == 36 && catalogKeys.Count == 36);
+        check("Compiled cache allowlist contains the 20 ordinary and 3 conditional entries",
+            rules.Count == 23 && ordinary.All(rules.ContainsKey) && conditional.All(rules.ContainsKey));
+        check("Compiled cache allowlist excludes every forbidden safe, manual and medium entry",
+            forbidden.All(id => !rules.ContainsKey(id)));
+        check("Every shipped catalog key is either allowlisted or explicitly forbidden",
+            catalogKeys.SetEquals(ordinary.Concat(conditional).Concat(forbidden))
+            && !ordinary.Concat(conditional).Any(forbidden.Contains));
+        check("Cache rules lock app-cache source, folder mode and section",
+            rules.Values.All(rule => rule.Source == PermanentSource.CacheCatalog
+                && rule.Section == PermanentSection.AppCaches && rule.RawMode == "folder"
+                && rule.Templates.Length > 0));
+        check("Cache rule templates use only environment roots and single-component wildcards",
+            rules.Values.All(rule => rule.Templates.Concat(rule.ExcludedTemplates)
+                .All(template => IsLockedTemplate(template) && !template.Contains("**", StringComparison.Ordinal))));
+        check("Only edge requires idle state and only slack and zoom carry explicit exclusions",
+            rules.Values.Count(rule => rule.RequiresEdgeIdle) == 1 && rules["edge"].RequiresEdgeIdle
+            && rules["slack"].ExcludedTemplates.SequenceEqual(new[] { "%APPDATA%\\Slack\\Service Worker\\CacheStorage" })
+            && rules["zoom"].ExcludedTemplates.SequenceEqual(new[] { "%APPDATA%\\Zoom\\logs" })
+            && rules.Values.Where(rule => rule.Id is not "slack" and not "zoom")
+                .All(rule => rule.ExcludedTemplates.IsEmpty));
+
+        string[] expectedDevIds =
+        [
+            "dev-npm", "dev-yarn", "dev-bun", "dev-pip", "dev-uv", "dev-cargo", "dev-go",
+            "dev-jetbrains", "dev-composer", "dev-nuget-http", "dev-gradle", "dev-vscode", "dev-cursor",
+        ];
+        check("Compiled dev allowlist contains exactly the 13 permitted global caches",
+            devRules.Count == 13
+            && devRules.Keys.OrderBy(id => id, StringComparer.Ordinal)
+                .SequenceEqual(expectedDevIds.OrderBy(id => id, StringComparer.Ordinal)));
+        check("Dev allowlist rules lock dev-global section, folder mode and hard-link skipping",
+            devRules.Values.All(rule => rule.Source == PermanentSource.DevCatalog
+                && rule.Section == PermanentSection.DevGlobalCache && rule.RawMode == "folder"
+                && rule.SkipHardLinks && rule.Templates.Length > 0));
+        check("Dev global cache table keeps all 15 rules including pnpm and Playwright",
+            devSpecs.Count == 15 && devSpecs.ContainsKey("dev-pnpm") && devSpecs.ContainsKey("dev-playwright"));
+        check("Dev project artifact table keeps all 11 project rules",
+            DevCatalogRules.ProjectArtifacts.Count == 11);
+    }
+
+    private static void CheckCatalogEntries(
+        Action<string, bool> check, IReadOnlyList<CatalogEntry> catalog,
+        IReadOnlyDictionary<string, PermanentRule> rules)
+    {
+        int allowlisted = 0, forbidden = 0;
+        foreach (var entry in catalog)
+        {
+            if (rules.TryGetValue(entry.Key, out var rule))
+            {
+                allowlisted++;
+                var rawPaths = new HashSet<string>(entry.Paths, StringComparer.Ordinal);
+                var lockedPaths = new HashSet<string>(rule.Templates.Concat(rule.ExcludedTemplates), StringComparer.Ordinal);
+                check($"Catalog {entry.Key} paths equal locked templates and exclusions",
+                    rawPaths.SetEquals(lockedPaths) && entry.Paths.Count == lockedPaths.Count);
+                check($"Catalog {entry.Key} is safe, folder-mode, non-manual and non-admin",
+                    entry.Tag == "safe" && !entry.ManualOnly && !entry.NeedsAdmin && entry.Mode == "folder");
+
+                foreach (var template in rule.Templates)
+                {
+                    var decision = PermanentPolicy.Evaluate(CacheCandidate(entry, template), Intent());
+                    check($"Allowlisted cache {entry.Key} accepts locked template {template}",
+                        decision.Allowed && decision.Disposition == CleanupDisposition.PermanentDelete
+                        && decision.Rule is { } locked && locked.Id == entry.Key
+                        && locked.Source == PermanentSource.CacheCatalog && locked.Templates.Contains(template)
+                        && decision.Reason == PermanentDenyReason.None && decision.Detail.Length == 0);
+                }
+                foreach (var excluded in rule.ExcludedTemplates)
+                {
+                    check($"Conditional cache {entry.Key} rejects excluded template {excluded}",
+                        IsDenied(PermanentPolicy.Evaluate(CacheCandidate(entry, excluded), Intent()),
+                            PermanentDenyReason.ExcludedSubpath));
+                }
+            }
+            else
+            {
+                forbidden++;
+                var expected = entry.ManualOnly ? PermanentDenyReason.ManualOnly
+                    : entry.Tag != "safe" ? PermanentDenyReason.TagNotSafe
+                    : PermanentDenyReason.ForbiddenId;
+                check($"Forbidden cache {entry.Key} is denied with {expected}",
+                    IsDenied(PermanentPolicy.Evaluate(CacheCandidate(entry, entry.Paths[0]), Intent()), expected));
+            }
+        }
+        check("All 36 real catalog entries were verified item by item (23 allowlisted, 13 forbidden)",
+            catalog.Count == 36 && allowlisted == 23 && forbidden == 13);
+    }
+
+    private static void CheckCacheForgeries(
+        Action<string, bool> check, IReadOnlyDictionary<string, CatalogEntry> byKey,
+        IReadOnlyDictionary<string, PermanentRule> rules)
+    {
+        var chrome = byKey["chrome"];
+        var chromeTemplate = rules["chrome"].Templates[0];
+        var intent = Intent();
+
+        check("Forged safe tag on a medium catalog entry is denied",
+            IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(byKey["windows-temp"], byKey["windows-temp"].Paths[0], rawTag: "safe"), intent),
+                PermanentDenyReason.ForgedTag)
+            && IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(byKey["spotify"], byKey["spotify"].Paths[0], rawTag: "safe"), intent),
+                PermanentDenyReason.ForgedTag));
+        check("Forged downgraded or mis-cased tag on an allowlisted cache is denied",
+            IsDenied(PermanentPolicy.Evaluate(CacheCandidate(chrome, chromeTemplate, rawTag: "medium"), intent),
+                PermanentDenyReason.ForgedTag)
+            && IsDenied(PermanentPolicy.Evaluate(CacheCandidate(chrome, chromeTemplate, rawTag: "Safe"), intent),
+                PermanentDenyReason.ForgedTag));
+
+        check("Forged catalog keys are denied",
+            IsDenied(PermanentPolicy.Evaluate(CacheCandidate(chrome, chromeTemplate, id: "chrome-fake"), intent),
+                PermanentDenyReason.UnknownId)
+            && IsDenied(PermanentPolicy.Evaluate(CacheCandidate(chrome, chromeTemplate, id: "Chrome"), intent),
+                PermanentDenyReason.UnknownId)
+            && IsDenied(PermanentPolicy.Evaluate(CacheCandidate(chrome, chromeTemplate, id: " "), intent),
+                PermanentDenyReason.UnknownId));
+
+        check("Forged sections are denied for cache candidates",
+            IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(chrome, chromeTemplate, section: PermanentSection.DevGlobalCache), intent),
+                PermanentDenyReason.SectionNotEligible)
+            && IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(chrome, chromeTemplate, section: PermanentSection.DevProjectArtifact), intent),
+                PermanentDenyReason.SectionNotEligible)
+            && IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(chrome, chromeTemplate, section: PermanentSection.Unknown), intent),
+                PermanentDenyReason.SectionNotEligible));
+
+        check("Unknown mode strings are denied rather than mapped to folder",
+            IsDenied(PermanentPolicy.Evaluate(CacheCandidate(chrome, chromeTemplate, rawMode: "mystery"), intent),
+                PermanentDenyReason.UnknownMode)
+            && IsDenied(PermanentPolicy.Evaluate(CacheCandidate(chrome, chromeTemplate, rawMode: "Folder"), intent),
+                PermanentDenyReason.UnknownMode)
+            && IsDenied(PermanentPolicy.Evaluate(CacheCandidate(chrome, chromeTemplate, rawMode: ""), intent),
+                PermanentDenyReason.UnknownMode));
+        check("Mode mismatches between candidate and catalog are denied",
+            IsDenied(PermanentPolicy.Evaluate(CacheCandidate(chrome, chromeTemplate, rawMode: "contents"), intent),
+                PermanentDenyReason.ModeMismatch)
+            && IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(byKey["user-temp"], "%TEMP%", rawMode: "folder"), intent),
+                PermanentDenyReason.ModeMismatch));
+
+        string[] expandedTemplates =
+        [
+            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*",
+            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\*",
+            "%LOCALAPPDATA%\\Google\\Chrome\\User Data",
+            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cache",
+            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache\\..\\..",
+        ];
+        check("Expanded, concrete or traversing path templates are denied",
+            expandedTemplates.All(template => IsDenied(
+                PermanentPolicy.Evaluate(CacheCandidate(chrome, template), intent),
+                PermanentDenyReason.TemplateNotAllowed)));
+        check("Empty template is denied",
+            IsDenied(PermanentPolicy.Evaluate(CacheCandidate(chrome, "", segments: []), intent),
+                PermanentDenyReason.InvalidTemplate));
+
+        check("Shortened relative path cannot target the browser profile root",
+            IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(chrome, chromeTemplate,
+                    segments: ["Google", "Chrome", "User Data", "Default"]), intent),
+                PermanentDenyReason.RelativePathMismatch));
+        check("Extended relative path beyond the cache root is denied",
+            IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(chrome, chromeTemplate,
+                    segments: ["Google", "Chrome", "User Data", "Default", "Cache", "child"]), intent),
+                PermanentDenyReason.RelativePathMismatch));
+        check("Relative segments must match the locked leaf segment",
+            IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(chrome, chromeTemplate,
+                    segments: ["Google", "Chrome", "User Data", "Default", "Code Cache"]), intent),
+                PermanentDenyReason.RelativePathMismatch));
+        check("Relative path traversal, separators and wildcards are rejected",
+            IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(chrome, chromeTemplate,
+                    segments: ["Google", "Chrome", "User Data", "..", "Cache"]), intent),
+                PermanentDenyReason.InvalidRelativePath)
+            && IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(chrome, chromeTemplate,
+                    segments: ["Google", "Chrome", "User Data", "Default\\..", "Cache"]), intent),
+                PermanentDenyReason.InvalidRelativePath)
+            && IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(chrome, chromeTemplate,
+                    segments: ["Google", "Chrome", "User Data", "*", "Cache"]), intent),
+                PermanentDenyReason.InvalidRelativePath)
+            && IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(chrome, chromeTemplate, segments: []), intent),
+                PermanentDenyReason.InvalidRelativePath)
+            && IsDenied(PermanentPolicy.Evaluate(
+                CacheCandidate(chrome, chromeTemplate,
+                    segments: ["Google", "Chrome", "", "Default", "Cache"]), intent),
+                PermanentDenyReason.InvalidRelativePath));
+
+        var arc = byKey["arc"];
+        var arcTemplate = rules["arc"].Templates[0];
+        check("Single-component package wildcard matches its concrete package folder",
+            PermanentPolicy.Evaluate(CacheCandidate(arc, arcTemplate,
+                segments: ["Packages", "TheBrowserCompany.Arc_abc123", "LocalCache", "Local", "Arc",
+                    "User Data", "Default", "Cache"]), intent).Allowed);
+        check("Single-component package wildcard rejects a different package prefix",
+            IsDenied(PermanentPolicy.Evaluate(CacheCandidate(arc, arcTemplate,
+                segments: ["Packages", "OtherCompany.Arc_abc123", "LocalCache", "Local", "Arc",
+                    "User Data", "Default", "Cache"]), intent),
+                PermanentDenyReason.RelativePathMismatch));
+        check("Relative segment matching is case-insensitive like Windows paths",
+            PermanentPolicy.Evaluate(CacheCandidate(chrome, chromeTemplate,
+                segments: ["google", "chrome", "user data", "default", "cache"]), intent).Allowed);
+        check("Candidate with missing template or segments fails closed",
+            !PermanentPolicy.Evaluate(new PermanentCandidate(PermanentSource.CacheCatalog, "chrome",
+                PermanentSection.AppCaches, "safe", "folder", null!, null!), intent).Allowed);
+    }
+
+    private static void CheckOriginsAndModes(
+        Action<string, bool> check, IReadOnlyDictionary<string, CatalogEntry> byKey,
+        IReadOnlyDictionary<string, PermanentRule> rules, IReadOnlyDictionary<string, DevGlobalCacheRule> devSpecs)
+    {
+        var chromeCandidate = CacheCandidate(byKey["chrome"], rules["chrome"].Templates[0]);
+        var npmSpec = devSpecs["dev-npm"];
+        var npmTemplate = PermanentPolicy.DevRules.First(rule => rule.Id == "dev-npm").Templates[0];
+        var npmCandidate = DevCandidate(npmSpec, npmTemplate);
+        var edgeCandidate = CacheCandidate(byKey["edge"], rules["edge"].Templates[0]);
+
+        foreach (var origin in new[]
+                 {
+                     CleanupOrigin.InteractiveCleanHome, CleanupOrigin.InteractiveAppCaches,
+                     CleanupOrigin.InteractiveDevTools,
+                 })
+        {
+            check($"Interactive origin {origin} in Safe mode allows chrome",
+                PermanentPolicy.Evaluate(chromeCandidate, Intent(origin: origin)).Allowed);
+            check($"Interactive origin {origin} in Safe mode allows dev-npm",
+                PermanentPolicy.Evaluate(npmCandidate, Intent(origin: origin)).Allowed);
+        }
+
+        foreach (var origin in new[]
+                 {
+                     CleanupOrigin.TrayQuickClean, CleanupOrigin.OnboardingQuickClean,
+                     CleanupOrigin.ScheduledClean, CleanupOrigin.Unknown, (CleanupOrigin)99,
+                 })
+        {
+            check($"Non-interactive origin {origin} is denied for chrome",
+                IsDenied(PermanentPolicy.Evaluate(chromeCandidate, Intent(origin: origin)),
+                    PermanentDenyReason.OriginNotInteractive));
+            check($"Non-interactive origin {origin} is denied for dev-npm",
+                IsDenied(PermanentPolicy.Evaluate(npmCandidate, Intent(origin: origin)),
+                    PermanentDenyReason.OriginNotInteractive));
+            check($"Non-interactive origin {origin} is denied for edge even when idle",
+                IsDenied(PermanentPolicy.Evaluate(edgeCandidate, Intent(origin: origin, edge: EdgeIdleState.Idle)),
+                    PermanentDenyReason.OriginNotInteractive));
+        }
+
+        check("Careful mode denies permanent deletion even for allowlisted chrome",
+            IsDenied(PermanentPolicy.Evaluate(chromeCandidate, Intent(mode: CleanupMode.Careful)),
+                PermanentDenyReason.ModeNotSafe));
+        check("Careful mode denies permanent deletion for dev-npm",
+            IsDenied(PermanentPolicy.Evaluate(npmCandidate, Intent(mode: CleanupMode.Careful)),
+                PermanentDenyReason.ModeNotSafe));
+        check("Unknown cleanup mode value is denied",
+            IsDenied(PermanentPolicy.Evaluate(chromeCandidate, Intent(mode: (CleanupMode)42)),
+                PermanentDenyReason.ModeNotSafe));
+        check("Category version mismatch is denied",
+            IsDenied(PermanentPolicy.Evaluate(chromeCandidate,
+                    Intent(categoryVersion: PermanentPolicy.CategoryVersion + 1)),
+                PermanentDenyReason.CategoryVersionMismatch)
+            && IsDenied(PermanentPolicy.Evaluate(chromeCandidate, Intent(categoryVersion: 0)),
+                PermanentDenyReason.CategoryVersionMismatch));
+        check("Missing scope is denied",
+            IsDenied(PermanentPolicy.Evaluate(chromeCandidate,
+                    new PermanentIntent(CleanupOrigin.InteractiveAppCaches, CleanupMode.Safe, 1, null,
+                        PermanentPolicy.CategoryVersion, EdgeIdleState.Idle)),
+                PermanentDenyReason.InvalidIntent));
+        check("Unknown candidate source is denied",
+            IsDenied(PermanentPolicy.Evaluate(new PermanentCandidate(PermanentSource.Unknown, "chrome",
+                    PermanentSection.AppCaches, "safe", "folder", rules["chrome"].Templates[0],
+                    SegmentsFor(rules["chrome"].Templates[0])), Intent()),
+                PermanentDenyReason.UnknownSource));
+    }
+
+    private static void CheckEdge(
+        Action<string, bool> check, IReadOnlyDictionary<string, CatalogEntry> byKey,
+        IReadOnlyDictionary<string, PermanentRule> rules)
+    {
+        var edge = byKey["edge"];
+        var edgeRule = rules["edge"];
+        foreach (var template in edgeRule.Templates)
+        {
+            var idle = PermanentPolicy.Evaluate(CacheCandidate(edge, template), Intent(edge: EdgeIdleState.Idle));
+            var running = PermanentPolicy.Evaluate(CacheCandidate(edge, template), Intent(edge: EdgeIdleState.Running));
+            var unknown = PermanentPolicy.Evaluate(CacheCandidate(edge, template), Intent(edge: EdgeIdleState.Unknown));
+            check($"Edge template {template} is allowed only while Edge is idle",
+                idle.Allowed && idle.Disposition == CleanupDisposition.PermanentDelete
+                && idle.Rule is { RequiresEdgeIdle: true }
+                && IsDenied(running, PermanentDenyReason.EdgeRunning)
+                && running.Detail.Contains("running", StringComparison.OrdinalIgnoreCase)
+                && IsDenied(unknown, PermanentDenyReason.EdgeUnknown)
+                && unknown.Detail.Contains("unknown", StringComparison.OrdinalIgnoreCase));
+        }
+        check("Invalid Edge idle state is denied as unknown",
+            IsDenied(PermanentPolicy.Evaluate(CacheCandidate(edge, edgeRule.Templates[0]),
+                Intent(edge: (EdgeIdleState)42)), PermanentDenyReason.EdgeUnknown));
+        check("Edge idle requirement does not block other allowlisted caches",
+            PermanentPolicy.Evaluate(CacheCandidate(byKey["chrome"], rules["chrome"].Templates[0]),
+                Intent(edge: EdgeIdleState.Running)).Allowed
+            && PermanentPolicy.Evaluate(CacheCandidate(byKey["slack"], "%APPDATA%\\Slack\\Cache"),
+                Intent(edge: EdgeIdleState.Unknown)).Allowed);
+    }
+
+    private static void CheckConditionalSubpaths(
+        Action<string, bool> check, IReadOnlyDictionary<string, CatalogEntry> byKey,
+        IReadOnlyDictionary<string, PermanentRule> rules, IReadOnlyDictionary<string, DevGlobalCacheRule> devSpecs,
+        IReadOnlyDictionary<string, PermanentRule> devRules)
+    {
+        var devIntent = Intent(origin: CleanupOrigin.InteractiveDevTools);
+
+        var slackRule = rules["slack"];
+        var slack = byKey["slack"];
+        check("Slack allows exactly its first three ordinary cache directories",
+            slackRule.Templates.SequenceEqual(new[]
+            {
+                "%APPDATA%\\Slack\\Cache", "%APPDATA%\\Slack\\Code Cache", "%APPDATA%\\Slack\\GPUCache",
+            })
+            && slackRule.Templates.All(template =>
+                PermanentPolicy.Evaluate(CacheCandidate(slack, template), Intent()).Allowed));
+        check("Slack Service Worker CacheStorage is explicitly excluded",
+            IsDenied(PermanentPolicy.Evaluate(CacheCandidate(slack, "%APPDATA%\\Slack\\Service Worker\\CacheStorage"),
+                Intent()), PermanentDenyReason.ExcludedSubpath)
+            && IsDenied(PermanentPolicy.Evaluate(CacheCandidate(slack, "%APPDATA%\\Slack\\Cache",
+                segments: ["Slack", "Service Worker", "CacheStorage"]), Intent()), PermanentDenyReason.ExcludedSubpath)
+            && !slackRule.Templates.Any(template =>
+                template.Contains("Service Worker", StringComparison.OrdinalIgnoreCase)));
+
+        var zoomRule = rules["zoom"];
+        var zoom = byKey["zoom"];
+        check("Zoom allows only data Cache and explicitly excludes logs",
+            zoomRule.Templates.SequenceEqual(new[] { "%APPDATA%\\Zoom\\data\\Cache" })
+            && PermanentPolicy.Evaluate(CacheCandidate(zoom, "%APPDATA%\\Zoom\\data\\Cache"), Intent()).Allowed
+            && IsDenied(PermanentPolicy.Evaluate(CacheCandidate(zoom, "%APPDATA%\\Zoom\\logs"), Intent()),
+                PermanentDenyReason.ExcludedSubpath)
+            && IsDenied(PermanentPolicy.Evaluate(CacheCandidate(zoom, "%APPDATA%\\Zoom\\data\\Cache",
+                segments: ["Zoom", "logs"]), Intent()), PermanentDenyReason.ExcludedSubpath));
+
+        var nuget = devSpecs["dev-nuget-http"];
+        check("NuGet HTTP cache allows only v3-cache and excludes NuGetScratch",
+            devRules["dev-nuget-http"].Templates.SequenceEqual(new[] { "%LOCALAPPDATA%\\NuGet\\v3-cache" })
+            && PermanentPolicy.Evaluate(DevCandidate(nuget, "%LOCALAPPDATA%\\NuGet\\v3-cache"), devIntent).Allowed
+            && IsDenied(PermanentPolicy.Evaluate(DevCandidate(nuget, "%LOCALAPPDATA%\\Temp\\NuGetScratch"), devIntent),
+                PermanentDenyReason.ExcludedSubpath));
+
+        var gradle = devSpecs["dev-gradle"];
+        check("Gradle allows only caches and excludes daemon",
+            devRules["dev-gradle"].Templates.SequenceEqual(new[] { "%USERPROFILE%\\.gradle\\caches" })
+            && PermanentPolicy.Evaluate(DevCandidate(gradle, "%USERPROFILE%\\.gradle\\caches"), devIntent).Allowed
+            && IsDenied(PermanentPolicy.Evaluate(DevCandidate(gradle, "%USERPROFILE%\\.gradle\\daemon"), devIntent),
+                PermanentDenyReason.ExcludedSubpath));
+
+        foreach (var id in new[] { "dev-vscode", "dev-cursor" })
+        {
+            var spec = devSpecs[id];
+            var rule = devRules[id];
+            var root = id == "dev-vscode" ? "%APPDATA%\\Code" : "%APPDATA%\\Cursor";
+            var excluded = $"{root}\\CachedExtensionVSIXs";
+            check($"{id} allows its other caches and excludes CachedExtensionVSIXs",
+                rule.ExcludedTemplates.SequenceEqual(new[] { excluded })
+                && !rule.Templates.Contains(excluded)
+                && rule.Templates.All(template =>
+                    PermanentPolicy.Evaluate(DevCandidate(spec, template), devIntent).Allowed)
+                && IsDenied(PermanentPolicy.Evaluate(DevCandidate(spec, excluded), devIntent),
+                    PermanentDenyReason.ExcludedSubpath));
+        }
+    }
+
+    private static void CheckDevRules(
+        Action<string, bool> check, IReadOnlyDictionary<string, DevGlobalCacheRule> devSpecs,
+        IReadOnlyDictionary<string, PermanentRule> devRules)
+    {
+        string[] allowedIds =
+        [
+            "dev-npm", "dev-yarn", "dev-bun", "dev-pip", "dev-uv", "dev-cargo", "dev-go",
+            "dev-jetbrains", "dev-composer", "dev-nuget-http", "dev-gradle", "dev-vscode", "dev-cursor",
+        ];
+        var devIntent = Intent(origin: CleanupOrigin.InteractiveDevTools);
+        int allowedCount = 0, forbiddenCount = 0;
+
+        foreach (var spec in devSpecs.Values)
+        {
+            if (allowedIds.Contains(spec.Id, StringComparer.Ordinal))
+            {
+                allowedCount++;
+                var rule = devRules[spec.Id];
+                var lockedPaths = new HashSet<string>(
+                    rule.Templates.Concat(rule.ExcludedTemplates), StringComparer.Ordinal);
+                check($"Dev spec {spec.Id} paths match locked templates and exclusions",
+                    spec.Paths.Length == lockedPaths.Count && spec.Paths.All(lockedPaths.Contains));
+                foreach (var template in rule.Templates)
+                {
+                    var decision = PermanentPolicy.Evaluate(DevCandidate(spec, template), devIntent);
+                    check($"Dev allowlist {spec.Id} accepts {template} with hard-link skipping",
+                        decision.Allowed && decision.Disposition == CleanupDisposition.PermanentDelete
+                        && decision.Rule is { } locked && locked.Id == spec.Id
+                        && locked.Source == PermanentSource.DevCatalog
+                        && locked.Section == PermanentSection.DevGlobalCache && locked.SkipHardLinks);
+                }
+                foreach (var excluded in rule.ExcludedTemplates)
+                {
+                    check($"Dev {spec.Id} rejects excluded subpath {excluded}",
+                        IsDenied(PermanentPolicy.Evaluate(DevCandidate(spec, excluded), devIntent),
+                            PermanentDenyReason.ExcludedSubpath));
+                }
+            }
+            else
+            {
+                forbiddenCount++;
+                var honest = PermanentPolicy.Evaluate(DevCandidate(spec, spec.Paths[0]), devIntent);
+                check($"Dev rule {spec.Id} ranked {spec.Level} is denied for permanent deletion",
+                    !honest.Allowed && honest.Reason == (spec.Level == SafetyLevel.Safe
+                        ? PermanentDenyReason.ForbiddenId
+                        : PermanentDenyReason.TagNotSafe));
+                var forged = PermanentPolicy.Evaluate(
+                    DevCandidate(spec, spec.Paths[0], rawTag: "safe"), devIntent);
+                check($"Dev rule {spec.Id} with forged safe tag is denied",
+                    IsDenied(forged, spec.Level == SafetyLevel.Safe
+                        ? PermanentDenyReason.ForbiddenId
+                        : PermanentDenyReason.ForgedTag));
+            }
+        }
+        check("All 15 dev global cache rules were verified (13 allowlisted, 2 forbidden)",
+            devSpecs.Count == 15 && allowedCount == 13 && forbiddenCount == 2);
+
+        var npm = devSpecs["dev-npm"];
+        var npmTemplate = devRules["dev-npm"].Templates[0];
+        check("Forged dev tag is denied",
+            IsDenied(PermanentPolicy.Evaluate(DevCandidate(npm, npmTemplate, rawTag: "medium"), devIntent),
+                PermanentDenyReason.ForgedTag));
+        check("Forged dev id is denied",
+            IsDenied(PermanentPolicy.Evaluate(DevCandidate(npm, npmTemplate, id: "dev-npm-fake"), devIntent),
+                PermanentDenyReason.UnknownId)
+            && IsDenied(PermanentPolicy.Evaluate(DevCandidate(npm, npmTemplate, id: "dev-npm "), devIntent),
+                PermanentDenyReason.UnknownId));
+        check("Forged dev section is denied",
+            IsDenied(PermanentPolicy.Evaluate(
+                DevCandidate(npm, npmTemplate, section: PermanentSection.AppCaches), devIntent),
+                PermanentDenyReason.SectionNotEligible)
+            && IsDenied(PermanentPolicy.Evaluate(
+                DevCandidate(npm, npmTemplate, section: PermanentSection.DevProjectArtifact), devIntent),
+                PermanentDenyReason.SectionNotEligible)
+            && IsDenied(PermanentPolicy.Evaluate(
+                DevCandidate(npm, npmTemplate, section: PermanentSection.Unknown), devIntent),
+                PermanentDenyReason.SectionNotEligible));
+        check("Unknown dev mode is denied rather than mapped to folder",
+            IsDenied(PermanentPolicy.Evaluate(DevCandidate(npm, npmTemplate, rawMode: "mystery"), devIntent),
+                PermanentDenyReason.UnknownMode)
+            && IsDenied(PermanentPolicy.Evaluate(DevCandidate(npm, npmTemplate, rawMode: "contents"), devIntent),
+                PermanentDenyReason.ModeMismatch));
+        check("Expanded or traversing dev templates are denied",
+            IsDenied(PermanentPolicy.Evaluate(DevCandidate(npm, "%LOCALAPPDATA%"), devIntent),
+                PermanentDenyReason.TemplateNotAllowed)
+            && IsDenied(PermanentPolicy.Evaluate(DevCandidate(npm, "%APPDATA%"), devIntent),
+                PermanentDenyReason.TemplateNotAllowed)
+            && IsDenied(PermanentPolicy.Evaluate(DevCandidate(npm, "%LOCALAPPDATA%\\pnpm\\store"), devIntent),
+                PermanentDenyReason.TemplateNotAllowed)
+            && IsDenied(PermanentPolicy.Evaluate(DevCandidate(npm, "%LOCALAPPDATA%\\npm-cache\\.."), devIntent),
+                PermanentDenyReason.TemplateNotAllowed));
+
+        var jetbrains = devSpecs["dev-jetbrains"];
+        var jetbrainsTemplate = "%LOCALAPPDATA%\\JetBrains\\*\\caches";
+        check("JetBrains wildcard matches exactly one concrete IDE folder",
+            PermanentPolicy.Evaluate(DevCandidate(jetbrains, jetbrainsTemplate,
+                segments: ["JetBrains", "IntelliJIdea2024.1", "caches"]), devIntent).Allowed
+            && IsDenied(PermanentPolicy.Evaluate(DevCandidate(jetbrains, jetbrainsTemplate,
+                segments: ["JetBrains", "a", "b", "caches"]), devIntent),
+                PermanentDenyReason.RelativePathMismatch)
+            && IsDenied(PermanentPolicy.Evaluate(DevCandidate(jetbrains, jetbrainsTemplate,
+                segments: ["JetBrains", "IntelliJIdea2024.1", "cache"]), devIntent),
+                PermanentDenyReason.RelativePathMismatch));
+        check("Dev relative paths reject traversal and extra segments",
+            IsDenied(PermanentPolicy.Evaluate(DevCandidate(npm, npmTemplate,
+                segments: ["..", "npm-cache"]), devIntent),
+                PermanentDenyReason.InvalidRelativePath)
+            && IsDenied(PermanentPolicy.Evaluate(DevCandidate(npm, npmTemplate,
+                segments: ["npm-cache", "child"]), devIntent),
+                PermanentDenyReason.RelativePathMismatch));
+    }
+
+    private static void CheckDevForbidden(
+        Action<string, bool> check, IReadOnlyDictionary<string, DevGlobalCacheRule> devSpecs)
+    {
+        var devIntent = Intent(origin: CleanupOrigin.InteractiveDevTools);
+        check("dev-pnpm is denied even when honestly tagged and absent from the allowlist",
+            IsDenied(PermanentPolicy.Evaluate(
+                    DevCandidate(devSpecs["dev-pnpm"], "%LOCALAPPDATA%\\pnpm\\store"), devIntent),
+                PermanentDenyReason.TagNotSafe)
+            && !PermanentPolicy.DevRules.Any(rule => rule.Id == "dev-pnpm"));
+        check("dev-playwright is denied even when honestly tagged and absent from the allowlist",
+            IsDenied(PermanentPolicy.Evaluate(
+                    DevCandidate(devSpecs["dev-playwright"], "%LOCALAPPDATA%\\ms-playwright"), devIntent),
+                PermanentDenyReason.TagNotSafe)
+            && !PermanentPolicy.DevRules.Any(rule => rule.Id == "dev-playwright"));
+
+        int projectCount = 0;
+        foreach (var rule in DevCatalogRules.ProjectArtifacts)
+        {
+            projectCount++;
+            var artifact = new PermanentCandidate(PermanentSource.DevCatalog, rule.Folder,
+                PermanentSection.DevProjectArtifact, TagOf(rule.Level), "folder",
+                $"%USERPROFILE%\\project\\{rule.Folder}", ["project", rule.Folder]);
+            check($"Project artifact {rule.Folder} is denied as a non-global section",
+                IsDenied(PermanentPolicy.Evaluate(artifact, devIntent), PermanentDenyReason.SectionNotEligible));
+            var forgedSection = new PermanentCandidate(PermanentSource.DevCatalog, rule.Folder,
+                PermanentSection.DevGlobalCache, TagOf(rule.Level), "folder",
+                $"%USERPROFILE%\\project\\{rule.Folder}", ["project", rule.Folder]);
+            check($"Project artifact {rule.Folder} forged as a global cache is denied",
+                !PermanentPolicy.Evaluate(forgedSection, devIntent).Allowed);
+        }
+        check("All 11 project build artifact rules are denied for permanent deletion",
+            projectCount == 11 && DevCatalogRules.ProjectArtifacts.Any(rule => rule.Folder == "node_modules"));
+
+        var avd = new PermanentCandidate(PermanentSource.DevCatalog, "avd:Pixel",
+            PermanentSection.DevAndroidAvd, "medium", "folder",
+            "%USERPROFILE%\\.android\\avd\\Pixel.avd", [".android", "avd", "Pixel.avd"]);
+        check("Android AVD is denied for permanent deletion",
+            IsDenied(PermanentPolicy.Evaluate(avd, devIntent), PermanentDenyReason.SectionNotEligible));
+        var worktree = new PermanentCandidate(PermanentSource.DevCatalog, "wt:C:\\worktree",
+            PermanentSection.DevOrphanWorktree, "medium", "folder",
+            "%USERPROFILE%\\.cursor\\worktrees\\sample", [".cursor", "worktrees", "sample"]);
+        check("AI worktree is denied for permanent deletion",
+            IsDenied(PermanentPolicy.Evaluate(worktree, devIntent), PermanentDenyReason.SectionNotEligible));
+        var forgedWorktree = new PermanentCandidate(PermanentSource.DevCatalog, "wt:sample",
+            PermanentSection.DevGlobalCache, "safe", "folder",
+            "%USERPROFILE%\\.cursor\\worktrees\\sample", [".cursor", "worktrees", "sample"]);
+        check("AI worktree forged into the global cache section is denied",
+            IsDenied(PermanentPolicy.Evaluate(forgedWorktree, devIntent), PermanentDenyReason.UnknownId));
+    }
+
+    private static void CheckCatalogDriftAndDuplicates(
+        Action<string, bool> check, IReadOnlyList<CatalogEntry> catalog,
+        IReadOnlyDictionary<string, CatalogEntry> byKey, IReadOnlyDictionary<string, PermanentRule> rules)
+    {
+        var chrome = byKey["chrome"];
+        var chromeTemplate = rules["chrome"].Templates[0];
+        var chromeCandidate = CacheCandidate(chrome, chromeTemplate);
+        var intent = Intent();
+
+        var extraPath = catalog.Select(entry => entry.Key == "chrome"
+            ? CloneEntry(entry, paths: [.. entry.Paths, "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Evil"])
+            : entry).ToList();
+        check("Catalog path drift is denied for a locked template",
+            IsDenied(PermanentPolicy.Evaluate(chromeCandidate, intent, extraPath),
+                PermanentDenyReason.CatalogDrift));
+        check("Catalog path drift is denied even when the candidate uses the drifted path",
+            IsDenied(PermanentPolicy.Evaluate(
+                    CacheCandidate(chrome, "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Evil"), intent, extraPath),
+                PermanentDenyReason.CatalogDrift));
+
+        var missingPath = catalog.Select(entry => entry.Key == "chrome"
+            ? CloneEntry(entry, paths: entry.Paths
+                .Where(path => !path.EndsWith("ShaderCache", StringComparison.Ordinal)).ToArray())
+            : entry).ToList();
+        check("Removing a catalog template is denied as drift",
+            IsDenied(PermanentPolicy.Evaluate(chromeCandidate, intent, missingPath),
+                PermanentDenyReason.CatalogDrift));
+
+        var driftedMode = catalog.Select(entry => entry.Key == "chrome"
+            ? CloneEntry(entry, mode: "contents") : entry).ToList();
+        check("Catalog mode drift is denied",
+            IsDenied(PermanentPolicy.Evaluate(
+                    CacheCandidate(chrome, chromeTemplate, rawMode: "contents"), intent, driftedMode),
+                PermanentDenyReason.CatalogDrift)
+            && IsDenied(PermanentPolicy.Evaluate(chromeCandidate, intent, driftedMode),
+                PermanentDenyReason.ModeMismatch));
+
+        var unknownCatalogMode = catalog.Select(entry => entry.Key == "chrome"
+            ? CloneEntry(entry, mode: "mystery") : entry).ToList();
+        check("Unknown catalog mode is denied without falling back to folder",
+            IsDenied(PermanentPolicy.Evaluate(
+                    CacheCandidate(chrome, chromeTemplate, rawMode: "mystery"), intent, unknownCatalogMode),
+                PermanentDenyReason.UnknownMode));
+
+        var manualDrift = catalog.Select(entry => entry.Key == "chrome"
+            ? CloneEntry(entry, manualOnly: true) : entry).ToList();
+        check("Catalog manual-only drift is denied",
+            IsDenied(PermanentPolicy.Evaluate(chromeCandidate, intent, manualDrift),
+                PermanentDenyReason.ManualOnly));
+        var adminDrift = catalog.Select(entry => entry.Key == "chrome"
+            ? CloneEntry(entry, needsAdmin: true) : entry).ToList();
+        check("Catalog admin drift is denied",
+            IsDenied(PermanentPolicy.Evaluate(chromeCandidate, intent, adminDrift),
+                PermanentDenyReason.NeedsAdmin));
+
+        var extraEntry = catalog.Concat(
+        [
+            CloneEntry(chrome, key: "extra-safe-cache", paths: ["%LOCALAPPDATA%\\ExtraSafe"]),
+        ]).ToList();
+        check("Unlisted safe catalog entry is denied",
+            IsDenied(PermanentPolicy.Evaluate(new PermanentCandidate(PermanentSource.CacheCatalog,
+                    "extra-safe-cache", PermanentSection.AppCaches, "safe", "folder",
+                    "%LOCALAPPDATA%\\ExtraSafe", ["ExtraSafe"]), intent, extraEntry),
+                PermanentDenyReason.ForbiddenId));
+
+        var duplicateList = catalog.Concat([CloneEntry(chrome)]).ToList();
+        check("Duplicate catalog key is denied",
+            IsDenied(PermanentPolicy.Evaluate(chromeCandidate, intent, duplicateList),
+                PermanentDenyReason.DuplicateId));
+
+        const string duplicateJson = """
+        [
+          {"key":"chrome","tag":"safe","mode":"folder","paths":["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache"]},
+          {"key":"chrome","tag":"safe","mode":"folder","paths":["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache"]}
+        ]
+        """;
+        var parsedDuplicates = PermanentPolicy.ParseCatalog(duplicateJson);
+        check("Duplicate key in raw JSON is detected",
+            parsedDuplicates.Count == 2
+            && IsDenied(PermanentPolicy.Evaluate(chromeCandidate, intent, parsedDuplicates),
+                PermanentDenyReason.DuplicateId));
+        check("Missing or invalid catalog JSON fails closed",
+            !PermanentPolicy.Evaluate(chromeCandidate, intent, PermanentPolicy.ParseCatalog("not json")).Allowed
+            && !PermanentPolicy.Evaluate(chromeCandidate, intent, []).Allowed);
+    }
+
+    private static void CheckApprovedPlan(
+        Action<string, bool> check, IReadOnlyDictionary<string, CatalogEntry> byKey,
+        IReadOnlyDictionary<string, PermanentRule> rules, IReadOnlyDictionary<string, DevGlobalCacheRule> devSpecs)
+    {
+        var candidate = CacheCandidate(byKey["chrome"], rules["chrome"].Templates[0]);
+        var scope = new PathScope(["C:\\", "D:\\"], ["C:\\Keep", "D:\\Protected"]);
+        var intent = Intent(origin: CleanupOrigin.InteractiveCleanHome, revision: 7, scope: scope);
+        var plan = PermanentPolicy.Approve(candidate, intent, "inventory-abc");
+        check("Approve binds inventory fingerprint, scope, exclusions, category version and mode revision",
+            plan is not null && plan.Rule.Id == "chrome" && plan.InventoryFingerprint == "inventory-abc"
+            && plan.CategoryVersion == PermanentPolicy.CategoryVersion && plan.ModeRevision == 7
+            && plan.Scope.Roots.SequenceEqual(scope.Roots)
+            && plan.Scope.Excluded.SequenceEqual(scope.Excluded)
+            && plan.ExclusionFingerprint == PermanentPolicy.ComputeExclusionFingerprint(scope.Excluded)
+            && !plan.IsConsumed);
+        check("Exclusion fingerprint changes when the exclusion snapshot changes",
+            PermanentPolicy.ComputeExclusionFingerprint(scope.Excluded)
+            != PermanentPolicy.ComputeExclusionFingerprint(["C:\\Keep"]));
+        check("Exclusion fingerprint is order and case insensitive",
+            PermanentPolicy.ComputeExclusionFingerprint(["C:\\Keep", "D:\\Protected"])
+            == PermanentPolicy.ComputeExclusionFingerprint(["d:\\protected", "c:\\keep"]));
+        check("Approve returns null for denied candidates",
+            PermanentPolicy.Approve(candidate,
+                Intent(origin: CleanupOrigin.TrayQuickClean, revision: 7, scope: scope), "inventory-abc") is null
+            && PermanentPolicy.Approve(candidate,
+                Intent(mode: CleanupMode.Careful, revision: 7, scope: scope), "inventory-abc") is null
+            && PermanentPolicy.Approve(candidate,
+                Intent(categoryVersion: PermanentPolicy.CategoryVersion + 1, revision: 7, scope: scope),
+                "inventory-abc") is null);
+        check("Approve requires a non-empty inventory fingerprint",
+            PermanentPolicy.Approve(candidate, intent, " ") is null
+            && PermanentPolicy.Approve(candidate, intent, "") is null);
+
+        var matchingScope = new PathScope(["D:\\", "C:\\"], ["d:\\protected", "c:\\keep"]);
+        var oncePlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        check("TryConsume succeeds once with matching revision, scope and category version",
+            oncePlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion) && oncePlan.IsConsumed);
+        check("Replaying a consumed plan is rejected",
+            !oncePlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion));
+
+        var revisionPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        check("Changing ModeRevision after a mode switch invalidates the plan",
+            !revisionPlan.TryConsume(8, matchingScope, PermanentPolicy.CategoryVersion));
+        check("A failed consume attempt still consumes the plan",
+            !revisionPlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion));
+
+        var diskPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        check("Switching the disk scope invalidates the plan",
+            !diskPlan.TryConsume(7, new PathScope(["D:\\"], scope.Excluded), PermanentPolicy.CategoryVersion));
+        var extraRootPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        check("Adding a disk to the scope invalidates the plan",
+            !extraRootPlan.TryConsume(7, new PathScope(["C:\\", "D:\\", "E:\\"], scope.Excluded),
+                PermanentPolicy.CategoryVersion));
+        var exclusionPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        check("Changing the exclusion snapshot invalidates the plan",
+            !exclusionPlan.TryConsume(7, new PathScope(["C:\\", "D:\\"], ["C:\\Keep"]),
+                PermanentPolicy.CategoryVersion));
+        var versionPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        check("Changing the category version invalidates the plan",
+            !versionPlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion + 1));
+        var nullScopePlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        check("Missing current scope is rejected by TryConsume",
+            !nullScopePlan.TryConsume(7, null, PermanentPolicy.CategoryVersion));
+
+        var concurrentPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        int successes = 0;
+        Parallel.For(0, 32, _ =>
+        {
+            if (concurrentPlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion))
+                Interlocked.Increment(ref successes);
+        });
+        check("Concurrent TryConsume calls allow exactly one consumption",
+            successes == 1 && concurrentPlan.IsConsumed);
+
+        var npmSpec = devSpecs["dev-npm"];
+        var npmTemplate = PermanentPolicy.DevRules.First(rule => rule.Id == "dev-npm").Templates[0];
+        var devIntent = Intent(origin: CleanupOrigin.InteractiveDevTools, revision: 3, scope: scope);
+        var devPlan = PermanentPolicy.Approve(DevCandidate(npmSpec, npmTemplate), devIntent, "dev-inventory");
+        check("Approved dev plan locks the dev rule, skips hard links and consumes once",
+            devPlan is { Rule.Id: "dev-npm", Rule.SkipHardLinks: true }
+            && devPlan.TryConsume(3, matchingScope, PermanentPolicy.CategoryVersion)
+            && !devPlan.TryConsume(3, matchingScope, PermanentPolicy.CategoryVersion));
+    }
+
+    private static IReadOnlyList<CatalogEntry> LoadCatalog()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "windows-cache-catalog.json");
+        return PermanentPolicy.ParseCatalog(File.ReadAllText(path));
+    }
+
+    private static PermanentIntent Intent(
+        CleanupOrigin origin = CleanupOrigin.InteractiveAppCaches,
+        CleanupMode mode = CleanupMode.Safe,
+        long revision = 1,
+        PathScope? scope = null,
+        int? categoryVersion = null,
+        EdgeIdleState edge = EdgeIdleState.Idle) =>
+        new(origin, mode, revision, scope ?? DefaultScope,
+            categoryVersion ?? PermanentPolicy.CategoryVersion, edge);
+
+    private static PermanentCandidate CacheCandidate(
+        CatalogEntry entry, string template,
+        PermanentSection section = PermanentSection.AppCaches,
+        string? rawTag = null, string? rawMode = null,
+        IReadOnlyList<string>? segments = null, string? id = null) =>
+        new(PermanentSource.CacheCatalog, id ?? entry.Key, section,
+            rawTag ?? entry.Tag, rawMode ?? entry.Mode, template,
+            segments ?? SegmentsFor(template));
+
+    private static PermanentCandidate DevCandidate(
+        DevGlobalCacheRule spec, string template,
+        PermanentSection section = PermanentSection.DevGlobalCache,
+        string? rawTag = null, string rawMode = "folder",
+        IReadOnlyList<string>? segments = null, string? id = null) =>
+        new(PermanentSource.DevCatalog, id ?? spec.Id, section,
+            rawTag ?? TagOf(spec.Level), rawMode, template,
+            segments ?? SegmentsFor(template));
+
+    private static IReadOnlyList<string> SegmentsFor(string template)
+    {
+        var parts = template.Split('\\');
+        var segments = new List<string>();
+        for (int i = 1; i < parts.Length; i++)
+        {
+            var part = parts[i];
+            segments.Add(part.Contains('*') ? part.Replace("*", "sample" + i) : part);
+        }
+        return segments;
+    }
+
+    private static bool IsLockedTemplate(string template)
+    {
+        var parts = template.Split('\\');
+        if (parts.Length < 2 || parts[0].Length <= 2 || parts[0][0] != '%' || parts[0][^1] != '%') return false;
+        for (int i = 1; i < parts.Length; i++)
+        {
+            var segment = parts[i];
+            if (string.IsNullOrWhiteSpace(segment) || segment is "." or "..") return false;
+            if (segment.Contains('/') || segment.Contains('?') || segment.Contains(':')) return false;
+        }
+        return true;
+    }
+
+    private static CatalogEntry CloneEntry(
+        CatalogEntry source, string? key = null, string? tag = null, string? mode = null,
+        string[]? paths = null, bool? manualOnly = null, bool? needsAdmin = null) => new()
+    {
+        Key = key ?? source.Key,
+        Tag = tag ?? source.Tag,
+        Mode = mode ?? source.Mode,
+        Paths = paths is null ? [.. source.Paths] : [.. paths],
+        ManualOnly = manualOnly ?? source.ManualOnly,
+        NeedsAdmin = needsAdmin ?? source.NeedsAdmin,
+        Kind = source.Kind,
+    };
+
+    private static bool IsDenied(PermanentDecision decision, PermanentDenyReason reason) =>
+        !decision.Allowed && decision.Disposition == CleanupDisposition.Deny
+        && decision.Rule is null && decision.Reason == reason
+        && !string.IsNullOrWhiteSpace(decision.Detail);
+
+    private static string TagOf(SafetyLevel level) => level switch
+    {
+        SafetyLevel.Safe => "safe",
+        SafetyLevel.Medium => "medium",
+        _ => "unknown",
+    };
+}
