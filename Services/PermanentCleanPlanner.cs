@@ -513,7 +513,7 @@ public static class PermanentCleanPlanner
             if (plan is null) return null;
             var state = new PermanentExecutionState(
                 preparation.Origin, CleanupMode.Safe, preparation.ModeRevision, preparation.Scope,
-                preparation.CategoryVersion, preparation.EdgeIdleState, plan.SelectionFingerprint);
+                preparation.CategoryVersion, currentEdgeIdleState, plan.SelectionFingerprint);
             approved.Add(new PermanentApprovedTarget(target, plan, state));
         }
         return approved;
@@ -706,4 +706,129 @@ public static class PermanentCleanPlanner
     private static bool IsSkipped(CleanFailureKind kind) => kind is
         CleanFailureKind.Skipped or CleanFailureKind.SharingSkipped
         or CleanFailureKind.AppInUseSkipped or CleanFailureKind.UnverifiedSkipped;
+
+    /// <summary>
+    /// Records one allowlisted target refused immediately before consumption
+    /// (for example Edge started or its idle state became unknown).
+    /// </summary>
+    public static CleanOutcome SkippedOutcome(PermanentTargetPlan target, PermanentSkipReason reason)
+    {
+        var isCache = target.Source == PermanentSource.CacheCatalog;
+        var kind = reason switch
+        {
+            PermanentSkipReason.EdgeRunning => CleanFailureKind.AppInUseSkipped,
+            PermanentSkipReason.EdgeUnknown or PermanentSkipReason.InspectionFailed => CleanFailureKind.UnverifiedSkipped,
+            _ => CleanFailureKind.Skipped,
+        };
+        var retention = reason switch
+        {
+            PermanentSkipReason.EdgeRunning => CleanRetentionReason.InUse,
+            PermanentSkipReason.EdgeUnknown or PermanentSkipReason.InspectionFailed => CleanRetentionReason.Unverified,
+            _ => CleanRetentionReason.ProtectedLocation,
+        };
+        var failure = new CleanFailure(target.TargetPath, Describe(reason), kind,
+            SourceName: target.DisplayTitle, SourceKey: target.Id, IsCache: isCache,
+            RetentionReason: retention);
+        return new CleanOutcome(0, 0, [], [failure], SkippedCount: 1, FailedCount: 0,
+            IsMaintenance: false, IsMixedUninstall: false, Action: CleanAction.PermanentDelete);
+    }
+
+    /// <summary>
+    /// Merges the items denied during the background preparation into the
+    /// permanent deletion outcome and history as independent skipped entries.
+    /// </summary>
+    public static CleanOutcome IncludeDenied(CleanOutcome outcome, IReadOnlyList<PermanentDeniedItem>? denied)
+    {
+        if (denied is null || denied.Count == 0) return outcome;
+        var failures = new List<CleanFailure>(outcome.Failures);
+        foreach (var item in denied)
+        {
+            var (kind, retention) = item.Reason switch
+            {
+                PermanentSkipReason.EdgeRunning => (CleanFailureKind.AppInUseSkipped, CleanRetentionReason.InUse),
+                PermanentSkipReason.EdgeUnknown => (CleanFailureKind.UnverifiedSkipped, CleanRetentionReason.Unverified),
+                PermanentSkipReason.InspectionFailed => (CleanFailureKind.UnverifiedSkipped, CleanRetentionReason.Unverified),
+                PermanentSkipReason.TargetUnavailable => (CleanFailureKind.Skipped, CleanRetentionReason.ChangedAfterPreview),
+                _ => (CleanFailureKind.Skipped, CleanRetentionReason.ProtectedLocation),
+            };
+            failures.Add(new CleanFailure(
+                string.IsNullOrWhiteSpace(item.Path) ? item.Title : item.Path,
+                item.ReasonText, kind,
+                SourceName: string.IsNullOrWhiteSpace(item.Title) ? null : item.Title,
+                Bytes: item.Bytes > 0 ? item.Bytes : null,
+                RetentionReason: retention));
+        }
+        return outcome with
+        {
+            Failures = failures,
+            SkippedCount = (outcome.SkippedCount ?? 0) + denied.Count,
+        };
+    }
+
+    private static long SaturatingAdd(long left, long right)
+    {
+        try { return checked(left + right); }
+        catch (OverflowException) { return long.MaxValue; }
+    }
+
+    /// <summary>
+    /// Returns the bytes a cache row may permanently delete in the given mode,
+    /// summing only per-path targets that pass the compiled permanent policy.
+    /// Scanned bytes are returned untouched in Careful mode.
+    /// </summary>
+    internal static long CacheRowCleanableBytes(
+        CatalogEntry? entry, IReadOnlyList<string>? paths,
+        IReadOnlyList<CleanupTargetSize>? targets, long scannedBytes,
+        CleanupMode mode, PermanentIntent? safeIntent)
+    {
+        long scanned = Math.Max(0, scannedBytes);
+        if (mode != CleanupMode.Safe) return scanned;
+        if (entry is null || safeIntent is null || safeIntent.Mode != CleanupMode.Safe) return 0;
+        if (targets is not null)
+        {
+            long total = 0;
+            foreach (var target in targets)
+            {
+                if (target.Bytes <= 0) continue;
+                if (TryEvaluateCacheTarget(entry, target.Path, safeIntent, out _, out _))
+                    total = SaturatingAdd(total, target.Bytes);
+            }
+            return total;
+        }
+        if (paths is null || paths.Count == 0) return 0;
+        foreach (var path in paths)
+            if (!TryEvaluateCacheTarget(entry, path, safeIntent, out _, out _)) return 0;
+        return scanned;
+    }
+
+    /// <summary>
+    /// Returns the bytes a developer cache row may permanently delete in the
+    /// given mode, excluding disabled rows and forbidden subpaths per path.
+    /// Scanned bytes are returned untouched in Careful mode.
+    /// </summary>
+    internal static long DevRowCleanableBytes(
+        string? id, SafetyLevel level, PermanentSection section,
+        IReadOnlyList<string>? paths, IReadOnlyList<CleanupTargetSize>? targets, long scannedBytes,
+        CleanupMode mode, PermanentIntent? safeIntent)
+    {
+        long scanned = Math.Max(0, scannedBytes);
+        if (mode != CleanupMode.Safe) return scanned;
+        if (safeIntent is null || safeIntent.Mode != CleanupMode.Safe
+            || !IsDevEntryCandidate(id, level, section, out _)) return 0;
+        if (targets is not null)
+        {
+            long total = 0;
+            foreach (var target in targets)
+            {
+                if (target.Bytes <= 0) continue;
+                if (TryEvaluateDevTarget(id, level, section, target.Path, safeIntent, out _, out _))
+                    total = SaturatingAdd(total, target.Bytes);
+            }
+            return total;
+        }
+        if (paths is null || paths.Count == 0) return 0;
+        foreach (var path in paths)
+            if (!TryEvaluateDevTarget(id, level, section, path, safeIntent, out _, out _)) return 0;
+        return scanned;
+    }
 }

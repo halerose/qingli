@@ -84,9 +84,15 @@ public sealed partial class AppCachesView : UserControl
         TxtPageTitle.Text = Loc.T("Caches d'applications", "App Caches");
         TxtSubtitle.Text = store.CacheSubtitle;
 
-        var safeTab = $"{Loc.T("Sûr à nettoyer", "Safe to clean")} ({store.SafeCacheFilterCount}) · {ByteFormatter.Format(store.SafeCacheFilterBytes)}";
-        var checkTab = $"{Loc.T("À vérifier", "Check first")} ({store.CheckFirstCount}) · {ByteFormatter.Format(store.CheckFirstBytes)}";
-        var manualTab = $"{Loc.T("Nettoyage manuel", "Manual cleanup")} ({store.ManualCleanupCount}) · {ByteFormatter.Format(store.ManualCleanupBytes)}";
+        var safeName = Loc.T("Sûr à nettoyer", "Safe to clean");
+        string TabLabel(string name, int count, long bytes) => safeMode
+            ? Loc.T($"{name} ({count}) · {ByteFormatter.Format(bytes)} supprimables définitivement",
+                $"{name} ({count}) · {ByteFormatter.Format(bytes)} permanently deletable",
+                $"{name} ({count}) · 可永久删除 {ByteFormatter.Format(bytes)}")
+            : $"{name} ({count}) · {ByteFormatter.Format(bytes)}";
+        var safeTab = TabLabel(safeName, store.SafeCacheFilterCount, store.SafeCacheFilterBytes);
+        var checkTab = TabLabel(Loc.T("À vérifier", "Check first"), store.CheckFirstCount, store.CheckFirstBytes);
+        var manualTab = TabLabel(Loc.T("Nettoyage manuel", "Manual cleanup"), store.ManualCleanupCount, store.ManualCleanupBytes);
         TabSafeBtn.Content = safeTab;
         TabCheckBtn.Content = checkTab;
         TabManualBtn.Content = manualTab;
@@ -177,7 +183,12 @@ public sealed partial class AppCachesView : UserControl
                     store.CacheItems.Where(i => i.IsSelected && i.CanSelect)));
                 guard.Watch(store.CacheItems, selections: true);
                 var session = await store.PrepareSafePermanentAsync(selected, [], CleanupOrigin.InteractiveAppCaches);
-                if (session is null || !session.Plan.HasTargets || !guard.IsValid()) return;
+                if (!guard.IsValid() || session is null) return;
+                if (!session.Plan.HasTargets)
+                {
+                    await DeletionConfirmDialog.ShowNoPermanentTargetsAsync(XamlRoot, session.Plan);
+                    return;
+                }
                 if (await DeletionConfirmDialog.ConfirmPermanentAsync(XamlRoot, session.Plan, guard.IsValid)
                     && guard.IsValid())
                     await store.ExecuteSafePermanentAsync(session);

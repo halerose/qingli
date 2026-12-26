@@ -289,6 +289,8 @@ public sealed partial class MainWindow : Window
         bool enabled = store.CanSwitchMode;
         ModeCarefulBtn.IsEnabled = enabled;
         ModeSafeBtn.IsEnabled = enabled;
+        AutomationProperties.SetItemStatus(ModeCarefulBtn, CleanupModeText.SelectionStatus(!isSafe));
+        AutomationProperties.SetItemStatus(ModeSafeBtn, CleanupModeText.SelectionStatus(isSafe));
         ModeSelection.Select(isSafe ? ModeSafeBtn : ModeCarefulBtn);
     }
 

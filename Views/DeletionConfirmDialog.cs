@@ -310,8 +310,8 @@ public static class DeletionConfirmDialog
             TextWrapping = TextWrapping.Wrap,
         });
 
-        var listStack = new StackPanel { Spacing = 6 };
-        foreach (var target in preparation.Targets.OrderByDescending(target => target.LogicalBytes).Take(25))
+        var targetItems = new List<UIElement>(preparation.Targets.Count);
+        foreach (var target in preparation.Targets.OrderByDescending(target => target.LogicalBytes))
         {
             var grid = new Grid { ColumnSpacing = 10 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -348,19 +348,14 @@ public static class DeletionConfirmDialog
             Grid.SetColumn(right, 1);
             grid.Children.Add(left);
             grid.Children.Add(right);
-            listStack.Children.Add(new Border
+            targetItems.Add(new Border
             {
                 Style = (Style)resources["Card"],
                 Padding = new Thickness(12, 8, 12, 8),
                 Child = grid,
             });
         }
-        rootPanel.Children.Add(new ScrollViewer
-        {
-            MaxHeight = 240,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = listStack,
-        });
+        rootPanel.Children.Add(CreateReviewList("PermanentTargetList", targetItems, 240));
 
         if (preparation.Denied.Count > 0)
         {
@@ -373,8 +368,8 @@ public static class DeletionConfirmDialog
                 Style = (Style)resources["CalloutText"],
                 TextWrapping = TextWrapping.Wrap,
             });
-            var deniedStack = new StackPanel { Spacing = 4 };
-            foreach (var denied in preparation.Denied.Take(25))
+            var deniedItems = new List<UIElement>(preparation.Denied.Count);
+            foreach (var denied in preparation.Denied)
             {
                 var panel = new StackPanel { Spacing = 1 };
                 panel.Children.Add(new TextBlock
@@ -398,7 +393,7 @@ public static class DeletionConfirmDialog
                     Foreground = ThemeBrushes.Get("StatusCheckText"),
                     TextWrapping = TextWrapping.Wrap,
                 });
-                deniedStack.Children.Add(new Border
+                deniedItems.Add(new Border
                 {
                     Background = ThemeBrushes.Get("FillSecondary"),
                     CornerRadius = new CornerRadius(8),
@@ -406,12 +401,7 @@ public static class DeletionConfirmDialog
                     Child = panel,
                 });
             }
-            rootPanel.Children.Add(new ScrollViewer
-            {
-                MaxHeight = 150,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = deniedStack,
-            });
+            rootPanel.Children.Add(CreateReviewList("PermanentDeniedList", deniedItems, 150));
         }
 
         var dlg = new ContentDialog
@@ -475,6 +465,112 @@ public static class DeletionConfirmDialog
             store.ModeSwitched -= OnModeSwitched;
         }
         return result == ContentDialogResult.Primary && dlg.IsPrimaryButtonEnabled && StillValid();
+    }
+
+    private static ListView CreateReviewList(string name, List<UIElement> items, double maxHeight)
+    {
+        var itemStyle = new Style(typeof(ListViewItem));
+        itemStyle.Setters.Add(new Setter { Property = Control.HorizontalContentAlignmentProperty, Value = HorizontalAlignment.Stretch });
+        itemStyle.Setters.Add(new Setter { Property = Control.PaddingProperty, Value = new Thickness(0) });
+        itemStyle.Setters.Add(new Setter { Property = FrameworkElement.MinHeightProperty, Value = 0 });
+        itemStyle.Setters.Add(new Setter { Property = FrameworkElement.MarginProperty, Value = new Thickness(0, 0, 0, 6) });
+        var list = new ListView
+        {
+            Name = name,
+            ItemsSource = items,
+            SelectionMode = ListViewSelectionMode.None,
+            IsItemClickEnabled = false,
+            IsTabStop = true,
+            MaxHeight = maxHeight,
+            Padding = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemContainerStyle = itemStyle,
+        };
+        ScrollViewer.SetVerticalScrollBarVisibility(list, ScrollBarVisibility.Auto);
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        return list;
+    }
+
+    /// <summary>
+    /// Explains why a Safe-mode selection produced zero executable permanent
+    /// targets instead of silently returning after the background review.
+    /// </summary>
+    internal static async Task ShowNoPermanentTargetsAsync(
+        XamlRoot? xamlRoot, PermanentCleanPreparation? preparation)
+    {
+        if (xamlRoot is null || preparation is null || preparation.HasTargets || preparation.Denied.Count == 0) return;
+        var resources = Application.Current.Resources;
+        var rootPanel = new StackPanel { Spacing = 10, MaxWidth = 520 };
+        rootPanel.Children.Add(new TextBlock
+        {
+            Text = Loc.T(
+                "Aucun élément sélectionné ne peut être supprimé définitivement selon la politique de sécurité. Voici pourquoi :",
+                "None of the selected items can be permanently deleted under the safety policy. Reasons:",
+                "所选项目均无法按安全策略永久删除，原因如下："),
+            Style = (Style)resources["CalloutText"],
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var items = new List<UIElement>(preparation.Denied.Count);
+        foreach (var denied in preparation.Denied)
+        {
+            var panel = new StackPanel { Spacing = 1 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = denied.Title,
+                Style = (Style)resources["MetadataText"],
+                TextWrapping = TextWrapping.Wrap,
+            });
+            if (!string.IsNullOrWhiteSpace(denied.Path))
+                panel.Children.Add(new TextBlock
+                {
+                    Text = denied.Path,
+                    Style = (Style)resources["MetadataText"],
+                    Foreground = ThemeBrushes.Get("TextTertiary"),
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            panel.Children.Add(new TextBlock
+            {
+                Text = denied.ReasonText,
+                Style = (Style)resources["MetadataText"],
+                Foreground = ThemeBrushes.Get("StatusCheckText"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+            items.Add(new Border
+            {
+                Background = ThemeBrushes.Get("FillSecondary"),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 6, 10, 6),
+                Child = panel,
+            });
+        }
+        rootPanel.Children.Add(CreateReviewList("PermanentDeniedList", items, 240));
+        var dlg = new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            RequestedTheme = ThemeBrushes.IsDarkTheme() ? ElementTheme.Dark : ElementTheme.Light,
+            Title = Loc.T(
+                "Aucun élément supprimable définitivement",
+                "No item can be permanently deleted",
+                "没有可永久删除的项目"),
+            Content = new ScrollViewer
+            {
+                Content = rootPanel,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = Math.Max(120, xamlRoot.Size.Height - 200),
+            },
+            CloseButtonText = "OK",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (!new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
+            dlg.Style = (Style)resources["PurgeDialogStyle"];
+#if PURGE_UX_TEST
+        if (TestShow is { } show)
+        {
+            await show(dlg);
+            return;
+        }
+#endif
+        await dlg.ShowAsync();
     }
 
     private static string CheckingTemporaryText() =>

@@ -226,6 +226,7 @@ public sealed partial class MainWindow
         {
             SolidColorBrush solid => [solid.Color],
             LinearGradientBrush gradient => gradient.GradientStops.Select(stop => stop.Color).ToArray(),
+            RadialGradientBrush radial => radial.GradientStops.Select(stop => stop.Color).ToArray(),
             _ => []
         };
         static double WorstContrast(Windows.UI.Color foreground, IReadOnlyList<Windows.UI.Color> backgrounds) =>
@@ -244,29 +245,48 @@ public sealed partial class MainWindow
                 && Equals(ModeSafeBtn.Content, "安全模式（本次会话）")
                 && AutomationProperties.GetName(ModeCarefulBtn) == "谨慎模式（默认）"
                 && AutomationProperties.GetName(ModeSafeBtn) == "安全模式（本次会话）"
+                && AutomationProperties.GetItemStatus(ModeCarefulBtn) == "已选中"
+                && AutomationProperties.GetItemStatus(ModeSafeBtn) == "未选中"
                 && TxtModeHint.Text == "移入回收站（可尝试恢复），绝不静默永久删除"
                 && AutomationProperties.GetName(TxtModeHint) == TxtModeHint.Text
                 && AutomationProperties.GetName(ModeBar) == "清理模式"
                 && MarkerCovers(ModeCarefulBtn)
                 && ModeCarefulBtn.IsEnabled && ModeSafeBtn.IsEnabled
                 && ModeCarefulBtn.Opacity == 1 && ModeSafeBtn.Opacity == 1,
-                "Mode bar shows the default Careful segment with localized copy, accessible names and selection marker");
+                "Mode bar shows the default Careful segment with localized copy, accessible names, selection status and selection marker");
             foreach (var theme in new[] { "light", "dark" })
             {
                 bool dark = theme == "dark";
                 Theme.ThemeBrushes.ApplyAppearance(theme, this);
                 await Task.Delay(260);
                 var textPrimary = Theme.ThemeBrushes.Get("TextPrimary", dark).Color;
-                var surface = Theme.ThemeBrushes.Get("SurfaceBase", dark).Color;
-                var wellColors = BrushColors(ModeSwitchWell.Background)
-                    .Select(well => CompositeColor(well, surface)).ToArray();
+                var surfaces = new[]
+                {
+                    Theme.ThemeBrushes.Get("SurfaceBase", dark).Color,
+                    Theme.ThemeBrushes.Get("SurfaceCard", dark).Color,
+                };
+                var wellColors = surfaces
+                    .SelectMany(surface => BrushColors(ModeSwitchWell.Background).Select(well => CompositeColor(well, surface)))
+                    .Distinct().ToArray();
                 var marker = ModeSelection.FindName("Marker") as Border;
                 var selectedColors = BrushColors(marker?.Background)
-                    .SelectMany(segment => wellColors.Select(well => CompositeColor(segment, well))).ToArray();
+                    .SelectMany(segment => wellColors.Select(well => CompositeColor(segment, well))).Distinct().ToArray();
+                var reflection = ModeSelection.FindName("Reflection") as Border;
+                var reflectionColors = BrushColors(reflection?.Background);
+                var peakReflection = reflectionColors.Count == 0
+                    ? default(Windows.UI.Color?) : reflectionColors.OrderByDescending(color => color.A).First();
+                var reflectedSelectedColors = peakReflection is { } peak
+                    ? selectedColors.Select(selected => CompositeColor(Windows.UI.Color.FromArgb(
+                        (byte)Math.Round(peak.A / 255.0 * Controls.LiquidSelection.PointerReflectionOpacity * 255),
+                        peak.R, peak.G, peak.B), selected)).Distinct().ToArray()
+                    : Array.Empty<Windows.UI.Color>();
+                var disabledForeground = Theme.ThemeBrushes.Get("SegmentDisabledForeground", dark).Color;
                 var foregrounds = new[] { ModeCarefulBtn, ModeSafeBtn }
                     .Select(button => button.Foreground is SolidColorBrush solid ? solid.Color : default).ToArray();
                 bool statesOk = true;
                 string stateDetail = "";
+                bool disabledOk = true;
+                string disabledDetail = "";
                 foreach (var button in new[] { ModeCarefulBtn, ModeSafeBtn })
                 {
                     foreach (var state in new[] { "Normal", "PointerOver", "Pressed" })
@@ -283,13 +303,33 @@ public sealed partial class MainWindow
                         }
                     }
                     VisualStateManager.GoToState(button, "Normal", false);
+                    button.UpdateLayout();
                     if (!statesOk) break;
                 }
-                check(statesOk && wellColors.Length > 0 && selectedColors.Length > 0
+                foreach (var button in new[] { ModeCarefulBtn, ModeSafeBtn })
+                {
+                    VisualStateManager.GoToState(button, "Disabled", false);
+                    button.UpdateLayout();
+                    var presenter = FindProbeDescendant<ContentPresenter>(button);
+                    if (presenter is null || presenter.Opacity < 0.999 || button.Opacity < 0.999
+                        || presenter.Foreground is not SolidColorBrush dfg || dfg.Color != disabledForeground
+                        || WorstContrast(dfg.Color, wellColors) < 4.5
+                        || WorstContrast(dfg.Color, selectedColors) < 4.5
+                        || WorstContrast(dfg.Color, reflectedSelectedColors) < 4.5)
+                    {
+                        disabledOk = false;
+                        disabledDetail = $"{button.Name}: fg={(presenter?.Foreground as SolidColorBrush)?.Color} opacity={presenter?.Opacity}";
+                    }
+                    VisualStateManager.GoToState(button, "Normal", false);
+                    button.UpdateLayout();
+                }
+                check(statesOk && disabledOk && wellColors.Length > 0 && selectedColors.Length > 0
+                    && reflectedSelectedColors.Length > 0
                     && foregrounds.All(foreground => WorstContrast(foreground, wellColors) >= 4.5
-                        && WorstContrast(foreground, selectedColors) >= 4.5),
-                    $"{theme} mode segments keep TextPrimary full-opacity contrast over both glass surfaces"
-                    + (statesOk ? "" : $" ({stateDetail})"));
+                        && WorstContrast(foreground, selectedColors) >= 4.5
+                        && WorstContrast(foreground, reflectedSelectedColors) >= 4.5),
+                    $"{theme} mode segments keep TextPrimary and disabled full-opacity contrast over glass, top reflection and disabled tokens"
+                    + (statesOk ? "" : $" ({stateDetail})") + (disabledOk ? "" : $" (disabled {disabledDetail})"));
                 var neutralFill = Theme.ThemeBrushes.Get("FillSecondary", dark).Color;
                 var neutralText = Theme.ThemeBrushes.Get("TextSecondary", dark).Color;
                 check(ModeHintStrip.Background is SolidColorBrush hintBg && hintBg.Color == neutralFill
@@ -307,7 +347,9 @@ public sealed partial class MainWindow
                     && Contrast(safeFg.Color, safeBg.Color) >= 4.5
                     && safeBg.Color != safeFill && safeFg.Color != safeText
                     && TxtModeHint.Text == "仅对白名单安全缓存直接永久删除（确认后不可恢复），不进回收站"
-                    && MarkerCovers(ModeSafeBtn);
+                    && MarkerCovers(ModeSafeBtn)
+                    && AutomationProperties.GetItemStatus(ModeSafeBtn) == "已选中"
+                    && AutomationProperties.GetItemStatus(ModeCarefulBtn) == "未选中";
                 check(safeHintOk,
                     $"{theme} Safe mode hint uses the restrained amber semantic pair, never green, with readable contrast"
                     + (safeHintOk ? "" : $" [bg={(ModeHintStrip.Background as SolidColorBrush)?.Color};fg={(TxtModeHint.Foreground as SolidColorBrush)?.Color};amber={amberFill}/{amberText};marker={MarkerCovers(ModeSafeBtn)};text={TxtModeHint.Text}]"));
@@ -421,20 +463,36 @@ public sealed partial class MainWindow
                 && highContrastColors.ContainsKey("TextPrimary") && highContrastColors.ContainsKey("StatusCheckFill")
                 && highContrastColors.ContainsKey("StatusCheckText") && highContrastColors.ContainsKey("ActionWarning")
                 && highContrastColors.ContainsKey("OnActionWarning")
+                && highContrastColors.ContainsKey("SegmentDisabledForeground")
                 && highContrastColors["GlassWell"] is SolidColorBrush
                 && highContrastColors["GlassSegment"] is SolidColorBrush
-                && highContrastColors["TextPrimary"] is SolidColorBrush;
+                && highContrastColors["TextPrimary"] is SolidColorBrush
+                && highContrastColors["SegmentDisabledForeground"] is SolidColorBrush;
+            bool hcDisabledOpacity = true;
+            foreach (var button in new[] { ModeCarefulBtn, ModeSafeBtn })
+            {
+                VisualStateManager.GoToState(button, "Disabled", false);
+                button.UpdateLayout();
+                var presenter = FindProbeDescendant<ContentPresenter>(button);
+                hcDisabledOpacity &= presenter is not null && presenter.Opacity >= 0.999 && button.Opacity >= 0.999;
+                VisualStateManager.GoToState(button, "Normal", false);
+                button.UpdateLayout();
+            }
             check(ModeCarefulBtn.Foreground is SolidColorBrush hcCareful && hcCareful.Color == palette.WindowText
                 && ModeSafeBtn.Foreground is SolidColorBrush hcSafe && hcSafe.Color == palette.WindowText
                 && ModeHintStrip.Background is SolidColorBrush hcHintBg && hcHintBg.Color == palette.Window
                 && TxtModeHint.Foreground is SolidColorBrush hcHintFg && hcHintFg.Color == palette.WindowText
                 && Contrast(palette.WindowText, palette.Window) >= 4.5
                 && Theme.ThemeBrushes.Get("TextPrimary").Color == palette.WindowText
+                && Theme.ThemeBrushes.Get("SegmentDisabledForeground").Color == palette.WindowText
+                && Contrast(Theme.ThemeBrushes.Get("SegmentDisabledForeground").Color, palette.Window) >= 4.5
                 && Theme.ThemeBrushes.Get("StatusCheckFill").Color == palette.Window
                 && Theme.ThemeBrushes.Get("StatusCheckText").Color == palette.WindowText
-                && highContrastTokens
-                && ModeCarefulBtn.Opacity == 1 && ModeSafeBtn.Opacity == 1,
-                "High-contrast mode bar follows paired system colors for segments and hint with readable contrast");
+                && highContrastTokens && hcDisabledOpacity
+                && ModeCarefulBtn.Opacity == 1 && ModeSafeBtn.Opacity == 1
+                && AutomationProperties.GetItemStatus(ModeSafeBtn) == "已选中"
+                && AutomationProperties.GetItemStatus(ModeCarefulBtn) == "未选中",
+                "High-contrast mode bar follows paired system colors for segments, disabled state and hint with readable contrast");
         }
         finally
         {
@@ -1127,6 +1185,9 @@ public sealed partial class MainWindow
             await VerifyHistoryFailureDetailsAsync(store, Check);
             await VerifyModeSwitchAsync(store, Check);
             await VerifySafeModeUiAsync(store, Check);
+            await VerifyPermanentReviewListsAsync(store, Check);
+            await VerifySafeModeCapacitySummariesAsync(store, Check);
+            await VerifySafePreparationCancellationAsync(store, Check);
             await VerifyResultCtaAsync(store, Check);
             await VerifyRecycleOnlyEntryPointsAsync(store, Check);
             await VerifyUninstallVolumeAccountingAsync(store, Check);
@@ -2526,6 +2587,7 @@ public sealed partial class MainWindow
         {
             SolidColorBrush solid => [solid.Color],
             LinearGradientBrush gradient => gradient.GradientStops.Select(stop => stop.Color).ToArray(),
+            RadialGradientBrush radial => radial.GradientStops.Select(stop => stop.Color).ToArray(),
             _ => []
         };
         static double WorstContrast(Windows.UI.Color foreground, IReadOnlyList<Windows.UI.Color> backgrounds) =>
@@ -3908,7 +3970,7 @@ public sealed partial class MainWindow
             {
                 guard.Watch(store.CacheItems, selections: true);
                 var verifySession = await store.PrepareSafePermanentAsync(
-                    [sandboxChromeItem], [], CleanupOrigin.InteractiveAppCaches);
+                    [sandboxChromeItem, sandboxTempItem], [], CleanupOrigin.InteractiveAppCaches);
                 bool clickedPrimary = false;
                 DeletionConfirmDialog.TestShow = async dialog =>
                 {
@@ -3927,10 +3989,17 @@ public sealed partial class MainWindow
                 store.PropertyChanged -= cleanObserver;
                 check(clickedPrimary && confirmed
                     && outcome is { Action: CleanAction.PermanentDelete, DeletedCount: 1, DeletedLogicalBytes: 2048,
-                        MovedCount: 0, Cancelled: false, MayBePartial: false }
+                        MovedCount: 0, Cancelled: false, MayBePartial: false, SkippedCount: 1 }
+                    && outcome.Failures.Any(f => f.SourceName == sandboxTempItem.Title
+                        && f.Kind == CleanFailureKind.Skipped)
                     && outcome.Volumes is { Count: > 0 } && !File.Exists(sandboxFile),
-                    "Confirmed Safe mode deletion executes through the single-use permanent plan and reports deleted bytes and volumes"
-                    + $" [clicked={clickedPrimary};confirmed={confirmed};outcome={(outcome is null ? "null" : $"{outcome.Action}/{outcome.DeletedCount}/{outcome.DeletedLogicalBytes}/{outcome.Volumes?.Count}")};exists={File.Exists(sandboxFile)}]");
+                    "Confirmed Safe mode deletion executes through the single-use permanent plan and reports deleted bytes, volumes and skipped denied items"
+                    + $" [clicked={clickedPrimary};confirmed={confirmed};outcome={(outcome is null ? "null" : $"{outcome.Action}/{outcome.DeletedCount}/{outcome.DeletedLogicalBytes}/{outcome.Volumes?.Count}/{outcome.SkippedCount}/{outcome.Failures.Count}")};exists={File.Exists(sandboxFile)}]");
+                var recordedHistory = store.History.Entries.FirstOrDefault();
+                check(recordedHistory is { SkippedCount: 1 }
+                    && recordedHistory.Failures.Any(f => f.SourceName == sandboxTempItem.Title
+                        && f.Kind == CleanFailureKind.Skipped),
+                    "History records preparation-denied items in the independent skipped accounting");
                 check(snapshots.Any(state => state.Stage == CleanStage.Deleting && state.Total == 1 && state.Processed == 1),
                     "Safe mode permanent deletion reports the Deleting stage with leaf progress");
                 await Task.Delay(220);
@@ -3945,6 +4014,84 @@ public sealed partial class MainWindow
                     && volumeSpace.Text.Contains("目标盘可用空间实测变化"),
                     "Safe mode permanent result shows deleted count/logical size and measured volume change without the Recycle Bin CTA");
             }
+
+            // D. Edge started or became unverifiable after approval and before execution.
+            string sandboxEdge = Path.Combine(sandboxLocal, "Microsoft", "Edge", "User Data", "Default", "Cache");
+            Directory.CreateDirectory(sandboxEdge);
+            string sandboxEdgeFile = Path.Combine(sandboxEdge, "edge.bin");
+            var sandboxEdgeItem = new CacheItem
+            {
+                Entry = Real("edge"), Paths = [sandboxEdge], Bytes = 512, LastModified = DateTime.Now,
+                CleanupTargets = [new(sandboxEdge, 512)]
+            };
+            if (store.Mode != CleanupMode.Safe) store.TrySwitchMode(CleanupMode.Safe);
+            await Task.Delay(140);
+            AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Idle;
+            async Task<CleanOutcome?> RunEdgeRaceAsync(EdgeIdleState live)
+            {
+                File.WriteAllBytes(sandboxEdgeFile, new byte[512]);
+                store.RefreshAutomaticCleanupEstimate();
+                var edgeSession = await store.PrepareSafePermanentAsync(
+                    [sandboxEdgeItem], [], CleanupOrigin.InteractiveAppCaches);
+                if (edgeSession is null || !edgeSession.Plan.HasTargets) return null;
+                store.TestEdgeIdleProbe = () => live;
+                try { return await store.ExecuteSafePermanentAsync(edgeSession); }
+                finally { store.TestEdgeIdleProbe = null; }
+            }
+            var runningOutcome = await RunEdgeRaceAsync(EdgeIdleState.Running);
+            check(runningOutcome is { DeletedCount: 0, MayBePartial: false, SkippedCount: 1 }
+                && runningOutcome.Failures.Any(f => f.SourceKey == "edge" && f.Kind == CleanFailureKind.AppInUseSkipped)
+                && File.Exists(sandboxEdgeFile),
+                "Edge starting after approval and before execution rejects the Edge target and keeps every file");
+            var unknownOutcome = await RunEdgeRaceAsync(EdgeIdleState.Unknown);
+            check(unknownOutcome is { DeletedCount: 0, SkippedCount: 1 }
+                && unknownOutcome.Failures.Any(f => f.SourceKey == "edge" && f.Kind == CleanFailureKind.UnverifiedSkipped)
+                && File.Exists(sandboxEdgeFile),
+                "Edge state becoming Unknown after approval rejects the Edge target and keeps every file");
+            var idleOutcome = await RunEdgeRaceAsync(EdgeIdleState.Idle);
+            check(idleOutcome is { DeletedCount: 1, SkippedCount: 0 } && !File.Exists(sandboxEdgeFile),
+                "Edge confirmed idle at execution still deletes the allowlisted Edge target once");
+
+            // E. A selection whose every target is denied during preparation explains why instead of returning silently.
+            string missingChrome = Path.Combine(sandboxLocal, "Google", "Chrome", "User Data", "Missing", "Cache");
+            var missingItem = new CacheItem
+            {
+                Entry = Real("chrome"), Paths = [missingChrome], Bytes = 1024, LastModified = DateTime.Now,
+                CleanupTargets = [new(missingChrome, 1024)]
+            };
+            store.CacheItems.Clear();
+            store.CacheItems.Add(missingItem);
+            missingItem.IsSelected = true;
+            store.CachePhase = store.DevPhase = ScanPhase.Done;
+            store.RefreshAutomaticCleanupEstimate();
+            store.RefreshAllFilteredViews();
+            store.NotifySelection();
+            store.SelectedTab = AppTab.AppCaches;
+            await Task.Delay(220);
+            ContentDialog? noTargetDialog = null;
+            string noTargetText = "";
+            DeletionConfirmDialog.TestShow = async dlg =>
+            {
+                var showing = dlg.ShowAsync().AsTask();
+                await Task.Delay(240);
+                noTargetDialog = dlg;
+                noTargetText = string.Join("\n", ProbeDescendants<TextBlock>(dlg.Content as DependencyObject).Select(text => text.Text));
+                dlg.Hide();
+                return await showing;
+            };
+            var noTargetCacheView = DetailHost.Children.OfType<AppCachesView>().Single();
+            var cleanButton = (Button)noTargetCacheView.FindName("BtnCleanSelected");
+            var cleanPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(cleanButton);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)cleanPeer.GetPattern(
+                Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+            for (int i = 0; i < 80 && noTargetDialog is null; i++) await Task.Delay(50);
+            DeletionConfirmDialog.TestShow = originalTestShow;
+            check(noTargetDialog is not null
+                && (noTargetDialog.Title?.ToString()?.Contains("没有可永久删除") ?? false)
+                && noTargetText.Contains(missingItem.Title)
+                && noTargetText.Contains("目标不可用或已变化"),
+                "A selection denied entirely by preparation shows the explicit reason prompt"
+                + $" [dialog={noTargetDialog is not null};title={noTargetDialog?.Title};enabled={cleanButton.IsEnabled};selected={store.SelectedCount};bytes={store.SelectedBytes};restriction={missingItem.PermanentRestriction};mode={store.Mode};filter={store.CurrentFilter};cleaning={store.IsCleaning};scanning={store.IsScanning};active={store.ActiveClean is not null};text={noTargetText.Replace("\r", " ").Replace("\n", " | ")}]");
         }
         catch (Exception ex) { check(false, "Safe mode UI probe threw: " + ex); }
         finally
@@ -3991,6 +4138,385 @@ public sealed partial class MainWindow
         }
     }
 
+    private async Task VerifyPermanentReviewListsAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var originalMode = store.Mode;
+        var originalOutcome = store.LastCleanOutcome;
+        var originalShow = store.ShowCelebration;
+        var originalLanguage = Loc.CurrentLanguage;
+        var originalTestShow = DeletionConfirmDialog.TestShow;
+        var originalLocalAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        string? sandboxRoot = null;
+        try
+        {
+            Loc.SetLanguage("zh");
+            sandboxRoot = Path.Combine(Path.GetTempPath(), "PurgePermanentList-" + Guid.NewGuid().ToString("N"));
+            string sandboxLocal = Path.Combine(sandboxRoot, "Local");
+            Directory.CreateDirectory(sandboxLocal);
+            Environment.SetEnvironmentVariable("LOCALAPPDATA", sandboxLocal);
+            if (store.Mode != CleanupMode.Safe && !store.TrySwitchMode(CleanupMode.Safe))
+                throw new InvalidOperationException("Fixture could not enter Safe mode for permanent review lists.");
+            await Task.Delay(140);
+            var scope = new PathScope([Path.GetPathRoot(sandboxRoot)!]);
+            var chromeEntry = CacheCatalog.Entries.Single(entry => entry.Key == "chrome");
+            var targetInputs = new List<PermanentCacheInput>();
+            for (int i = 0; i < 32; i++)
+            {
+                string dir = Path.Combine(sandboxLocal, "Google", "Chrome", "User Data", $"Profile{i:D2}", "Cache");
+                Directory.CreateDirectory(dir);
+                File.WriteAllBytes(Path.Combine(dir, "cache.bin"), new byte[100 + i]);
+                targetInputs.Add(new PermanentCacheInput(chromeEntry, [dir], $"Chrome target {i:D2}", 100 + i));
+            }
+            var deniedEntry = new CatalogEntry { Key = "user-temp", Tag = "safe", Mode = "contents", Paths = ["%TEMP%"] };
+            var deniedInputs = Enumerable.Range(0, 32)
+                .Select(i => new PermanentCacheInput(deniedEntry, [Path.Combine(sandboxRoot, $"denied-{i:D2}")], $"Denied item {i:D2}", 1))
+                .ToArray();
+            var plan = PermanentCleanPlanner.Build(CleanupOrigin.InteractiveAppCaches, CleanupMode.Safe,
+                store.ModeRevision, scope, PermanentPolicy.CategoryVersion, EdgeIdleState.Idle,
+                targetInputs.Concat(deniedInputs));
+            bool targetListOk = false, deniedListOk = false;
+            string targetDetail = "", deniedDetail = "";
+            DeletionConfirmDialog.TestShow = async dialog =>
+            {
+                var showing = dialog.ShowAsync().AsTask();
+                await Task.Delay(320);
+                static string ItemText(object item) => item is DependencyObject element
+                    ? string.Join("|", ProbeDescendants<TextBlock>(element).Select(text => text.Text))
+                    : "";
+                var targetList = FindNamedProbeDescendant<ListView>(dialog.Content as DependencyObject, "PermanentTargetList");
+                var deniedList = FindNamedProbeDescendant<ListView>(dialog.Content as DependencyObject, "PermanentDeniedList");
+                if (targetList is not null)
+                {
+                    int count = targetList.Items.Count;
+                    targetList.ScrollIntoView(targetList.Items[count - 1]);
+                    await Task.Delay(220);
+                    targetList.UpdateLayout();
+                    var last = targetList.ContainerFromIndex(count - 1) as ListViewItem;
+                    targetListOk = count == 32 && targetList.MaxHeight <= 260
+                        && (ScrollBarVisibility)targetList.GetValue(ScrollViewer.VerticalScrollBarVisibilityProperty) == ScrollBarVisibility.Auto
+                        && ItemText(targetList.Items[count - 1]).Contains("Chrome target 00")
+                        && last is not null;
+                    targetDetail = $"count={count};max={targetList.MaxHeight};last={last is not null};text={ItemText(targetList.Items[count - 1])}";
+                }
+                if (deniedList is not null)
+                {
+                    int count = deniedList.Items.Count;
+                    deniedList.ScrollIntoView(deniedList.Items[count - 1]);
+                    await Task.Delay(220);
+                    deniedList.UpdateLayout();
+                    var last = deniedList.ContainerFromIndex(count - 1) as ListViewItem;
+                    deniedListOk = count == 32 && deniedList.MaxHeight <= 160
+                        && (ScrollBarVisibility)deniedList.GetValue(ScrollViewer.VerticalScrollBarVisibilityProperty) == ScrollBarVisibility.Auto
+                        && ItemText(deniedList.Items[count - 1]).Contains("Denied item 31")
+                        && last is not null;
+                    deniedDetail = $"count={count};max={deniedList.MaxHeight};last={last is not null};text={ItemText(deniedList.Items[count - 1])}";
+                }
+                dialog.Hide();
+                return await showing;
+            };
+            bool accepted = await DeletionConfirmDialog.ConfirmPermanentAsync(RootGrid.XamlRoot, plan, () => true);
+            check(plan.Targets.Count == 32 && plan.Denied.Count == 32 && targetListOk && deniedListOk && !accepted,
+                "Safe-mode irreversible confirmation lists all 32 targets and 32 skipped items in scrollable virtualized ListViews without truncation"
+                + (targetListOk && deniedListOk ? "" : $" [target={targetDetail};denied={deniedDetail}]"));
+        }
+        catch (Exception ex) { check(false, "Permanent review list probe threw: " + ex); }
+        finally
+        {
+            DeletionConfirmDialog.TestShow = originalTestShow;
+            Environment.SetEnvironmentVariable("LOCALAPPDATA", originalLocalAppData);
+            if (store.Mode != originalMode && store.CanSwitchMode) store.TrySwitchMode(originalMode);
+            store.LastCleanOutcome = originalOutcome;
+            store.ShowCelebration = originalShow;
+            Loc.SetLanguage(originalLanguage);
+            if (sandboxRoot is not null)
+                try { if (Directory.Exists(sandboxRoot)) Directory.Delete(sandboxRoot, recursive: true); } catch { }
+            await Task.Delay(160);
+        }
+    }
+
+    private async Task VerifySafeModeCapacitySummariesAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var originalCaches = store.CacheItems.ToArray();
+        var originalDev = store.DevItems.ToArray();
+        var originalPhases = new[] { store.CachePhase, store.DevPhase, store.LargePhase, store.OneDrivePhase,
+            store.UninstallPhase, store.OptimizationPhase, store.EverythingElsePhase };
+        var originalMode = store.Mode;
+        var originalTab = store.SelectedTab;
+        var originalLanguage = Loc.CurrentLanguage;
+        var originalLocalAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        var originalAppData = Environment.GetEnvironmentVariable("APPDATA");
+        var originalUserProfile = Environment.GetEnvironmentVariable("USERPROFILE");
+        var originalDrive = store.Settings.SelectedDrive;
+        var originalExcluded = store.Settings.ExcludedPaths.ToArray();
+        var originalSkip = store.TestSkipScopeScan;
+        var originalOutcome = store.LastCleanOutcome;
+        var originalShow = store.ShowCelebration;
+        string? sandboxRoot = null;
+        try
+        {
+            Loc.SetLanguage("zh");
+            store.TestSkipScopeScan = true;
+            sandboxRoot = Path.Combine(Path.GetTempPath(), "PurgeSafeCapacity-" + Guid.NewGuid().ToString("N"));
+            string sandboxLocal = Path.Combine(sandboxRoot, "Local");
+            string sandboxRoaming = Path.Combine(sandboxRoot, "Roaming");
+            string sandboxHome = Path.Combine(sandboxRoot, "Home");
+            Directory.CreateDirectory(sandboxLocal);
+            Directory.CreateDirectory(sandboxRoaming);
+            Directory.CreateDirectory(sandboxHome);
+            Environment.SetEnvironmentVariable("LOCALAPPDATA", sandboxLocal);
+            Environment.SetEnvironmentVariable("APPDATA", sandboxRoaming);
+            Environment.SetEnvironmentVariable("USERPROFILE", sandboxHome);
+            store.Settings.SelectedDrive = DriveVolumeItem.AllDrivesKey;
+            store.Settings.ExcludedPaths.Clear();
+            store.RefreshDisk();
+            if (store.Mode != CleanupMode.Safe && !store.TrySwitchMode(CleanupMode.Safe))
+                throw new InvalidOperationException("Fixture could not enter Safe mode for capacity summaries.");
+            await Task.Delay(140);
+
+            var realCatalog = CacheCatalog.Entries;
+            CatalogEntry Real(string key) => realCatalog.Single(entry => entry.Key == key);
+            string chromePath = Path.Combine(sandboxLocal, "Google", "Chrome", "User Data", "Probe", "Cache");
+            string slackCache = Path.Combine(sandboxRoaming, "Slack", "Cache");
+            string slackStorage = Path.Combine(sandboxRoaming, "Slack", "Service Worker", "CacheStorage");
+            string tempPath = Path.Combine(Path.GetTempPath(), "purge-safe-capacity-temp");
+            string npmPath = Path.Combine(sandboxLocal, "npm-cache");
+            string nugetCache = Path.Combine(sandboxLocal, "NuGet", "v3-cache");
+            string nugetScratch = Path.Combine(sandboxLocal, "Temp", "NuGetScratch");
+            string pnpmPath = Path.Combine(sandboxLocal, "pnpm", "store");
+            var chrome = new CacheItem
+            {
+                Entry = Real("chrome"), Paths = [chromePath], Bytes = 1_200_000_000, LastModified = DateTime.Now,
+                CleanupTargets = [new(chromePath, 1_200_000_000)]
+            };
+            var slack = new CacheItem
+            {
+                Entry = Real("slack"), Paths = [slackCache, slackStorage], Bytes = 400_000_000, LastModified = DateTime.Now,
+                CleanupTargets = [new(slackCache, 300_000_000), new(slackStorage, 100_000_000)]
+            };
+            var temp = new CacheItem
+            {
+                Entry = Real("user-temp"), Paths = [tempPath], Bytes = 900_000_000, LastModified = DateTime.Now,
+                CleanupTargets = [new(tempPath, 900_000_000)]
+            };
+            var npm = new DevItem
+            {
+                Id = "dev-npm", Title = "npm Cache", Subtitle = "", Explanation = "fixture",
+                Paths = [npmPath], Bytes = 400_000_000, LastModified = DateTime.Now,
+                Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache,
+                CleanupTargets = [new(npmPath, 400_000_000)]
+            };
+            var nuget = new DevItem
+            {
+                Id = "dev-nuget-http", Title = "NuGet HTTP Cache", Subtitle = "", Explanation = "fixture",
+                Paths = [nugetCache, nugetScratch], Bytes = 1_000_000_000, LastModified = DateTime.Now,
+                Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache,
+                CleanupTargets = [new(nugetCache, 700_000_000), new(nugetScratch, 300_000_000)]
+            };
+            var pnpm = new DevItem
+            {
+                Id = "dev-pnpm", Title = "pnpm Store", Subtitle = "", Explanation = "fixture",
+                Paths = [pnpmPath], Bytes = 300_000_000, LastModified = DateTime.Now,
+                Level = SafetyLevel.Medium, Section = DevSectionKind.GlobalCache,
+                CleanupTargets = [new(pnpmPath, 300_000_000)]
+            };
+            store.CacheItems.Clear();
+            foreach (var item in new[] { chrome, slack, temp }) store.CacheItems.Add(item);
+            store.DevItems.Clear();
+            foreach (var item in new[] { npm, nuget, pnpm }) store.DevItems.Add(item);
+            store.CachePhase = store.DevPhase = ScanPhase.Done;
+            store.RefreshAutomaticCleanupEstimate();
+            store.RefreshAllFilteredViews();
+            store.SelectedTab = AppTab.AppCaches;
+            await Task.Delay(240);
+            var cacheView = DetailHost.Children.OfType<AppCachesView>().Single();
+            var tabSafe = (Button)cacheView.FindName("TabSafeBtn");
+            var tabCheck = (Button)cacheView.FindName("TabCheckBtn");
+            var tabManual = (Button)cacheView.FindName("TabManualBtn");
+            var btnClean = (Button)cacheView.FindName("BtnCleanSelected");
+            var selectionSummary = (TextBlock)cacheView.FindName("TxtSelectionSummary");
+            var cacheSubtitle = (TextBlock)cacheView.FindName("TxtSubtitle");
+            string safeSize = ByteFormatter.Format(1_500_000_000);
+            string scannedCaches = ByteFormatter.Format(2_500_000_000);
+            check(store.SafeCacheFilterCount == 2 && store.SafeCacheFilterBytes == 1_500_000_000
+                && cacheSubtitle.Text.Contains("扫描总量") && cacheSubtitle.Text.Contains(scannedCaches)
+                && Equals(tabSafe.Content, $"可放心清理 (2) · 可永久删除 {safeSize}")
+                && tabCheck.Content?.ToString()?.Contains("(0) · 可永久删除 ") == true
+                && tabManual.Content?.ToString()?.Contains("(0) · 可永久删除 ") == true,
+                "Safe-mode App Caches tabs count only allowlisted cleanable rows and separate scanned totals"
+                + $" [count={store.SafeCacheFilterCount};bytes={store.SafeCacheFilterBytes};tab={tabSafe.Content};check={tabCheck.Content};manual={tabManual.Content};subtitle={cacheSubtitle.Text}]");
+
+            slack.IsSelected = true;
+            store.NotifySelection();
+            await Task.Delay(120);
+            string slackBytes = ByteFormatter.Format(300_000_000);
+            check(store.SelectedCount == 1 && store.SelectedBytes == 300_000_000
+                && selectionSummary.Text.Contains("可永久删除") && selectionSummary.Text.Contains(slackBytes)
+                && (btnClean.Content?.ToString()?.Contains(slackBytes) ?? false),
+                "Safe-mode App Caches selection size and button exclude the forbidden Slack CacheStorage subpath"
+                + $" [selected={store.SelectedBytes};summary={selectionSummary.Text};button={btnClean.Content}]");
+
+            store.SelectedTab = AppTab.DevTools;
+            store.DevFilter = DevSectionFilter.GlobalCache;
+            store.ApplyDevFilter();
+            await Task.Delay(240);
+            var devView = DetailHost.Children.OfType<DevToolsView>().Single();
+            var tabGlobal = (Button)devView.FindName("TabGlobalBtn");
+            var tabProject = (Button)devView.FindName("TabProjectBtn");
+            var tabOnDemand = (Button)devView.FindName("TabOnDemandBtn");
+            var cleanDev = (Button)devView.FindName("CleanSelectedBtn");
+            var devSelection = (TextBlock)devView.FindName("SelectionSummary");
+            var devSubtitle = (TextBlock)devView.FindName("SubtitleText");
+            string devSize = ByteFormatter.Format(1_100_000_000);
+            string scannedDev = ByteFormatter.Format(1_700_000_000);
+            check(store.DevGlobalCacheCount == 2 && store.DevGlobalCacheBytes == 1_100_000_000
+                && devSubtitle.Text.Contains("扫描总量") && devSubtitle.Text.Contains(scannedDev)
+                && Equals(tabGlobal.Content, $"全局缓存 (2) · 可永久删除 {devSize}")
+                && tabProject.Content?.ToString()?.Contains("(0) · 可永久删除 ") == true
+                && tabOnDemand.Content?.ToString()?.Contains("(0) · 可永久删除 ") == true,
+                "Safe-mode Dev Tools tabs count only allowlisted per-path cleanable bytes and separate scanned totals"
+                + $" [count={store.DevGlobalCacheCount};bytes={store.DevGlobalCacheBytes};global={tabGlobal.Content};project={tabProject.Content};onDemand={tabOnDemand.Content};subtitle={devSubtitle.Text}]");
+
+            nuget.IsSelected = true;
+            store.NotifyDevSelection();
+            await Task.Delay(120);
+            string nugetBytes = ByteFormatter.Format(700_000_000);
+            check(store.SelectedDevCount == 1 && store.SelectedDevBytes == 700_000_000
+                && devSelection.Text.Contains("可永久删除") && devSelection.Text.Contains(nugetBytes)
+                && (cleanDev.Content?.ToString()?.Contains(nugetBytes) ?? false),
+                "Safe-mode Dev Tools selection size and button exclude NuGetScratch and disabled rows"
+                + $" [selected={store.SelectedDevBytes};summary={devSelection.Text};button={cleanDev.Content}]");
+
+            check(store.TrySwitchMode(CleanupMode.Careful), "Fixture returns to Careful mode for scanned capacity comparison");
+            await Task.Delay(200);
+            slack.IsSelected = true;
+            store.NotifySelection();
+            nuget.IsSelected = true;
+            store.NotifyDevSelection();
+            store.SelectedTab = AppTab.AppCaches;
+            await Task.Delay(220);
+            var carefulCacheView = DetailHost.Children.OfType<AppCachesView>().Single();
+            var carefulSafeTab = (Button)carefulCacheView.FindName("TabSafeBtn");
+            store.SelectedTab = AppTab.DevTools;
+            store.DevFilter = DevSectionFilter.GlobalCache;
+            store.ApplyDevFilter();
+            await Task.Delay(220);
+            var carefulDevView = DetailHost.Children.OfType<DevToolsView>().Single();
+            var carefulGlobalTab = (Button)carefulDevView.FindName("TabGlobalBtn");
+            check(store.SafeCacheFilterCount == 3 && store.SafeCacheFilterBytes == 2_500_000_000
+                && store.DevGlobalCacheCount == 3 && store.DevGlobalCacheBytes == 1_700_000_000
+                && store.SelectedBytes == 400_000_000 && store.SelectedDevBytes == 1_000_000_000
+                && Equals(carefulSafeTab.Content, $"可放心清理 (3) · {scannedCaches}")
+                && Equals(carefulGlobalTab.Content, $"全局缓存 (3) · {scannedDev}"),
+                "Careful-mode tab summaries and selected sizes return to full scanned rows including excluded subpaths"
+                + $" [safeTab={carefulSafeTab.Content};devTab={carefulGlobalTab.Content};selected={store.SelectedBytes}/{store.SelectedDevBytes}]");
+        }
+        catch (Exception ex) { check(false, "Safe-mode capacity summary probe threw: " + ex); }
+        finally
+        {
+            if (store.Mode != originalMode && store.CanSwitchMode)
+            {
+                try { store.TrySwitchMode(originalMode); } catch { }
+            }
+            Environment.SetEnvironmentVariable("LOCALAPPDATA", originalLocalAppData);
+            Environment.SetEnvironmentVariable("APPDATA", originalAppData);
+            Environment.SetEnvironmentVariable("USERPROFILE", originalUserProfile);
+            store.Settings.SelectedDrive = originalDrive;
+            store.Settings.ExcludedPaths.Clear();
+            store.Settings.ExcludedPaths.AddRange(originalExcluded);
+            store.TestSkipScopeScan = true;
+            store.InvalidateAnalysis();
+            store.RefreshDisk();
+            store.CacheItems.Clear();
+            foreach (var item in originalCaches) store.CacheItems.Add(item);
+            store.DevItems.Clear();
+            foreach (var item in originalDev) store.DevItems.Add(item);
+            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase
+                = store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.NotScanned;
+            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
+            store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
+            store.EverythingElsePhase = originalPhases[6];
+            store.LastCleanOutcome = originalOutcome;
+            store.ShowCelebration = originalShow;
+            store.SelectedTab = originalTab;
+            store.TestSkipScopeScan = originalSkip;
+            Loc.SetLanguage(originalLanguage);
+            store.RefreshAllFilteredViews();
+            store.RefreshAutomaticCleanupEstimate();
+            if (sandboxRoot is not null)
+                try { if (Directory.Exists(sandboxRoot)) Directory.Delete(sandboxRoot, recursive: true); } catch { }
+            await Task.Delay(180);
+        }
+    }
+
+    private async Task VerifySafePreparationCancellationAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var originalMode = store.Mode;
+        var originalGate = store.TestPermanentBuildGate;
+        var originalCaches = store.CacheItems.ToArray();
+        var originalPhases = new[] { store.CachePhase, store.DevPhase, store.LargePhase, store.OneDrivePhase,
+            store.UninstallPhase, store.OptimizationPhase, store.EverythingElsePhase };
+        var originalLanguage = Loc.CurrentLanguage;
+        try
+        {
+            Loc.SetLanguage("zh");
+            for (int i = 0; i < 100 && (store.IsScanning || store.IsCleaning || store.ActiveClean is not null); i++)
+                await Task.Delay(25);
+            if (store.Mode != CleanupMode.Safe && !store.TrySwitchMode(CleanupMode.Safe))
+                throw new InvalidOperationException("Fixture could not enter Safe mode for the preparation cancellation probe.");
+            await Task.Delay(120);
+            var chrome = new CacheItem
+            {
+                Entry = CacheCatalog.Entries.Single(entry => entry.Key == "chrome"),
+                Paths = [], Bytes = 1024, LastModified = DateTime.Now,
+                CleanupTargets = [new(@"C:\fixture-cancel", 1024)]
+            };
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            CancellationToken observed = default;
+            store.TestPermanentBuildGate = async token =>
+            {
+                observed = token;
+                started.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite, token);
+            };
+            var pending = store.PrepareSafePermanentAsync([chrome], [], CleanupOrigin.InteractiveAppCaches);
+            bool startedOk = await Task.WhenAny(started.Task, Task.Delay(TimeSpan.FromSeconds(5))) == started.Task;
+            bool switched = store.TrySwitchMode(CleanupMode.Careful);
+            SafeCleanPreparation? prepared = null;
+            if (startedOk)
+            {
+                try { prepared = await pending.WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (OperationCanceledException) { }
+            }
+            check(startedOk && switched && prepared is null && observed.IsCancellationRequested
+                && store.Mode == CleanupMode.Careful,
+                "Switching mode cancels the Safe-mode background preparation immediately"
+                + $" [started={startedOk};switched={switched};prepared={(prepared is null ? "null" : "value")};cancelled={observed.IsCancellationRequested};mode={store.Mode}]");
+        }
+        catch (Exception ex) { check(false, "Safe-mode preparation cancellation probe threw: " + ex); }
+        finally
+        {
+            store.TestPermanentBuildGate = originalGate;
+            if (store.Mode != originalMode && store.CanSwitchMode)
+            {
+                try { store.TrySwitchMode(originalMode); } catch { }
+            }
+            store.CacheItems.Clear();
+            foreach (var item in originalCaches) store.CacheItems.Add(item);
+            store.CachePhase = ScanPhase.NotScanned; store.DevPhase = ScanPhase.NotScanned;
+            store.LargePhase = ScanPhase.NotScanned; store.OneDrivePhase = ScanPhase.NotScanned;
+            store.UninstallPhase = ScanPhase.NotScanned; store.OptimizationPhase = ScanPhase.NotScanned;
+            store.EverythingElsePhase = ScanPhase.NotScanned;
+            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
+            store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
+            store.EverythingElsePhase = originalPhases[6];
+            Loc.SetLanguage(originalLanguage);
+            store.RefreshAllFilteredViews();
+            await Task.Delay(160);
+        }
+    }
+
     private async Task VerifyResultCtaAsync(PurgeStore store, Action<bool, string> check)
     {
         var originalOutcome = store.LastCleanOutcome;
@@ -4027,7 +4553,10 @@ public sealed partial class MainWindow
             var volumeY = new VolumeSpaceDelta(@"Y:\", @"\\?\Volume{cta-y}\", 202, 5000, 5200);
             var unlocated = new VolumeSpaceDelta("Opera", "", 0, null, null);
             var outcome = new CleanOutcome(200, 2, ["a", "b"], [], Action: CleanAction.RecycleBin,
-                MovedEstimatedBytes: 200, Volumes: [volumeA, volumeY, unlocated]);
+                MovedEstimatedBytes: 200, Volumes: [volumeA, volumeY, unlocated],
+                CleanedVolumes: [
+                    new CleanVolumeIdentity(@"C:\", @"\\?\Volume{cta-a}\", 101),
+                    new CleanVolumeIdentity(@"Y:\", @"\\?\Volume{cta-y}\", 202)]);
             var historyBefore = new HistoryEntry
             {
                 Date = DateTime.Now, Trigger = "manual", ItemCount = 2, Action = CleanAction.RecycleBin,
@@ -4048,6 +4577,18 @@ public sealed partial class MainWindow
                 && Equals(emptyButton.Content, "清空回收站释放空间")
                 && AutomationProperties.GetName(emptyButton) == "清空回收站释放空间",
                 "Careful result shows the honest recovery hint and the result-scoped Recycle Bin CTA");
+            store.TrySwitchMode(CleanupMode.Safe);
+            store.LastCleanOutcome = outcome;
+            store.ShowCelebration = true;
+            await Task.Delay(200);
+            bool safeModeHidden = store.Mode == CleanupMode.Safe
+                && recoveryPanel is { Visibility: Visibility.Collapsed }
+                && emptyButton is { Visibility: Visibility.Collapsed };
+            check(safeModeHidden, "Safe mode recycle-style result hides the Recycle Bin CTA");
+            store.TrySwitchMode(CleanupMode.Careful);
+            store.LastCleanOutcome = outcome;
+            store.ShowCelebration = true;
+            await Task.Delay(200);
             store.ShowCelebration = false;
             await Task.Delay(80);
             store.LastCleanOutcome = new CleanOutcome(0, 0, [], [], Action: CleanAction.PermanentDelete,
@@ -4078,6 +4619,22 @@ public sealed partial class MainWindow
                 return Task.FromResult(new TrashActionResult(roots.Count, []));
             };
 
+            swapProbe = true;
+            var preClickPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(emptyButton!);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)preClickPeer.GetPattern(
+                Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+            var preClickDialog = await WaitDialog(dialog => Equals(dialog.CloseButtonText, "OK"));
+            bool preClickRefused = preClickDialog?.Content is TextBlock { Text: var preClickText }
+                && preClickText.Contains("清理后发生变化") && emptyCalls == 0
+                && FindDialog(dialog => Equals(dialog.CloseButtonText, "取消")) is null;
+            check(preClickRefused,
+                "A drive swapped after cleanup and before clicking the CTA is refused without emptying"
+                + (preClickRefused ? "" : $" [empty={emptyCalls};dialog={(preClickDialog?.Content as TextBlock)?.Text ?? "null"}]"));
+            preClickDialog?.Hide();
+            await Task.Delay(220);
+            swapProbe = false;
+            await Task.Delay(80);
+
             var buttonPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(emptyButton!);
             ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)buttonPeer.GetPattern(
                 Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
@@ -4092,7 +4649,7 @@ public sealed partial class MainWindow
             var resultDialog = await WaitDialog(dialog => Equals(dialog.CloseButtonText, "OK"));
             bool swappedAborted = confirmationDefaultsCancel && swappedInvoked && emptyCalls == 0
                 && resultDialog?.Content is TextBlock { Text: var swappedText }
-                && swappedText.Contains("确认后发生变化");
+                && swappedText.Contains("清理后发生变化");
             check(swappedAborted,
                 "Result Recycle Bin CTA opens a default-canceled confirmation and aborts when the frozen volume identity changes"
                 + (swappedAborted ? "" : $" [cancel={confirmationDefaultsCancel};invoked={swappedInvoked};empty={emptyCalls};text={(resultDialog?.Content as TextBlock)?.Text ?? "null"}]"));
@@ -4121,6 +4678,7 @@ public sealed partial class MainWindow
                 && historyBefore.Volumes.Count == 2
                 && ReferenceEquals(store.LastCleanOutcome, outcome)
                 && outcome.MovedCount == 2 && outcome.Volumes is { Count: 3 }
+                && outcome.CleanedVolumes is { Count: 2 }
                 && outcome.MovedEstimatedBytes == 200;
             check(okInvoked && rootsBound && successDialog && historyUntouched,
                 "Result Recycle Bin CTA empties only the result volume roots and leaves the prior result/history untouched"

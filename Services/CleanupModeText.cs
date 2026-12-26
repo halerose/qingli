@@ -25,6 +25,10 @@ public static class CleanupModeText
     public static string SwitchAutomationName() =>
         Loc.T("Mode de nettoyage", "Cleanup mode", "清理模式");
 
+    public static string SelectionStatus(bool selected) => selected
+        ? Loc.T("Sélectionné", "Selected", "已选中")
+        : Loc.T("Non sélectionné", "Not selected", "未选中");
+
     public static string OverviewEstimateLabel(CleanupMode mode) => mode == CleanupMode.Safe
         ? Loc.T("Éléments sûrs à supprimer définitivement", "Safe items to permanently delete", "可永久删除的可放心项")
         : Loc.T("Nettoyage sûr estimé", "Estimated safe cleanup", "预计可安全清理");

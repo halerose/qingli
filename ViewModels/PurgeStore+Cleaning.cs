@@ -163,11 +163,15 @@ public sealed partial class PurgeStore
                     try { volumes = volumeSession?.Complete() ?? []; }
                     catch { volumes = []; }
                 }
+                var cleanedVolumes = CleanResultCta.MatchResultVolumes(volumeSession?.Targets ?? [],
+                    outcome.MovedPaths.Concat(outcome.Failures.Where(failure => failure.MayBePartial)
+                        .Select(failure => failure.Path)));
                 outcome = outcome with
                 {
                     Action = CleanAction.RecycleBin,
                     MovedEstimatedBytes = outcome.FreedBytes,
                     Volumes = volumes,
+                    CleanedVolumes = cleanedVolumes,
                     Cancelled = context.Token.IsCancellationRequested,
                 };
                 run.SetStage(CleanStage.Refreshing);

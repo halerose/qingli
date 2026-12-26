@@ -230,7 +230,12 @@ public sealed partial class OverviewView : UserControl
             guard.Watch(Store.CacheItems, selections: true);
             guard.Watch(Store.DevItems, selections: true);
             var session = await Store.PrepareSafeHomeAsync();
-            if (session is null || !session.Plan.HasTargets || !guard.IsValid()) return;
+            if (!guard.IsValid() || session is null) return;
+            if (!session.Plan.HasTargets)
+            {
+                await DeletionConfirmDialog.ShowNoPermanentTargetsAsync(XamlRoot, session.Plan);
+                return;
+            }
             if (await DeletionConfirmDialog.ConfirmPermanentAsync(XamlRoot, session.Plan, guard.IsValid)
                 && guard.IsValid())
                 await Store.ExecuteSafePermanentAsync(session);

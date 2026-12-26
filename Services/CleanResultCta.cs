@@ -4,32 +4,40 @@ using PurgeWin.Utilities;
 namespace PurgeWin.Services;
 
 /// Pure rules for the completion page Recycle Bin action. The CTA is derived
-/// only from the target volume roots recorded on that specific cleanup outcome,
-/// never from the active drive scope or "ALL".
+/// only from the verified volume identities that actually received a confirmed
+/// moved item (or a possibly partial move) in that specific cleanup outcome,
+/// never from the active drive scope, "ALL", pure failures or unverified roots.
 public static class CleanResultCta
 {
-    public static bool ShowsRecoveryHint(CleanOutcome? outcome) => outcome is not null
+    public static bool ShowsRecoveryHint(CleanOutcome? outcome, CleanupMode mode) => mode == CleanupMode.Careful
+        && outcome is not null
         && outcome.Action == CleanAction.RecycleBin
         && !outcome.IsMaintenance
         && !outcome.IsMixedUninstall
         && (outcome.MovedCount > 0 || CleanAccounting.HasPartialUncertainty(outcome));
 
-    public static IReadOnlyList<string> ResultRoots(CleanOutcome? outcome)
-    {
-        if (outcome?.Volumes is not { Count: > 0 } volumes) return [];
-        var roots = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var volume in volumes)
-        {
-            var root = VolumeSpaceSampler.NormalizeRoot(volume.RootPath);
-            if (root is null || !seen.Add(root)) continue;
-            roots.Add(root);
-        }
-        return roots;
-    }
+    public static IReadOnlyList<string> ResultRoots(CleanOutcome? outcome) =>
+        DriveVolumes(outcome).Select(volume => volume.RootPath).ToArray();
 
-    public static bool ShouldShowEmptyButton(CleanOutcome? outcome) =>
-        ShowsRecoveryHint(outcome) && ResultRoots(outcome).Count > 0;
+    public static IReadOnlyList<RecycleBinVolumeStamp> ResultStamps(CleanOutcome? outcome) =>
+        DriveVolumes(outcome)
+            .Select(volume => new RecycleBinVolumeStamp(volume.RootPath, volume.VolumeGuid, volume.SerialNumber, ""))
+            .ToArray();
+
+    public static bool ShouldShowEmptyButton(CleanOutcome? outcome, CleanupMode mode) =>
+        ShowsRecoveryHint(outcome, mode) && ResultRoots(outcome).Count > 0;
+
+    /// Re-verifies every frozen cleanup-result volume identity against the
+    /// current disk before the user confirms emptying the Recycle Bin. A
+    /// missing volume, swapped drive letter, changed GUID or changed serial
+    /// rejects the empty instead of replacing the old identity with the new disk.
+    public static IReadOnlyList<string> VerifyResultVolumes(
+        CleanOutcome? outcome, Func<string, RecycleBinVolumeStamp?>? capture = null)
+    {
+        var stamps = ResultStamps(outcome);
+        if (stamps.Count == 0) return [];
+        return RecycleBin.VerifyVolumeStamps(stamps, capture ?? (root => RecycleBin.CaptureVolumeStamp(root)), sinceCleanup: true);
+    }
 
     public static bool IsBoundToOutcome(CleanOutcome? outcome, IReadOnlyList<string>? roots)
     {
@@ -43,6 +51,66 @@ public static class CleanResultCta
             if (value is null || !normalized.Add(value)) return false;
         }
         return expected.All(normalized.Contains);
+    }
+
+    /// Matches the actual moved or possibly partial paths of one cleanup to the
+    /// verified volume snapshots captured when that cleanup started. Unresolved
+    /// snapshots without a valid GUID and serial number never qualify.
+    public static IReadOnlyList<CleanVolumeIdentity> MatchResultVolumes(
+        IReadOnlyList<VolumeSpaceTarget>? snapshots, IEnumerable<string>? verifiedPaths)
+    {
+        var result = new List<CleanVolumeIdentity>();
+        if (snapshots is null || verifiedPaths is null) return result;
+        var verified = snapshots
+            .Where(snapshot => !string.IsNullOrWhiteSpace(snapshot.RootPath)
+                && !string.IsNullOrWhiteSpace(snapshot.VolumeGuid) && snapshot.SerialNumber != 0)
+            .ToArray();
+        if (verified.Length == 0) return result;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in verifiedPaths)
+        {
+            var path = PathScope.Normalize(raw) ?? raw;
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            VolumeSpaceTarget? match = null;
+            foreach (var snapshot in verified)
+            {
+                if (!PathScope.IsWithin(path, snapshot.RootPath)) continue;
+                if (match is null || snapshot.RootPath.Length > match.RootPath.Length) match = snapshot;
+            }
+            if (match is null) continue;
+            var key = $"{match.RootPath}|{match.VolumeGuid}|{match.SerialNumber}";
+            if (!seen.Add(key)) continue;
+            result.Add(new CleanVolumeIdentity(match.RootPath, match.VolumeGuid!.Trim(), match.SerialNumber));
+        }
+        return result;
+    }
+
+    private static IEnumerable<CleanVolumeIdentity> VerifiedResultVolumes(CleanOutcome? outcome) =>
+        outcome?.CleanedVolumes is { Count: > 0 } volumes
+            ? volumes.Where(volume => volume is not null && volume.HasIdentity && !string.IsNullOrWhiteSpace(volume.RootPath))
+            : [];
+
+    private static IReadOnlyList<CleanVolumeIdentity> DriveVolumes(CleanOutcome? outcome)
+    {
+        var byRoot = new Dictionary<string, CleanVolumeIdentity>(StringComparer.OrdinalIgnoreCase);
+        var conflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var volume in VerifiedResultVolumes(outcome))
+        {
+            var root = VolumeSpaceSampler.NormalizeRoot(volume.RootPath);
+            if (root is null || conflicts.Contains(root)) continue;
+            if (byRoot.TryGetValue(root, out var existing))
+            {
+                if (!string.Equals(existing.VolumeGuid, volume.VolumeGuid, StringComparison.OrdinalIgnoreCase)
+                    || existing.SerialNumber != volume.SerialNumber)
+                {
+                    conflicts.Add(root);
+                    byRoot.Remove(root);
+                }
+                continue;
+            }
+            byRoot[root] = volume with { RootPath = root };
+        }
+        return [.. byRoot.Values];
     }
 
     public static string RecoveryHintText() => Loc.T(

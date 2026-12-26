@@ -44,6 +44,7 @@
       <SolidColorBrush x:Key="TextPrimary" Color="#2E2D2B"/>
       <SolidColorBrush x:Key="TextSecondary" Color="#64625E"/>
       <SolidColorBrush x:Key="TextTertiary" Color="#85827C"/>
+      <SolidColorBrush x:Key="SegmentDisabledForeground" Color="#55524E"/>
       <SolidColorBrush x:Key="SurfaceBase" Color="#F6F5F3"/>
       <SolidColorBrush x:Key="SurfacePrimary" Color="#F6F5F3"/>
       <SolidColorBrush x:Key="SurfaceCard" Color="#FFFFFF"/>
@@ -140,10 +141,11 @@
       <SolidColorBrush x:Key="GlassSwitchBorderOff" Color="#BEBEBE"/>
       <SolidColorBrush x:Key="GlassSwitchKnobOn" Color="#202020"/>
       <SolidColorBrush x:Key="GlassSwitchKnobOff" Color="#FFFFFF"/>
-      <Color x:Key="GlassReflection">#2BFFFFFF</Color>
+      <Color x:Key="GlassReflection">#1AFFFFFF</Color>
       <SolidColorBrush x:Key="TextPrimary" Color="#ECEAE6"/>
       <SolidColorBrush x:Key="TextSecondary" Color="#A6A39D"/>
       <SolidColorBrush x:Key="TextTertiary" Color="#807D78"/>
+      <SolidColorBrush x:Key="SegmentDisabledForeground" Color="#E6E3DD"/>
       <SolidColorBrush x:Key="SurfaceBase" Color="#171615"/>
       <SolidColorBrush x:Key="SurfacePrimary" Color="#171615"/>
       <SolidColorBrush x:Key="SurfaceCard" Color="#1E1D1C"/>
@@ -229,6 +231,7 @@
       <SolidColorBrush x:Key="TextPrimary" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="TextSecondary" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="TextTertiary" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="SegmentDisabledForeground" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="SurfaceCard" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="FillSecondary" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="BorderSubtle" Color="{ThemeResource SystemColorWindowTextColor}"/>

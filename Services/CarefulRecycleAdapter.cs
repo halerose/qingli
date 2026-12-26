@@ -112,8 +112,7 @@ public static class CarefulRecycleAdapter
     private const int ERROR_PATH_NOT_FOUND = 3;
 
     private const string RecycleUnavailableDetail =
-        "回收站不可用/容量不足，已拒绝以免静默永久删除 " +
-        "(Recycle Bin unavailable or capacity insufficient; refused to avoid silent permanent deletion).";
+        "Recycle Bin unavailable or capacity insufficient; refused to avoid silent permanent deletion.";
 
     private const string ExplorerPolicyKeyPath =
         @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";

@@ -256,7 +256,9 @@ public static partial class FileDeleter
                         or CarefulRecycleError.PreDeleteTargetMismatch or CarefulRecycleError.PreDeleteRecycleFlagMissing;
                 failures.Add(new CleanFailure(target.FullName,
                     carefulResult.Detail.Length > 0 ? carefulResult.Detail : $"Careful recycle failed ({carefulResult.Error})",
-                    CleanFailureKind.MoveError, MayBePartial: uncertain));
+                    CleanFailureKind.MoveError,
+                    carefulResult.HResult != 0 ? carefulResult.HResult : null,
+                    MayBePartial: uncertain, RecycleError: carefulResult.Error));
                 return TargetResult.Failed;
             }
 #if PURGE_UX_TEST

@@ -13,6 +13,10 @@ internal static class SafeModeTests
             using var sandbox = new Sandbox();
             CheckPlannerAllowlist(check, sandbox);
             CheckApprovalConsumptionAndSwitch(check, sandbox);
+            CheckEdgeRecheckBeforeExecution(check, sandbox);
+            CheckCleanableCapacitySizing(check, sandbox);
+            CheckLargeTargetPlannerCounts(check, sandbox);
+            CheckRecycleErrorLocalization(check);
             CheckCarefulNeverPermanent(check);
             CheckResultCtaAndHistoryIsolation(check);
             CheckAccountingPermanentWording(check);
@@ -86,6 +90,23 @@ internal static class SafeModeTests
                 && item.Reason == PermanentSkipReason.ExcludedSubpath));
         check("Safe mode plan reports inspected whitelist sizes and file counts",
             prepared.LogicalBytes == 2048 + 512 + 300 + 1024 && prepared.FileCount == 4);
+        var mergedDenied = PermanentCleanPlanner.IncludeDenied(
+            new CleanOutcome(0, 0, [], [], Action: CleanAction.PermanentDelete), prepared.Denied);
+        check("Preparation-denied items feed the independent skipped accounting",
+            mergedDenied.SkippedCount == prepared.Denied.Count && (mergedDenied.FailedCount ?? 0) == 0
+            && mergedDenied.Failures.Count == prepared.Denied.Count
+            && mergedDenied.Failures.Any(f => f.SourceName == "user-temp" && f.Kind == CleanFailureKind.Skipped)
+            && mergedDenied.Failures.Any(f => f.SourceName == "Slack"
+                && f.RetentionReason == CleanRetentionReason.ProtectedLocation));
+        var deniedOnly = PermanentCleanPlanner.Build(
+            CleanupOrigin.InteractiveAppCaches, CleanupMode.Safe, 11, scope, version, EdgeIdleState.Idle,
+            [new PermanentCacheInput(Entry("user-temp", mode: "contents"), [Path.Combine(sandbox.Root, "temp")], "user-temp", 1)],
+            [new PermanentDevInput("dev-pnpm", "pnpm", SafetyLevel.Safe, PermanentSection.DevGlobalCache,
+                [Path.Combine(sandbox.Local, "pnpm", "store")], 1)]);
+        check("A plan with only denied items has zero executable targets and records every reason",
+            !deniedOnly.HasTargets && deniedOnly.Denied.Count == 2
+            && deniedOnly.Denied.Any(item => item.Title == "user-temp" && item.Reason == PermanentSkipReason.OnlyCarefulMode)
+            && deniedOnly.Denied.Any(item => item.Title == "pnpm" && item.Reason == PermanentSkipReason.OnlyCarefulMode));
 
         var edgeRunning = PermanentCleanPlanner.Build(
             CleanupOrigin.InteractiveAppCaches, CleanupMode.Safe, 11, scope, version, EdgeIdleState.Running,
@@ -189,6 +210,151 @@ internal static class SafeModeTests
             edgeOutcome.AuthorizationRejected && File.Exists(sandbox.EdgeFile));
     }
 
+    private static void CheckEdgeRecheckBeforeExecution(Action<string, bool> check, Sandbox sandbox)
+    {
+        var scope = new PathScope([Path.GetPathRoot(sandbox.Root)!]);
+        var version = PermanentPolicy.CategoryVersion;
+        Directory.CreateDirectory(sandbox.EdgeDir);
+        File.WriteAllBytes(sandbox.EdgeFile, new byte[512]);
+        var edgeInput = new PermanentCacheInput(Entry("edge"), [sandbox.EdgeDir], "Edge", 512);
+
+        var runningPrep = PermanentCleanPlanner.Build(CleanupOrigin.InteractiveAppCaches, CleanupMode.Safe,
+            13, scope, version, EdgeIdleState.Idle, [edgeInput]);
+        var runningApproved = PermanentCleanPlanner.ApproveAll(runningPrep, 13, scope, version, EdgeIdleState.Idle)!;
+        var running = PermanentDeleter.ExecuteBatch(runningApproved, new CleanProgress(0), CancellationToken.None,
+            () => EdgeIdleState.Running);
+        check("Edge starting after approval and before execution rejects the Edge target with zero files deleted",
+            running.DeletedCount == 0 && running.DeletedLogicalBytes == 0 && File.Exists(sandbox.EdgeFile)
+            && running.SkippedCount == 1
+            && running.Failures.Any(f => f.SourceKey == "edge" && f.Kind == CleanFailureKind.AppInUseSkipped
+                && f.RetentionReason == CleanRetentionReason.InUse));
+
+        var unknownPrep = PermanentCleanPlanner.Build(CleanupOrigin.InteractiveAppCaches, CleanupMode.Safe,
+            14, scope, version, EdgeIdleState.Idle, [edgeInput]);
+        var unknownApproved = PermanentCleanPlanner.ApproveAll(unknownPrep, 14, scope, version, EdgeIdleState.Idle)!;
+        var unknown = PermanentDeleter.ExecuteBatch(unknownApproved, new CleanProgress(0), CancellationToken.None,
+            () => EdgeIdleState.Unknown);
+        check("Edge state becoming Unknown after approval and before execution rejects the Edge target with zero files deleted",
+            unknown.DeletedCount == 0 && File.Exists(sandbox.EdgeFile) && unknown.SkippedCount == 1
+            && unknown.Failures.Any(f => f.SourceKey == "edge" && f.Kind == CleanFailureKind.UnverifiedSkipped
+                && f.RetentionReason == CleanRetentionReason.Unverified));
+
+        var idlePrep = PermanentCleanPlanner.Build(CleanupOrigin.InteractiveAppCaches, CleanupMode.Safe,
+            15, scope, version, EdgeIdleState.Idle, [edgeInput]);
+        var idleApproved = PermanentCleanPlanner.ApproveAll(idlePrep, 15, scope, version, EdgeIdleState.Idle)!;
+        var idle = PermanentDeleter.ExecuteBatch(idleApproved, new CleanProgress(0), CancellationToken.None,
+            () => EdgeIdleState.Idle);
+        check("Edge confirmed idle at execution consumes the plan and deletes the allowlisted target once",
+            idle.DeletedCount == 1 && !File.Exists(sandbox.EdgeFile) && idle.SkippedCount == 0);
+    }
+
+    private static void CheckCleanableCapacitySizing(Action<string, bool> check, Sandbox sandbox)
+    {
+        var scope = new PathScope([Path.GetPathRoot(sandbox.Root)!]);
+        var intent = new PermanentIntent(CleanupOrigin.InteractiveCleanHome, CleanupMode.Safe, 5, scope,
+            PermanentPolicy.CategoryVersion, EdgeIdleState.Idle);
+        var slackCache = Path.Combine(sandbox.Roaming, "Slack", "Cache");
+        var slackStorage = Path.Combine(sandbox.Roaming, "Slack", "Service Worker", "CacheStorage");
+        var slackTargets = new[] { new CleanupTargetSize(slackCache, 300), new CleanupTargetSize(slackStorage, 100) };
+        var slackSafe = PermanentCleanPlanner.CacheRowCleanableBytes(
+            Entry("slack"), [slackCache, slackStorage], slackTargets, 400, CleanupMode.Safe, intent);
+        var slackCareful = PermanentCleanPlanner.CacheRowCleanableBytes(
+            Entry("slack"), [slackCache, slackStorage], slackTargets, 400, CleanupMode.Careful, null);
+        var tempPath = Path.Combine(sandbox.Root, "temp-cache");
+        var tempTargets = new[] { new CleanupTargetSize(tempPath, 900) };
+        var tempSafe = PermanentCleanPlanner.CacheRowCleanableBytes(
+            Entry("user-temp", mode: "contents"), [tempPath], tempTargets, 900, CleanupMode.Safe, intent);
+        var tempCareful = PermanentCleanPlanner.CacheRowCleanableBytes(
+            Entry("user-temp", mode: "contents"), [tempPath], tempTargets, 900, CleanupMode.Careful, null);
+        var edgeTargets = new[] { new CleanupTargetSize(sandbox.EdgeDir, 512) };
+        var edgeIdle = PermanentCleanPlanner.CacheRowCleanableBytes(
+            Entry("edge"), [sandbox.EdgeDir], edgeTargets, 512, CleanupMode.Safe, intent);
+        var edgeRunning = PermanentCleanPlanner.CacheRowCleanableBytes(
+            Entry("edge"), [sandbox.EdgeDir], edgeTargets, 512, CleanupMode.Safe,
+            intent with { EdgeIdleState = EdgeIdleState.Running });
+        check("Safe capacity excludes Slack CacheStorage, user-temp and running Edge while Careful keeps scanned rows",
+            slackSafe == 300 && slackCareful == 400 && tempSafe == 0 && tempCareful == 900
+            && edgeIdle == 512 && edgeRunning == 0);
+
+        var nugetCache = Path.Combine(sandbox.Local, "NuGet", "v3-cache");
+        var nugetScratch = Path.Combine(sandbox.Local, "Temp", "NuGetScratch");
+        var nugetTargets = new[] { new CleanupTargetSize(nugetCache, 700), new CleanupTargetSize(nugetScratch, 300) };
+        var nugetSafe = PermanentCleanPlanner.DevRowCleanableBytes("dev-nuget-http", SafetyLevel.Safe,
+            PermanentSection.DevGlobalCache, [nugetCache, nugetScratch], nugetTargets, 1000, CleanupMode.Safe, intent);
+        var nugetCareful = PermanentCleanPlanner.DevRowCleanableBytes("dev-nuget-http", SafetyLevel.Safe,
+            PermanentSection.DevGlobalCache, [nugetCache, nugetScratch], nugetTargets, 1000, CleanupMode.Careful, null);
+        var gradleCache = Path.Combine(sandbox.Home, ".gradle", "caches");
+        var gradleDaemon = Path.Combine(sandbox.Home, ".gradle", "daemon");
+        var gradleTargets = new[] { new CleanupTargetSize(gradleCache, 600), new CleanupTargetSize(gradleDaemon, 200) };
+        var gradleSafe = PermanentCleanPlanner.DevRowCleanableBytes("dev-gradle", SafetyLevel.Safe,
+            PermanentSection.DevGlobalCache, [gradleCache, gradleDaemon], gradleTargets, 800, CleanupMode.Safe, intent);
+        var vscodeData = Path.Combine(sandbox.Roaming, "Code", "CachedData");
+        var vscodeVsix = Path.Combine(sandbox.Roaming, "Code", "CachedExtensionVSIXs");
+        var vscodeTargets = new[] { new CleanupTargetSize(vscodeData, 500), new CleanupTargetSize(vscodeVsix, 300) };
+        var vscodeSafe = PermanentCleanPlanner.DevRowCleanableBytes("dev-vscode", SafetyLevel.Safe,
+            PermanentSection.DevGlobalCache, [vscodeData, vscodeVsix], vscodeTargets, 800, CleanupMode.Safe, intent);
+        var pnpmStore = Path.Combine(sandbox.Local, "pnpm", "store");
+        var pnpmTargets = new[] { new CleanupTargetSize(pnpmStore, 300) };
+        var pnpmSafe = PermanentCleanPlanner.DevRowCleanableBytes("dev-pnpm", SafetyLevel.Safe,
+            PermanentSection.DevGlobalCache, [pnpmStore], pnpmTargets, 300, CleanupMode.Safe, intent);
+        var pnpmCareful = PermanentCleanPlanner.DevRowCleanableBytes("dev-pnpm", SafetyLevel.Safe,
+            PermanentSection.DevGlobalCache, [pnpmStore], pnpmTargets, 300, CleanupMode.Careful, null);
+        check("Safe dev capacity excludes NuGetScratch, Gradle daemon, CachedExtensionVSIXs and dev-pnpm; Careful keeps scanned totals",
+            nugetSafe == 700 && nugetCareful == 1000 && gradleSafe == 600 && vscodeSafe == 500
+            && pnpmSafe == 0 && pnpmCareful == 300);
+    }
+
+    private static void CheckLargeTargetPlannerCounts(Action<string, bool> check, Sandbox sandbox)
+    {
+        var scope = new PathScope([Path.GetPathRoot(sandbox.Root)!]);
+        var version = PermanentPolicy.CategoryVersion;
+        var paths = new List<string>();
+        for (int i = 0; i < 32; i++)
+        {
+            var dir = Path.Combine(sandbox.Local, "Google", "Chrome", "User Data", $"Profile{i}", "Cache");
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, "cache.bin"), new byte[100]);
+            paths.Add(dir);
+        }
+        var prepared = PermanentCleanPlanner.Build(CleanupOrigin.InteractiveAppCaches, CleanupMode.Safe, 31, scope,
+            version, EdgeIdleState.Idle, [new PermanentCacheInput(Entry("chrome"), paths, "Chrome", 3200)]);
+        check("A 32-target Safe preparation keeps every allowlisted target without truncation",
+            prepared.Targets.Count == 32 && prepared.Targets.Select(t => t.TargetPath).Distinct().Count() == 32);
+
+        var deniedInputs = Enumerable.Range(0, 32)
+            .Select(i => new PermanentCacheInput(Entry("spotify", tag: "medium"),
+                [Path.Combine(sandbox.Root, $"denied-{i}")], $"Denied {i}", 1))
+            .ToArray();
+        var deniedOnly = PermanentCleanPlanner.Build(CleanupOrigin.InteractiveAppCaches, CleanupMode.Safe, 31, scope,
+            version, EdgeIdleState.Idle, deniedInputs);
+        check("A 32-item denied-only preparation has zero executable targets and keeps all skipped items",
+            deniedOnly.Targets.Count == 0 && !deniedOnly.HasTargets && deniedOnly.Denied.Count == 32
+            && deniedOnly.Denied.All(item => item.Reason == PermanentSkipReason.ManualOrCheckFirst));
+    }
+
+    private static void CheckRecycleErrorLocalization(Action<string, bool> check)
+    {
+        var failure = new CleanFailure(@"C:\fixture\cache", "diagnostic", CleanFailureKind.MoveError,
+            unchecked((int)0x80070005), SourceName: "Chrome", SourceKey: "chrome", IsCache: true,
+            RecycleError: CarefulRecycleError.RecycleBinDisabled);
+        Loc.SetLanguage("en");
+        string en = CleanResultText.Detail(failure);
+        Loc.SetLanguage("fr");
+        string fr = CleanResultText.Detail(failure);
+        Loc.SetLanguage("zh");
+        string zh = CleanResultText.Detail(failure);
+        check("Recycle Bin refusal details are localized in en/fr/zh without CJK in English or French",
+            en.Contains("Recycle Bin is disabled") && !HasCjk(en)
+            && fr.Contains("Corbeille désactivée") && !HasCjk(fr) && fr != en
+            && zh.Contains("回收站已禁用") && HasCjk(zh) && zh != en && zh != fr);
+        var full = failure with { RecycleError = CarefulRecycleError.RecycleBinCapacityExceeded };
+        Loc.SetLanguage("fr");
+        string fullFr = CleanResultText.Detail(full);
+        check("French full Recycle Bin detail is idiomatic and contains no CJK",
+            fullFr.Contains("Corbeille pleine") && !HasCjk(fullFr));
+        Loc.SetLanguage("zh");
+    }
+
     private static void CheckCarefulNeverPermanent(Action<string, bool> check)
     {
         CleanupOrigin[] allOrigins = Enum.GetValues<CleanupOrigin>();
@@ -232,30 +398,39 @@ internal static class SafeModeTests
         var measuredA = new VolumeSpaceDelta(@"C:\", @"\\?\Volume{a}\", 1, 1000, 2000);
         var measuredB = new VolumeSpaceDelta(@"D:\", @"\\?\Volume{b}\", 2, 1000, 2000);
         var unlocated = new VolumeSpaceDelta("Opera", "", 0, null, null);
+        var cleanedA = new CleanVolumeIdentity(@"C:\", @"\\?\Volume{a}\", 1);
+        var cleanedB = new CleanVolumeIdentity(@"D:\", @"\\?\Volume{b}\", 2);
         var recycle = new CleanOutcome(2000, 2, ["a", "b"], [], Action: CleanAction.RecycleBin,
-            MovedEstimatedBytes: 2000, Volumes: [measuredA, measuredB, unlocated, measuredA]);
-        check("Result CTA roots come only from that outcome's target volumes and are normalized/distinct",
+            MovedEstimatedBytes: 2000, Volumes: [measuredA, measuredB, unlocated, measuredA],
+            CleanedVolumes: [cleanedA, cleanedB]);
+        check("Result CTA roots come only from that outcome's verified cleaned volumes and are normalized/distinct",
             CleanResultCta.ResultRoots(recycle).SequenceEqual([@"C:\", @"D:\"]));
-        check("Result CTA excludes unlocated volume labels and non-root paths",
+        check("Result CTA excludes unlocated labels, empty GUID volumes and non-root paths",
             CleanResultCta.ResultRoots(new CleanOutcome(10, 1, [], [], Action: CleanAction.RecycleBin,
-                Volumes: [unlocated, new VolumeSpaceDelta(@"\\server\share\folder", "", 0, null, null)])).Count == 0);
-        check("Result CTA is shown only for careful recycle movement or partial uncertainty",
-            CleanResultCta.ShowsRecoveryHint(recycle)
-            && CleanResultCta.ShouldShowEmptyButton(recycle)
-            && !CleanResultCta.ShowsRecoveryHint(new CleanOutcome(0, 0, [], [], Action: CleanAction.RecycleBin))
+                Volumes: [unlocated, new VolumeSpaceDelta(@"\\server\share\folder", "", 0, null, null)])).Count == 0
+            && CleanResultCta.ResultRoots(new CleanOutcome(10, 1, ["a"], [], Action: CleanAction.RecycleBin,
+                CleanedVolumes: [new CleanVolumeIdentity(@"C:\", "", 0)])).Count == 0
+            && !CleanResultCta.ShouldShowEmptyButton(new CleanOutcome(10, 1, ["a"], [],
+                Action: CleanAction.RecycleBin, CleanedVolumes: [new CleanVolumeIdentity(@"C:\", "", 0)]), CleanupMode.Careful));
+        check("Result CTA is shown only for Careful recycle movement or partial uncertainty",
+            CleanResultCta.ShowsRecoveryHint(recycle, CleanupMode.Careful)
+            && CleanResultCta.ShouldShowEmptyButton(recycle, CleanupMode.Careful)
+            && !CleanResultCta.ShowsRecoveryHint(recycle, CleanupMode.Safe)
+            && !CleanResultCta.ShouldShowEmptyButton(recycle, CleanupMode.Safe)
+            && !CleanResultCta.ShowsRecoveryHint(new CleanOutcome(0, 0, [], [], Action: CleanAction.RecycleBin), CleanupMode.Careful)
             && CleanResultCta.ShowsRecoveryHint(new CleanOutcome(0, 0, [], [
                 new CleanFailure("x", "", CleanFailureKind.PartialMove, MayBePartial: true)],
-                Action: CleanAction.RecycleBin))
+                Action: CleanAction.RecycleBin), CleanupMode.Careful)
             && CleanResultCta.ShowsRecoveryHint(new CleanOutcome(0, 0, [], [], Action: CleanAction.RecycleBin,
-                MayBePartial: true))
+                MayBePartial: true), CleanupMode.Careful)
             && !CleanResultCta.ShowsRecoveryHint(new CleanOutcome(0, 0, [], [], Action: CleanAction.PermanentDelete,
-                DeletedCount: 2, Volumes: [measuredA]))
+                DeletedCount: 2, Volumes: [measuredA]), CleanupMode.Careful)
             && !CleanResultCta.ShowsRecoveryHint(new CleanOutcome(0, 0, [], [], IsMaintenance: true,
-                Action: CleanAction.Maintenance, Volumes: [measuredA]))
+                Action: CleanAction.Maintenance, Volumes: [measuredA]), CleanupMode.Careful)
             && !CleanResultCta.ShowsRecoveryHint(new CleanOutcome(0, 0, [], [], IsMixedUninstall: true,
-                Action: CleanAction.Mixed, Volumes: [measuredA]))
+                Action: CleanAction.Mixed, Volumes: [measuredA]), CleanupMode.Careful)
             && !CleanResultCta.ShouldShowEmptyButton(new CleanOutcome(10, 1, [], [],
-                Action: CleanAction.RecycleBin, Volumes: [unlocated])));
+                Action: CleanAction.RecycleBin, Volumes: [unlocated], CleanedVolumes: []), CleanupMode.Careful));
         check("Result CTA binds only to exactly the outcome roots, never ALL or a changed set",
             CleanResultCta.IsBoundToOutcome(recycle, [@"c:\", @"d:\"])
             && !CleanResultCta.IsBoundToOutcome(recycle, [@"C:\"])
@@ -263,6 +438,50 @@ internal static class SafeModeTests
             && !CleanResultCta.IsBoundToOutcome(recycle, ["ALL"])
             && !CleanResultCta.IsBoundToOutcome(recycle, [@"C:\", @"C:\"])
             && !CleanResultCta.IsBoundToOutcome(recycle, null));
+
+        var snapshots = new[]
+        {
+            new VolumeSpaceTarget(@"C:\", @"\\?\Volume{a}\", 1, 1000),
+            new VolumeSpaceTarget(@"D:\", @"\\?\Volume{b}\", 2, 1000),
+            new VolumeSpaceTarget(@"E:\", null, 0, 1000),
+        };
+        var matchedC = CleanResultCta.MatchResultVolumes(snapshots, [@"C:\cache\moved"]);
+        var refusedOutcome = new CleanOutcome(100, 1, [@"C:\cache\moved"], [
+                new CleanFailure(@"D:\cache\refused", "rejected", CleanFailureKind.MoveError)],
+            Action: CleanAction.RecycleBin, MovedEstimatedBytes: 100, Volumes: [measuredA, measuredB],
+            CleanedVolumes: matchedC);
+        check("C: moved plus D: entirely refused keeps only C: in the CTA, never D:",
+            CleanResultCta.ResultRoots(refusedOutcome).SequenceEqual([@"C:\"])
+            && CleanResultCta.IsBoundToOutcome(refusedOutcome, [@"C:\"])
+            && !CleanResultCta.IsBoundToOutcome(refusedOutcome, [@"C:\", @"D:\"]));
+        var matchedPartial = CleanResultCta.MatchResultVolumes(snapshots,
+            [@"C:\cache\moved", @"D:\cache\partial"]);
+        check("A MayBePartial failure keeps its verified volume while unresolved empty-GUID volumes never enter the CTA",
+            matchedPartial.Select(volume => volume.RootPath).OrderBy(root => root).SequenceEqual([@"C:\", @"D:\"])
+            && CleanResultCta.MatchResultVolumes(snapshots, [@"E:\cache\moved"]).Count == 0);
+
+        var stamps = CleanResultCta.ResultStamps(recycle);
+        check("Result CTA frozen stamps carry the cleanup-time volume GUID and serial number",
+            stamps.Count == 2 && stamps[0] is { RootPath: @"C:\", VolumeGuid: @"\\?\Volume{a}\", SerialNumber: 1 }
+            && stamps[1] is { RootPath: @"D:\", VolumeGuid: @"\\?\Volume{b}\", SerialNumber: 2 });
+        var current = new Dictionary<string, RecycleBinVolumeStamp?>(StringComparer.OrdinalIgnoreCase)
+        {
+            [@"C:\"] = new(@"C:\", @"\\?\Volume{a}\", 1, ""),
+            [@"D:\"] = new(@"D:\", @"\\?\Volume{b}\", 2, ""),
+        };
+        check("Matching current volume identities pass cleanup-time verification",
+            CleanResultCta.VerifyResultVolumes(recycle, root => current[root]).Count == 0);
+        current[@"D:\"] = new(@"D:\", @"\\?\Volume{swapped}\", 999, "");
+        var swapped = CleanResultCta.VerifyResultVolumes(recycle, root => current[root]);
+        check("A same-drive-letter swap after cleanup rejects the CTA before emptying",
+            swapped.Count == 1 && swapped[0].Contains(@"D:\") && swapped[0].Contains("清理后"));
+        current[@"D:\"] = new(@"D:\", @"\\?\Volume{b}\", 999, "");
+        check("A changed serial number after cleanup rejects the CTA before emptying",
+            CleanResultCta.VerifyResultVolumes(recycle, root => current[root]).Count == 1);
+        current[@"D:\"] = null;
+        check("A missing volume after cleanup rejects the CTA before emptying",
+            CleanResultCta.VerifyResultVolumes(recycle, root => current[root]).Count == 1);
+
         var priorOutcome = recycle;
         var priorHistory = new HistoryLog
         {
@@ -270,8 +489,8 @@ internal static class SafeModeTests
                 MovedEstimatedBytes = 2000, Volumes = [measuredA, measuredB] }],
         };
         _ = CleanResultCta.ResultRoots(priorOutcome);
-        _ = CleanResultCta.ShowsRecoveryHint(priorOutcome);
-        _ = CleanResultCta.ShouldShowEmptyButton(priorOutcome);
+        _ = CleanResultCta.ShowsRecoveryHint(priorOutcome, CleanupMode.Careful);
+        _ = CleanResultCta.ShouldShowEmptyButton(priorOutcome, CleanupMode.Careful);
         check("Result CTA helpers leave the prior outcome and history values untouched",
             ReferenceEquals(priorOutcome, recycle) && priorOutcome.DeletedCount == 0 && priorOutcome.MovedCount == 2
             && priorHistory.Entries.Single() is { ItemCount: 2, MovedEstimatedBytes: 2000 }
@@ -290,6 +509,12 @@ internal static class SafeModeTests
             && !resultTrash.Contains("RecordOutcome", StringComparison.Ordinal)
             && !resultTrash.Contains("History.", StringComparison.Ordinal)
             && !resultTrash.Contains("LastCleanOutcome", StringComparison.Ordinal));
+        var overlay = File.ReadAllText(Path.Combine(root, "Views", "CelebrationOverlay.xaml.cs"));
+        check("Result page CTA display and click handler share the Careful-mode predicate",
+            overlay.Contains("CleanResultCta.ShowsRecoveryHint(outcome, store.Mode)")
+            && overlay.Contains("CleanResultCta.ShouldShowEmptyButton(outcome, store.Mode)")
+            && overlay.Contains("store.Mode != CleanupMode.Careful")
+            && overlay.Contains("CleanResultCta.VerifyResultVolumes(outcome)"));
     }
 
     private static void CheckAccountingPermanentWording(Action<string, bool> check)
@@ -346,6 +571,10 @@ internal static class SafeModeTests
                 CleanupModeText.OverviewSafeActionAutomation(mode, showEstimate: true, "1 KB", cleaning: false));
         }
         CheckNoMix("Mode switch automation name", CleanupModeText.SwitchAutomationName);
+        CheckNoMix("Mode selection status selected", () => CleanupModeText.SelectionStatus(true));
+        CheckNoMix("Mode selection status not selected", () => CleanupModeText.SelectionStatus(false));
+        foreach (var error in Enum.GetValues<CarefulRecycleError>().Where(error => error != CarefulRecycleError.None))
+            CheckNoMix($"Recycle error {error}", () => RecycleErrorText.Describe(error));
         CheckNoMix("Safe mode App Caches hint", CleanupModeText.SafeModeAppCachesHint);
         CheckNoMix("Safe mode Dev Tools hint", CleanupModeText.SafeModeDevToolsHint);
         CheckNoMix("Recycle-only page notice", CleanupModeText.RecycleOnlyPageNotice);

@@ -1,7 +1,11 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using PurgeWin.Models;
 
 namespace PurgeWin.Services;
+
+internal sealed record StaleInstallerRecycleResult(
+    long FreedBytes, int RecycledCount, IReadOnlyList<CarefulRecycleError> Failures);
 
 public static class UpdateService
 {
@@ -35,12 +39,12 @@ public static class UpdateService
 #endif
     }
 
-    public static long PurgeStaleInstallers(string updatesFolder, string currentVersion)
+    internal static IReadOnlyList<string> FindStaleInstallerFiles(string updatesFolder, string currentVersion)
     {
-        long freed = 0;
+        var files = new List<string>();
         try
         {
-            if (!Directory.Exists(updatesFolder)) return 0;
+            if (!Directory.Exists(updatesFolder)) return files;
             foreach (var file in Directory.EnumerateFiles(updatesFolder))
             {
                 var name = Path.GetFileName(file);
@@ -56,19 +60,60 @@ public static class UpdateService
                         catch { }
                     }
                 }
-                if (!stalePartial && !installedSetup) continue;
-                try
-                {
-                    var len = new FileInfo(file).Length;
-                    File.Delete(file);
-                    freed += len;
-                }
-                catch { }
+                if (stalePartial || installedSetup) files.Add(file);
             }
         }
         catch { }
-        return freed;
+        return files;
     }
+
+    /// <summary>
+    /// Recycles stale already-applied installers and orphaned update temp
+    /// fragments through the fail-closed adapter. Nothing is permanently
+    /// deleted here; a disabled or full Recycle Bin keeps the files and reports
+    /// the failure to the caller.
+    /// </summary>
+    internal static StaleInstallerRecycleResult RecycleStaleInstallers(string updatesFolder, string currentVersion)
+    {
+        var failures = new List<CarefulRecycleError>();
+        long freed = 0;
+        int recycled = 0;
+        try
+        {
+            var root = PathScope.Normalize(updatesFolder);
+            if (root is null || !Directory.Exists(root)) return new(0, 0, failures);
+            var entry = new CatalogEntry
+            {
+                Key = "update-installers",
+                Tag = "safe",
+                Mode = "contents",
+                MinAgeHours = 0,
+                Paths = [root],
+            };
+            var scope = new PathScope([root]);
+            foreach (var file in FindStaleInstallerFiles(root, currentVersion))
+            {
+                long length = 0;
+                try { length = new FileInfo(file).Length; }
+                catch { }
+                var result = CarefulRecycleAdapter.Recycle(file, entry, scope);
+                if (result.Success)
+                {
+                    freed += length;
+                    recycled++;
+                }
+                else
+                {
+                    failures.Add(result.Error);
+                }
+            }
+        }
+        catch { }
+        return new(freed, recycled, failures);
+    }
+
+    public static long PurgeStaleInstallers(string updatesFolder, string currentVersion) =>
+        RecycleStaleInstallers(updatesFolder, currentVersion).FreedBytes;
 
     internal static HttpClient CreateHttpClient()
     {

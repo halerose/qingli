@@ -81,7 +81,7 @@ internal static class CleanResultText
         if (failures.Any(f => f.Kind == CleanFailureKind.UnverifiedSkipped))
             phrases.Add(Loc.T("certains éléments ont été conservés car la vérification était incomplète",
                 "some items were kept because the safety check was incomplete", "有些项目未能核实，已保留"));
-        if (skipped > failures.Count(f => FileDeleter.IsSkipped(f.Kind)) || failures.Any(f => f.Kind == CleanFailureKind.Skipped))
+        if (skipped > failures.Count(f => IsSkipped(f.Kind)) || failures.Any(f => f.Kind == CleanFailureKind.Skipped))
             phrases.Add(Loc.T("certains éléments ont été écartés lors des vérifications",
                 "some items were skipped during safety checks", "有些项目未通过清理检查"));
         if (failures.Any(f => f.Kind == CleanFailureKind.Inventory))
@@ -116,29 +116,35 @@ internal static class CleanResultText
         return char.ToUpper(sentence[0], Loc.FormattingCulture) + sentence[1..] + Loc.T(".", ".", "。");
     }
 
+    private static bool IsSkipped(CleanFailureKind kind) => kind is
+        CleanFailureKind.Skipped or CleanFailureKind.SharingSkipped
+        or CleanFailureKind.AppInUseSkipped or CleanFailureKind.UnverifiedSkipped;
+
     internal static string Detail(CleanFailure failure)
     {
-        string reason = failure.Kind switch
-        {
-            CleanFailureKind.SharingSkipped => Loc.T($"Ignoré : fichier occupé (0x{failure.WindowsErrorCode:X})",
-                $"Skipped: file in use (0x{failure.WindowsErrorCode:X})", $"因文件占用跳过（0x{failure.WindowsErrorCode:X}）"),
-            CleanFailureKind.UnverifiedSkipped when failure.WindowsErrorCode is int probeCode => Loc.T(
-                $"Élément conservé, vérification incomplète (0x{probeCode:X})",
-                $"Kept because the check was incomplete (0x{probeCode:X})", $"无法完成检查，已保留此项（0x{probeCode:X}）"),
-            CleanFailureKind.Sharing => Loc.T($"Fichier ou sous-élément occupé ; programme non identifié (0x{failure.WindowsErrorCode:X})",
-                $"File or child in use; occupying program unidentified (0x{failure.WindowsErrorCode:X})",
-                $"文件或子项被占用；未能确认占用程序（0x{failure.WindowsErrorCode:X}）"),
-            CleanFailureKind.MoveError when failure.WindowsErrorCode is int code => Loc.T(
-                $"Échec de déplacement Windows (0x{code:X})", $"Windows move failed (0x{code:X})", $"Windows 移入失败（0x{code:X}）"),
-            CleanFailureKind.PartialMove => Loc.T("Déplacement incomplet ou annulé", "Move incomplete or canceled", "移入未完成或已取消"),
-            CleanFailureKind.PermanentDeleteFailed when failure.WindowsErrorCode is int code => Loc.T(
-                $"Échec de suppression définitive (0x{code:X})",
-                $"Permanent delete failed (0x{code:X})", $"永久删除失败（0x{code:X}）"),
-            CleanFailureKind.PermanentDeletePartial => Loc.T(
-                "Suppression définitive incomplète ou non confirmée",
-                "Permanent deletion incomplete or unconfirmed", "永久删除未完成或结果未确认"),
-            _ => failure.Reason
-        };
+        string reason = failure.RecycleError is { } recycleError && recycleError != CarefulRecycleError.None
+            ? RecycleErrorText.Describe(recycleError)
+            : failure.Kind switch
+            {
+                CleanFailureKind.SharingSkipped => Loc.T($"Ignoré : fichier occupé (0x{failure.WindowsErrorCode:X})",
+                    $"Skipped: file in use (0x{failure.WindowsErrorCode:X})", $"因文件占用跳过（0x{failure.WindowsErrorCode:X}）"),
+                CleanFailureKind.UnverifiedSkipped when failure.WindowsErrorCode is int probeCode => Loc.T(
+                    $"Élément conservé, vérification incomplète (0x{probeCode:X})",
+                    $"Kept because the check was incomplete (0x{probeCode:X})", $"无法完成检查，已保留此项（0x{probeCode:X}）"),
+                CleanFailureKind.Sharing => Loc.T($"Fichier ou sous-élément occupé ; programme non identifié (0x{failure.WindowsErrorCode:X})",
+                    $"File or child in use; occupying program unidentified (0x{failure.WindowsErrorCode:X})",
+                    $"文件或子项被占用；未能确认占用程序（0x{failure.WindowsErrorCode:X}）"),
+                CleanFailureKind.MoveError when failure.WindowsErrorCode is int code => Loc.T(
+                    $"Échec de déplacement Windows (0x{code:X})", $"Windows move failed (0x{code:X})", $"Windows 移入失败（0x{code:X}）"),
+                CleanFailureKind.PartialMove => Loc.T("Déplacement incomplet ou annulé", "Move incomplete or canceled", "移入未完成或已取消"),
+                CleanFailureKind.PermanentDeleteFailed when failure.WindowsErrorCode is int code => Loc.T(
+                    $"Échec de suppression définitive (0x{code:X})",
+                    $"Permanent delete failed (0x{code:X})", $"永久删除失败（0x{code:X}）"),
+                CleanFailureKind.PermanentDeletePartial => Loc.T(
+                    "Suppression définitive incomplète ou non confirmée",
+                    "Permanent deletion incomplete or unconfirmed", "永久删除未完成或结果未确认"),
+                _ => failure.Reason
+            };
         string? sourceName = Source(failure);
         var source = string.IsNullOrWhiteSpace(sourceName) ? "" : sourceName + " — ";
         var partial = failure.MayBePartial

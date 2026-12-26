@@ -9,6 +9,13 @@ public sealed record SafeCleanPreparation(
 
 public sealed partial class PurgeStore
 {
+    private readonly object _safePreparationGate = new();
+    private CancellationTokenSource? _safePreparationSource;
+#if PURGE_UX_TEST
+    internal Func<EdgeIdleState>? TestEdgeIdleProbe { get; set; }
+    internal Func<CancellationToken, Task>? TestPermanentBuildGate { get; set; }
+#endif
+
     public async Task<SafeCleanPreparation?> PrepareSafeHomeAsync()
     {
         if (Mode != CleanupMode.Safe || !CanRunClean || !CanAutoCleanSafeItems) return null;
@@ -41,23 +48,86 @@ public sealed partial class PurgeStore
         var modeRevision = ModeRevision;
         var categoryVersion = PermanentPolicy.CategoryVersion;
         var edge = CurrentEdgeIdleState;
-        PermanentCleanPreparation prepared;
+        var preparationSource = BeginSafePreparation();
         try
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.Token, token);
-            prepared = await Task.Run(() => PermanentCleanPlanner.Build(
-                origin, CleanupMode.Safe, modeRevision, scope, categoryVersion, edge,
-                cacheInputs, devInputs, linked.Token), linked.Token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.Token, token, preparationSource.Token);
+            PermanentCleanPreparation prepared;
+            try
+            {
+                prepared = await Task.Run(async () =>
+                {
+#if PURGE_UX_TEST
+                    if (TestPermanentBuildGate is { } gate) await gate(linked.Token);
+#endif
+                    return PermanentCleanPlanner.Build(
+                        origin, CleanupMode.Safe, modeRevision, scope, categoryVersion, edge,
+                        cacheInputs, devInputs, linked.Token);
+                }, linked.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
+            }
+            if (Mode != CleanupMode.Safe || ModeRevision != modeRevision
+                || !_scopeSession.IsCurrent(context)
+                || PermanentPolicy.CategoryVersion != categoryVersion)
+                return null;
+            return new SafeCleanPreparation(prepared, context, requireAutoCleanGate);
         }
-        catch (OperationCanceledException)
+        finally
         {
-            return null;
+            EndSafePreparation(preparationSource);
         }
-        if (Mode != CleanupMode.Safe || ModeRevision != modeRevision
-            || !_scopeSession.IsCurrent(context)
-            || PermanentPolicy.CategoryVersion != categoryVersion)
-            return null;
-        return new SafeCleanPreparation(prepared, context, requireAutoCleanGate);
+    }
+
+    private CancellationTokenSource BeginSafePreparation()
+    {
+        var source = new CancellationTokenSource();
+        CancellationTokenSource? previous;
+        lock (_safePreparationGate)
+        {
+            previous = _safePreparationSource;
+            _safePreparationSource = source;
+        }
+        try { previous?.Cancel(); }
+        catch { }
+        return source;
+    }
+
+    private void EndSafePreparation(CancellationTokenSource source)
+    {
+        lock (_safePreparationGate)
+        {
+            if (ReferenceEquals(_safePreparationSource, source)) _safePreparationSource = null;
+        }
+        source.Dispose();
+    }
+
+    /// <summary>Cancels any Safe-mode background preparation immediately.</summary>
+    internal void CancelSafePreparation()
+    {
+        CancellationTokenSource? active;
+        lock (_safePreparationGate) active = _safePreparationSource;
+        try { active?.Cancel(); }
+        catch { }
+    }
+
+    private EdgeIdleState QueryEdgeIdleState()
+    {
+#if PURGE_UX_TEST
+        if (TestEdgeIdleProbe is { } probe)
+        {
+            try { return probe(); }
+            catch { return EdgeIdleState.Unknown; }
+        }
+#endif
+        return AutomaticCleanupPolicy.CheckEdgeActivity() switch
+        {
+            EdgeActivity.Idle => EdgeIdleState.Idle,
+            EdgeActivity.Running => EdgeIdleState.Running,
+            _ => EdgeIdleState.Unknown,
+        };
     }
 
     public async Task<CleanOutcome?> ExecuteSafePermanentAsync(SafeCleanPreparation preparation)
@@ -99,13 +169,16 @@ public sealed partial class PurgeStore
                 catch { }
                 try
                 {
-                    outcome = await Task.Run(() => ExecuteApprovedPermanent(approved, run, context.Token), context.Token);
+                    outcome = await Task.Run(
+                        () => PermanentDeleter.ExecuteBatch(approved, run, context.Token, QueryEdgeIdleState),
+                        context.Token);
                 }
                 finally
                 {
                     try { volumes = volumeSession?.Complete() ?? []; }
                     catch { volumes = []; }
                 }
+                outcome = PermanentCleanPlanner.IncludeDenied(outcome, plan.Denied);
                 outcome = outcome with
                 {
                     Volumes = volumes,
@@ -137,57 +210,5 @@ public sealed partial class PurgeStore
         {
             ReleaseCleanState(run, cleaningReleased, releasedNotified);
         }
-    }
-
-    private static CleanOutcome ExecuteApprovedPermanent(
-        IReadOnlyList<PermanentApprovedTarget> approved, CleanProgress run, CancellationToken token)
-    {
-        int totalLeaves = approved.Sum(target => target.Target.Inventory.Leaves.Length);
-        bool perLeaf = totalLeaves > 0;
-        int total = perLeaf ? totalLeaves : approved.Count;
-        run.BeginDeleting(total, approved[0].Target.DisplayTitle);
-        var outcomes = new List<CleanOutcome>(approved.Count);
-        bool cancelled = token.IsCancellationRequested;
-        foreach (var target in approved)
-        {
-            if (token.IsCancellationRequested)
-            {
-                cancelled = true;
-                break;
-            }
-            run.SetDeletingTitle(target.Target.DisplayTitle);
-            var deleteOptions = new PermanentDeleteOptions
-            {
-                Timeout = TimeSpan.FromMinutes(2),
-                Progress = perLeaf
-                    ? deleteEvent =>
-                    {
-                        if (deleteEvent.Kind == PermanentDeleteEventKind.Leaf) run.AdvanceDeleting();
-                    }
-                    : null,
-            };
-            PermanentDeleteOutcome permanent;
-            try
-            {
-                permanent = PermanentDeleter.Execute(
-                    target.Plan, target.Target.Inventory, target.State, deleteOptions, token);
-            }
-            finally
-            {
-                if (!perLeaf) run.AdvanceDeleting();
-            }
-            var itemOutcome = PermanentCleanPlanner.ToCleanOutcome(target.Target, permanent);
-            outcomes.Add(itemOutcome);
-            cancelled |= permanent.Cancelled;
-            if (permanent.AuthorizationRejected)
-            {
-                cancelled = true;
-                break;
-            }
-        }
-        var combined = PermanentCleanPlanner.CombineOutcomes(outcomes, cancelled);
-        if (outcomes.Count < approved.Count && outcomes.Any(outcome => outcome.DeletedCount > 0))
-            combined = combined with { MayBePartial = true };
-        return combined;
     }
 }

@@ -22,6 +22,7 @@ public sealed partial class PurgeStore
         bool blocked = !CanSwitchMode;
         if (!_modeState.TrySwitch(target, blocked, out bool changed)) return false;
         if (!changed) return true;
+        CancelSafePreparation();
         ResetForModeSwitch();
         OnPropertyChanged(nameof(Mode));
         OnPropertyChanged(nameof(ModeRevision));

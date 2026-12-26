@@ -57,9 +57,10 @@ public sealed class CleanProgress(int total)
         Observe();
     }
 
-    internal void AdvanceDeleting()
+    internal void AdvanceDeleting(int count = 1)
     {
-        lock (_gate) _current = _current with { Processed = _current.Processed + 1 };
+        if (count <= 0) return;
+        lock (_gate) _current = _current with { Processed = _current.Processed + count };
         Observe();
     }
 

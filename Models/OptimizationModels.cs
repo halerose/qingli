@@ -177,10 +177,12 @@ public sealed partial class MaintenanceTaskItem : ObservableObject
     [ObservableProperty] public partial bool LastSucceeded { get; set; } = true;
     [ObservableProperty] public partial string LastResultFr { get; set; } = "";
     [ObservableProperty] public partial string LastResultEn { get; set; } = "";
+    [ObservableProperty] public partial string LastResultZh { get; set; } = "";
 
     public string Title => Loc.T(TitleFr, TitleEn);
     public string Description => Loc.T(DescriptionFr, DescriptionEn);
-    public string StatusText => Loc.T(LastResultFr, LastResultEn);
+    public string StatusText => Loc.T(LastResultFr, LastResultEn,
+        string.IsNullOrEmpty(LastResultZh) ? LastResultEn : LastResultZh);
     public Visibility StatusVisibility => string.IsNullOrEmpty(StatusText) ? Visibility.Collapsed : Visibility.Visible;
     public Brush StatusBgBrush => ThemeBrushes.Get(LastSucceeded ? "StatusSafeFill" : "StatusDangerFill");
     public Brush StatusFgBrush => ThemeBrushes.Get(LastSucceeded ? "StatusSafeText" : "StatusDangerText");
@@ -215,6 +217,12 @@ public sealed partial class MaintenanceTaskItem : ObservableObject
     }
 
     partial void OnLastResultEnChanged(string value)
+    {
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(StatusVisibility));
+    }
+
+    partial void OnLastResultZhChanged(string value)
     {
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(StatusVisibility));

@@ -19,6 +19,7 @@ public static class ThemeBrushes
         ["TextPrimary"] = (0x2E2D2B, 0xECEAE6),
         ["TextSecondary"] = (0x64625E, 0xA6A39D),
         ["TextTertiary"] = (0x85827C, 0x807D78),
+        ["SegmentDisabledForeground"] = (0x55524E, 0xE6E3DD),
         ["SurfaceBase"] = (0xF6F5F3, 0x171615),
         ["SurfacePrimary"] = (0xF6F5F3, 0x171615),
         ["SurfaceCard"] = (0xFFFFFF, 0x1E1D1C),

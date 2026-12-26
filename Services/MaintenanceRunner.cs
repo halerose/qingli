@@ -4,178 +4,236 @@ using PurgeWin.Utilities;
 
 namespace PurgeWin.Services;
 
-/// <summary>Executes safe, reversible Windows maintenance tasks (DNS flush,
-/// Explorer thumbnail cache refresh, Microsoft Store cache, stale app updaters).
-/// Background workers return pure value tuples so ObservableObject properties are
-/// only mutated on the UI thread.</summary>
-public static class MaintenanceRunner
+internal sealed record MaintenanceTaskOutcome(
+    long FreedBytes,
+    bool Success,
+    string ResultFr,
+    string ResultEn,
+    string ResultZh,
+    IReadOnlyList<CarefulRecycleError> Failures);
+
+/// <summary>
+/// Executes safe, reversible Windows maintenance tasks (DNS flush, Explorer
+/// thumbnail cache refresh, Microsoft Store cache, stale app updaters). Every
+/// file or folder removal goes through the fail-closed CarefulRecycleAdapter;
+/// a disabled or full Recycle Bin refuses the item and reports an honest error.
+/// </summary>
+public static partial class MaintenanceRunner
 {
+    public const string FlushDnsId = "flush-dns";
+    public const string ThumbnailsId = "refresh-thumbnails";
+    public const string StoreCacheId = "store-cache";
+    public const string StaleUpdatersId = "stale-updaters";
+
     [DllImport("dnsapi.dll", EntryPoint = "DnsFlushResolverCache")]
     private static extern bool DnsFlushResolverCache();
 
-    private sealed record TaskOutcome(long Freed, bool Ok, string ResultFr, string ResultEn);
+    internal static async Task<MaintenanceTaskOutcome> RunTaskCoreAsync(string taskId) =>
+        await Task.Run(() => taskId switch
+        {
+            FlushDnsId => RunFlushDns(),
+            ThumbnailsId => RunThumbnailRefresh(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "Windows", "Explorer")),
+            StoreCacheId => RunStoreCacheClean(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Packages", "Microsoft.WindowsStore_8wekyb3d8bbwe", "LocalCache")),
+            StaleUpdatersId => RunStaleUpdatersClean(
+                Path.Combine(AppData.Folder, "Updates"), UpdateService.CurrentVersion,
+                PathExpander.Expand("%LOCALAPPDATA%\\*-updater\\pending")),
+            _ => new MaintenanceTaskOutcome(0, false, "Tâche inconnue", "Unknown task", "未知任务", []),
+        });
 
-    public static List<MaintenanceTaskItem> CreateDefaultTasks() =>
-    [
-        new()
-        {
-            Id = "flush-dns",
-            Glyph = "\uE774",
-            TitleFr = "Vider le cache DNS Windows",
-            TitleEn = "Flush Windows DNS Cache",
-            DescriptionFr = "Efface les résolutions de domaines obsolètes (cache DNS Windows) pour corriger les lenteurs ou erreurs réseau.",
-            DescriptionEn = "Clears stale DNS resolver entries (Windows DNS cache) to fix slow connections or domain lookup issues.",
-        },
-        new()
-        {
-            Id = "refresh-thumbnails",
-            Glyph = "\uEB9F",
-            TitleFr = "Régénérer le cache de miniatures de l'Explorateur",
-            TitleEn = "Refresh Explorer Thumbnail Cache",
-            DescriptionFr = "Envoie à la Corbeille les bases thumbcache non verrouillées pour corriger les icônes ou aperçus corrompus.",
-            DescriptionEn = "Moves unlocked thumbcache databases to the Recycle Bin so Windows rebuilds crisp file previews.",
-        },
-        new()
-        {
-            Id = "store-cache",
-            Glyph = "\uE719",
-            TitleFr = "Nettoyer le cache local du Microsoft Store",
-            TitleEn = "Clean Microsoft Store Local Cache",
-            DescriptionFr = "Libère les fichiers temporaires du Microsoft Store (LocalCache) sans toucher à vos applications installées.",
-            DescriptionEn = "Clears temporary Microsoft Store LocalCache files without affecting installed apps.",
-        },
-        new()
-        {
-            Id = "stale-updaters",
-            Glyph = "\uE896",
-            TitleFr = "Purger les installeurs de mises à jour obsolètes",
-            TitleEn = "Purge Stale App Update Packages",
-            DescriptionFr = "Supprime les paquets d'installation déjà appliqués (mises à jour Purge et caches *-updater).",
-            DescriptionEn = "Removes already-applied update installers (Purge updates and pending *-updater packages).",
-        },
-    ];
-
-    public static async Task<(long FreedBytes, bool Success)> RunTaskAsync(MaintenanceTaskItem task)
-    {
-        var taskId = task.Id;
-        task.IsRunning = true;
-        try
-        {
-            var outcome = await Task.Run(() => taskId switch
-            {
-                "flush-dns" => RunFlushDns(),
-                "refresh-thumbnails" => RunThumbnailRefresh(),
-                "store-cache" => RunStoreCacheClean(),
-                "stale-updaters" => RunStaleUpdatersClean(),
-                _ => new TaskOutcome(0L, false, "", ""),
-            });
-            task.LastSucceeded = outcome.Ok;
-            task.LastResultFr = outcome.ResultFr;
-            task.LastResultEn = outcome.ResultEn;
-            return (outcome.Freed, outcome.Ok);
-        }
-        finally
-        {
-            task.IsRunning = false;
-        }
-    }
-
-    private static TaskOutcome RunFlushDns()
+    private static MaintenanceTaskOutcome RunFlushDns()
     {
         try
         {
             bool ok = DnsFlushResolverCache();
-            return new(
-                0,
-                ok,
-                ok ? "✓ Cache DNS vidé avec succès" : "Service Client DNS indisponible",
-                ok ? "✓ DNS cache flushed successfully" : "DNS Client service unavailable");
+            return ok
+                ? new(0, true, "✓ Cache DNS vidé avec succès", "✓ DNS cache flushed successfully", "✓ DNS 缓存已清空", [])
+                : new(0, false, "Service Client DNS indisponible", "DNS Client service unavailable", "DNS 客户端服务不可用", []);
         }
         catch
         {
-            return new(0, false, "Impossible de vider le cache DNS", "Could not flush DNS cache");
+            return new(0, false, "Impossible de vider le cache DNS", "Could not flush DNS cache", "无法清空 DNS 缓存", []);
         }
     }
 
-    private static TaskOutcome RunThumbnailRefresh()
+    internal static MaintenanceTaskOutcome RunThumbnailRefresh(string explorerDir)
     {
-        var explorerDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Microsoft", "Windows", "Explorer");
         if (!Directory.Exists(explorerDir))
-            return new(0, true, "✓ Aucun cache de miniatures superflu", "✓ No stale thumbnail cache found");
+            return new(0, true, "✓ Aucun cache de miniatures superflu", "✓ No stale thumbnail cache found",
+                "✓ 未找到过期的缩略图缓存", []);
 
         long freed = 0;
         int moved = 0;
-        foreach (var file in Directory.EnumerateFiles(explorerDir, "thumbcache_*.db"))
+        var failures = new List<CarefulRecycleError>();
+        try
         {
-            try
+            foreach (var file in Directory.EnumerateFiles(explorerDir, "thumbcache_*.db"))
             {
-                var len = new FileInfo(file).Length;
-                if (len == 0) continue;
-                using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
-                if (RecycleBin.MoveToRecycleBin(file) is null) { freed += len; moved++; }
+                try
+                {
+                    var len = new FileInfo(file).Length;
+                    if (len == 0) continue;
+                    using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                    var result = RecycleContentsEntry(file, explorerDir);
+                    if (result.Success)
+                    {
+                        freed += len;
+                        moved++;
+                    }
+                    else
+                    {
+                        failures.Add(result.Error);
+                    }
+                }
+                catch { /* active thumbcache locked by Explorer is safely kept */ }
             }
-            catch { /* active thumbcache locked by Explorer is safely kept */ }
         }
-        return new(
-            freed,
-            true,
-            moved > 0
-                ? $"✓ {moved} fichier(s) nettoyé(s) ({ByteFormatter.Format(freed)})"
-                : "✓ Miniatures actives déjà propres (fichiers ouverts conservés)",
-            moved > 0
-                ? $"✓ {moved} file(s) cleaned ({ByteFormatter.Format(freed)})"
-                : "✓ Active thumbnails already clean (in-use files kept)");
+        catch { }
+
+        if (failures.Count > 0)
+            return Failure(freed, moved, failures.Count, failures, "fichier(s)", "file(s)", "项文件");
+        return moved > 0
+            ? new(freed, true,
+                $"✓ {moved} fichier(s) nettoyé(s) ({ByteFormatter.Format(freed)})",
+                $"✓ {moved} file(s) cleaned ({ByteFormatter.Format(freed)})",
+                $"✓ 已清理 {moved} 个文件（{ByteFormatter.Format(freed)}）", [])
+            : new(0, true, "✓ Miniatures actives déjà propres (fichiers ouverts conservés)",
+                "✓ Active thumbnails already clean (in-use files kept)",
+                "✓ 正在使用的缩略图已是最新（已保留占用中的文件）", []);
     }
 
-    private static TaskOutcome RunStoreCacheClean()
+    internal static MaintenanceTaskOutcome RunStoreCacheClean(string storeCache)
     {
-        var storeCache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Packages", "Microsoft.WindowsStore_8wekyb3d8bbwe", "LocalCache");
         if (!Directory.Exists(storeCache))
-            return new(0, true, "✓ Cache Microsoft Store déjà vide", "✓ Microsoft Store cache already empty");
+            return new(0, true, "✓ Cache Microsoft Store déjà vide", "✓ Microsoft Store cache already empty",
+                "✓ Microsoft Store 缓存已为空", []);
 
         long freed = 0;
         int moved = 0;
-        foreach (var entry in new DirectoryInfo(storeCache).EnumerateFileSystemInfos())
+        var failures = new List<CarefulRecycleError>();
+        try
         {
-            try
+            foreach (var entry in new DirectoryInfo(storeCache).EnumerateFileSystemInfos())
             {
-                if (PathExpander.IsReparseLink(entry)) continue;
-                var size = FolderSizing.MeasureEntry(entry);
-                if (RecycleBin.MoveToRecycleBin(entry.FullName) is null) { freed += size; moved++; }
+                try
+                {
+                    if (PathExpander.IsReparseLink(entry)) continue;
+                    var size = FolderSizing.MeasureEntry(entry);
+                    var result = RecycleContentsEntry(entry.FullName, storeCache);
+                    if (result.Success)
+                    {
+                        freed += size;
+                        moved++;
+                    }
+                    else
+                    {
+                        failures.Add(result.Error);
+                    }
+                }
+                catch { }
             }
-            catch { }
         }
-        return new(
-            freed,
-            true,
-            moved > 0 && freed > 0 ? $"✓ Cache nettoyé ({ByteFormatter.Format(freed)})"
-                : moved > 0 ? "✓ Cache nettoyé" : "✓ Cache Microsoft Store déjà propre",
-            moved > 0 && freed > 0 ? $"✓ Cache cleaned ({ByteFormatter.Format(freed)})"
-                : moved > 0 ? "✓ Cache cleaned" : "✓ Microsoft Store cache already clean");
+        catch { }
+
+        if (failures.Count > 0)
+            return Failure(freed, moved, failures.Count, failures, "élément(s)", "item(s)", "项缓存");
+        if (moved > 0)
+            return freed > 0
+                ? new(freed, true, $"✓ Cache nettoyé ({ByteFormatter.Format(freed)})",
+                    $"✓ Cache cleaned ({ByteFormatter.Format(freed)})", $"✓ 已清理缓存（{ByteFormatter.Format(freed)}）", [])
+                : new(0, true, "✓ Cache nettoyé", "✓ Cache cleaned", "✓ 已清理缓存", []);
+        return new(0, true, "✓ Cache Microsoft Store déjà propre", "✓ Microsoft Store cache already clean",
+            "✓ Microsoft Store 缓存已干净", []);
     }
 
-    private static TaskOutcome RunStaleUpdatersClean()
+    internal static MaintenanceTaskOutcome RunStaleUpdatersClean(
+        string updatesFolder, string currentVersion, IEnumerable<string>? pendingFolders = null)
     {
-        long freed = UpdateService.PurgeStaleInstallers(
-            Path.Combine(AppData.Folder, "Updates"), UpdateService.CurrentVersion);
+        var stale = UpdateService.RecycleStaleInstallers(updatesFolder, currentVersion);
+        long freed = stale.FreedBytes;
+        int moved = stale.RecycledCount;
+        var failures = new List<CarefulRecycleError>(stale.Failures);
 
-        foreach (var dir in PathExpander.Expand("%LOCALAPPDATA%\\*-updater\\pending"))
+        foreach (var rawDir in pendingFolders ?? [])
         {
             try
             {
-                if (!Directory.Exists(dir) || DeletionSafetyPolicy.IsProtected(dir)) continue;
+                var dir = PathScope.Normalize(rawDir);
+                if (dir is null || !Directory.Exists(dir) || DeletionSafetyPolicy.IsProtected(dir)) continue;
                 var size = FolderSizing.Measure(dir).Bytes;
-                if (size > 0 && RecycleBin.MoveToRecycleBin(dir) is null) freed += size;
+                if (size <= 0) continue;
+                var parent = Path.GetDirectoryName(dir)?.TrimEnd('\\') ?? dir;
+                var result = RecycleFolderEntry(dir, parent);
+                if (result.Success)
+                {
+                    freed += size;
+                    moved++;
+                }
+                else
+                {
+                    failures.Add(result.Error);
+                }
             }
             catch { }
         }
 
-        return new(
-            freed,
-            true,
-            freed > 0 ? $"✓ {ByteFormatter.Format(freed)} d'installeurs obsolètes purgés" : "✓ Aucun installeur obsolète en attente",
-            freed > 0 ? $"✓ {ByteFormatter.Format(freed)} of stale installers purged" : "✓ No stale update installers found");
+        if (failures.Count > 0)
+            return Failure(freed, moved, failures.Count, failures, "élément(s)", "item(s)", "项安装包");
+        return moved > 0
+            ? new(freed, true,
+                $"✓ {ByteFormatter.Format(freed)} d'installeurs obsolètes purgés",
+                $"✓ {ByteFormatter.Format(freed)} of stale installers purged",
+                $"✓ 已回收 {ByteFormatter.Format(freed)} 的过期安装程序", [])
+            : new(0, true, "✓ Aucun installeur obsolète en attente",
+                "✓ No stale update installers found", "✓ 未发现待处理的过期安装程序", []);
+    }
+
+    private static MaintenanceTaskOutcome Failure(
+        long freed, int moved, int rejected, IReadOnlyList<CarefulRecycleError> failures,
+        string frKind, string enKind, string zhKind)
+    {
+        string frReason = string.Join(", ", failures.Distinct().Select(RecycleErrorText.DescribeFr));
+        string enReason = string.Join(", ", failures.Distinct().Select(RecycleErrorText.DescribeEn));
+        string zhReason = string.Join(", ", failures.Distinct().Select(RecycleErrorText.DescribeZh));
+        string size = ByteFormatter.Format(freed);
+        string fr = moved > 0
+            ? $"{size} recyclé(s) ; {rejected} {frKind} conservé(s) : {frReason}"
+            : $"{rejected} {frKind} conservé(s) : {frReason}";
+        string en = moved > 0
+            ? $"{size} recycled; {rejected} {enKind} kept: {enReason}"
+            : $"{rejected} {enKind} kept: {enReason}";
+        string zh = moved > 0
+            ? $"已回收 {size}；保留了 {rejected} {zhKind}：{zhReason}"
+            : $"保留了 {rejected} {zhKind}：{zhReason}";
+        return new(freed, false, fr, en, zh, failures);
+    }
+
+    private static CarefulRecycleResult RecycleContentsEntry(string path, string parentRoot)
+    {
+        var entry = new CatalogEntry
+        {
+            Key = "maintenance-contents",
+            Tag = "safe",
+            Mode = "contents",
+            MinAgeHours = 0,
+            Paths = [parentRoot],
+        };
+        return CarefulRecycleAdapter.Recycle(path, entry, new PathScope([parentRoot]));
+    }
+
+    private static CarefulRecycleResult RecycleFolderEntry(string path, string scopeRoot)
+    {
+        var entry = new CatalogEntry
+        {
+            Key = "maintenance-folder",
+            Tag = "safe",
+            Mode = "folder",
+            MinAgeHours = 0,
+            Paths = [path],
+        };
+        return CarefulRecycleAdapter.Recycle(path, entry, new PathScope([scopeRoot]));
     }
 }

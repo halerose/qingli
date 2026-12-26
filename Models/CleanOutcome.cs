@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using PurgeWin.Services;
 
 namespace PurgeWin.Models;
 
@@ -22,7 +23,17 @@ public sealed record CleanOutcome(
     IReadOnlyList<VolumeSpaceDelta>? Volumes = null,
     bool Cancelled = false,
     int UnknownCount = 0,
-    bool MayBePartial = false);
+    bool MayBePartial = false,
+    IReadOnlyList<CleanVolumeIdentity>? CleanedVolumes = null);
+
+/// Frozen identity of a volume that actually received a confirmed moved item
+/// or a possibly partial move during one cleanup. Only verified identities
+/// (volume GUID and serial number) are eligible for the result Recycle Bin CTA.
+public sealed record CleanVolumeIdentity(string RootPath, string VolumeGuid, uint SerialNumber)
+{
+    [JsonIgnore]
+    public bool HasIdentity => !string.IsNullOrWhiteSpace(VolumeGuid) && SerialNumber != 0;
+}
 
 public sealed record CleanMove(string Path, string? SourceName = null, string? SourceKey = null, bool IsCache = false);
 
@@ -57,6 +68,7 @@ public enum CleanRetentionReason
 public sealed record CleanFailure(string Path, string Reason,
     CleanFailureKind Kind = CleanFailureKind.Other, int? WindowsErrorCode = null,
     string? SourceName = null, string? SourceKey = null, bool IsCache = false,
-    bool MayBePartial = false, long? Bytes = null, CleanRetentionReason? RetentionReason = null);
+    bool MayBePartial = false, long? Bytes = null, CleanRetentionReason? RetentionReason = null,
+    CarefulRecycleError? RecycleError = null);
 
 public sealed record CleanRetentionSummary(CleanRetentionReason Reason, int Count, long KnownBytes, int UnknownSizes);

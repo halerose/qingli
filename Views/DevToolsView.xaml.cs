@@ -97,9 +97,16 @@ public sealed partial class DevToolsView : UserControl
         }
         CleanSelectedBtn.IsEnabled = !_confirmingClean && Store.SelectedDevCount > 0 && !Store.IsScanning && !Store.IsCleaning;
 
-        var globalTab = $"{Loc.T("Caches globaux", "Global Caches")} ({Store.DevGlobalCacheCount}) · {ByteFormatter.Format(Store.DevGlobalCacheBytes)}";
-        var projectTab = $"{Loc.T("Artefacts de build", "Project build artifacts")} ({Store.DevProjectArtifactCount}) · {ByteFormatter.Format(Store.DevProjectArtifactBytes)}";
-        var onDemandTab = $"{Loc.T("Émulateurs et espaces IA", "Emulators & AI workspaces")} ({Store.DevOnDemandCount}) · {ByteFormatter.Format(Store.DevOnDemandBytes)}";
+        var safeMode = Store.Mode == CleanupMode.Safe;
+        string TabLabel(string name, int count, long bytes) => safeMode
+            ? Loc.T($"{name} ({count}) · {ByteFormatter.Format(bytes)} supprimables définitivement",
+                $"{name} ({count}) · {ByteFormatter.Format(bytes)} permanently deletable",
+                $"{name} ({count}) · 可永久删除 {ByteFormatter.Format(bytes)}")
+            : $"{name} ({count}) · {ByteFormatter.Format(bytes)}";
+        var globalName = Loc.T("Caches globaux", "Global Caches");
+        var globalTab = TabLabel(globalName, Store.DevGlobalCacheCount, Store.DevGlobalCacheBytes);
+        var projectTab = TabLabel(Loc.T("Artefacts de build", "Project build artifacts"), Store.DevProjectArtifactCount, Store.DevProjectArtifactBytes);
+        var onDemandTab = TabLabel(Loc.T("Émulateurs et espaces IA", "Emulators & AI workspaces"), Store.DevOnDemandCount, Store.DevOnDemandBytes);
         TabGlobalBtn.Content = globalTab;
         TabProjectBtn.Content = projectTab;
         TabOnDemandBtn.Content = onDemandTab;
@@ -167,7 +174,12 @@ public sealed partial class DevToolsView : UserControl
                 using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.SelectedDevItems));
                 guard.Watch(Store.FilteredDevItems, selections: true);
                 var session = await Store.PrepareSafePermanentAsync([], selected, CleanupOrigin.InteractiveDevTools);
-                if (session is null || !session.Plan.HasTargets || !guard.IsValid()) return;
+                if (!guard.IsValid() || session is null) return;
+                if (!session.Plan.HasTargets)
+                {
+                    await DeletionConfirmDialog.ShowNoPermanentTargetsAsync(XamlRoot, session.Plan);
+                    return;
+                }
                 if (await DeletionConfirmDialog.ConfirmPermanentAsync(XamlRoot, session.Plan, guard.IsValid)
                     && guard.IsValid())
                     await Store.ExecuteSafePermanentAsync(session);
