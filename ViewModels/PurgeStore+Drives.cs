@@ -77,6 +77,7 @@ public sealed partial class PurgeStore
         ClearSelections();
         Settings.SelectedDrive = key;
         _scopeSession.Change(key, CreateScope());
+        ActivateCleanScope(key);
         RestoreScopeSnapshot(key);
         RefreshDisk();
         SaveSettings();
@@ -116,7 +117,9 @@ public sealed partial class PurgeStore
         if (_scopeSession.Current.Generation > 0 && !_scopeSession.Current.Scope.Roots.SequenceEqual(roots, StringComparer.OrdinalIgnoreCase))
         {
             _scopeCache.Clear();
+            InvalidateCleanScope();
             _scopeSession.Change(Settings.SelectedDrive, CreateScope());
+            ActivateCleanScope(Settings.SelectedDrive);
             RestoreScopeSnapshot(Settings.SelectedDrive);
             _ = ScanEverythingAsync(force: false);
         }
@@ -135,7 +138,9 @@ public sealed partial class PurgeStore
     {
         if (IsCleaning) return;
         _scopeCache.Remove(Settings.SelectedDrive);
+        InvalidateCleanScope();
         _scopeSession.Change(Settings.SelectedDrive, CreateScope());
+        ActivateCleanScope(Settings.SelectedDrive);
         RestoreScopeSnapshot(Settings.SelectedDrive);
         RefreshDisk();
         await ScanEverythingAsync();
@@ -166,7 +171,9 @@ public sealed partial class PurgeStore
     {
         if (IsCleaning) return;
         _scopeCache.Clear();
+        InvalidateCleanScope();
         _scopeSession.Change(Settings.SelectedDrive, CreateScope());
+        ActivateCleanScope(Settings.SelectedDrive);
         RestoreScopeSnapshot(Settings.SelectedDrive);
         NotifyScope();
     }

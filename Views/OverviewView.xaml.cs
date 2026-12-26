@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using PurgeWin.Controls;
+using PurgeWin.Services;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
 
@@ -64,7 +65,7 @@ public sealed partial class OverviewView : UserControl
     private void UpdateUI()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(UpdateUI); return; }
-        TxtPageTitle.Text = Loc.T("Vue d'ensemble", "Overview") + (Store.IsAllDrives ? "" : " · " + Store.ScopeTitle);
+        TxtPageTitle.Text = Loc.T("Nettoyer", "Clean") + (Store.IsAllDrives ? "" : " · " + Store.ScopeTitle);
         TxtLastScan.Text = Store.HasActiveDrives && !Store.IsScanning ? Store.LastScanText : Store.ScopeStatus;
         AutomationProperties.SetName(DrivePillsPanel, Loc.T("Disques :", "Drives:"));
 
@@ -82,8 +83,10 @@ public sealed partial class OverviewView : UserControl
     private void UpdateCleanup()
     {
         long safeBytes = Store.SafeBytes;
+        var cleanHome = Store.CleanHome;
+        bool scanned = cleanHome.CanView(CleanCategory.AppCaches) && cleanHome.CanView(CleanCategory.DevTools);
         bool showEstimate = Store.SafeEstimateAvailable && Store.HasActiveDrives &&
-            (safeBytes > 0 || (Store.CachePhase == ScanPhase.Done && Store.DevPhase == ScanPhase.Done));
+            (safeBytes > 0 || scanned);
         bool emptyBin = Store.AutoEmptyRecycleBin;
         string size = ByteFormatter.Format(safeBytes);
         TxtEstimateLabel.Text = emptyBin
@@ -160,37 +163,31 @@ public sealed partial class OverviewView : UserControl
         TxtLargeTitle.Text = Loc.T("Fichiers volumineux", "Large Files");
         TxtOneDriveTitle.Text = Loc.T("OneDrive (espace local)", "OneDrive (local space)");
         TxtUninstallTitle.Text = Loc.T("Applications & Restes orphelins", "Installed Apps & Leftovers");
-        TxtOptTitle.Text = Loc.T("Optimisation & Démarrage", "Optimization & Startup");
         TxtCleanupScopeHint.Text = Loc.T(
             "Seuls les montants indiqués comptent pour le nettoyage en un clic. Les chemins communs ne sont comptés qu'une fois, dans une seule catégorie ; les autres éléments sont à examiner.",
             "Only the marked amounts count toward one-click cleanup. Shared paths are counted once in one category; other items are for review.");
 
         TxtCachesSubtitle.Text = Store.CacheItems.Count == 0 || !Store.SafeEstimateAvailable
             ? Store.CacheSubtitle : SafeEstimate(Store.CacheItems.Count, Store.SafeCacheBytes);
-        ShowAmount(TxtCachesSize, TxtCachesPercent, Store.CacheBytes, Store.CachePhase);
+        ShowAmount(TxtCachesSize, TxtCachesPercent, Store.CacheBytes, CleanCategory.AppCaches);
 
         TxtDevSubtitle.Text = Store.DevItems.Count == 0 || !Store.SafeEstimateAvailable
             ? Store.DevSubtitle : SafeEstimate(Store.DevItems.Count, Store.SafeDevBytes);
-        ShowAmount(TxtDevSize, TxtDevPercent, Store.DevBytes, Store.DevPhase);
+        ShowAmount(TxtDevSize, TxtDevPercent, Store.DevBytes, CleanCategory.DevTools);
 
         TxtLargeSubtitle.Text = Store.LargeSubtitle;
-        ShowAmount(TxtLargeSize, TxtLargePercent, Store.LargeFileBytes, Store.LargePhase);
+        ShowAmount(TxtLargeSize, TxtLargePercent, Store.LargeFileBytes, CleanCategory.LargeFiles);
 
         bool hasOneDrive = Store.IsOneDriveAvailable;
         RowOneDrive.Visibility = SepOneDrive.Visibility = hasOneDrive ? Visibility.Visible : Visibility.Collapsed;
         if (hasOneDrive)
         {
             TxtOneDriveSubtitle.Text = Store.OneDriveSubtitle;
-            ShowAmount(TxtOneDriveSize, TxtOneDrivePercent, Store.OneDriveLocalBytes, Store.OneDrivePhase);
+            ShowAmount(TxtOneDriveSize, TxtOneDrivePercent, Store.OneDriveLocalBytes, CleanCategory.OneDrive);
         }
 
         TxtUninstallSubtitle.Text = Store.UninstallSubtitle;
-        ShowAmount(TxtUninstallSize, TxtUninstallPercent, Store.InstalledAppBytes + Store.LeftoverBytes, Store.UninstallPhase);
-
-        TxtOptSubtitle.Text = Store.OptimizationSubtitle;
-        TxtOptBadge.Text = Store.StartupItems.Count > 0
-            ? Loc.Format($"{Store.EnabledStartupCount} actives", $"{Store.EnabledStartupCount} active")
-            : Loc.T("Maintenance", "Maintenance");
+        ShowAmount(TxtUninstallSize, TxtUninstallPercent, Store.InstalledAppBytes + Store.LeftoverBytes, CleanCategory.Uninstaller);
 
         static string SafeEstimate(int count, long bytes)
         {
@@ -198,9 +195,9 @@ public sealed partial class OverviewView : UserControl
             return Loc.Format($"{count} éléments · {size} comptés dans l'estimation", $"{count} items · {size} counted in the estimate");
         }
 
-        void ShowAmount(TextBlock size, TextBlock percent, long bytes, ScanPhase phase)
+        void ShowAmount(TextBlock size, TextBlock percent, long bytes, CleanCategory category)
         {
-            bool measured = Store.DiskTotal > 0 && (bytes > 0 || phase == ScanPhase.Done);
+            bool measured = Store.DiskTotal > 0 && (bytes > 0 || Store.GetCleanCategoryState(category).CanView);
             size.Text = measured ? ByteFormatter.Format(bytes) : "—";
             percent.Text = measured ? ByteFormatter.Percent(bytes, Store.DiskTotal) : "";
         }
@@ -226,7 +223,4 @@ public sealed partial class OverviewView : UserControl
 
     private void RowUninstaller_Click(object sender, RoutedEventArgs e) =>
         Store.SelectedTab = AppTab.Uninstaller;
-
-    private void RowOptimization_Click(object sender, RoutedEventArgs e) =>
-        Store.SelectedTab = AppTab.Optimization;
 }

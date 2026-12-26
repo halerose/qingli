@@ -24,7 +24,7 @@ public sealed partial class MainWindow
             bool expectBeta = Environment.GetCommandLineArgs().Contains("--expect-beta");
             Check((BadgePrerelease.Visibility == Visibility.Visible) == expectBeta, "Assembly version controls badge visibility");
 
-            var sidebar = (Grid)VisualTreeHelper.GetParent(BtnOpenRecycleBin);
+            var sidebar = (Grid)VisualTreeHelper.GetParent(NavMore);
             var navigation = sidebar.Children.OfType<ScrollViewer>().Single();
             foreach (int width in new[] { 1040, 860 })
             {
@@ -104,7 +104,7 @@ public sealed partial class MainWindow
             if (Environment.GetEnvironmentVariable("PURGE_GUIDE_TEST_DRIVE") is { Length: > 0 } guideDrive)
             {
                 // Exercise the documented Overview-to-drive route on a disposable drive only.
-                foreach (var (language, expected) in new[] { ("en", "Overview"), ("fr", "Vue d'ensemble"), ("zh", "总览") })
+                foreach (var (language, expected) in new[] { ("en", "Clean"), ("fr", "Nettoyer"), ("zh", "清理") })
                 {
                     store.CancelScan();
                     store.Settings.SelectedDrive = DriveVolumeItem.AllDrivesKey;
@@ -208,6 +208,233 @@ public sealed partial class MainWindow
         Close();
     }
 
+    private bool NavMarkerCovers(Button button)
+    {
+        if (NavSelection.FindName("Marker") is not Border { Visibility: Visibility.Visible, Opacity: > 0.95 } marker)
+            return false;
+        var bounds = marker.TransformToVisual(button).TransformBounds(new(0, 0, marker.ActualWidth, marker.ActualHeight));
+        return Math.Abs(bounds.X) < 1 && Math.Abs(bounds.Y) < 1
+            && Math.Abs(bounds.Width - button.ActualWidth) < 1 && Math.Abs(bounds.Height - button.ActualHeight) < 1;
+    }
+
+    private bool NavSidebarHighlights(Button button, TextBlock label)
+    {
+        if (!NavMarkerCovers(button) || label.Foreground is not SolidColorBrush ink) return false;
+        return ((Border)NavSelection.FindName("Marker")).Background switch
+        {
+            LinearGradientBrush gradient => gradient.GradientStops.Count > 0
+                && gradient.GradientStops.All(stop => stop.Color.A > 230 && Contrast(new(stop.Color), ink) >= 4.5),
+            SolidColorBrush fill => fill.Color.A > 230 && Contrast(fill, ink) >= 4.5,
+            _ => false
+        };
+    }
+
+    private static T? FindProbeDescendant<T>(DependencyObject? parent) where T : DependencyObject
+    {
+        if (parent is null) return null;
+        if (parent is T match) return match;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            if (FindProbeDescendant<T>(VisualTreeHelper.GetChild(parent, i)) is { } found) return found;
+        return null;
+    }
+
+    private async Task VerifyNavigationChromeAsync(PurgeStore store, Grid sidebar, Action<bool, string> check)
+    {
+        var originalTab = store.SelectedTab;
+        var originalLanguage = Loc.CurrentLanguage;
+        var originalAppearance = store.Settings.Appearance;
+        var originalSize = AppWindow.Size;
+        try
+        {
+            Loc.SetLanguage("zh");
+            store.SelectedTab = AppTab.Overview;
+            await Task.Delay(450);
+            var primary = ((StackPanel)NavOverview.Parent).Children.OfType<Button>().ToArray();
+            check(primary.SequenceEqual(new[] { NavOverview, NavDiskMap, NavSettings })
+                && TxtNavOverview.Text == "清理" && TxtNavDiskMap.Text == "磁盘地图"
+                && TxtNavSettings.Text == "设置" && TxtNavMore.Text == "更多"
+                && sidebar.FindName("TxtSecClean") is null && sidebar.FindName("TxtSecReview") is null
+                && sidebar.FindName("BtnOpenRecycleBin") is null && sidebar.FindName("BtnThemeToggle") is null
+                && sidebar.FindName("BtnLangToggle") is null,
+                "Sidebar keeps Clean, Disk Map, Settings and More without old secondary or quick controls");
+            check(MoreMenu.Items.Contains(MoreOptimizationItem) && MoreMenu.Items.Contains(MoreAboutItem)
+                && MoreMenu.Items.Contains(MoreRecycleBinItem)
+                && MoreOptimizationItem.Text == "优化与启动" && MoreAboutItem.Text == "关于"
+                && MoreRecycleBinItem.Text == "回收站管理"
+                && MoreRecycleBinItem.Items.Contains(TrashScopeLabel) && !TrashScopeLabel.IsEnabled
+                && MoreRecycleBinItem.Items.Contains(OpenTrashItem) && OpenTrashItem.Text == "在 Windows 中打开"
+                && MoreRecycleBinItem.Items.Contains(RestoreTrashItem) && RestoreTrashItem.Text == "恢复项目…"
+                && MoreRecycleBinItem.Items.Contains(AutoEmptyTrashItem) && AutoEmptyTrashItem.Text == "清理后清空…"
+                && MoreRecycleBinItem.Items.Contains(EmptyTrashItem) && EmptyTrashItem.Text == "清空回收站…"
+                && MoreMenu.MenuFlyoutPresenterStyle is not null && MoreOptimizationItem.Style is not null
+                && MoreAboutItem.Style is not null && MoreRecycleBinItem.Style is not null
+                && OpenTrashItem.Style is not null && EmptyTrashItem.Style is not null
+                && !MoreMenu.AreOpenCloseAnimationsEnabled,
+                "More menu reuses the shared menu presenter and exposes optimization, about and recycle-bin actions");
+            check(NavSidebarHighlights(NavOverview, TxtNavOverview) && CleanSubpageBar.Visibility == Visibility.Collapsed,
+                "Clean is highlighted by the sidebar lens on the home page");
+
+            MoreMenu.ShowAt(NavMore);
+            MenuFlyoutPresenter? presenter = null;
+            for (int i = 0; i < 60 && presenter is null; i++)
+            {
+                await Task.Delay(50);
+                presenter = VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)
+                    .Select(popup => FindProbeDescendant<MenuFlyoutPresenter>(popup.Child))
+                    .FirstOrDefault(found => found is not null);
+            }
+            bool invoked = false;
+            if (presenter is not null && Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(MoreOptimizationItem) is { } itemPeer
+                && itemPeer.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)
+                    is Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider itemInvoke)
+            {
+                itemInvoke.Invoke();
+                invoked = true;
+            }
+            MoreMenu.Hide();
+            await Task.Delay(500);
+            check(presenter is not null && invoked && store.SelectedTab == AppTab.Optimization
+                && NavSidebarHighlights(NavMore, TxtNavMore) && TxtNavMoreSub.Visibility == Visibility.Visible
+                && TxtNavMoreSub.Text == "优化与启动" && AutomationProperties.GetName(NavMore).Contains("优化与启动"),
+                "Opening More and choosing optimization highlights More and names the active subitem");
+            store.SelectedTab = AppTab.About;
+            await Task.Delay(500);
+            check(NavSidebarHighlights(NavMore, TxtNavMore) && TxtNavMoreSub.Text == "关于"
+                && CleanSubpageBar.Visibility == Visibility.Collapsed,
+                "About highlights More and shows its active subitem");
+
+            foreach (var (tab, category) in new[]
+            {
+                (AppTab.AppCaches, "应用缓存"),
+                (AppTab.DevTools, "开发工具"),
+                (AppTab.LargeFiles, "大文件"),
+                (AppTab.OneDrive, "OneDrive"),
+                (AppTab.Uninstaller, "应用卸载")
+            })
+            {
+                store.SelectedTab = tab;
+                await Task.Delay(450);
+                var view = DetailHost.Children.Single();
+                bool viewMatches = tab switch
+                {
+                    AppTab.AppCaches => view is AppCachesView,
+                    AppTab.DevTools => view is DevToolsView,
+                    AppTab.LargeFiles => view is LargeFilesView,
+                    AppTab.OneDrive => view is OneDriveView,
+                    _ => view is UninstallerView
+                };
+                check(viewMatches && CleanSubpageBar.Visibility == Visibility.Visible
+                    && TxtBreadcrumbRoot.Text == "清理" && TxtBreadcrumbSeparator.Text == "/"
+                    && TxtSubpageCategory.Text == category && TxtBackToClean.Text == "返回清理"
+                    && AutomationProperties.GetName(BtnBackToClean) == "返回清理"
+                    && AutomationProperties.GetName(SubpageBreadcrumb) == $"清理 / {category}"
+                    && NavSidebarHighlights(NavOverview, TxtNavOverview),
+                    $"{tab} shows its lightweight back bar and keeps Clean highlighted");
+            }
+
+            store.SelectedTab = AppTab.DiskMap;
+            await Task.Delay(500);
+            check(NavSidebarHighlights(NavDiskMap, TxtNavDiskMap) && !NavSidebarHighlights(NavOverview, TxtNavOverview)
+                && CleanSubpageBar.Visibility == Visibility.Collapsed,
+                "Disk Map highlights its own primary entry");
+            store.SelectedTab = AppTab.Settings;
+            await Task.Delay(500);
+            check(NavSidebarHighlights(NavSettings, TxtNavSettings) && CleanSubpageBar.Visibility == Visibility.Collapsed,
+                "Settings highlights its own primary entry");
+
+            store.SelectedTab = AppTab.AppCaches;
+            await Task.Delay(500);
+            foreach (var (language, root, back, category) in new[]
+            {
+                ("en", "Clean", "Back to Clean", "App Caches"),
+                ("fr", "Nettoyer", "Retour au nettoyage", "Caches d'applications"),
+                ("zh", "清理", "返回清理", "应用缓存")
+            })
+            {
+                Loc.SetLanguage(language);
+                await Task.Delay(180);
+                check(CleanSubpageBar.Visibility == Visibility.Visible && TxtBreadcrumbRoot.Text == root
+                    && TxtSubpageCategory.Text == category && TxtBackToClean.Text == back
+                    && AutomationProperties.GetName(BtnBackToClean) == back
+                    && AutomationProperties.GetName(SubpageBreadcrumb) == $"{root} / {category}",
+                    $"Subpage back bar follows {language} in real time");
+            }
+            Loc.SetLanguage("zh");
+            await Task.Delay(180);
+            foreach (var (width, language, root, back, category) in new[]
+            {
+                (1040, "zh", "清理", "返回清理", "应用缓存"),
+                (860, "fr", "Nettoyer", "Retour au nettoyage", "Caches d'applications")
+            })
+            {
+                AppWindow.Resize(new(width, 720));
+                Loc.SetLanguage(language);
+                await Task.Delay(360);
+                var breadcrumbRight = SubpageBreadcrumb.TransformToVisual(CleanSubpageBar)
+                    .TransformPoint(new Windows.Foundation.Point(SubpageBreadcrumb.ActualWidth, 0)).X;
+                check(CleanSubpageBar.Visibility == Visibility.Visible && CleanSubpageBar.ActualWidth > 0
+                    && BtnBackToClean.ActualWidth >= BtnBackToClean.DesiredSize.Width - 1
+                    && TxtBackToClean.ActualWidth > 0 && TxtSubpageCategory.ActualWidth > 0
+                    && breadcrumbRight <= CleanSubpageBar.ActualWidth + 1
+                    && TxtBreadcrumbRoot.Text == root && TxtBackToClean.Text == back
+                    && TxtSubpageCategory.Text == category,
+                    $"Clean subpage back bar stays readable without squeezing at {width}px in {language}");
+            }
+            AppWindow.Resize(originalSize);
+            Loc.SetLanguage("zh");
+            await Task.Delay(250);
+
+            foreach (var theme in new[] { "light", "dark" })
+            {
+                Theme.ThemeBrushes.ApplyAppearance(theme, this);
+                await Task.Delay(260);
+                var background = ((SolidColorBrush)CleanSubpageBar.Background).Color;
+                var rootInk = ((SolidColorBrush)TxtBreadcrumbRoot.Foreground).Color;
+                var categoryInk = ((SolidColorBrush)TxtSubpageCategory.Foreground).Color;
+                var backInk = ((SolidColorBrush)BtnBackToClean.Foreground).Color;
+                check(Contrast(rootInk, background) >= 4.5 && Contrast(categoryInk, background) >= 4.5
+                    && Contrast(backInk, background) >= 4.5,
+                    $"Clean subpage back bar keeps readable contrast in {theme}");
+            }
+            Theme.ThemeBrushes.ApplyAppearance(originalAppearance, this);
+            await Task.Delay(180);
+
+            var backPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(BtnBackToClean);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)backPeer.GetPattern(
+                Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+            await Task.Delay(300);
+            check(store.SelectedTab == AppTab.Overview && CleanSubpageBar.Visibility == Visibility.Collapsed
+                && DetailHost.Children.OfType<OverviewView>().Any() && NavSidebarHighlights(NavOverview, TxtNavOverview),
+                "Back to Clean returns to the Clean home and its sidebar parent");
+
+            _updateOverride = new UpdateState(UpdateStage.Available, new UpdateInfo("9.9.9", "Purge 9.9.9", "", "", null));
+            RefreshUpdateUI();
+            check(BadgeNavMoreUpdate.Visibility == Visibility.Visible && MoreAboutItem.Text.Contains("9.9.9")
+                && MoreAboutItem.Text.Contains("有可用更新")
+                && AutomationProperties.GetName(BadgeNavMoreUpdate) == "有可用更新"
+                && UpdateBanner.Visibility == Visibility.Visible,
+                "An available update moves its badge to More and marks the About item");
+            store.SelectedTab = AppTab.About;
+            await Task.Delay(250);
+            check(UpdateBanner.Visibility == Visibility.Collapsed && BadgeNavMoreUpdate.Visibility == Visibility.Visible,
+                "About hides the top update banner while the More badge remains");
+            _updateOverride = new UpdateState();
+            RefreshUpdateUI();
+            check(BadgeNavMoreUpdate.Visibility == Visibility.Collapsed && MoreAboutItem.Text == "关于",
+                "No update hides the More badge and restores the plain About item");
+        }
+        finally
+        {
+            _updateOverride = null;
+            AppWindow.Resize(originalSize);
+            Theme.ThemeBrushes.ApplyAppearance(originalAppearance, this);
+            Loc.SetLanguage(originalLanguage);
+            store.SelectedTab = originalTab;
+            RefreshUpdateUI();
+            await Task.Delay(250);
+        }
+    }
+
     private async Task RunCleanProgressProbeAsync()
     {
         var store = PurgeStore.Shared;
@@ -217,13 +444,11 @@ public sealed partial class MainWindow
         {
             await Task.Delay(300);
             Loc.SetLanguage("zh");
-            for (int i = 0; i < 50 && VisualTreeHelper.GetParent(BtnOpenRecycleBin) is null; i++) await Task.Delay(100);
-            var sidebar = (Grid)VisualTreeHelper.GetParent(BtnOpenRecycleBin);
-            var navigation = sidebar.Children.OfType<ScrollViewer>().Single();
-            var origin = new Windows.Foundation.Point();
-            double navigationBottom = navigation.TransformToVisual(sidebar).TransformPoint(origin).Y + navigation.ActualHeight;
-            double recycleBinTop = BtnOpenRecycleBin.TransformToVisual(sidebar).TransformPoint(origin).Y;
-            Check(navigationBottom <= recycleBinTop, "Recycle Bin stays below the sidebar navigation");
+            for (int i = 0; i < 50 && VisualTreeHelper.GetParent(NavOverview) is null; i++) await Task.Delay(100);
+            var sidebar = (Grid)VisualTreeHelper.GetParent(NavMore);
+            Check(sidebar.Children.OfType<ScrollViewer>().SingleOrDefault() is not null,
+                "Sidebar navigation scroll region remains present");
+            await VerifyNavigationChromeAsync(store, sidebar, Check);
 
             var content = (Grid)VisualTreeHelper.GetParent(DetailHost);
             int pageRow = Grid.GetRow(DetailHost);
@@ -1064,11 +1289,12 @@ public sealed partial class MainWindow
                 moved = path;
                 return new(0, false, false);
             };
-            Invoke(NavAppCaches);
+            store.SelectedTab = AppTab.AppCaches;
             await Task.Delay(200);
             var view = (FrameworkElement)DetailHost.Children.Single();
             var button = (Button)view.FindName("BtnCleanSelected");
-            check(TxtNavCaches.Text == "应用缓存" && button.IsEnabled && Equals(button.Content, "检查并清理"),
+            check(CleanSubpageBar.Visibility == Visibility.Visible && TxtSubpageCategory.Text == "应用缓存"
+                && button.IsEnabled && Equals(button.Content, "检查并清理"),
                 "Chinese Application Caches shows Check and clean for a selected temporary-file row");
             Invoke(button);
             for (int i = 0; i < 120 && !store.ShowCelebration; i++) await Task.Delay(75);
@@ -1341,7 +1567,7 @@ public sealed partial class MainWindow
                 ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
             }
 
-            Invoke(NavAppCaches);
+            store.SelectedTab = AppTab.AppCaches;
             await Task.Delay(220);
             var view = DetailHost.Children.OfType<AppCachesView>().Single();
             var list = (ListView)view.FindName("ItemsList");
