@@ -38,6 +38,9 @@
     <Compile Include="..\Models\CleanupMode.cs" Link="Models\CleanupMode.cs" />
     <Compile Include="..\Services\DevCatalogRules.cs" Link="Services\DevCatalogRules.cs" />
     <Compile Include="..\Services\PermanentPolicy.cs" Link="Services\PermanentPolicy.cs" />
+    <Compile Include="..\Services\NtfsTree.cs" Link="Services\NtfsTree.cs" />
+    <Compile Include="..\Services\PermanentDeleter.cs" Link="Services\PermanentDeleter.cs" />
+    <Compile Include="..\Services\CarefulRecycleAdapter.cs" Link="Services\CarefulRecycleAdapter.cs" />
     <Compile Include="..\Services\FolderExplorer.cs" Link="Services\FolderExplorer.cs" />
     <Compile Include="..\Services\EverythingElseScanner.cs" Link="Services\EverythingElseScanner.cs" />
     <Compile Include="..\Services\RecycleBin*.cs" Link="Services\%(Filename)%(Extension)" />
