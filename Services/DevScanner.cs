@@ -7,91 +7,6 @@ namespace PurgeWin.Services;
 /// with multi-drive support (scans C:\, D:\, E:\, etc. when selected).
 public static class DevScanner
 {
-    private sealed record GlobalToolSpec(
-        string Id, string TitleFr, string TitleEn, string Icon, SafetyLevel Level, string ExplainFr, string ExplainEn, string[] Paths, DevGroup Group);
-
-    private sealed record ArtifactRule(
-        string Folder, string ProjectType, string Icon, string[] RootMarkers, SafetyLevel Level, string Reinstall, DevGroup Group);
-
-    private static readonly GlobalToolSpec[] GlobalSpecs =
-    [
-        new("dev-npm", "Cache npm", "npm Cache", "nodedotjs", SafetyLevel.Safe,
-            "Archive des paquets téléchargés par npm. Recréé automatiquement lors du prochain npm install.",
-            "Downloaded package tarballs cached by npm. Rebuilt automatically on the next npm install.",
-            ["%LOCALAPPDATA%\\npm-cache", "%APPDATA%\\npm-cache"], DevGroup.NodeJs),
-        new("dev-pnpm", "Store pnpm", "pnpm Store", "pnpm", SafetyLevel.Medium,
-            "Store adressé par contenu de pnpm. Le nettoyer libère de l'espace mais les projets retéléchargeront leurs paquets.",
-            "Content-addressed store used by pnpm. Cleaning frees space; projects will re-fetch packages when needed.",
-            ["%LOCALAPPDATA%\\pnpm\\store", "%USERPROFILE%\\.local\\share\\pnpm\\store"], DevGroup.NodeJs),
-        new("dev-yarn", "Cache Yarn", "Yarn Cache", "yarn", SafetyLevel.Safe,
-            "Archive globale des paquets Yarn. Les projets installés ne sont pas touchés.",
-            "Global package archive cached by Yarn. Installed projects are untouched.",
-            ["%LOCALAPPDATA%\\Yarn\\Cache"], DevGroup.NodeJs),
-        new("dev-bun", "Cache Bun", "Bun Cache", "bun", SafetyLevel.Safe,
-            "Paquets mis en cache par le gestionnaire Bun.",
-            "Packages cached by the Bun package manager.",
-            ["%USERPROFILE%\\.bun\\install\\cache"], DevGroup.NodeJs),
-        new("dev-nuget-http", "Cache HTTP NuGet", "NuGet HTTP Cache", "dotnet", SafetyLevel.Safe,
-            "Réponses et paquets temporaires téléchargés par NuGet / .NET SDK.",
-            "Temporary HTTP responses and scratch packages downloaded by NuGet / .NET SDK.",
-            ["%LOCALAPPDATA%\\NuGet\\v3-cache", "%LOCALAPPDATA%\\Temp\\NuGetScratch"], DevGroup.DotNetJavaRustGo),
-        new("dev-pip", "Cache pip (Python)", "pip Cache (Python)", "python", SafetyLevel.Safe,
-            "Wheels et archives téléchargés par pip. Vos environnements virtuels restent intacts.",
-            "Downloaded wheels and source archives cached by pip. Virtual environments stay intact.",
-            ["%LOCALAPPDATA%\\pip\\Cache"], DevGroup.Python),
-        new("dev-uv", "Cache uv (Python)", "uv Cache (Python)", "uv", SafetyLevel.Safe,
-            "Cache de roues et d'environnements construit par uv.",
-            "Wheel and environment cache managed by uv.",
-            ["%LOCALAPPDATA%\\uv\\cache"], DevGroup.Python),
-        new("dev-gradle", "Caches Gradle", "Gradle Caches", "gradle", SafetyLevel.Safe,
-            "Artefacts et wrappers compilés par Gradle. Le prochain build retéléchargera le nécessaire.",
-            "Compiled artifacts and wrappers cached by Gradle. Re-downloaded on next build.",
-            ["%USERPROFILE%\\.gradle\\caches", "%USERPROFILE%\\.gradle\\daemon"], DevGroup.DotNetJavaRustGo),
-        new("dev-cargo", "Cache Cargo (Rust)", "Cargo Registry Cache", "rust", SafetyLevel.Safe,
-            "Crates téléchargées depuis crates.io dans ~/.cargo/registry/cache.",
-            "Crates downloaded from crates.io in ~/.cargo/registry/cache.",
-            ["%USERPROFILE%\\.cargo\\registry\\cache"], DevGroup.DotNetJavaRustGo),
-        new("dev-go", "Cache de build Go", "Go Build Cache", "go", SafetyLevel.Safe,
-            "Objets compilés par Go (go-build). Reconstruits au prochain go build.",
-            "Compiled build artifacts cached by Go (go-build). Rebuilt on next go build.",
-            ["%LOCALAPPDATA%\\go-build"], DevGroup.DotNetJavaRustGo),
-        new("dev-playwright", "Navigateurs Playwright", "Playwright Browsers", "playwright", SafetyLevel.Medium,
-            "Binaires Chromium, Firefox et WebKit téléchargés pour les tests Playwright.",
-            "Chromium, Firefox, and WebKit browser binaries downloaded for Playwright testing.",
-            ["%LOCALAPPDATA%\\ms-playwright"], DevGroup.EditorsAndTestTools),
-        new("dev-vscode", "VS Code (CachedData & VSIX)", "VS Code (CachedData & VSIX)", "electron", SafetyLevel.Safe,
-            "Bytecode V8 mis en cache et archives d'extensions déjà installées de Visual Studio Code.",
-            "Cached V8 bytecode and already-installed extension VSIXs for Visual Studio Code.",
-            ["%APPDATA%\\Code\\CachedData", "%APPDATA%\\Code\\CachedExtensionVSIXs", "%APPDATA%\\Code\\Cache", "%APPDATA%\\Code\\GPUCache"], DevGroup.EditorsAndTestTools),
-        new("dev-cursor", "Cursor (CachedData & Cache)", "Cursor (CachedData & Cache)", "cursor", SafetyLevel.Safe,
-            "Cache de rendu et bytecode de l'éditeur Cursor. Vos réglages et index restent intacts.",
-            "Renderer cache and V8 bytecode for Cursor. Your settings and indexes remain untouched.",
-            ["%APPDATA%\\Cursor\\CachedData", "%APPDATA%\\Cursor\\CachedExtensionVSIXs", "%APPDATA%\\Cursor\\Cache", "%APPDATA%\\Cursor\\GPUCache"], DevGroup.EditorsAndTestTools),
-        new("dev-jetbrains", "Caches JetBrains IDEs", "JetBrains IDE Caches", "jetbrains", SafetyLevel.Safe,
-            "Index et caches locaux d'IntelliJ, Rider, WebStorm ou PyCharm.",
-            "Local indexes and caches for IntelliJ, Rider, WebStorm, or PyCharm.",
-            ["%LOCALAPPDATA%\\JetBrains\\*\\caches", "%LOCALAPPDATA%\\JetBrains\\*\\index"], DevGroup.EditorsAndTestTools),
-        new("dev-composer", "Cache Composer (PHP)", "Composer Cache (PHP)", "composer", SafetyLevel.Safe,
-            "Archives de paquets PHP mises en cache par Composer.",
-            "PHP package archives cached by Composer.",
-            ["%LOCALAPPDATA%\\Composer\\cache"], DevGroup.OtherLanguages),
-    ];
-
-    private static readonly ArtifactRule[] ProjectRules =
-    [
-        new("node_modules", "Node.js", "nodedotjs", ["package.json"], SafetyLevel.Safe, "npm install / pnpm install / yarn", DevGroup.ProjectFrontendNode),
-        new(".next", "Next.js", "nextdotjs", ["package.json"], SafetyLevel.Safe, "npm run build", DevGroup.ProjectFrontendNode),
-        new(".nuxt", "Nuxt", "nodedotjs", ["nuxt.config.ts", "nuxt.config.js"], SafetyLevel.Safe, "npm run build", DevGroup.ProjectFrontendNode),
-        new(".svelte-kit", "SvelteKit", "nodedotjs", ["package.json"], SafetyLevel.Safe, "npm run build", DevGroup.ProjectFrontendNode),
-        new(".astro", "Astro", "nodedotjs", ["package.json"], SafetyLevel.Safe, "npm run build", DevGroup.ProjectFrontendNode),
-        new(".turbo", "Turborepo", "turbo", ["package.json"], SafetyLevel.Safe, "npx turbo build", DevGroup.ProjectFrontendNode),
-        new("target", "Rust", "rust", ["Cargo.toml"], SafetyLevel.Safe, "cargo build", DevGroup.ProjectRust),
-        new(".venv", "Python venv", "python", ["pyproject.toml", "requirements.txt"], SafetyLevel.Medium, "uv venv / python -m venv .venv", DevGroup.ProjectPython),
-        new("venv", "Python venv", "python", ["pyproject.toml", "requirements.txt"], SafetyLevel.Medium, "python -m venv venv", DevGroup.ProjectPython),
-        new(".pytest_cache", "Pytest", "python", ["pyproject.toml", "requirements.txt"], SafetyLevel.Safe, "pytest", DevGroup.ProjectPython),
-        new(".gradle", "Gradle", "gradle", ["build.gradle", "build.gradle.kts"], SafetyLevel.Safe, "gradlew build", DevGroup.ProjectJavaKotlin),
-    ];
-
     public static async Task<List<DevItem>> ScanAsync(
         Action<DevItem>? onItem, ISet<string> excluded, int staleDays,
         IReadOnlyList<string> customRoots, IReadOnlyList<string> activeDrives, CancellationToken token,
@@ -111,7 +26,7 @@ public static class DevScanner
                 onItem?.Invoke(item);
             }
 
-            foreach (var spec in GlobalSpecs)
+            foreach (var spec in DevCatalogRules.GlobalCaches)
             {
                 token.ThrowIfCancellationRequested();
                 var paths = spec.Paths.SelectMany(PathExpander.Expand)
@@ -134,7 +49,7 @@ public static class DevScanner
                     Id = spec.Id, Title = spec.TitleFr, TitleEn = spec.TitleEn, Subtitle = paths[0],
                     Explanation = spec.ExplainFr, ExplanationEn = spec.ExplainEn,
                     Paths = paths, Bytes = bytes, LastModified = newest, CleanupTargets = cleanupTargets, Level = spec.Level,
-                    Section = DevSectionKind.GlobalCache, Group = spec.Group, Icon = spec.Icon,
+                    Section = DevSectionKind.GlobalCache, Group = DevGroupInfo.ForGlobal(spec.Id), Icon = spec.Icon,
                 });
             }
 
@@ -203,7 +118,7 @@ public static class DevScanner
             {
                 token.ThrowIfCancellationRequested();
                 if (!scope.Allows(projectDir) || PathScope.IsWithin(currentDir, projectDir)) return;
-                foreach (var rule in ProjectRules)
+                foreach (var rule in DevCatalogRules.ProjectArtifacts)
                 {
                     var artifactPath = Path.Combine(projectDir, rule.Folder);
                     if (!Directory.Exists(artifactPath) || !scope.CanDelete(artifactPath) || PathExpander.IsReparsePoint(artifactPath))
@@ -221,7 +136,7 @@ public static class DevScanner
                         Explanation = $"Artefact de build ({rule.Folder}). Reconstructible via : {rule.Reinstall}",
                         ExplanationEn = $"Build artifact ({rule.Folder}). Rebuild with: {rule.Reinstall}",
                         Paths = [artifactPath], Bytes = bytes, LastModified = mod, Level = rule.Level,
-                        Section = DevSectionKind.ProjectArtifact, Group = rule.Group, Icon = rule.Icon,
+                        Section = DevSectionKind.ProjectArtifact, Group = DevGroupInfo.ForProject(rule.Folder), Icon = rule.Icon,
                         ProjectRoot = projectDir, ReinstallHint = rule.Reinstall,
                     });
                 }

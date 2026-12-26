@@ -1,6 +1,6 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
-using System.Text;
+using PurgeWin.Services;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using PurgeWin.Models;
@@ -104,34 +104,18 @@ internal static class DevLargeFilesTests
 
     private static void RunDevGroupMappingChecks(Action<string, bool> check, string root)
     {
-        var devModels = File.ReadAllText(Path.Combine(root, "Models", "DevGroups.cs"));
-        var enumMatch = Regex.Match(devModels, @"public\s+enum\s+DevGroup\s*\{(?<body>[^}]*)\}", RegexOptions.Singleline);
-        var enumMembers = enumMatch.Success
-            ? enumMatch.Groups["body"].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(token => Regex.Match(token, @"^\w+").Value).Where(name => name.Length > 0).ToHashSet(StringComparer.Ordinal)
-            : new HashSet<string>(StringComparer.Ordinal);
-        check("DevGroup enumeration defines its members", enumMembers.Count >= 11);
-
         string scanner = File.ReadAllText(Path.Combine(root, "Services", "DevScanner.cs"));
-        var globalEntries = ExtractEntryStrings(scanner, "GlobalSpecs =");
-        var projectEntries = ExtractEntryStrings(scanner, "ProjectRules =");
-        var globalGroups = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "NodeJs", "Python", "DotNetJavaRustGo", "OtherLanguages", "EditorsAndTestTools"
-        };
-        var projectGroups = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "ProjectFrontendNode", "ProjectPython", "ProjectRust", "ProjectJavaKotlin"
-        };
-
-        var globalInvalid = globalEntries.Where(entry => !HasValidGroup(entry, enumMembers, globalGroups)).ToList();
-        var projectInvalid = projectEntries.Where(entry => !HasValidGroup(entry, enumMembers, projectGroups)).ToList();
-        check($"DevScanner defines all global cache rules (found {globalEntries.Count})", globalEntries.Count == 15);
-        check($"Every global cache rule maps to a valid DevGroup (invalid {globalInvalid.Count})",
-            globalEntries.Count > 0 && globalInvalid.Count == 0);
-        check($"DevScanner defines all project artifact rules (found {projectEntries.Count})", projectEntries.Count == 11);
-        check($"Every project artifact rule maps to a valid DevGroup (invalid {projectInvalid.Count})",
-            projectEntries.Count > 0 && projectInvalid.Count == 0);
+        var globalEntries = DevCatalogRules.GlobalCaches;
+        var projectEntries = DevCatalogRules.ProjectArtifacts;
+        check("DevScanner groups both shared catalogs by stable identifiers",
+            scanner.Contains("Group = DevGroupInfo.ForGlobal(spec.Id)")
+            && scanner.Contains("Group = DevGroupInfo.ForProject(rule.Folder)"));
+        check("Every global rule has a visible global cache group",
+            globalEntries.Length == 15 && globalEntries.All(rule =>
+                DevGroupInfo.GlobalCacheGroups.Contains(DevGroupInfo.ForGlobal(rule.Id))));
+        check("Every project rule has a visible project group",
+            projectEntries.Length == 11 && projectEntries.All(rule =>
+                DevGroupInfo.ProjectGroups.Contains(DevGroupInfo.ForProject(rule.Folder))));
         check("Android emulator and AI workspace items carry their on-demand groups",
             Regex.IsMatch(scanner, @"Section\s*=\s*DevSectionKind\.AndroidAvd[\s\S]{0,160}?Group\s*=\s*DevGroup\.AndroidEmulator")
             && Regex.IsMatch(scanner, @"Section\s*=\s*DevSectionKind\.OrphanWorktree[\s\S]{0,160}?Group\s*=\s*DevGroup\.AiWorkspace"));
@@ -168,16 +152,8 @@ internal static class DevLargeFilesTests
             [".pytest_cache"] = "ProjectPython",
             [".gradle"] = "ProjectJavaKotlin",
         };
-        var parsedGlobalRules = globalEntries.Select(ParseRuleIdentityAndGroup).ToList();
-        var parsedProjectRules = projectEntries.Select(ParseRuleIdentityAndGroup).ToList();
-        check("Global cache rules declare exactly one identifier and one DevGroup",
-            parsedGlobalRules.Count == globalEntries.Count
-            && parsedGlobalRules.All(rule => rule.Key.Length > 0 && rule.Group.Length > 0)
-            && globalEntries.All(entry => Regex.Matches(entry, @"DevGroup\.(\w+)").Count == 1));
-        check("Project artifact rules declare exactly one folder and one DevGroup",
-            parsedProjectRules.Count == projectEntries.Count
-            && parsedProjectRules.All(rule => rule.Key.Length > 0 && rule.Group.Length > 0)
-            && projectEntries.All(entry => Regex.Matches(entry, @"DevGroup\.(\w+)").Count == 1));
+        var parsedGlobalRules = globalEntries.Select(rule => (Key: rule.Id, Group: DevGroupInfo.ForGlobal(rule.Id).ToString())).ToList();
+        var parsedProjectRules = projectEntries.Select(rule => (Key: rule.Folder, Group: DevGroupInfo.ForProject(rule.Folder).ToString())).ToList();
         check("Global cache rule identifiers match the reviewed set",
             parsedGlobalRules.Select(rule => rule.Key).ToHashSet(StringComparer.Ordinal).SetEquals(expectedGlobalGroups.Keys));
         check("Project artifact rule folders match the reviewed set",
@@ -194,14 +170,6 @@ internal static class DevLargeFilesTests
             check($"Project artifact rule '{key}' maps to DevGroup.{expectedGroup}",
                 matches.Count == 1 && matches[0].Group == expectedGroup);
         }
-    }
-
-    private static (string Key, string Group) ParseRuleIdentityAndGroup(string entry)
-    {
-        var keyMatch = Regex.Match(entry, "^\\s*\"(?<key>[^\"]+)\"");
-        var groupMatch = Regex.Match(entry, @"DevGroup\.(\w+)");
-        return (keyMatch.Success ? keyMatch.Groups["key"].Value : "",
-            groupMatch.Success ? groupMatch.Groups[1].Value : "");
     }
 
     private static void RunDevSelectionChecks(Action<string, bool> check, string root)
@@ -516,91 +484,6 @@ internal static class DevLargeFilesTests
             style is not null && style.Descendants().Any(e => e.Name.LocalName == "Setter"
                 && (string?)e.Attribute("Property") == "Template"
                 && ((string?)e.Attribute("Value"))?.Contains("LiquidSegmentButtonTemplate") == true));
-    }
-
-    private static bool HasValidGroup(string entry, HashSet<string> enumMembers, HashSet<string> allowedGroups)
-    {
-        var matches = Regex.Matches(entry, @"DevGroup\.(\w+)");
-        if (matches.Count != 1) return false;
-        var name = matches[0].Groups[1].Value;
-        return enumMembers.Contains(name) && allowedGroups.Contains(name);
-    }
-
-    private static List<string> ExtractEntryStrings(string source, string declaration)
-    {
-        var entries = new List<string>();
-        int declarationIndex = source.IndexOf(declaration, StringComparison.Ordinal);
-        if (declarationIndex < 0) return entries;
-        int open = source.IndexOf('[', declarationIndex);
-        if (open < 0) return entries;
-        int index = open + 1;
-        while (index < source.Length)
-        {
-            int next = source.IndexOf("new(", index, StringComparison.Ordinal);
-            if (next < 0) break;
-            // Stop when the declaration array has already closed before this entry.
-            int closeArray = FindArrayClose(source, open);
-            if (closeArray >= 0 && next > closeArray) break;
-            int cursor = next + 4;
-            int depth = 1;
-            var builder = new StringBuilder();
-            while (cursor < source.Length)
-            {
-                char current = source[cursor];
-                if (current == '"')
-                {
-                    builder.Append(current);
-                    cursor++;
-                    while (cursor < source.Length)
-                    {
-                        char inner = source[cursor++];
-                        builder.Append(inner);
-                        if (inner == '\\' && cursor < source.Length)
-                        {
-                            builder.Append(source[cursor++]);
-                            continue;
-                        }
-                        if (inner == '"') break;
-                    }
-                    continue;
-                }
-                if (current == '(') depth++;
-                else if (current == ')')
-                {
-                    depth--;
-                    if (depth == 0)
-                    {
-                        cursor++;
-                        break;
-                    }
-                }
-                builder.Append(current);
-                cursor++;
-            }
-            entries.Add(builder.ToString());
-            index = cursor;
-        }
-        return entries;
-    }
-
-    private static int FindArrayClose(string source, int open)
-    {
-        int depth = 0;
-        bool inString = false;
-        for (int i = open; i < source.Length; i++)
-        {
-            char current = source[i];
-            if (inString)
-            {
-                if (current == '\\') { i++; continue; }
-                if (current == '"') inString = false;
-                continue;
-            }
-            if (current == '"') { inString = true; continue; }
-            if (current == '[') depth++;
-            else if (current == ']' && --depth == 0) return i;
-        }
-        return -1;
     }
 
     private static string Unescape(string value) =>

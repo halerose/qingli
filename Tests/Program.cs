@@ -249,6 +249,7 @@ Check("Update never reboots Windows or force-closes applications", plan.Argument
 await ScopeTests.Run(Check);
 CleanStateTests.Run(Check);
 CacheLayerTests.Run(Check);
+PermanentPolicyTests.Run(Check);
 LocalizationTests.Run(Check);
 DevLargeFilesTests.Run(Check);
 ReleaseChannelTests.Run(Check);

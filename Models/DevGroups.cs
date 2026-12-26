@@ -32,6 +32,25 @@ public static class DevGroupInfo
     public static IReadOnlyList<DevGroup> AllGroups { get; } =
         [.. GlobalCacheGroups, .. ProjectGroups, .. OnDemandGroups];
 
+    public static DevGroup ForGlobal(string id) => id switch
+    {
+        "dev-npm" or "dev-pnpm" or "dev-yarn" or "dev-bun" => DevGroup.NodeJs,
+        "dev-nuget-http" or "dev-gradle" or "dev-cargo" or "dev-go" => DevGroup.DotNetJavaRustGo,
+        "dev-pip" or "dev-uv" => DevGroup.Python,
+        "dev-playwright" or "dev-vscode" or "dev-cursor" or "dev-jetbrains" => DevGroup.EditorsAndTestTools,
+        "dev-composer" => DevGroup.OtherLanguages,
+        _ => DevGroup.Unspecified,
+    };
+
+    public static DevGroup ForProject(string folder) => folder switch
+    {
+        "node_modules" or ".next" or ".nuxt" or ".svelte-kit" or ".astro" or ".turbo" => DevGroup.ProjectFrontendNode,
+        "target" => DevGroup.ProjectRust,
+        ".venv" or "venv" or ".pytest_cache" => DevGroup.ProjectPython,
+        ".gradle" => DevGroup.ProjectJavaKotlin,
+        _ => DevGroup.Unspecified,
+    };
+
     public static string Title(DevGroup group) => group switch
     {
         DevGroup.NodeJs => Loc.T("JS / Node", "JS / Node"),
