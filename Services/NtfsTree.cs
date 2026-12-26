@@ -351,7 +351,7 @@ public sealed class NtfsTree : IDisposable
                         $"path segment '{segment}' is ambiguous under case-insensitive matching");
 
                 var found = match!.Value;
-                if ((found.Attributes & NtfsNative.FILE_ATTRIBUTE_REPARSE_POINT) != 0 || found.ReparsePointTag != 0)
+                if ((found.Attributes & NtfsNative.FILE_ATTRIBUTE_REPARSE_POINT) != 0)
                     return FailAndDispose(chain, null, NtfsPathError.ReparsePoint,
                         $"path segment '{segment}' is a reparse point");
                 if ((found.Attributes & NtfsNative.OfflineMask) != 0)
@@ -571,6 +571,8 @@ public sealed class NtfsTree : IDisposable
         _chain.Clear();
     }
 
+    private const int FileIdExtdDirHeaderSize = 88;
+
     private static NtfsEnumerationResult EnumerateInternal(
         SafeFileHandle directoryHandle, ulong volumeSerialNumber, CancellationToken cancellationToken, int maxEntries)
     {
@@ -598,43 +600,10 @@ public sealed class NtfsTree : IDisposable
                         $"GetFileInformationByHandleEx(directory) failed (Win32 {error})");
                 }
 
-                var offset = 0;
-                var parsed = 0;
-                while (true)
-                {
-                    var next = Marshal.ReadInt32(buffer, offset);
-                    var creationTime = Marshal.ReadInt64(buffer, offset + 8);
-                    var lastWriteTime = Marshal.ReadInt64(buffer, offset + 24);
-                    var endOfFile = Marshal.ReadInt64(buffer, offset + 40);
-                    var attributes = unchecked((uint)Marshal.ReadInt32(buffer, offset + 56));
-                    var nameLength = unchecked((uint)Marshal.ReadInt32(buffer, offset + 60));
-                    var reparseTag = unchecked((uint)Marshal.ReadInt32(buffer, offset + 68));
-                    var idLow = Marshal.ReadInt64(buffer, offset + 72);
-                    var idHigh = Marshal.ReadInt64(buffer, offset + 80);
-                    var name = nameLength > 0
-                        ? Marshal.PtrToStringUni(buffer + offset + 88, (int)(nameLength / 2)) ?? ""
-                        : "";
-                    if (name.Length > 0 && name is not ("." or ".."))
-                    {
-                        if (entries.Count >= maxEntries)
-                            return NtfsEnumerationResult.Limit(entries);
-                        entries.Add(new NtfsEntry(
-                            name,
-                            (attributes & NtfsNative.FILE_ATTRIBUTE_DIRECTORY) != 0,
-                            new NtfsFileIdentity(
-                                volumeSerialNumber,
-                                new NtfsFileId(unchecked((ulong)idLow), unchecked((ulong)idHigh))),
-                            creationTime,
-                            lastWriteTime,
-                            endOfFile,
-                            attributes,
-                            reparseTag));
-                    }
-                    parsed++;
-                    if (next == 0) break;
-                    offset += next;
-                    if (offset < 0 || offset >= bufferSize) break;
-                }
+                if (!TryParseFileIdExtdDirectoryBuffer(
+                        buffer, bufferSize, volumeSerialNumber, maxEntries, entries,
+                        out var parsed, out var failure))
+                    return failure!;
                 if (parsed == 0) return NtfsEnumerationResult.Ok(entries);
             }
         }
@@ -642,6 +611,96 @@ public sealed class NtfsTree : IDisposable
         {
             Marshal.FreeHGlobal(buffer);
         }
+    }
+
+    internal static bool TryParseFileIdExtdDirectoryBuffer(
+        IntPtr buffer, int bufferSize, ulong volumeSerialNumber, int maxEntries,
+        List<NtfsEntry> entries, out int parsed, out NtfsEnumerationResult? failure)
+    {
+        parsed = 0;
+        failure = null;
+        var offset = 0;
+        while (true)
+        {
+            if (offset < 0 || bufferSize - offset < FileIdExtdDirHeaderSize)
+            {
+                failure = NtfsEnumerationResult.Fail(
+                    NtfsNative.ERROR_INVALID_DATA,
+                    $"FILE_ID_EXTD_DIR_INFO header at offset {offset} exceeds buffer size {bufferSize}");
+                return false;
+            }
+
+            var next = Marshal.ReadInt32(buffer, offset);
+            var fileAttributes = unchecked((uint)Marshal.ReadInt32(buffer, offset + 56));
+            var nameLength = unchecked((uint)Marshal.ReadInt32(buffer, offset + 60));
+            if ((nameLength & 1) != 0)
+            {
+                failure = NtfsEnumerationResult.Fail(
+                    NtfsNative.ERROR_INVALID_DATA,
+                    $"FILE_ID_EXTD_DIR_INFO FileNameLength {nameLength} is not an even byte count");
+                return false;
+            }
+            var nameEnd = (long)offset + FileIdExtdDirHeaderSize + nameLength;
+            if (nameLength > int.MaxValue || nameEnd > bufferSize)
+            {
+                failure = NtfsEnumerationResult.Fail(
+                    NtfsNative.ERROR_INVALID_DATA,
+                    $"FILE_ID_EXTD_DIR_INFO FileNameLength {nameLength} exceeds buffer size {bufferSize}");
+                return false;
+            }
+
+            var creationTime = Marshal.ReadInt64(buffer, offset + 8);
+            var lastWriteTime = Marshal.ReadInt64(buffer, offset + 24);
+            var endOfFile = Marshal.ReadInt64(buffer, offset + 40);
+            var reparseTag = (fileAttributes & NtfsNative.FILE_ATTRIBUTE_REPARSE_POINT) != 0
+                ? unchecked((uint)Marshal.ReadInt32(buffer, offset + 68))
+                : 0u;
+            var idLow = Marshal.ReadInt64(buffer, offset + 72);
+            var idHigh = Marshal.ReadInt64(buffer, offset + 80);
+            var name = nameLength > 0
+                ? Marshal.PtrToStringUni(buffer + offset + FileIdExtdDirHeaderSize, (int)(nameLength / 2)) ?? ""
+                : "";
+            if (name.Length > 0 && name is not ("." or ".."))
+            {
+                if (entries.Count >= maxEntries)
+                {
+                    failure = NtfsEnumerationResult.Limit(entries);
+                    return false;
+                }
+                entries.Add(new NtfsEntry(
+                    name,
+                    (fileAttributes & NtfsNative.FILE_ATTRIBUTE_DIRECTORY) != 0,
+                    new NtfsFileIdentity(
+                        volumeSerialNumber,
+                        new NtfsFileId(unchecked((ulong)idLow), unchecked((ulong)idHigh))),
+                    creationTime,
+                    lastWriteTime,
+                    endOfFile,
+                    fileAttributes,
+                    reparseTag));
+            }
+
+            parsed++;
+            if (next == 0) break;
+            var minimumNext = FileIdExtdDirHeaderSize + (long)nameLength;
+            if (next < 0 || next < minimumNext)
+            {
+                failure = NtfsEnumerationResult.Fail(
+                    NtfsNative.ERROR_INVALID_DATA,
+                    $"FILE_ID_EXTD_DIR_INFO NextEntryOffset {next} does not advance past record size {minimumNext}");
+                return false;
+            }
+            var nextOffset = (long)offset + next;
+            if (nextOffset > bufferSize - FileIdExtdDirHeaderSize)
+            {
+                failure = NtfsEnumerationResult.Fail(
+                    NtfsNative.ERROR_INVALID_DATA,
+                    $"FILE_ID_EXTD_DIR_INFO NextEntryOffset {next} moves beyond buffer size {bufferSize}");
+                return false;
+            }
+            offset = (int)nextOffset;
+        }
+        return true;
     }
 
     private static NtfsOpenResult FailAndDispose(
@@ -721,6 +780,16 @@ internal static class NtfsNative
     internal const uint DELETE = 0x00010000;
     internal const uint SYNCHRONIZE = 0x00100000;
     internal const uint DirectoryAccess = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+
+    // Win32 user-mode boundary: FILE_SHARE_* is checked only when a handle is
+    // opened. Opening a leaf with FILE_OPEN_REPARSE_POINT and FILE_SHARE_READ
+    // denies any new opener write or delete access, but an already-open handle
+    // that was granted FILE_WRITE_ATTRIBUTES can still change attributes or
+    // timestamps while this handle is held. The deleter pins the verified
+    // ancestor chain, uses this access/share pair for leaves, and rechecks
+    // non-reparse and minimum-age state immediately before
+    // SetFileInformationByHandle(FileDispositionInfo) to minimise the race
+    // window; closing it completely requires a kernel file-system filter.
     internal const uint LeafAccess = DELETE | FILE_READ_ATTRIBUTES;
 
     internal const uint FILE_SHARE_READ = 0x1;
@@ -757,6 +826,7 @@ internal static class NtfsNative
     internal const int ERROR_SHARING_VIOLATION = 32;
     internal const int ERROR_LOCK_VIOLATION = 33;
     internal const int ERROR_ACCESS_DENIED = 5;
+    internal const int ERROR_INVALID_DATA = 13;
     internal const int ERROR_DIR_NOT_EMPTY = 145;
     internal const int ERROR_DELETE_PENDING = 303;
 
@@ -893,10 +963,12 @@ internal static class NtfsNative
     {
         handle = IntPtr.Zero;
         ioStatus = default;
-        var nameBuffer = Marshal.StringToHGlobalUni(name);
-        var unicodePointer = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
+        var nameBuffer = IntPtr.Zero;
+        var unicodePointer = IntPtr.Zero;
         try
         {
+            nameBuffer = Marshal.StringToHGlobalUni(name);
+            unicodePointer = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
             var unicode = new UnicodeString
             {
                 Length = checked((ushort)(name.Length * 2)),
@@ -929,8 +1001,8 @@ internal static class NtfsNative
         }
         finally
         {
-            Marshal.FreeHGlobal(unicodePointer);
-            Marshal.FreeHGlobal(nameBuffer);
+            if (unicodePointer != IntPtr.Zero) Marshal.FreeHGlobal(unicodePointer);
+            if (nameBuffer != IntPtr.Zero) Marshal.FreeHGlobal(nameBuffer);
         }
     }
 }

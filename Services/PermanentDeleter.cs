@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -130,8 +131,19 @@ public sealed record PermanentInventorySkip(
     public string RelativePath => string.Join("\\", RelativeSegments);
 }
 
+/// <summary>
+/// Immutable inventory captured before approval. Every collection and every
+/// nested RelativeSegments sequence is deep-copied into private arrays that
+/// are never exposed; all public properties return fresh defensive copies on
+/// every read, so ImmutableCollectionsMarshal.AsArray tampering of a published
+/// value cannot mutate the manifest used for authorization or execution.
+/// </summary>
 public sealed class PermanentInventory
 {
+    private readonly PermanentInventoryLeaf[] _leaves;
+    private readonly PermanentInventoryDirectory[] _directories;
+    private readonly PermanentInventorySkip[] _skipped;
+
     internal PermanentInventory(
         string targetPath,
         string volumeGuid,
@@ -143,6 +155,160 @@ public sealed class PermanentInventory
         ImmutableArray<PermanentInventoryLeaf> leaves,
         ImmutableArray<PermanentInventoryDirectory> directories,
         ImmutableArray<PermanentInventorySkip> skipped,
+        string fingerprint)
+    {
+        TargetPath = targetPath;
+        VolumeGuid = volumeGuid;
+        VolumeSerialNumber = volumeSerialNumber;
+        TargetIdentity = targetIdentity;
+        TargetCreationTimeUtcTicks = targetCreationTimeUtcTicks;
+        ReferenceTimeUtcTicks = referenceTimeUtcTicks;
+        MinimumAgeTicks = minimumAgeTicks;
+        _leaves = CopyLeaves(leaves);
+        _directories = CopyDirectories(directories);
+        _skipped = CopySkips(skipped);
+        Fingerprint = fingerprint;
+    }
+
+    public string TargetPath { get; }
+    public string VolumeGuid { get; }
+    public ulong VolumeSerialNumber { get; }
+    public NtfsFileIdentity TargetIdentity { get; }
+    public long TargetCreationTimeUtcTicks { get; }
+    public long ReferenceTimeUtcTicks { get; }
+    public long MinimumAgeTicks { get; }
+    public TimeSpan MinimumAge => TimeSpan.FromTicks(MinimumAgeTicks);
+    public ImmutableArray<PermanentInventoryLeaf> Leaves => PublicLeaves();
+    public ImmutableArray<PermanentInventoryDirectory> Directories => PublicDirectories();
+    public ImmutableArray<PermanentInventorySkip> Skipped => PublicSkips();
+    public string Fingerprint { get; }
+
+    internal PermanentInventorySnapshot CaptureSnapshot() => new(
+        TargetPath, VolumeGuid, VolumeSerialNumber, TargetIdentity, TargetCreationTimeUtcTicks,
+        ReferenceTimeUtcTicks, MinimumAgeTicks,
+        CloneLeaves(_leaves), CloneDirectories(_directories), CloneSkips(_skipped), Fingerprint);
+
+    internal static ImmutableArray<string> CopySegments(ImmutableArray<string> segments)
+    {
+        if (segments.IsDefaultOrEmpty) return ImmutableArray<string>.Empty;
+        var copy = new string[segments.Length];
+        for (var i = 0; i < copy.Length; i++) copy[i] = segments[i] ?? "";
+        return ImmutableCollectionsMarshal.AsImmutableArray(copy);
+    }
+
+    private static PermanentInventoryLeaf[] CopyLeaves(ImmutableArray<PermanentInventoryLeaf> source)
+    {
+        if (source.IsDefaultOrEmpty) return [];
+        var copy = new PermanentInventoryLeaf[source.Length];
+        for (var i = 0; i < copy.Length; i++)
+        {
+            var leaf = source[i];
+            copy[i] = new PermanentInventoryLeaf(
+                CopySegments(leaf.RelativeSegments), leaf.Identity, leaf.CreationTimeUtcTicks,
+                leaf.LastWriteTimeUtcTicks, leaf.Length, leaf.Attributes);
+        }
+        return copy;
+    }
+
+    private static PermanentInventoryDirectory[] CopyDirectories(ImmutableArray<PermanentInventoryDirectory> source)
+    {
+        if (source.IsDefaultOrEmpty) return [];
+        var copy = new PermanentInventoryDirectory[source.Length];
+        for (var i = 0; i < copy.Length; i++)
+        {
+            var directory = source[i];
+            copy[i] = new PermanentInventoryDirectory(
+                CopySegments(directory.RelativeSegments), directory.Identity, directory.CreationTimeUtcTicks);
+        }
+        return copy;
+    }
+
+    private static PermanentInventorySkip[] CopySkips(ImmutableArray<PermanentInventorySkip> source)
+    {
+        if (source.IsDefaultOrEmpty) return [];
+        var copy = new PermanentInventorySkip[source.Length];
+        for (var i = 0; i < copy.Length; i++)
+        {
+            var skip = source[i];
+            copy[i] = new PermanentInventorySkip(
+                CopySegments(skip.RelativeSegments), skip.IsDirectory, skip.Status,
+                skip.NativeError, skip.NativeErrorIsNtStatus, skip.Detail);
+        }
+        return copy;
+    }
+
+    private static PermanentInventoryLeaf[] CloneLeaves(PermanentInventoryLeaf[] source)
+    {
+        var copy = new PermanentInventoryLeaf[source.Length];
+        for (var i = 0; i < copy.Length; i++)
+        {
+            var leaf = source[i];
+            copy[i] = new PermanentInventoryLeaf(
+                CopySegments(leaf.RelativeSegments), leaf.Identity, leaf.CreationTimeUtcTicks,
+                leaf.LastWriteTimeUtcTicks, leaf.Length, leaf.Attributes);
+        }
+        return copy;
+    }
+
+    private static PermanentInventoryDirectory[] CloneDirectories(PermanentInventoryDirectory[] source)
+    {
+        var copy = new PermanentInventoryDirectory[source.Length];
+        for (var i = 0; i < copy.Length; i++)
+        {
+            var directory = source[i];
+            copy[i] = new PermanentInventoryDirectory(
+                CopySegments(directory.RelativeSegments), directory.Identity, directory.CreationTimeUtcTicks);
+        }
+        return copy;
+    }
+
+    private static PermanentInventorySkip[] CloneSkips(PermanentInventorySkip[] source)
+    {
+        var copy = new PermanentInventorySkip[source.Length];
+        for (var i = 0; i < copy.Length; i++)
+        {
+            var skip = source[i];
+            copy[i] = new PermanentInventorySkip(
+                CopySegments(skip.RelativeSegments), skip.IsDirectory, skip.Status,
+                skip.NativeError, skip.NativeErrorIsNtStatus, skip.Detail);
+        }
+        return copy;
+    }
+
+    private ImmutableArray<PermanentInventoryLeaf> PublicLeaves() =>
+        _leaves.Length == 0
+            ? ImmutableArray<PermanentInventoryLeaf>.Empty
+            : ImmutableCollectionsMarshal.AsImmutableArray(CloneLeaves(_leaves));
+
+    private ImmutableArray<PermanentInventoryDirectory> PublicDirectories() =>
+        _directories.Length == 0
+            ? ImmutableArray<PermanentInventoryDirectory>.Empty
+            : ImmutableCollectionsMarshal.AsImmutableArray(CloneDirectories(_directories));
+
+    private ImmutableArray<PermanentInventorySkip> PublicSkips() =>
+        _skipped.Length == 0
+            ? ImmutableArray<PermanentInventorySkip>.Empty
+            : ImmutableCollectionsMarshal.AsImmutableArray(CloneSkips(_skipped));
+}
+
+/// <summary>
+/// Private execution snapshot of a PermanentInventory. It is created only
+/// inside PermanentDeleter before authorization consumption, never exposed,
+/// and holds fresh deep copies of every collection and nested segment list.
+/// </summary>
+internal sealed class PermanentInventorySnapshot
+{
+    internal PermanentInventorySnapshot(
+        string targetPath,
+        string volumeGuid,
+        ulong volumeSerialNumber,
+        NtfsFileIdentity targetIdentity,
+        long targetCreationTimeUtcTicks,
+        long referenceTimeUtcTicks,
+        long minimumAgeTicks,
+        PermanentInventoryLeaf[] leaves,
+        PermanentInventoryDirectory[] directories,
+        PermanentInventorySkip[] skipped,
         string fingerprint)
     {
         TargetPath = targetPath;
@@ -165,15 +331,17 @@ public sealed class PermanentInventory
     public long TargetCreationTimeUtcTicks { get; }
     public long ReferenceTimeUtcTicks { get; }
     public long MinimumAgeTicks { get; }
-    public TimeSpan MinimumAge => TimeSpan.FromTicks(MinimumAgeTicks);
-    public ImmutableArray<PermanentInventoryLeaf> Leaves { get; }
-    public ImmutableArray<PermanentInventoryDirectory> Directories { get; }
-    public ImmutableArray<PermanentInventorySkip> Skipped { get; }
+    public PermanentInventoryLeaf[] Leaves { get; }
+    public PermanentInventoryDirectory[] Directories { get; }
+    public PermanentInventorySkip[] Skipped { get; }
     public string Fingerprint { get; }
 }
 
 public sealed record PermanentInspectOptions
 {
+    /// <summary>Minimum file age. TimeSpan.Zero explicitly disables the
+    /// minimum-age check; a non-zero threshold conservatively skips files
+    /// whose age is less than or equal to the threshold.</summary>
     public TimeSpan MinimumAge { get; init; }
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
     public int EntryLimit { get; init; } = 100_000;
@@ -410,7 +578,7 @@ public static class PermanentDeleter
                     return;
                 }
                 var childRelative = relative.Add(entry.Name);
-                if ((entry.Attributes & NtfsNative.FILE_ATTRIBUTE_REPARSE_POINT) != 0 || entry.ReparsePointTag != 0)
+                if ((entry.Attributes & NtfsNative.FILE_ATTRIBUTE_REPARSE_POINT) != 0)
                 {
                     skipped.Add(new PermanentInventorySkip(
                         childRelative, entry.IsDirectory, PermanentLeafStatus.SkippedReparsePoint,
@@ -559,20 +727,29 @@ public static class PermanentDeleter
         if (state.Mode != CleanupMode.Safe || !IsInteractiveOrigin(state.Origin))
             return PermanentDeleteOutcome.Rejected("cleanup mode or origin cannot authorize permanent deletion");
 
+        var snapshot = precheckedLeaves.CaptureSnapshot();
         var normalizedTarget = PathScope.Normalize(plan.TargetPath);
-        var normalizedInventoryTarget = PathScope.Normalize(precheckedLeaves.TargetPath);
+        var normalizedInventoryTarget = PathScope.Normalize(snapshot.TargetPath);
         if (normalizedTarget is null || normalizedInventoryTarget is null ||
             !normalizedTarget.Equals(normalizedInventoryTarget, StringComparison.OrdinalIgnoreCase))
             return PermanentDeleteOutcome.Rejected("inventory target does not match the approved plan");
+
+        var inventoryFingerprint = ComputeInventoryFingerprint(
+            snapshot.TargetPath, snapshot.VolumeGuid, snapshot.VolumeSerialNumber, snapshot.TargetIdentity,
+            snapshot.TargetCreationTimeUtcTicks, snapshot.ReferenceTimeUtcTicks, snapshot.MinimumAgeTicks,
+            snapshot.Leaves, snapshot.Directories, snapshot.Skipped);
+        if (string.IsNullOrEmpty(snapshot.Fingerprint) ||
+            !string.Equals(inventoryFingerprint, snapshot.Fingerprint, StringComparison.Ordinal))
+            return PermanentDeleteOutcome.Rejected("inventory fingerprint does not match the approved inventory contents");
 
         var exclusionFingerprint = state.ExclusionFingerprint ??
             PermanentPolicy.ComputeExclusionFingerprint(state.Scope?.Excluded);
         if (!plan.TryConsume(
                 state.ModeRevision, state.Scope, state.CategoryVersion, state.EdgeIdleState,
-                state.SelectionFingerprint, exclusionFingerprint, precheckedLeaves.Fingerprint))
+                state.SelectionFingerprint, exclusionFingerprint, inventoryFingerprint))
             return PermanentDeleteOutcome.Rejected("plan is expired, switched, mismatched or already consumed");
 
-        using var run = new ExecutionRun(plan, precheckedLeaves, options, cancellationToken);
+        using var run = new ExecutionRun(plan, snapshot, options, cancellationToken);
         return run.Run();
     }
 
@@ -666,9 +843,9 @@ public static class PermanentDeleter
         long targetCreationTimeUtcTicks,
         long referenceTimeUtcTicks,
         long minimumAgeTicks,
-        ImmutableArray<PermanentInventoryLeaf> leaves,
-        ImmutableArray<PermanentInventoryDirectory> directories,
-        ImmutableArray<PermanentInventorySkip> skipped)
+        IReadOnlyList<PermanentInventoryLeaf> leaves,
+        IReadOnlyList<PermanentInventoryDirectory> directories,
+        IReadOnlyList<PermanentInventorySkip> skipped)
     {
         var payload = new StringBuilder();
         payload.Append("purge-permanent-inventory-v1\n");
@@ -721,7 +898,7 @@ public static class PermanentDeleter
     private sealed class ExecutionRun : IDisposable
     {
         private readonly PermanentPolicy.ApprovedPermanentPlan _plan;
-        private readonly PermanentInventory _inventory;
+        private readonly PermanentInventorySnapshot _inventory;
         private readonly PermanentDeleteOptions _options;
         private readonly CancellationToken _userToken;
         private readonly CancellationTokenSource _linkedCts;
@@ -739,11 +916,12 @@ public static class PermanentDeleter
         private bool _cancelled;
         private bool _timedOut;
         private bool _mayBePartial;
+        private bool _committedAny;
         private bool _stop;
 
         public ExecutionRun(
             PermanentPolicy.ApprovedPermanentPlan plan,
-            PermanentInventory inventory,
+            PermanentInventorySnapshot inventory,
             PermanentDeleteOptions options,
             CancellationToken userToken)
         {
@@ -763,8 +941,8 @@ public static class PermanentDeleter
             foreach (var skip in _inventory.Skipped)
             {
                 _issues.Add(new PermanentIssue(
-                    PermanentIssueKind.PreflightSkipped, skip.RelativeSegments, skip.Status,
-                    skip.NativeError, skip.NativeErrorIsNtStatus, skip.Detail));
+                    PermanentIssueKind.PreflightSkipped, PermanentInventory.CopySegments(skip.RelativeSegments),
+                    skip.Status, skip.NativeError, skip.NativeErrorIsNtStatus, skip.Detail));
             }
             if (_userToken.IsCancellationRequested)
             {
@@ -939,7 +1117,7 @@ public static class PermanentDeleter
                 RecordLeaf(MakeLeaf(leaf, PermanentLeafStatus.Missing, detail: "object is no longer present"));
                 return;
             }
-            if ((entry.Attributes & NtfsNative.FILE_ATTRIBUTE_REPARSE_POINT) != 0 || entry.ReparsePointTag != 0)
+            if ((entry.Attributes & NtfsNative.FILE_ATTRIBUTE_REPARSE_POINT) != 0)
             {
                 RecordLeaf(MakeLeaf(leaf, PermanentLeafStatus.SkippedReparsePoint,
                     detail: "object was replaced by a reparse point"));
@@ -978,10 +1156,23 @@ public static class PermanentDeleter
             var committed = false;
             try
             {
+                if (CheckCancelled()) return;
                 outcome = VerifyLeafForCommit(handle, leaf);
                 if (outcome is null)
                 {
-                    if (CheckCancelled()) return;
+                    // Win32 user-mode boundary: FILE_SHARE_READ on this leaf
+                    // handle blocks new write/delete opens, but a handle opened
+                    // earlier with FILE_WRITE_ATTRIBUTES can still change
+                    // attributes or timestamps. The pinned ancestor chain
+                    // denies new links, and this last-moment recheck of
+                    // non-reparse and minimum-age state sits immediately before
+                    // SetFileInformationByHandle(FileDispositionInfo) to
+                    // minimise the attribute race window; closing it fully would
+                    // require a kernel filter.
+                    outcome = RecheckLeafBeforeCommit(handle, leaf);
+                }
+                if (outcome is null)
+                {
                     if (!NtfsTree.TrySetDeleteDisposition(handle, out var setError))
                     {
                         outcome = MakeLeaf(
@@ -991,7 +1182,7 @@ public static class PermanentDeleter
                     else
                     {
                         committed = true;
-                        _mayBePartial = true;
+                        _committedAny = true;
                     }
                 }
             }
@@ -1007,7 +1198,17 @@ public static class PermanentDeleter
             }
             if (committed)
             {
-                RecordLeaf(VerifyLeafGone(parentHandle, entry.Name, leaf));
+                PermanentLeafOutcome verified;
+                try
+                {
+                    verified = VerifyLeafGone(parentHandle, entry.Name, leaf);
+                }
+                catch (Exception e)
+                {
+                    verified = MakeLeaf(leaf, PermanentLeafStatus.UnknownState, e.HResult, false,
+                        $"post-commit verification failed ({e.GetType().Name}: {e.Message})");
+                }
+                RecordLeaf(verified);
             }
         }
 
@@ -1053,7 +1254,40 @@ public static class PermanentDeleter
                 return MakeLeaf(leaf, PermanentLeafStatus.SkippedChanged, detail: "write time changed since inspection");
             if (standard.EndOfFile != leaf.Length)
                 return MakeLeaf(leaf, PermanentLeafStatus.SkippedChanged, detail: "file length changed since inspection");
-            if (_inventory.MinimumAgeTicks > 0 &&
+            // MinimumAge == TimeSpan.Zero explicitly disables the minimum-age
+            // check. A non-zero threshold conservatively skips files whose age
+            // is less than or equal to the threshold.
+            if (_inventory.MinimumAgeTicks != 0 &&
+                _inventory.ReferenceTimeUtcTicks - leaf.LastWriteTimeUtcTicks <= _inventory.MinimumAgeTicks)
+            {
+                return MakeLeaf(leaf, PermanentLeafStatus.SkippedTooYoung,
+                    detail: "file is at or below the minimum age threshold");
+            }
+            return null;
+        }
+
+        private PermanentLeafOutcome? RecheckLeafBeforeCommit(SafeFileHandle handle, PermanentInventoryLeaf leaf)
+        {
+            if (!NtfsTree.TryQueryBasic(handle, out var basic, out var basicError))
+            {
+                return MakeLeaf(leaf, PermanentLeafStatus.SkippedAttributeFailure, basicError, false,
+                    $"commit recheck FileBasicInfo failed (Win32 {basicError})");
+            }
+            if ((basic.Attributes & NtfsNative.FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                return MakeLeaf(leaf, PermanentLeafStatus.SkippedReparsePoint,
+                    detail: "object became a reparse point before commit");
+            if ((basic.Attributes & NtfsNative.OfflineMask) != 0)
+                return MakeLeaf(leaf, PermanentLeafStatus.SkippedOffline,
+                    detail: "object became offline or a cloud placeholder before commit");
+            if ((basic.Attributes & NtfsNative.FILE_ATTRIBUTE_READONLY) != 0)
+                return MakeLeaf(leaf, PermanentLeafStatus.SkippedReadOnly, detail: "read-only attribute is preserved");
+            if (basic.CreationTimeUtcTicks != leaf.CreationTimeUtcTicks)
+                return MakeLeaf(leaf, PermanentLeafStatus.SkippedChanged, detail: "creation time changed before commit");
+            if (basic.LastWriteTimeUtcTicks != leaf.LastWriteTimeUtcTicks)
+                return MakeLeaf(leaf, PermanentLeafStatus.SkippedChanged, detail: "write time changed before commit");
+            // TimeSpan.Zero disables the minimum-age check; a non-zero threshold
+            // conservatively skips files at or below the threshold.
+            if (_inventory.MinimumAgeTicks != 0 &&
                 _inventory.ReferenceTimeUtcTicks - leaf.LastWriteTimeUtcTicks <= _inventory.MinimumAgeTicks)
             {
                 return MakeLeaf(leaf, PermanentLeafStatus.SkippedTooYoung,
@@ -1109,7 +1343,7 @@ public static class PermanentDeleter
                     directory.RelativeSegments, PermanentLeafStatus.Missing, PermanentDirectoryStatus.Missing);
                 return;
             }
-            if ((entry.Attributes & NtfsNative.FILE_ATTRIBUTE_REPARSE_POINT) != 0 || entry.ReparsePointTag != 0)
+            if ((entry.Attributes & NtfsNative.FILE_ATTRIBUTE_REPARSE_POINT) != 0)
             {
                 RecordDirectory(MakeDirectory(directory, PermanentDirectoryStatus.SkippedReparsePoint,
                     detail: "directory was replaced by a reparse point"));
@@ -1168,7 +1402,7 @@ public static class PermanentDeleter
                 if (outcome is null)
                 {
                     recursed = true;
-                    ProcessDirectory(childHandle, directory.RelativeSegments);
+                    ProcessDirectory(childHandle, PermanentInventory.CopySegments(directory.RelativeSegments));
                     if (_stop) return;
                     if (CheckCancelled()) return;
                     var enumeration = _tree!.Enumerate(childHandle, _token);
@@ -1202,7 +1436,7 @@ public static class PermanentDeleter
                     else
                     {
                         removed = true;
-                        _mayBePartial = true;
+                        _committedAny = true;
                     }
                 }
             }
@@ -1224,7 +1458,17 @@ public static class PermanentDeleter
             }
             if (removed)
             {
-                RecordDirectory(VerifyDirectoryGone(parentHandle, entry.Name, directory));
+                PermanentDirectoryOutcome verified;
+                try
+                {
+                    verified = VerifyDirectoryGone(parentHandle, entry.Name, directory);
+                }
+                catch (Exception e)
+                {
+                    verified = MakeDirectory(directory, PermanentDirectoryStatus.UnknownState, e.HResult, false,
+                        $"post-commit verification failed ({e.GetType().Name}: {e.Message})");
+                }
+                RecordDirectory(verified);
             }
         }
 
@@ -1327,7 +1571,7 @@ public static class PermanentDeleter
             if (outcome.Status is PermanentLeafStatus.DeletePending or
                 PermanentLeafStatus.ReplacedAfterDelete or PermanentLeafStatus.UnknownState)
                 _mayBePartial = true;
-            _options.Progress?.Invoke(new PermanentDeleteEvent(PermanentDeleteEventKind.Leaf, Leaf: outcome));
+            NotifyProgress(new PermanentDeleteEvent(PermanentDeleteEventKind.Leaf, Leaf: outcome));
         }
 
         private void RecordDirectory(PermanentDirectoryOutcome outcome)
@@ -1336,18 +1580,34 @@ public static class PermanentDeleter
             if (outcome.Status is PermanentDirectoryStatus.DeletePending or
                 PermanentDirectoryStatus.ReplacedAfterDelete or PermanentDirectoryStatus.UnknownState)
                 _mayBePartial = true;
-            _options.Progress?.Invoke(new PermanentDeleteEvent(PermanentDeleteEventKind.Directory, Directory: outcome));
+            NotifyProgress(new PermanentDeleteEvent(PermanentDeleteEventKind.Directory, Directory: outcome));
+        }
+
+        private void NotifyProgress(PermanentDeleteEvent deleteEvent)
+        {
+            try
+            {
+                _options.Progress?.Invoke(deleteEvent);
+            }
+            catch (Exception)
+            {
+                // Progress is an external callback. Cumulative outcome records
+                // are already stored, so a throwing observer can never abort
+                // execution or discard committed results.
+            }
         }
 
         private static PermanentLeafOutcome MakeLeaf(
             PermanentInventoryLeaf leaf, PermanentLeafStatus status, int? nativeError = null,
             bool nativeErrorIsNtStatus = false, string? detail = null) =>
-            new(leaf.RelativeSegments, status, leaf.Length, nativeError, nativeErrorIsNtStatus, detail);
+            new(PermanentInventory.CopySegments(leaf.RelativeSegments), status, leaf.Length, nativeError,
+                nativeErrorIsNtStatus, detail);
 
         private static PermanentDirectoryOutcome MakeDirectory(
             PermanentInventoryDirectory directory, PermanentDirectoryStatus status, int? nativeError = null,
             bool nativeErrorIsNtStatus = false, string? detail = null) =>
-            new(directory.RelativeSegments, status, nativeError, nativeErrorIsNtStatus, detail);
+            new(PermanentInventory.CopySegments(directory.RelativeSegments), status, nativeError,
+                nativeErrorIsNtStatus, detail);
 
         private bool CheckCancelled()
         {
@@ -1368,9 +1628,26 @@ public static class PermanentDeleter
             authorizationRejected: false,
             cancelled: _cancelled,
             timedOut: _timedOut,
-            mayBePartial: _mayBePartial,
+            mayBePartial: _mayBePartial || (_committedAny && !IsCleanFullSuccess()),
             leaves: ImmutableArray.CreateRange(_leaves),
             directories: ImmutableArray.CreateRange(_directories),
             issues: ImmutableArray.CreateRange(_issues));
+
+        // MayBePartial is true only when some deletion/commit occurred without
+        // a clean complete result, when cancellation/timeout interrupted work,
+        // or when a post-commit observation is unknown. A 100% clean success
+        // reports MayBePartial == false; an untouched target (zero commits)
+        // also reports false.
+        private bool IsCleanFullSuccess()
+        {
+            if (_cancelled || _timedOut || _issues.Count != 0) return false;
+            if (_leaves.Count != _inventory.Leaves.Length ||
+                _directories.Count != _inventory.Directories.Length) return false;
+            foreach (var leaf in _leaves)
+                if (leaf.Status != PermanentLeafStatus.Deleted) return false;
+            foreach (var directory in _directories)
+                if (directory.Status != PermanentDirectoryStatus.Removed) return false;
+            return true;
+        }
     }
 }

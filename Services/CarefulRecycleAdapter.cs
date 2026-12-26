@@ -1,4 +1,9 @@
 using System.Runtime.InteropServices;
+using System.Security;
+using System.Text;
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+using PurgeWin.Models;
 
 namespace PurgeWin.Services;
 
@@ -9,6 +14,12 @@ public enum CarefulRecycleError
     ProtectedLocation,
     NotFound,
     ReparsePoint,
+    PathUnverifiable,
+    NotInAllowlist,
+    UnsupportedVolume,
+    RecycleBinDisabled,
+    RecycleBinCapacityExceeded,
+    RecycleBinPolicyUnverifiable,
     PreDeleteRecycleFlagMissing,
     PostDeleteFailed,
     RecycleTargetMissing,
@@ -32,11 +43,21 @@ public sealed record CarefulRecycleResult(
         new(false, false, error, hresult, detail);
 }
 
+internal sealed record RecycleVolumePolicyProbe(uint DriveType, int NukeOnDelete, int MaxCapacityMb);
+
 /// Careful-mode recycle adapter. It only ever asks the shell to recycle one
 /// item through IFileOperation with FOFX_RECYCLEONDELETE and FOF_ALLOWUNDO,
 /// verifies the recycle semantics in PreDeleteItem/PostDeleteItem, and fails
 /// closed on any missing flag, failed HRESULT, abort or unverified target.
 /// It has no fallback to direct deletion and never empties the Recycle Bin.
+/// Before COM is touched it verifies the target and every ancestor for
+/// reparse points/junctions on handles, resolves the canonical path, applies
+/// DeletionSafetyPolicy/PathScope authorization, and refuses non-fixed volumes
+/// or a disabled/undersized Recycle Bin so a shell fallback can never silently
+/// turn into an unrecoverable deletion. These user-mode pre-checks plus the
+/// PreDeleteItem and PostDeleteItem verification form layered defense against
+/// silent downgrade; real disabled/full Recycle Bin behavior still has to be
+/// exercised in a disposable VM, and every unverifiable step fails closed.
 public static class CarefulRecycleAdapter
 {
     internal const uint TSF_DELETE_RECYCLE_IF_POSSIBLE = 0x00000080;
@@ -59,12 +80,38 @@ public static class CarefulRecycleAdapter
     private const int RPC_E_CHANGED_MODE = unchecked((int)0x80010106);
     private const int HRESULT_FILE_NOT_FOUND = unchecked((int)0x80070002);
 
+    private const uint FILE_READ_ATTRIBUTES = 0x00000080;
+    private const uint FILE_SHARE_READ = 0x00000001;
+    private const uint FILE_SHARE_WRITE = 0x00000002;
+    private const uint FILE_SHARE_DELETE = 0x00000004;
+    private const uint OPEN_EXISTING = 3;
+    private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+    private const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
+    private const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
+    private const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400;
+    private const uint VOLUME_NAME_DOS = 0x0;
+    private const uint VOLUME_NAME_GUID = 0x1;
+    private const uint FILE_NAME_NORMALIZED = 0x0;
+    private const int FileAttributeTagInfoClass = 9;
+    private const uint DRIVE_FIXED = 3;
+    private const int ERROR_FILE_NOT_FOUND = 2;
+    private const int ERROR_PATH_NOT_FOUND = 3;
+
+    private const string RecycleUnavailableDetail =
+        "回收站不可用/容量不足，已拒绝以免静默永久删除 " +
+        "(Recycle Bin unavailable or capacity insufficient; refused to avoid silent permanent deletion).";
+
     private static readonly Guid FileOperationClsid = new("3AD05575-8857-4850-9277-11B85BDB8E09");
+
+#if PURGE_CONSOLE_TEST
+    internal static Func<string, RecycleVolumePolicyProbe?>? TestVolumePolicyProbe { get; set; }
+    internal static Func<string, CarefulRecycleResult>? TestRecycleOperation { get; set; }
+#endif
 
     public static bool ValidatePreDeleteFlags(uint dwFlags) =>
         (dwFlags & TSF_DELETE_RECYCLE_IF_POSSIBLE) != 0;
 
-    public static CarefulRecycleResult Recycle(string? path)
+    public static CarefulRecycleResult Recycle(string? path, CatalogEntry? catalogEntry = null, PathScope? scope = null)
     {
         var normalized = PathScope.Normalize(path);
         if (normalized is null || normalized.Length < 4 || normalized.StartsWith(@"\\", StringComparison.Ordinal) ||
@@ -74,30 +121,388 @@ public static class CarefulRecycleAdapter
         if (DeletionSafetyPolicy.IsProtected(normalized) || DeletionSafetyPolicy.IsSystemPath(normalized))
             return CarefulRecycleResult.Fail(
                 CarefulRecycleError.ProtectedLocation, E_ACCESSDENIED, "protected location cannot be recycled");
-        if (!File.Exists(normalized) && !Directory.Exists(normalized))
-            return CarefulRecycleResult.Fail(
-                CarefulRecycleError.NotFound, HRESULT_FILE_NOT_FOUND, "path does not exist");
 
-        FileAttributes attributes;
+        var verification = VerifyTargetPath(normalized);
+        if (verification.Failure is not null) return verification.Failure;
+        var canonical = verification.CanonicalPath;
+        if (DeletionSafetyPolicy.IsProtected(canonical) || DeletionSafetyPolicy.IsSystemPath(canonical) ||
+            DeletionSafetyPolicy.IsTemporaryLocationProtected(canonical) || canonical.Count(c => c == '\\') < 3)
+            return CarefulRecycleResult.Fail(
+                CarefulRecycleError.ProtectedLocation, E_ACCESSDENIED,
+                "resolved location is protected and cannot be recycled");
+        if (catalogEntry is null || scope is null)
+            return CarefulRecycleResult.Fail(
+                CarefulRecycleError.NotInAllowlist, E_ACCESSDENIED,
+                "recycling requires a catalog entry and an active path scope");
+        if (!scope.CanDelete(canonical))
+            return CarefulRecycleResult.Fail(
+                CarefulRecycleError.NotInAllowlist, E_ACCESSDENIED,
+                "resolved path is outside the active scope or excluded");
+        var decision = DeletionSafetyPolicy.Evaluate(canonical, catalogEntry);
+        if (decision != DeletionDecision.Allowed)
+        {
+            return decision switch
+            {
+                DeletionDecision.ProtectedLocation => CarefulRecycleResult.Fail(
+                    CarefulRecycleError.ProtectedLocation, E_ACCESSDENIED, "resolved location is protected"),
+                DeletionDecision.ReparsePoint => CarefulRecycleResult.Fail(
+                    CarefulRecycleError.ReparsePoint, E_FAIL, "resolved path or an ancestor is a reparse point"),
+                DeletionDecision.Missing => CarefulRecycleResult.Fail(
+                    CarefulRecycleError.NotFound, HRESULT_FILE_NOT_FOUND, "path does not exist"),
+                _ => CarefulRecycleResult.Fail(
+                    CarefulRecycleError.NotInAllowlist, E_ACCESSDENIED, DeletionSafetyPolicy.Describe(decision)),
+            };
+        }
+
+        var gateFailure = EvaluateRecycleBinGate(canonical, verification.VolumeGuidKey, verification.IsDirectory);
+        if (gateFailure is not null) return gateFailure;
+
         try
         {
-            attributes = File.GetAttributes(normalized);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return CarefulRecycleResult.Fail(CarefulRecycleError.NotFound, e.HResult, e.Message);
-        }
-        if ((attributes & FileAttributes.ReparsePoint) != 0)
-            return CarefulRecycleResult.Fail(
-                CarefulRecycleError.ReparsePoint, E_FAIL, "reparse points are not recycled by this adapter");
-
-        try
-        {
-            return RunOnSta(() => RecycleOnSta(normalized));
+#if PURGE_CONSOLE_TEST
+            if (TestRecycleOperation is { } testOperation) return testOperation(canonical);
+#endif
+            return RunOnSta(() => RecycleOnSta(canonical));
         }
         catch (Exception e)
         {
             return CarefulRecycleResult.Fail(CarefulRecycleError.ComFailure, e.HResult, e.Message);
+        }
+    }
+
+    private sealed class PathVerification
+    {
+        public CarefulRecycleResult? Failure { get; init; }
+        public string CanonicalPath { get; init; } = "";
+        public string VolumeGuidKey { get; init; } = "";
+        public bool IsDirectory { get; init; }
+    }
+
+    private static PathVerification VerifyTargetPath(string normalized)
+    {
+        var ancestorFailure = VerifyNoReparseAncestors(normalized);
+        if (ancestorFailure is not null) return new PathVerification { Failure = ancestorFailure };
+
+        using var handle = CreateFileW(
+            normalized, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+        if (handle.IsInvalid)
+        {
+            var error = Marshal.GetLastWin32Error();
+            return new PathVerification
+            {
+                Failure = error is ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND
+                    ? CarefulRecycleResult.Fail(
+                        CarefulRecycleError.NotFound, HRESULT_FILE_NOT_FOUND, "path does not exist")
+                    : CarefulRecycleResult.Fail(
+                        CarefulRecycleError.PathUnverifiable, E_FAIL,
+                        $"cannot open target for verification (Win32 {error})"),
+            };
+        }
+        if (!TryQueryAttributeTag(handle, out var attributes, out var attributeError))
+            return new PathVerification
+            {
+                Failure = CarefulRecycleResult.Fail(
+                    CarefulRecycleError.PathUnverifiable, E_FAIL,
+                    $"cannot read target attributes (Win32 {attributeError})"),
+            };
+        if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+            return new PathVerification
+            {
+                Failure = CarefulRecycleResult.Fail(
+                    CarefulRecycleError.ReparsePoint, E_FAIL,
+                    "reparse points are not recycled by this adapter"),
+            };
+
+        var isDirectory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        var canonical = NormalizeFinalPath(GetFinalPathName(handle, VOLUME_NAME_DOS | FILE_NAME_NORMALIZED));
+        if (canonical is null)
+            return new PathVerification
+            {
+                Failure = CarefulRecycleResult.Fail(
+                    CarefulRecycleError.InvalidPath, E_INVALIDARG,
+                    "resolved path is not a fully qualified local drive path"),
+            };
+        var canonicalAncestorFailure = VerifyNoReparseAncestors(canonical);
+        if (canonicalAncestorFailure is not null)
+            return new PathVerification { Failure = canonicalAncestorFailure };
+
+        var volumeKey = ExtractVolumeKey(GetFinalPathName(handle, VOLUME_NAME_GUID));
+        if (volumeKey is null)
+            return new PathVerification
+            {
+                Failure = CarefulRecycleResult.Fail(
+                    CarefulRecycleError.PathUnverifiable, E_FAIL,
+                    "volume GUID is unavailable for the verified target handle"),
+            };
+        var root = Path.GetPathRoot(canonical);
+        if (string.IsNullOrEmpty(root) || root.Length != 3 ||
+            !TryGetMountVolumeName(root, out var mountVolumeKey) ||
+            !string.Equals(mountVolumeKey, volumeKey, StringComparison.OrdinalIgnoreCase))
+            return new PathVerification
+            {
+                Failure = CarefulRecycleResult.Fail(
+                    CarefulRecycleError.PathUnverifiable, E_FAIL,
+                    "drive letter no longer maps to the verified volume"),
+            };
+
+        return new PathVerification
+        {
+            CanonicalPath = canonical,
+            VolumeGuidKey = volumeKey,
+            IsDirectory = isDirectory,
+        };
+    }
+
+    private static CarefulRecycleResult? VerifyNoReparseAncestors(string fullPath)
+    {
+        var root = Path.GetPathRoot(fullPath);
+        if (string.IsNullOrEmpty(root) || root.Length != 3 || !char.IsAsciiLetter(root[0]) ||
+            root[1] != ':' || root[2] != '\\')
+            return CarefulRecycleResult.Fail(
+                CarefulRecycleError.InvalidPath, E_INVALIDARG,
+                "path is not a fully qualified local drive path");
+        var segments = fullPath[root.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+            return CarefulRecycleResult.Fail(
+                CarefulRecycleError.InvalidPath, E_INVALIDARG, "drive root cannot be recycled");
+
+        var current = root;
+        for (var i = 0; i < segments.Length - 1; i++)
+        {
+            current = Path.Combine(current, segments[i]);
+            using var handle = CreateFileW(
+                current, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                IntPtr.Zero);
+            if (handle.IsInvalid)
+            {
+                var error = Marshal.GetLastWin32Error();
+                return error is ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND
+                    ? CarefulRecycleResult.Fail(
+                        CarefulRecycleError.NotFound, HRESULT_FILE_NOT_FOUND,
+                        $"ancestor directory '{current}' does not exist")
+                    : CarefulRecycleResult.Fail(
+                        CarefulRecycleError.PathUnverifiable, E_FAIL,
+                        $"cannot open ancestor directory '{current}' for verification (Win32 {error})");
+            }
+            if (!TryQueryAttributeTag(handle, out var attributes, out var attributeError))
+                return CarefulRecycleResult.Fail(
+                    CarefulRecycleError.PathUnverifiable, E_FAIL,
+                    $"cannot read ancestor attributes for '{current}' (Win32 {attributeError})");
+            if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                return CarefulRecycleResult.Fail(
+                    CarefulRecycleError.ReparsePoint, E_FAIL,
+                    $"ancestor directory '{current}' is a reparse point or junction");
+            if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+                return CarefulRecycleResult.Fail(
+                    CarefulRecycleError.InvalidPath, E_INVALIDARG,
+                    $"ancestor '{current}' is not a directory");
+        }
+        return null;
+    }
+
+    private static bool TryQueryAttributeTag(SafeFileHandle handle, out uint attributes, out int error)
+    {
+        if (!GetFileInformationByHandleExAttributeTag(
+                handle, FileAttributeTagInfoClass, out var info,
+                (uint)Marshal.SizeOf<FileAttributeTagInfoRaw>()))
+        {
+            error = Marshal.GetLastWin32Error();
+            attributes = 0;
+            return false;
+        }
+        error = 0;
+        attributes = info.FileAttributes;
+        return true;
+    }
+
+    private static string? GetFinalPathName(SafeFileHandle handle, uint flags)
+    {
+        var capacity = 512;
+        while (capacity <= 32768)
+        {
+            var buffer = new StringBuilder(capacity);
+            var length = GetFinalPathNameByHandleW(handle, buffer, (uint)capacity, flags);
+            if (length == 0) return null;
+            if (length < capacity) return buffer.ToString();
+            capacity = checked((int)length + 1);
+        }
+        return null;
+    }
+
+    private static string? NormalizeFinalPath(string? raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return null;
+        if (raw.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return null;
+        if (raw.StartsWith(@"\\?\", StringComparison.Ordinal)) raw = raw[4..];
+        else if (raw.StartsWith(@"\??\", StringComparison.Ordinal)) raw = raw[4..];
+        var normalized = PathScope.Normalize(raw);
+        if (normalized is null || normalized.Length < 4 || normalized.StartsWith(@"\\", StringComparison.Ordinal) ||
+            normalized.IndexOf(':', 2) >= 0)
+            return null;
+        if (!char.IsAsciiLetter(normalized[0]) || normalized[1] != ':' || normalized[2] != '\\')
+            return null;
+        return normalized;
+    }
+
+    private static string? ExtractVolumeKey(string? volumePath)
+    {
+        if (string.IsNullOrEmpty(volumePath)) return null;
+        const string volumePrefix = @"\\?\Volume";
+        if (!volumePath.StartsWith(volumePrefix, StringComparison.OrdinalIgnoreCase)) return null;
+        var start = volumePrefix.Length;
+        var end = volumePath.IndexOf('}', start);
+        if (end < start) return null;
+        return volumePath[start..(end + 1)];
+    }
+
+    private static bool TryGetMountVolumeName(string root, out string volumeGuidKey)
+    {
+        volumeGuidKey = "";
+        var buffer = new StringBuilder(512);
+        if (!GetVolumeNameForVolumeMountPointW(root, buffer, (uint)buffer.Capacity)) return false;
+        var key = ExtractVolumeKey(buffer.ToString());
+        if (key is null) return false;
+        volumeGuidKey = key;
+        return true;
+    }
+
+    private static CarefulRecycleResult? EvaluateRecycleBinGate(
+        string canonicalPath, string volumeGuidKey, bool isDirectory)
+    {
+        if (!TryMeasureTargetBytes(canonicalPath, isDirectory, out var targetBytes, out var measureDetail))
+            return CarefulRecycleResult.Fail(
+                CarefulRecycleError.PathUnverifiable, E_FAIL,
+                $"target size could not be verified: {measureDetail}; {RecycleUnavailableDetail}");
+
+        RecycleVolumePolicyProbe? probe;
+#if PURGE_CONSOLE_TEST
+        if (TestVolumePolicyProbe is { } testProbe) probe = testProbe(canonicalPath);
+        else
+#endif
+        probe = ReadVolumePolicyProbe(canonicalPath, volumeGuidKey);
+        if (probe is null)
+            return CarefulRecycleResult.Fail(
+                CarefulRecycleError.RecycleBinPolicyUnverifiable, E_FAIL,
+                $"Recycle Bin BitBucket volume policy could not be verified; {RecycleUnavailableDetail}");
+        if (probe.DriveType != DRIVE_FIXED)
+            return CarefulRecycleResult.Fail(
+                CarefulRecycleError.UnsupportedVolume, E_FAIL,
+                $"volume type {probe.DriveType} is not a local fixed volume; {RecycleUnavailableDetail}");
+        if (probe.NukeOnDelete != 0)
+            return CarefulRecycleResult.Fail(
+                CarefulRecycleError.RecycleBinDisabled, E_FAIL,
+                $"Recycle Bin is disabled on this volume (NukeOnDelete != 0); {RecycleUnavailableDetail}");
+        if (probe.MaxCapacityMb <= 0)
+            return CarefulRecycleResult.Fail(
+                CarefulRecycleError.RecycleBinCapacityExceeded, E_FAIL,
+                $"Recycle Bin capacity is zero or unset (MaxCapacity == 0); {RecycleUnavailableDetail}");
+        var capacityBytes = (long)probe.MaxCapacityMb * 1024L * 1024L;
+        if (targetBytes >= capacityBytes)
+            return CarefulRecycleResult.Fail(
+                CarefulRecycleError.RecycleBinCapacityExceeded, E_FAIL,
+                $"target size {targetBytes} bytes >= Recycle Bin capacity {probe.MaxCapacityMb} MB; " +
+                RecycleUnavailableDetail);
+        return null;
+    }
+
+    private static RecycleVolumePolicyProbe? ReadVolumePolicyProbe(string canonicalPath, string volumeGuidKey)
+    {
+        var root = Path.GetPathRoot(canonicalPath);
+        if (string.IsNullOrEmpty(root)) return null;
+        if (!TryGetMountVolumeName(root, out var mountVolumeKey) ||
+            !string.Equals(mountVolumeKey, volumeGuidKey, StringComparison.OrdinalIgnoreCase))
+            return null;
+        var driveType = GetDriveTypeW(root);
+        var policy = ReadBitBucketPolicy(volumeGuidKey);
+        if (policy is null) return null;
+        return new RecycleVolumePolicyProbe(driveType, policy.Value.NukeOnDelete, policy.Value.MaxCapacityMb);
+    }
+
+    private static (int NukeOnDelete, int MaxCapacityMb)? ReadBitBucketPolicy(string volumeGuidKey)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\" + volumeGuidKey,
+                writable: false);
+            if (key is null) return null;
+            if (!TryReadRegistryDword(key, "NukeOnDelete", out var nuke) ||
+                !TryReadRegistryDword(key, "MaxCapacity", out var maxCapacity))
+                return null;
+            return (unchecked((int)nuke), unchecked((int)maxCapacity));
+        }
+        catch (Exception e) when (e is SecurityException or IOException or UnauthorizedAccessException
+                                     or ObjectDisposedException)
+        {
+            return null;
+        }
+    }
+
+    private static bool TryReadRegistryDword(RegistryKey key, string name, out uint value)
+    {
+        value = 0;
+        var raw = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        switch (raw)
+        {
+            case int i:
+                value = unchecked((uint)i);
+                return true;
+            case uint u:
+                value = u;
+                return true;
+            case long l when l is >= int.MinValue and <= uint.MaxValue:
+                value = unchecked((uint)l);
+                return true;
+            case byte[] { Length: 4 } bytes:
+                value = BitConverter.ToUInt32(bytes, 0);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool TryMeasureTargetBytes(string canonicalPath, bool isDirectory, out long bytes, out string detail)
+    {
+        bytes = 0;
+        detail = "";
+        try
+        {
+            if (!isDirectory)
+            {
+                bytes = new FileInfo(canonicalPath).Length;
+                return true;
+            }
+            var pending = new Stack<string>();
+            pending.Push(canonicalPath);
+            while (pending.Count > 0)
+            {
+                var directory = pending.Pop();
+                foreach (var entry in Directory.EnumerateFileSystemEntries(directory, "*", new EnumerationOptions
+                {
+                    AttributesToSkip = 0,
+                    RecurseSubdirectories = false,
+                    IgnoreInaccessible = false,
+                }))
+                {
+                    var entryAttributes = File.GetAttributes(entry);
+                    if ((entryAttributes & FileAttributes.ReparsePoint) != 0) continue;
+                    if ((entryAttributes & FileAttributes.Directory) != 0)
+                    {
+                        pending.Push(entry);
+                        continue;
+                    }
+                    bytes = checked(bytes + new FileInfo(entry).Length);
+                }
+            }
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or OverflowException)
+        {
+            bytes = 0;
+            detail = e.Message;
+            return false;
         }
     }
 
@@ -521,4 +926,32 @@ public static class CarefulRecycleAdapter
     private static extern int SHCreateItemFromParsingName(
         string pszPath, IntPtr pbc, ref Guid riid,
         [MarshalAs(UnmanagedType.Interface)] out IShellItem? ppv);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileAttributeTagInfoRaw
+    {
+        public uint FileAttributes;
+        public uint ReparseTag;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleExAttributeTag(
+        SafeFileHandle hFile, int fileInformationClass, out FileAttributeTagInfoRaw lpFileInformation,
+        uint dwBufferSize);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(
+        SafeFileHandle hFile, StringBuilder lpszFilePath, uint cchFilePath, uint dwFlags);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetVolumeNameForVolumeMountPointW(
+        string lpszVolumeMountPoint, StringBuilder lpszVolumeName, uint cchBufferLength);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint GetDriveTypeW(string lpRootPathName);
 }

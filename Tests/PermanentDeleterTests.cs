@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using PurgeWin.Models;
@@ -24,6 +25,13 @@ internal static class PermanentDeleterTests
         RunTest(check, "inspection limits", () => CheckInspectFailureAndLimits(check));
         RunTest(check, "offline skip", () => CheckOfflineSkipped(check));
         RunTest(check, "careful recycle adapter isolation", () => CheckCarefulRecycleAdapterIsolation(check));
+        RunTest(check, "manifest immutable array tampering", () => CheckInventoryManifestTampering(check));
+        RunTest(check, "progress callback exception isolation", () => CheckProgressCallbackIsolation(check));
+        RunTest(check, "concurrent attribute modification isolation", () => CheckConcurrentAttributeModification(check));
+        RunTest(check, "directory info malformed buffer parsing", () => CheckMalformedDirectoryInfoParsing(check));
+        RunTest(check, "sandbox cleanup reparse safety", () => CheckSandboxCleanupReparseSafety(check));
+        RunTest(check, "careful recycle path guards", () => CheckCarefulRecyclePathGuards(check));
+        RunTest(check, "careful recycle bin pre-gate", () => CheckCarefulRecycleBinPreGate(check));
     }
 
     private static void RunTest(Action<string, bool> check, string name, Action test)
@@ -119,8 +127,8 @@ internal static class PermanentDeleterTests
             Directory.Exists(target) && File.Exists(outsideSentinel) && File.Exists(sandbox.SentinelFile) &&
             !Directory.Exists(Path.Combine(target, "sub")) && !Directory.Exists(Path.Combine(target, "empty")) &&
             !File.Exists(Path.Combine(target, "root.txt")));
-        check("Normal deletion marks the parent as possibly partial",
-            outcome.MayBePartial && !outcome.Cancelled && !outcome.AuthorizationRejected);
+        check("Normal deletion that fully succeeds is not marked as possibly partial",
+            !outcome.MayBePartial && !outcome.Cancelled && !outcome.AuthorizationRejected);
     }
 
     private static void CheckJunctionAndSymlinkReplacement(Action<string, bool> check)
@@ -398,6 +406,20 @@ internal static class PermanentDeleterTests
             FindLeaf(outcome, "young.txt") is { Status: PermanentLeafStatus.SkippedTooYoung } && File.Exists(youngPath));
         check("Minimum-age boundary accounting is honest",
             outcome.DeletedCount == 1 && outcome.SkippedCount == 2 && outcome.MayBePartial);
+
+        using var zeroSandbox = new Sandbox();
+        var freshPath = Path.Combine(zeroSandbox.Target, "fresh.txt");
+        File.WriteAllText(freshPath, "fresh");
+        var zeroInspection = Inspect(zeroSandbox.Target, TimeSpan.Zero, now);
+        check("Zero minimum-age inspection succeeds", zeroInspection.Success);
+        var zeroInventory = zeroInspection.Inventory!;
+        check("TimeSpan.Zero minimum age is represented explicitly",
+            zeroInventory.MinimumAge == TimeSpan.Zero);
+        var (zeroPlan, zeroState) = ApproveChrome(zeroSandbox, zeroInventory);
+        var zeroOutcome = Execute(zeroPlan, zeroInventory, zeroState);
+        check("TimeSpan.Zero minimum age explicitly disables the age check",
+            FindLeaf(zeroOutcome, "fresh.txt") is { Status: PermanentLeafStatus.Deleted } &&
+            !File.Exists(freshPath) && !zeroOutcome.MayBePartial);
     }
 
     private static void CheckCancellation(Action<string, bool> check)
@@ -620,6 +642,489 @@ internal static class PermanentDeleterTests
         check($"Careful recycle COM interfaces initialize without touching files (HRESULT 0x{comHr:X8})", comOk);
     }
 
+    private static void CheckInventoryManifestTampering(Action<string, bool> check)
+    {
+        using var sandbox = new Sandbox();
+        var target = sandbox.Target;
+        var approvedPath = Path.Combine(target, "approved.txt");
+        File.WriteAllText(approvedPath, "approved");
+        var inspection = Inspect(target);
+        check("Manifest tamper fixture inspection succeeds",
+            inspection.Success && inspection.Inventory is { Leaves.Length: 1 });
+        var inventory = inspection.Inventory!;
+        var originalFingerprint = inventory.Fingerprint;
+        var (plan, state) = ApproveChrome(sandbox, inventory);
+
+        var victimPath = Path.Combine(target, "victim.txt");
+        File.WriteAllText(victimPath, "victim");
+        var victimInventory = Inspect(target).Inventory!;
+        var victimLeaf = victimInventory.Leaves.First(leaf => leaf.RelativePath == "victim.txt");
+
+        var publicLeaves = inventory.Leaves;
+        var leavesArray = ImmutableCollectionsMarshal.AsArray(publicLeaves);
+        var tamperedTopLevel = leavesArray is { Length: 1 };
+        if (tamperedTopLevel)
+        {
+            leavesArray![0] = new PermanentInventoryLeaf(
+                victimLeaf.RelativeSegments, victimLeaf.Identity, victimLeaf.CreationTimeUtcTicks,
+                victimLeaf.LastWriteTimeUtcTicks, victimLeaf.Length, victimLeaf.Attributes);
+        }
+        var nestedSegments = ImmutableCollectionsMarshal.AsArray(publicLeaves[0].RelativeSegments);
+        var tamperedNested = nestedSegments is { Length: > 0 };
+        if (tamperedNested) nestedSegments![0] = "victim.txt";
+        check("AsArray tampering of published manifest arrays and nested RelativeSegments stays isolated",
+            tamperedTopLevel && tamperedNested &&
+            inventory.Fingerprint == originalFingerprint &&
+            inventory.Leaves.Length == 1 &&
+            inventory.Leaves[0].RelativePath == "approved.txt" &&
+            !ReferenceEquals(
+                ImmutableCollectionsMarshal.AsArray(inventory.Leaves),
+                ImmutableCollectionsMarshal.AsArray(inventory.Leaves)) &&
+            ImmutableCollectionsMarshal.AsArray(inventory.Leaves[0].RelativeSegments) is { Length: 1 } freshSegments &&
+            freshSegments[0] == "approved.txt");
+
+        var outcome = Execute(plan, inventory, state);
+        check("Tampered manifest copies cannot redirect deletion and the victim file stays intact",
+            FindLeaf(outcome, "approved.txt") is { Status: PermanentLeafStatus.Deleted } &&
+            !File.Exists(approvedPath) &&
+            File.Exists(victimPath) && File.ReadAllText(victimPath) == "victim" &&
+            FindLeaf(outcome, "victim.txt") is null &&
+            outcome.Issues.Any(issue => issue.Kind == PermanentIssueKind.UnexpectedEntry &&
+                issue.RelativePath == "victim.txt"));
+
+        using var forgedSandbox = new Sandbox();
+        var forgedTarget = forgedSandbox.Target;
+        var forgedApprovedPath = Path.Combine(forgedTarget, "approved.txt");
+        var forgedVictimPath = Path.Combine(forgedTarget, "victim.txt");
+        File.WriteAllText(forgedApprovedPath, "approved");
+        var forgedInspection = Inspect(forgedTarget);
+        var forgedInventory = forgedInspection.Inventory!;
+        var (forgedPlan, forgedState) = ApproveChrome(forgedSandbox, forgedInventory);
+        File.WriteAllText(forgedVictimPath, "victim");
+        var observed = Inspect(forgedTarget).Inventory!;
+        var observedLeaves = ImmutableCollectionsMarshal.AsArray(observed.Leaves);
+        var observedVictim = observed.Leaves.First(leaf => leaf.RelativePath == "victim.txt");
+        var forgedSegments = ImmutableCollectionsMarshal.AsArray(observedVictim.RelativeSegments);
+        check("Forged manifest fixture was built from AsArray-backed lists and segments",
+            observedLeaves is not null && forgedSegments is { Length: 1 });
+        var forgedLeaf = new PermanentInventoryLeaf(
+            ImmutableCollectionsMarshal.AsImmutableArray(forgedSegments!),
+            observedVictim.Identity, observedVictim.CreationTimeUtcTicks,
+            observedVictim.LastWriteTimeUtcTicks, observedVictim.Length, observedVictim.Attributes);
+        var tamperedInventory = new PermanentInventory(
+            forgedInventory.TargetPath, forgedInventory.VolumeGuid, forgedInventory.VolumeSerialNumber,
+            forgedInventory.TargetIdentity, forgedInventory.TargetCreationTimeUtcTicks,
+            forgedInventory.ReferenceTimeUtcTicks, forgedInventory.MinimumAgeTicks,
+            ImmutableCollectionsMarshal.AsImmutableArray(new[] { forgedLeaf }),
+            ImmutableArray<PermanentInventoryDirectory>.Empty, ImmutableArray<PermanentInventorySkip>.Empty,
+            forgedInventory.Fingerprint);
+        var tamperedOutcome = Execute(forgedPlan, tamperedInventory, forgedState);
+        check("Tampered inventory contents fail fingerprint verification and are rejected before any commit",
+            tamperedOutcome.AuthorizationRejected && tamperedOutcome.DeletedCount == 0 &&
+            !tamperedOutcome.MayBePartial &&
+            File.Exists(forgedApprovedPath) && File.Exists(forgedVictimPath) &&
+            File.ReadAllText(forgedVictimPath) == "victim");
+    }
+
+    private static void CheckProgressCallbackIsolation(Action<string, bool> check)
+    {
+        using (var sandbox = new Sandbox())
+        {
+            var target = sandbox.Target;
+            File.WriteAllText(Path.Combine(target, "a.txt"), "a");
+            File.WriteAllText(Path.Combine(target, "b.txt"), "b");
+            var inventory = Inspect(target).Inventory!;
+            var (plan, state) = ApproveChrome(sandbox, inventory);
+            var callbacks = 0;
+            PermanentDeleteOutcome? outcome = null;
+            Exception? failure = null;
+            try
+            {
+                outcome = Execute(plan, inventory, state, _ =>
+                {
+                    Interlocked.Increment(ref callbacks);
+                    throw new InvalidOperationException("progress observer failure");
+                });
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+            var captured = outcome!;
+            check("Throwing Progress callback never aborts Execute or loses accumulated leaf results",
+                failure is null && outcome is not null && callbacks == 2 &&
+                captured.DeletedCount == 2 && captured.Leaves.Length == 2 &&
+                captured.Leaves.All(leaf => leaf.Status == PermanentLeafStatus.Deleted) &&
+                !File.Exists(Path.Combine(target, "a.txt")) && !File.Exists(Path.Combine(target, "b.txt")));
+            check("Clean success with a throwing Progress callback keeps MayBePartial == false",
+                outcome is not null && !captured.MayBePartial && !captured.Cancelled);
+        }
+
+        using (var sandbox = new Sandbox())
+        {
+            var target = sandbox.Target;
+            var freePath = Path.Combine(target, "free.txt");
+            var lockedPath = Path.Combine(target, "locked.bin");
+            File.WriteAllText(freePath, "free");
+            File.WriteAllText(lockedPath, "locked");
+            var inventory = Inspect(target).Inventory!;
+            var (plan, state) = ApproveChrome(sandbox, inventory);
+            using var lockHandle = new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            var outcome = Execute(plan, inventory, state, _ => throw new InvalidOperationException("progress failure"));
+            check("Partial failure with a throwing Progress callback retains every outcome and MayBePartial == true",
+                FindLeaf(outcome, "free.txt") is { Status: PermanentLeafStatus.Deleted } &&
+                FindLeaf(outcome, "locked.bin") is { Status: PermanentLeafStatus.SharingSkipped } &&
+                outcome.DeletedCount == 1 && outcome.SkippedCount == 1 && outcome.MayBePartial &&
+                !File.Exists(freePath) && File.Exists(lockedPath));
+        }
+    }
+
+    private static void CheckConcurrentAttributeModification(Action<string, bool> check)
+    {
+        using var sandbox = new Sandbox();
+        var target = sandbox.Target;
+        var firstPath = Path.Combine(target, "first.txt");
+        var readOnlyPath = Path.Combine(target, "second-readonly.txt");
+        var retimedPath = Path.Combine(target, "third-retimed.txt");
+        File.WriteAllText(firstPath, "first");
+        File.WriteAllText(readOnlyPath, "readonly");
+        File.WriteAllText(retimedPath, "retimed");
+        var inventory = Inspect(target).Inventory!;
+        var (plan, state) = ApproveChrome(sandbox, inventory);
+        var modified = false;
+        var outcome = Execute(plan, inventory, state, ev =>
+        {
+            if (!modified && ev.Kind == PermanentDeleteEventKind.Leaf &&
+                ev.Leaf is { RelativePath: "first.txt", Status: PermanentLeafStatus.Deleted })
+            {
+                modified = true;
+                File.SetAttributes(readOnlyPath, FileAttributes.ReadOnly);
+                File.SetLastWriteTimeUtc(retimedPath, DateTime.UtcNow.AddMinutes(5));
+            }
+        });
+        check("Concurrent attribute and timestamp modification is detected before commit",
+            modified &&
+            FindLeaf(outcome, "first.txt") is { Status: PermanentLeafStatus.Deleted } &&
+            FindLeaf(outcome, "second-readonly.txt") is { Status: PermanentLeafStatus.SkippedReadOnly } &&
+            FindLeaf(outcome, "third-retimed.txt") is { Status: PermanentLeafStatus.SkippedChanged } &&
+            File.Exists(readOnlyPath) && (File.GetAttributes(readOnlyPath) & FileAttributes.ReadOnly) != 0 &&
+            File.Exists(retimedPath));
+        check("Partial concurrent-attribute outcome marks MayBePartial",
+            outcome.DeletedCount == 1 && outcome.SkippedCount == 2 && outcome.MayBePartial);
+    }
+
+    private static void CheckMalformedDirectoryInfoParsing(Action<string, bool> check)
+    {
+        const int bufferSize = 256;
+        var buffer = Marshal.AllocHGlobal(bufferSize);
+        try
+        {
+            ZeroBuffer(buffer, bufferSize);
+            WriteDirectoryRecord(buffer, 0, nextOffset: 0, attributes: 0x20, name: "plain.txt",
+                reparseTag: 0xAAAAAAAAu);
+            var entries = new List<NtfsEntry>();
+            var parsedOk = NtfsTree.TryParseFileIdExtdDirectoryBuffer(
+                buffer, bufferSize, 7, 100, entries, out var parsed, out var failure);
+            check("Non-reparse entries ignore the undefined ReparsePointTag field",
+                parsedOk && failure is null && parsed == 1 && entries.Count == 1 &&
+                entries[0].Name == "plain.txt" && entries[0].ReparsePointTag == 0 &&
+                entries[0].Identity.VolumeSerialNumber == 7);
+
+            ZeroBuffer(buffer, bufferSize);
+            WriteDirectoryRecord(buffer, 0, nextOffset: 0, attributes: 0x20, name: "link.txt",
+                reparseTag: 0xA0000003u, reparseAttribute: true);
+            entries.Clear();
+            parsedOk = NtfsTree.TryParseFileIdExtdDirectoryBuffer(
+                buffer, bufferSize, 7, 100, entries, out parsed, out failure);
+            check("Reparse entries read the ReparsePointTag field",
+                parsedOk && failure is null && parsed == 1 && entries[0].ReparsePointTag == 0xA0000003u);
+
+            ZeroBuffer(buffer, bufferSize);
+            WriteDirectoryRecord(buffer, 0, nextOffset: bufferSize, attributes: 0x20, name: "a.txt");
+            entries.Clear();
+            parsedOk = NtfsTree.TryParseFileIdExtdDirectoryBuffer(
+                buffer, bufferSize, 7, 100, entries, out _, out failure);
+            check("NextEntryOffset beyond the buffer fails closed",
+                !parsedOk && failure is { Success: false, Win32Error: 13 });
+
+            ZeroBuffer(buffer, bufferSize);
+            WriteDirectoryRecord(buffer, 0, nextOffset: -8, attributes: 0x20, name: "a.txt");
+            entries.Clear();
+            parsedOk = NtfsTree.TryParseFileIdExtdDirectoryBuffer(
+                buffer, bufferSize, 7, 100, entries, out _, out failure);
+            check("Negative NextEntryOffset fails closed",
+                !parsedOk && failure is { Success: false, Win32Error: 13 });
+
+            ZeroBuffer(buffer, bufferSize);
+            WriteDirectoryRecord(buffer, 0, nextOffset: 16, attributes: 0x20, name: "a.txt");
+            entries.Clear();
+            parsedOk = NtfsTree.TryParseFileIdExtdDirectoryBuffer(
+                buffer, bufferSize, 7, 100, entries, out _, out failure);
+            check("Non-advancing NextEntryOffset fails closed",
+                !parsedOk && failure is { Success: false, Win32Error: 13 });
+
+            ZeroBuffer(buffer, bufferSize);
+            WriteDirectoryRecord(buffer, 0, nextOffset: 0, attributes: 0x20, name: "a.txt");
+            Marshal.WriteInt32(buffer, 60, 7);
+            entries.Clear();
+            parsedOk = NtfsTree.TryParseFileIdExtdDirectoryBuffer(
+                buffer, bufferSize, 7, 100, entries, out _, out failure);
+            check("Odd FileNameLength fails closed",
+                !parsedOk && failure is { Success: false, Win32Error: 13 });
+
+            ZeroBuffer(buffer, bufferSize);
+            WriteDirectoryRecord(buffer, 0, nextOffset: 0, attributes: 0x20, name: "a.txt");
+            Marshal.WriteInt32(buffer, 60, bufferSize);
+            entries.Clear();
+            parsedOk = NtfsTree.TryParseFileIdExtdDirectoryBuffer(
+                buffer, bufferSize, 7, 100, entries, out _, out failure);
+            check("FileNameLength past the buffer fails closed",
+                !parsedOk && failure is { Success: false, Win32Error: 13 });
+
+            ZeroBuffer(buffer, bufferSize);
+            WriteDirectoryRecord(buffer, 0, nextOffset: 0, attributes: 0x20, name: "a.txt");
+            entries.Clear();
+            parsedOk = NtfsTree.TryParseFileIdExtdDirectoryBuffer(
+                buffer, 96, 7, 100, entries, out _, out failure);
+            check("Truncated record name fails closed",
+                !parsedOk && failure is { Success: false, Win32Error: 13 });
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    private static void ZeroBuffer(IntPtr buffer, int size)
+    {
+        for (var i = 0; i < size; i++) Marshal.WriteByte(buffer, i, 0);
+    }
+
+    private static void WriteDirectoryRecord(
+        IntPtr buffer, int offset, int nextOffset, uint attributes, string name,
+        uint reparseTag = 0, bool reparseAttribute = false)
+    {
+        Marshal.WriteInt32(buffer, offset, nextOffset);
+        Marshal.WriteInt32(buffer, offset + 56,
+            unchecked((int)(attributes | (reparseAttribute ? 0x400u : 0u))));
+        Marshal.WriteInt32(buffer, offset + 60, name.Length * 2);
+        Marshal.WriteInt32(buffer, offset + 68, unchecked((int)reparseTag));
+        Marshal.WriteInt64(buffer, offset + 8, 111);
+        Marshal.WriteInt64(buffer, offset + 24, 222);
+        Marshal.WriteInt64(buffer, offset + 40, 333);
+        Marshal.WriteInt64(buffer, offset + 72, 444);
+        Marshal.WriteInt64(buffer, offset + 80, 555);
+        Marshal.Copy(name.ToCharArray(), 0, IntPtr.Add(buffer, offset + 88), name.Length);
+    }
+
+    private static void CheckSandboxCleanupReparseSafety(Action<string, bool> check)
+    {
+        var externalSentinel = Path.Combine(Path.GetTempPath(), "PurgeNtfsSentinel-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(externalSentinel);
+        var sentinelFile = Path.Combine(externalSentinel, "outside-sentinel.txt");
+        File.WriteAllText(sentinelFile, "outside-sentinel");
+        var foreignDirectory = Path.Combine(Path.GetTempPath(), "PurgeNtfsForeign-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(foreignDirectory);
+        var foreignFile = Path.Combine(foreignDirectory, "keep.txt");
+        File.WriteAllText(foreignFile, "keep");
+        var sandbox = new Sandbox();
+        try
+        {
+            var sandboxRoot = sandbox.Root;
+            var nested = Path.Combine(sandboxRoot, "nested-cleanup");
+            Directory.CreateDirectory(nested);
+            var nestedJunction = Path.Combine(nested, "link-outside");
+            check("Nested sandbox junction fixture was created",
+                TryCreateJunction(nestedJunction, externalSentinel));
+            var rootJunction = Path.Combine(sandboxRoot, "root-link-outside");
+            check("Root sandbox junction fixture was created",
+                TryCreateJunction(rootJunction, externalSentinel));
+
+            DeleteSandboxTree(foreignDirectory);
+            check("Sandbox cleanup refuses any path that is not a fixed sandbox root",
+                Directory.Exists(foreignDirectory) && File.Exists(foreignFile));
+
+            sandbox.Dispose();
+            check("Sandbox cleanup removes junctions only and deletes the sandbox root",
+                !Directory.Exists(sandboxRoot) && !Directory.Exists(nestedJunction) &&
+                !Directory.Exists(rootJunction));
+            check("Sandbox cleanup never follows junctions into the external sentinel",
+                Directory.Exists(externalSentinel) && File.Exists(sentinelFile) &&
+                File.ReadAllText(sentinelFile) == "outside-sentinel");
+        }
+        finally
+        {
+            sandbox.Dispose();
+            try { File.Delete(sentinelFile); Directory.Delete(externalSentinel, false); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            try { File.Delete(foreignFile); Directory.Delete(foreignDirectory, false); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static void CheckCarefulRecyclePathGuards(Action<string, bool> check)
+    {
+        using var sandbox = new Sandbox();
+        var normalDir = Path.Combine(sandbox.Root, "normal");
+        Directory.CreateDirectory(normalDir);
+        var junctionDir = Path.Combine(normalDir, "junction");
+        check("Parent junction fixture was created",
+            TryCreateJunction(junctionDir, sandbox.SentinelDirectory));
+        var fileThroughJunction = Path.Combine(junctionDir, "sentinel.txt");
+        check("File exists behind the parent junction", File.Exists(fileThroughJunction));
+
+        var rejectedThroughJunction = CarefulRecycleAdapter.Recycle(fileThroughJunction);
+        check("Careful recycle rejects a normal file under a parent junction without following it",
+            !rejectedThroughJunction.Success &&
+            rejectedThroughJunction.Error == CarefulRecycleError.ReparsePoint &&
+            Directory.Exists(junctionDir) && File.Exists(sandbox.SentinelFile) &&
+            File.ReadAllText(sandbox.SentinelFile) == "sentinel");
+
+        var rejectedJunctionTarget = CarefulRecycleAdapter.Recycle(junctionDir);
+        check("Careful recycle rejects a target that is itself a junction",
+            !rejectedJunctionTarget.Success &&
+            rejectedJunctionTarget.Error == CarefulRecycleError.ReparsePoint &&
+            File.Exists(sandbox.SentinelFile));
+
+        var normalFileDir = Path.Combine(sandbox.Root, "normal-files");
+        Directory.CreateDirectory(normalFileDir);
+        var normalFile = Path.Combine(normalFileDir, "cache.bin");
+        File.WriteAllText(normalFile, "cache");
+        var entry = new CatalogEntry
+        {
+            Key = "fixture", Mode = "contents", MinAgeHours = 0, Paths = [normalFileDir],
+        };
+        var scope = new PathScope([sandbox.Root]);
+        var operationCalls = 0;
+        string? operatedPath = null;
+#if PURGE_CONSOLE_TEST
+        CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096);
+        CarefulRecycleAdapter.TestRecycleOperation = path =>
+        {
+            Interlocked.Increment(ref operationCalls);
+            operatedPath = path;
+            return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+        };
+#endif
+        try
+        {
+            var noContext = CarefulRecycleAdapter.Recycle(normalFile);
+            check("Careful recycle requires catalog and scope authorization",
+                !noContext.Success && noContext.Error == CarefulRecycleError.NotInAllowlist &&
+                operationCalls == 0);
+
+            var wrongEntry = new CatalogEntry
+            {
+                Key = "fixture", Mode = "contents", MinAgeHours = 0,
+                Paths = [Path.Combine(sandbox.Root, "elsewhere")],
+            };
+            var deniedByEntry = CarefulRecycleAdapter.Recycle(normalFile, wrongEntry, scope);
+            check("Careful recycle rejects paths outside DeletionSafetyPolicy.Evaluate authorization",
+                !deniedByEntry.Success && deniedByEntry.Error == CarefulRecycleError.NotInAllowlist &&
+                operationCalls == 0);
+
+            var deniedByScope = CarefulRecycleAdapter.Recycle(
+                normalFile, entry, new PathScope([Path.Combine(sandbox.Root, "other")]));
+            check("Careful recycle rejects paths outside PathScope.CanDelete",
+                !deniedByScope.Success && deniedByScope.Error == CarefulRecycleError.NotInAllowlist &&
+                operationCalls == 0);
+
+            var allowed = CarefulRecycleAdapter.Recycle(normalFile, entry, scope);
+            check("Careful recycle verifies the path and only then reaches the recycle operation",
+                allowed.Success && operationCalls == 1 &&
+                string.Equals(operatedPath, PathScope.Normalize(normalFile), StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+#if PURGE_CONSOLE_TEST
+            CarefulRecycleAdapter.TestVolumePolicyProbe = null;
+            CarefulRecycleAdapter.TestRecycleOperation = null;
+#endif
+        }
+    }
+
+    private static void CheckCarefulRecycleBinPreGate(Action<string, bool> check)
+    {
+        using var sandbox = new Sandbox();
+        var gateDir = Path.Combine(sandbox.Root, "gate");
+        Directory.CreateDirectory(gateDir);
+        var smallPath = Path.Combine(gateDir, "small.bin");
+        File.WriteAllText(smallPath, "small");
+        var bigPath = Path.Combine(gateDir, "big.bin");
+        using (var stream = new FileStream(bigPath, FileMode.CreateNew, FileAccess.Write))
+            stream.SetLength(2L * 1024 * 1024);
+        var entry = new CatalogEntry
+        {
+            Key = "fixture", Mode = "contents", MinAgeHours = 0, Paths = [gateDir],
+        };
+        var scope = new PathScope([sandbox.Root]);
+        var operationCalls = 0;
+        const string unavailablePhrase = "回收站不可用/容量不足，已拒绝以免静默永久删除";
+#if PURGE_CONSOLE_TEST
+        CarefulRecycleAdapter.TestRecycleOperation = _ =>
+        {
+            Interlocked.Increment(ref operationCalls);
+            return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+        };
+#endif
+        try
+        {
+#if PURGE_CONSOLE_TEST
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 1, 4096);
+#endif
+            var disabled = CarefulRecycleAdapter.Recycle(smallPath, entry, scope);
+            check("NukeOnDelete=1 is rejected before any IFileOperation call",
+                !disabled.Success && disabled.Error == CarefulRecycleError.RecycleBinDisabled &&
+                disabled.Detail.Contains(unavailablePhrase, StringComparison.Ordinal) &&
+                operationCalls == 0 && File.Exists(smallPath));
+
+#if PURGE_CONSOLE_TEST
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 0);
+#endif
+            var zeroCapacity = CarefulRecycleAdapter.Recycle(smallPath, entry, scope);
+            check("MaxCapacity == 0 is rejected before any IFileOperation call",
+                !zeroCapacity.Success &&
+                zeroCapacity.Error == CarefulRecycleError.RecycleBinCapacityExceeded &&
+                zeroCapacity.Detail.Contains(unavailablePhrase, StringComparison.Ordinal) &&
+                operationCalls == 0 && File.Exists(smallPath));
+
+#if PURGE_CONSOLE_TEST
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 1);
+#endif
+            var overCapacity = CarefulRecycleAdapter.Recycle(bigPath, entry, scope);
+            check("Target bytes >= MaxCapacity is rejected before any IFileOperation call",
+                !overCapacity.Success &&
+                overCapacity.Error == CarefulRecycleError.RecycleBinCapacityExceeded &&
+                overCapacity.Detail.Contains(unavailablePhrase, StringComparison.Ordinal) &&
+                operationCalls == 0 && File.Exists(bigPath));
+
+#if PURGE_CONSOLE_TEST
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(4, 0, 4096);
+#endif
+            var remote = CarefulRecycleAdapter.Recycle(smallPath, entry, scope);
+            check("Non-fixed volume is rejected before any IFileOperation call",
+                !remote.Success && remote.Error == CarefulRecycleError.UnsupportedVolume &&
+                remote.Detail.Contains(unavailablePhrase, StringComparison.Ordinal) &&
+                operationCalls == 0 && File.Exists(smallPath));
+
+#if PURGE_CONSOLE_TEST
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => null;
+#endif
+            var unverifiable = CarefulRecycleAdapter.Recycle(smallPath, entry, scope);
+            check("Unverifiable Recycle Bin policy is rejected before any IFileOperation call",
+                !unverifiable.Success &&
+                unverifiable.Error == CarefulRecycleError.RecycleBinPolicyUnverifiable &&
+                operationCalls == 0 && File.Exists(smallPath));
+        }
+        finally
+        {
+#if PURGE_CONSOLE_TEST
+            CarefulRecycleAdapter.TestRecycleOperation = null;
+            CarefulRecycleAdapter.TestVolumePolicyProbe = null;
+#endif
+        }
+    }
+
     private static PermanentInspectResult Inspect(
         string target, TimeSpan? minAge = null, DateTimeOffset? now = null, int? entryLimit = null,
         TimeSpan? timeout = null, CancellationToken token = default)
@@ -737,14 +1242,62 @@ internal static class PermanentDeleterTests
         return (process.ExitCode, output);
     }
 
-    private static void DeleteTree(string root)
+    private const string SandboxPrefix = "PurgeNtfsSandbox-";
+
+    private static bool IsSandboxRootPath(string root)
     {
-        if (!Directory.Exists(root)) return;
+        string full;
+        try { full = Path.GetFullPath(root); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+        var trimmed = Path.TrimEndingDirectorySeparator(full);
+        var parent = Path.GetDirectoryName(trimmed);
+        var name = Path.GetFileName(trimmed);
+        var temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+        return string.Equals(parent, temp, StringComparison.OrdinalIgnoreCase) &&
+            name.StartsWith(SandboxPrefix, StringComparison.Ordinal);
+    }
+
+    // Sandbox cleanup is restricted to a fixed sandbox root directly under the
+    // temp directory. Every directory is checked for reparse points before it
+    // is enumerated or queued; junctions/symlinks are removed as links only and
+    // never traversed. Directories are then deleted non-recursively from the
+    // deepest entry back up, so no recursive delete can follow a link out of
+    // the sandbox.
+    private static void DeleteSandboxTree(string root)
+    {
+        if (!IsSandboxRootPath(root)) return;
+        var rootFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        FileAttributes rootAttributes;
+        try { rootAttributes = File.GetAttributes(rootFull); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+        if ((rootAttributes & FileAttributes.ReparsePoint) != 0)
+        {
+            DeleteReparseEntry(rootFull, rootAttributes);
+            return;
+        }
+        if ((rootAttributes & FileAttributes.Directory) == 0) return;
+
+        var directories = new List<string>();
         var stack = new Stack<string>();
-        stack.Push(root);
+        stack.Push(rootFull);
         while (stack.Count > 0)
         {
             var directory = stack.Pop();
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(directory); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                DeleteReparseEntry(directory, attributes);
+                continue;
+            }
+            if ((attributes & FileAttributes.Directory) == 0) continue;
+            if (!IsWithinDirectory(rootFull, directory)) continue;
+            directories.Add(directory);
+
             List<string> entries;
             try
             {
@@ -755,67 +1308,57 @@ internal static class PermanentDeleterTests
                     IgnoreInaccessible = true,
                 }).ToList();
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                continue;
-            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
             foreach (var entry in entries)
             {
-                FileAttributes attributes;
-                try
+                FileAttributes entryAttributes;
+                try { entryAttributes = File.GetAttributes(entry); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+                if ((entryAttributes & FileAttributes.ReparsePoint) != 0)
                 {
-                    attributes = File.GetAttributes(entry);
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
+                    DeleteReparseEntry(entry, entryAttributes);
                     continue;
                 }
-                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                if ((entryAttributes & FileAttributes.ReadOnly) != 0)
                 {
                     try
                     {
-                        if ((attributes & FileAttributes.Directory) != 0) Directory.Delete(entry, false);
-                        else File.Delete(entry);
-                    }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                    {
-                    }
-                    continue;
-                }
-                if ((attributes & FileAttributes.ReadOnly) != 0)
-                {
-                    try
-                    {
-                        var cleared = attributes & ~FileAttributes.ReadOnly;
+                        var cleared = entryAttributes & ~FileAttributes.ReadOnly;
                         File.SetAttributes(entry, cleared == 0 ? FileAttributes.Normal : cleared);
                     }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                    {
-                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                 }
-                if ((attributes & FileAttributes.Directory) != 0)
+                if ((entryAttributes & FileAttributes.Directory) != 0)
                 {
                     stack.Push(entry);
                 }
                 else
                 {
-                    try
-                    {
-                        File.Delete(entry);
-                    }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                    {
-                    }
+                    try { File.Delete(entry); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                 }
             }
         }
+        for (var i = directories.Count - 1; i >= 0; i--)
+        {
+            try { Directory.Delete(directories[i], false); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static bool IsWithinDirectory(string root, string path) =>
+        string.Equals(path, root, StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase);
+
+    private static void DeleteReparseEntry(string entry, FileAttributes attributes)
+    {
         try
         {
-            Directory.Delete(root, true);
+            if ((attributes & FileAttributes.Directory) != 0) Directory.Delete(entry, false);
+            else File.Delete(entry);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -838,19 +1381,29 @@ internal static class PermanentDeleterTests
     private sealed class Sandbox : IDisposable
     {
         private readonly string? _previousLocalAppData;
+        private bool _disposed;
 
         public Sandbox()
         {
-            Root = Path.Combine(Path.GetTempPath(), "PurgeNtfsSandbox-" + Guid.NewGuid().ToString("N"));
+            Root = Path.Combine(Path.GetTempPath(), SandboxPrefix + Guid.NewGuid().ToString("N"));
             LocalAppData = Path.Combine(Root, "Local");
             Target = Path.Combine(LocalAppData, "Google", "Chrome", "User Data", "Default", "Cache");
-            Directory.CreateDirectory(Target);
             SentinelDirectory = Path.Combine(Root, "Sentinel");
-            Directory.CreateDirectory(SentinelDirectory);
             SentinelFile = Path.Combine(SentinelDirectory, "sentinel.txt");
-            File.WriteAllText(SentinelFile, "sentinel");
             _previousLocalAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
-            Environment.SetEnvironmentVariable("LOCALAPPDATA", LocalAppData);
+            try
+            {
+                Directory.CreateDirectory(Target);
+                Directory.CreateDirectory(SentinelDirectory);
+                File.WriteAllText(SentinelFile, "sentinel");
+                Environment.SetEnvironmentVariable("LOCALAPPDATA", LocalAppData);
+            }
+            catch
+            {
+                Environment.SetEnvironmentVariable("LOCALAPPDATA", _previousLocalAppData);
+                DeleteSandboxTree(Root);
+                throw;
+            }
         }
 
         public string Root { get; }
@@ -861,8 +1414,10 @@ internal static class PermanentDeleterTests
 
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
             Environment.SetEnvironmentVariable("LOCALAPPDATA", _previousLocalAppData);
-            DeleteTree(Root);
+            DeleteSandboxTree(Root);
         }
     }
 }
