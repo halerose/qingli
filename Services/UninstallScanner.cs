@@ -179,11 +179,11 @@ public static class UninstallScanner
                 var tok = NormalizeToken(dir.Name);
                 if (tok.Length < 4 || appTokens.Any(a => a.Contains(tok, StringComparison.OrdinalIgnoreCase) || tok.Contains(a, StringComparison.OrdinalIgnoreCase)))
                     continue;
-                // Only consider folders untouched for > 30 days as candidate orphans
-                if (dir.LastWriteTime > DateTime.Now.AddDays(-30)) continue;
+                // Only consider folders untouched for longer than the documented age as candidate orphans
+                if (dir.LastWriteTime > DateTime.Now.AddDays(-UninstallLeftoverRules.PossibleLeftoverMinAgeDays)) continue;
 
                 var (bytes, mod) = FolderSizing.Measure(dir.FullName, token);
-                if (bytes < 512 * 1024) continue;
+                if (bytes < UninstallLeftoverRules.PossibleLeftoverMinBytes) continue;
                 orphans.Add(new OrphanLeftoverItem
                 {
                     FolderName = dir.Name, FullPath = dir.FullName, LocationKind = kind,

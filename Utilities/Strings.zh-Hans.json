@@ -590,5 +590,22 @@
   "Close games and 3D apps. Then open Settings > System > Storage > Temporary files to clean caches, or open the D3DSCache folder in File Explorer and remove its contents.": "先关闭游戏和 3D 应用。然后打开 Windows 设置 > 系统 > 存储 > 临时文件进行清理，或在资源管理器中打开 D3DSCache 文件夹并删除其中的内容。",
   "The next time a game or 3D app starts, its shaders will be compiled again; that first launch may be a little slower.": "下次启动游戏或 3D 应用时，着色器会重新编译；首次启动可能会稍慢。",
   "Close games and graphics programs, then use the NVIDIA, AMD or Intel control panel (or its cleanup tool) to clear the shader caches.": "先退出游戏和显卡程序，再在 NVIDIA、AMD 或 Intel 控制面板（或对应的清理工具）中清除着色器缓存。",
-  "The graphics driver will rebuild these shaders as needed, so the next load may be slower. If you are unsure, you can leave them in place.": "显卡驱动会在需要时重建这些着色器，因此下次加载可能会稍慢。如果不确定，可以保留。"
+  "The graphics driver will rebuild these shaders as needed, so the next load may be slower. If you are unsure, you can leave them in place.": "显卡驱动会在需要时重建这些着色器，因此下次加载可能会稍慢。如果不确定，可以保留。",
+  "Current user": "当前用户",
+  "System / all users": "系统 / 所有用户",
+  "Store / packaged apps": "商店 / 打包应用",
+  "May require administrator rights": "可能需要管理员权限",
+  "Show in Explorer": "在资源管理器中显示",
+  "Needs confirmation": "需确认",
+  "{0} · exact match: {1} · needs confirmation: {2}": "{0} · 精确匹配 {1} 项 · 需确认 {2} 项",
+  "Possible leftover · check first": "可能残留 · 需确认",
+  "30+ days unchanged · no matching installed app": "30 天未修改 · 未匹配已安装应用",
+  "Open location of {0}": "打开 {0} 所在位置",
+  "These are possible leftovers, not confirmed junk. Purge lists them only when: not modified for over 30 days, no installed app with a matching name, and size ≥ 512 KB. Check before deleting.": "以下为可能残留，并非确认无用；Purge 仅依据超过 30 天未修改、未找到同名已安装应用、体积 ≥512 KB 列出，删除前请核对。",
+  "Purge will uninstall this application. After uninstallation, only exactly matched data folders are cleaned automatically; folders marked for confirmation are not deleted and are shown only so you can review them or open their location.": "Purge 将卸载此应用。卸载后仅自动清理完全匹配的数据目录；需确认目录不会被自动删除，仅供手动查看或打开位置。",
+  "Purge will uninstall all {0} selected applications sequentially. After uninstallation, only exactly matched data folders are cleaned automatically; folders marked for confirmation are not deleted and are shown only so you can review them or open their location.": "Purge 将依次卸载所选的 {0} 个应用。卸载后仅自动清理完全匹配的数据目录；需确认目录不会被自动删除，仅供手动查看或打开位置。",
+  "Exact match · cleaned automatically after uninstall ({0} folder(s) · {1})": "精确匹配 · 卸载后自动清理（{0} 个文件夹 · {1}）",
+  "Needs confirmation · not deleted automatically — review or open location ({0} folder(s) · {1})": "需确认 · 不会自动删除，仅供手动查看或打开位置（{0} 个文件夹 · {1}）",
+  "Also clean exact-match data folders and matching caches ({0} folder(s) · {1})": "同时清理精确匹配的数据目录与匹配缓存（{0} 个文件夹 · {1}）",
+  "Also clean matching caches after uninstall": "卸载后同时清理匹配缓存"
 }

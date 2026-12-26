@@ -27,20 +27,20 @@ public sealed partial class AppLeftoverItem : ObservableObject
         OnPropertyChanged(nameof(CardBorderBrush));
     }
 
-    public Brush CardBorderBrush => IsSelected
-        ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 124, 58, 237))
-        : ThemeBrushes.Get("Hairline");
+    public Brush CardBorderBrush => ThemeBrushes.Get(IsSelected ? "ActionPrimary" : "BorderSubtle");
 
     public string SizeText => ByteFormatter.Format(Bytes);
     public string MatchBadge => IsExactMatch
         ? Loc.T("Correspondance exacte", "Exact match")
-        : Loc.T("À vérifier", "Check first");
+        : Loc.T("À confirmer", "Needs confirmation");
 
     public void RefreshLocalizedText()
     {
         OnPropertyChanged(nameof(MatchBadge));
         OnPropertyChanged(nameof(SizeText));
     }
+
+    public void RefreshTheme() => OnPropertyChanged(nameof(CardBorderBrush));
 }
 
 /// Purge for Windows:.
@@ -76,6 +76,7 @@ public sealed partial class InstalledAppItem : ObservableObject
         : Loc.T("Choisissez le disque d'installation, ou Tous les disques, pour désinstaller l'application.",
             "Choose the installation drive, or All drives, to uninstall this application.");
     public string UninstallActionText => Loc.T("Désinstaller", "Uninstall");
+    public string SelectLabel => Loc.Format($"Sélectionner {DisplayName}", $"Select {DisplayName}");
     public required long AppBytes { get; init; }
     public required List<AppLeftoverItem> Leftovers { get; init; }
 
@@ -86,12 +87,11 @@ public sealed partial class InstalledAppItem : ObservableObject
         OnPropertyChanged(nameof(CardBorderBrush));
     }
 
-    public Brush CardBorderBrush => IsSelected
-        ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 124, 58, 237))
-        : ThemeBrushes.Get("Hairline");
+    public Brush CardBorderBrush => ThemeBrushes.Get(IsSelected ? "ActionPrimary" : "BorderSubtle");
 
     public long LeftoverBytes => Leftovers.Sum(l => l.Bytes);
     public long TotalBytes => AppBytes + LeftoverBytes;
+    public LeftoverSplitCounts LeftoverSplit => UninstallLeftoverRules.Count(Leftovers.Select(l => l.IsExactMatch));
     public string TotalSizeText => ByteFormatter.Format(TotalBytes);
 
     public string Subtitle
@@ -101,10 +101,11 @@ public sealed partial class InstalledAppItem : ObservableObject
             var pub = string.IsNullOrWhiteSpace(Publisher)
                 ? Loc.T("Application installée", "Installed app")
                 : Publisher;
-            return Leftovers.Count > 0
+            var split = LeftoverSplit;
+            return split.Total > 0
                 ? Loc.Format(
-                    $"{pub} · {Leftovers.Count} dossier{(Leftovers.Count > 1 ? "s" : "")} de données ({ByteFormatter.Format(LeftoverBytes)})",
-                    $"{pub} · {Leftovers.Count} data folder{(Leftovers.Count > 1 ? "s" : "")} ({ByteFormatter.Format(LeftoverBytes)})")
+                    $"{pub} · correspondance exacte : {split.ExactMatch} · à confirmer : {split.NeedsConfirmation}",
+                    $"{pub} · exact match: {split.ExactMatch} · needs confirmation: {split.NeedsConfirmation}")
                 : pub;
         }
     }
@@ -113,9 +114,16 @@ public sealed partial class InstalledAppItem : ObservableObject
     {
         OnPropertyChanged(nameof(UninstallHint));
         OnPropertyChanged(nameof(UninstallActionText));
+        OnPropertyChanged(nameof(SelectLabel));
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(TotalSizeText));
         foreach (var leftover in Leftovers) leftover.RefreshLocalizedText();
+    }
+
+    public void RefreshTheme()
+    {
+        OnPropertyChanged(nameof(CardBorderBrush));
+        foreach (var leftover in Leftovers) leftover.RefreshTheme();
     }
 }
 
@@ -129,6 +137,11 @@ public sealed partial class OrphanLeftoverItem : ObservableObject
     public required long Bytes { get; init; }
     public required DateTime LastModified { get; init; }
 
+    /// Reserved for the optional stage-three AI review. Always null for now.
+    public string? MatchEvidence { get; set; }
+    public string? AiVerdict { get; set; }
+    public double? AiConfidence { get; set; }
+
     [ObservableProperty] public partial bool IsSelected { get; set; }
 
     partial void OnIsSelectedChanged(bool value)
@@ -136,19 +149,28 @@ public sealed partial class OrphanLeftoverItem : ObservableObject
         OnPropertyChanged(nameof(CardBorderBrush));
     }
 
-    public Brush CardBorderBrush => IsSelected
-        ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 124, 58, 237))
-        : ThemeBrushes.Get("Hairline");
+    public Brush CardBorderBrush => ThemeBrushes.Get(IsSelected ? "ActionPrimary" : "BorderSubtle");
 
     public string SizeText => ByteFormatter.Format(Bytes);
-    public string Subtitle => $"{LocationKind} · {Loc.T("Modifié", "Modified")} {RelativeDate.Format(LastModified)} · {FullPath}";
+    public string BadgeText => Loc.T("Résidu possible · à vérifier", "Possible leftover · check first");
+    public string ModifiedText => Loc.T("Modifié ", "Modified ") + RelativeDate.Format(LastModified);
+    public string EvidenceText => Loc.T(
+        "Plus de 30 jours sans modification · aucune application installée correspondante",
+        "30+ days unchanged · no matching installed app");
+    public string SelectLabel => Loc.Format($"Sélectionner {FolderName}", $"Select {FolderName}");
+    public string RevealLabel => Loc.Format($"Ouvrir l’emplacement de {FolderName}", $"Open location of {FolderName}");
+
     public void RefreshLocalizedText()
     {
-        OnPropertyChanged(nameof(Subtitle));
+        OnPropertyChanged(nameof(BadgeText));
+        OnPropertyChanged(nameof(ModifiedText));
+        OnPropertyChanged(nameof(EvidenceText));
+        OnPropertyChanged(nameof(SelectLabel));
+        OnPropertyChanged(nameof(RevealLabel));
         OnPropertyChanged(nameof(SizeText));
     }
-    public Brush BadgeBgBrush => ThemeBrushes.Get("StatusCheckFill");
-    public Brush BadgeFgBrush => ThemeBrushes.Get("StatusCheckText");
+
+    public void RefreshTheme() => OnPropertyChanged(nameof(CardBorderBrush));
 }
 
 /// Purge for Windows:.
@@ -167,11 +189,19 @@ public sealed partial class CliToolItem : ObservableObject
         OnPropertyChanged(nameof(CardBorderBrush));
     }
 
-    public Brush CardBorderBrush => IsSelected
-        ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 124, 58, 237))
-        : ThemeBrushes.Get("Hairline");
+    public Brush CardBorderBrush => ThemeBrushes.Get(IsSelected ? "ActionPrimary" : "BorderSubtle");
 
     public string SizeText => ByteFormatter.Format(Bytes);
     public string Subtitle => $"{Manager} · {Path}";
-    public void RefreshLocalizedText() => OnPropertyChanged(nameof(SizeText));
+    public string SelectLabel => Loc.Format($"Sélectionner {Name}", $"Select {Name}");
+    public string RevealLabel => Loc.Format($"Ouvrir l’emplacement de {Name}", $"Open location of {Name}");
+
+    public void RefreshLocalizedText()
+    {
+        OnPropertyChanged(nameof(SizeText));
+        OnPropertyChanged(nameof(SelectLabel));
+        OnPropertyChanged(nameof(RevealLabel));
+    }
+
+    public void RefreshTheme() => OnPropertyChanged(nameof(CardBorderBrush));
 }

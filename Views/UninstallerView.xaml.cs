@@ -1,8 +1,9 @@
-using Microsoft.UI;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
-using PurgeWin.Controls;
+using Microsoft.UI.Xaml.Input;
 using PurgeWin.Models;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
@@ -13,6 +14,7 @@ namespace PurgeWin.Views;
 public sealed partial class UninstallerView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
+    private bool _subscribed;
 
     public UninstallerView()
     {
@@ -21,12 +23,64 @@ public sealed partial class UninstallerView : UserControl
         AppsListView.ItemsSource = Store.FilteredInstalledApps;
         LeftoversListView.ItemsSource = Store.FilteredOrphanLeftovers;
         CliListView.ItemsSource = Store.FilteredCliTools;
-        Store.PropertyChanged += (_, _) => SyncUi();
-        Store.FilteredInstalledApps.CollectionChanged += (_, _) => SyncUi();
-        Store.FilteredOrphanLeftovers.CollectionChanged += (_, _) => SyncUi();
-        Store.FilteredCliTools.CollectionChanged += (_, _) => SyncUi();
-        Loc.LanguageChanged += SyncUi;
-        ThemeBrushes.ThemeChanged += SyncUi;
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+        SyncUi();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        Subscribe();
+        foreach (var app in Store.InstalledApps) { app.RefreshLocalizedText(); app.RefreshTheme(); }
+        foreach (var orphan in Store.OrphanLeftovers) { orphan.RefreshLocalizedText(); orphan.RefreshTheme(); }
+        foreach (var cli in Store.CliTools) { cli.RefreshLocalizedText(); cli.RefreshTheme(); }
+        SyncUi();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e) => Unsubscribe();
+
+    private void Subscribe()
+    {
+        if (_subscribed) return;
+        _subscribed = true;
+        Store.PropertyChanged += OnStorePropertyChanged;
+        Store.FilteredInstalledApps.CollectionChanged += OnFilteredCollectionChanged;
+        Store.FilteredOrphanLeftovers.CollectionChanged += OnFilteredCollectionChanged;
+        Store.FilteredCliTools.CollectionChanged += OnFilteredCollectionChanged;
+        Loc.LanguageChanged += OnLanguageChanged;
+        ThemeBrushes.ThemeChanged += OnThemeChanged;
+    }
+
+    private void Unsubscribe()
+    {
+        if (!_subscribed) return;
+        _subscribed = false;
+        Store.PropertyChanged -= OnStorePropertyChanged;
+        Store.FilteredInstalledApps.CollectionChanged -= OnFilteredCollectionChanged;
+        Store.FilteredOrphanLeftovers.CollectionChanged -= OnFilteredCollectionChanged;
+        Store.FilteredCliTools.CollectionChanged -= OnFilteredCollectionChanged;
+        Loc.LanguageChanged -= OnLanguageChanged;
+        ThemeBrushes.ThemeChanged -= OnThemeChanged;
+    }
+
+    private void OnStorePropertyChanged(object? sender, PropertyChangedEventArgs e) => SyncUi();
+    private void OnFilteredCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncUi();
+
+    private void OnLanguageChanged()
+    {
+        if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(OnLanguageChanged); return; }
+        foreach (var app in Store.InstalledApps) app.RefreshLocalizedText();
+        foreach (var orphan in Store.OrphanLeftovers) orphan.RefreshLocalizedText();
+        foreach (var cli in Store.CliTools) cli.RefreshLocalizedText();
+        SyncUi();
+    }
+
+    private void OnThemeChanged()
+    {
+        if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(OnThemeChanged); return; }
+        foreach (var app in Store.InstalledApps) app.RefreshTheme();
+        foreach (var orphan in Store.OrphanLeftovers) orphan.RefreshTheme();
+        foreach (var cli in Store.CliTools) cli.RefreshTheme();
         SyncUi();
     }
 
@@ -76,17 +130,37 @@ public sealed partial class UninstallerView : UserControl
             _ => TabCliBtn
         });
 
-        SearchBox.PlaceholderText = Loc.T("Rechercher...", "Search...");
+        string searchLabel = Loc.T("Rechercher...", "Search...");
+        SearchBox.PlaceholderText = searchLabel;
+        AutomationProperties.SetName(SearchBox, searchLabel);
+        AutomationProperties.SetName(SelectAllCheck, SelectAllCheck.Content?.ToString() ?? "");
+        AutomationProperties.SetName(SortCombo, Loc.T("Trier par :", "Sort by:"));
+        AutomationProperties.SetName(ScanBtn, ScanBtn.Content?.ToString() ?? "");
+        AutomationProperties.SetName(CleanSelectedBtn, CleanSelectedBtn.Content?.ToString() ?? "");
+        AutomationProperties.SetName(TabAppsBtn, TabAppsBtn.Content?.ToString() ?? "");
+        AutomationProperties.SetName(TabLeftoversBtn, TabLeftoversBtn.Content?.ToString() ?? "");
+        AutomationProperties.SetName(TabCliBtn, TabCliBtn.Content?.ToString() ?? "");
+
         SelectionSummary.Text = Store.SelectedUninstallSummaryText;
         SortLargestItem.Content = Loc.T("Taille (décroissante)", "Size (largest first)");
         SortSmallestItem.Content = Loc.T("Taille (croissante)", "Size (smallest first)");
         SortNameAZItem.Content = Loc.T("Nom (A à Z)", "Name (A to Z)");
-        ToolTipService.SetToolTip(ViewGridBtn, Loc.T("Affichage en grille", "Grid view"));
-        ToolTipService.SetToolTip(ViewListBtn, Loc.T("Affichage en liste", "List view"));
+        string gridViewLabel = Loc.T("Affichage en grille", "Grid view");
+        string listViewLabel = Loc.T("Affichage en liste", "List view");
+        ToolTipService.SetToolTip(ViewGridBtn, gridViewLabel);
+        ToolTipService.SetToolTip(ViewListBtn, listViewLabel);
+        AutomationProperties.SetName(ViewGridBtn, gridViewLabel);
+        AutomationProperties.SetName(ViewListBtn, listViewLabel);
 
         bool isApps = Store.UninstallSubTab == UninstallerSubTab.InstalledApps;
+        bool isLeftovers = Store.UninstallSubTab == UninstallerSubTab.Leftovers;
         SortCombo.Visibility = isApps ? Visibility.Visible : Visibility.Collapsed;
         ViewSwitcher.Visibility = isApps ? Visibility.Visible : Visibility.Collapsed;
+
+        LeftoverNotice.Visibility = isLeftovers ? Visibility.Visible : Visibility.Collapsed;
+        TxtLeftoverNotice.Text = Loc.T(
+            "Ce ne sont que des résidus possibles, pas des éléments confirmés inutiles. Purge ne les liste que si : plus de 30 jours sans modification, aucune application installée du même nom et taille ≥ 512 Ko. Vérifiez avant de supprimer.",
+            "These are possible leftovers, not confirmed junk. Purge lists them only when: not modified for over 30 days, no installed app with a matching name, and size ≥ 512 KB. Check before deleting.");
 
         int activeCount = Store.UninstallSubTab switch
         {
@@ -110,7 +184,7 @@ public sealed partial class UninstallerView : UserControl
         {
             AppsGridView.Visibility = Visibility.Collapsed;
             AppsListView.Visibility = Visibility.Collapsed;
-            LeftoversListView.Visibility = Store.UninstallSubTab == UninstallerSubTab.Leftovers && activeCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+            LeftoversListView.Visibility = isLeftovers && activeCount > 0 ? Visibility.Visible : Visibility.Collapsed;
             CliListView.Visibility = Store.UninstallSubTab == UninstallerSubTab.CliTools && activeCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -196,31 +270,28 @@ public sealed partial class UninstallerView : UserControl
             ExplorerReveal.Show(p);
     }
 
-    private void OnCardPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private void OnCardPointerEntered(object sender, PointerRoutedEventArgs e)
     {
         if (sender is Border border)
         {
-            bool dark = ThemeBrushes.IsDarkTheme(this);
-            border.BorderBrush = new SolidColorBrush(dark
-                ? Windows.UI.Color.FromArgb(220, 140, 95, 245)
-                : Windows.UI.Color.FromArgb(220, 124, 58, 237));
-            border.Background = ThemeBrushes.Get("SurfaceCardHover");
+            border.BorderBrush = ThemeBrushes.Get(border, "ActionPrimary");
+            border.Background = ThemeBrushes.Get(border, "SurfaceCardHover");
         }
     }
 
-    private void OnCardPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private void OnCardPointerExited(object sender, PointerRoutedEventArgs e)
     {
         if (sender is Border border)
         {
-            if (border.DataContext is InstalledAppItem app && app.IsSelected)
+            if (border.DataContext is InstalledAppItem { IsSelected: true })
             {
-                border.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 124, 58, 237));
-                border.Background = ThemeBrushes.Get("SurfaceRaised");
+                border.BorderBrush = ThemeBrushes.Get(border, "ActionPrimary");
+                border.Background = ThemeBrushes.Get(border, "SurfaceRaised");
             }
             else
             {
-                border.BorderBrush = ThemeBrushes.Get("Hairline");
-                border.Background = ThemeBrushes.Get("SurfaceElevated");
+                border.BorderBrush = ThemeBrushes.Get(border, "BorderSubtle");
+                border.Background = ThemeBrushes.Get(border, "SurfaceCard");
             }
         }
     }
