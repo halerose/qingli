@@ -251,6 +251,7 @@ CleanStateTests.Run(Check);
 CacheLayerTests.Run(Check);
 PermanentPolicyTests.Run(Check);
 ModeAndOutcomeTests.Run(Check);
+PermanentDeleterTests.Run(Check);
 LocalizationTests.Run(Check);
 OptimizationAndUninstallTests.Run(Check);
 DevLargeFilesTests.Run(Check);
