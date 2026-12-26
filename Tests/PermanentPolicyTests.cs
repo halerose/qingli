@@ -6,11 +6,21 @@ using PurgeWin.Services;
 
 internal static class PermanentPolicyTests
 {
-    private static readonly string DefaultRoot = Path.GetPathRoot(
-        Environment.GetEnvironmentVariable("LOCALAPPDATA")
-        ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
-        ?? throw new InvalidOperationException("Current environment root is unavailable");
-    private static readonly PathScope DefaultScope = new([DefaultRoot], []);
+    private static string EnvironmentRoot(string name) =>
+        Path.GetPathRoot(PathScope.Normalize(Environment.GetEnvironmentVariable(name)))
+        ?? throw new InvalidOperationException($"Missing or invalid test root for {name}");
+
+    private static readonly string LocalRoot = EnvironmentRoot("LOCALAPPDATA");
+    private static readonly PathScope DefaultScope = new(
+        [LocalRoot, EnvironmentRoot("APPDATA"), EnvironmentRoot("USERPROFILE")]);
+
+    // Scope checks are lexical. These two distinct drives need not be mounted.
+    private static readonly string[] OtherRoots = Enumerable.Range('A', 26)
+        .Select(letter => $@"{(char)letter}:\")
+        .Where(root => !DefaultScope.Contains(root))
+        .Take(2).ToArray();
+    private static readonly string KeepPath = Path.Combine(
+        Environment.GetEnvironmentVariable("LOCALAPPDATA")!, "Keep");
 
     public static void Run(Action<string, bool> check)
     {
@@ -591,7 +601,7 @@ internal static class PermanentPolicyTests
             "%USERPROFILE%\\.android\\avd\\Pixel.avd", [".android", "avd", "Pixel.avd"]);
         check("Android AVD is denied for permanent deletion",
             IsDenied(PermanentPolicy.Evaluate(avd, devIntent), PermanentDenyReason.SectionNotEligible));
-        var worktree = new PermanentCandidate(PermanentSource.DevCatalog, "wt:C:\\worktree",
+        var worktree = new PermanentCandidate(PermanentSource.DevCatalog, $"wt:{LocalRoot}worktree",
             PermanentSection.DevOrphanWorktree, "medium", "folder",
             "%USERPROFILE%\\.cursor\\worktrees\\sample", [".cursor", "worktrees", "sample"]);
         check("AI worktree is denied for permanent deletion",
@@ -734,7 +744,8 @@ internal static class PermanentPolicyTests
     {
         var candidate = CacheCandidate(byKey["chrome"], rules["chrome"].Templates[0]);
         var otherCandidate = CacheCandidate(byKey["chrome"], rules["chrome"].Templates[1]);
-        var scope = new PathScope(["C:\\", "D:\\"], ["C:\\Keep", "D:\\Protected"]);
+        var protectedPath = Path.Combine(OtherRoots[0], "Protected");
+        var scope = new PathScope([LocalRoot, OtherRoots[0]], [KeepPath, protectedPath]);
         var intent = Intent(origin: CleanupOrigin.InteractiveCleanHome, revision: 7, scope: scope);
         var selectionFingerprint = PermanentPolicy.ComputeSelectionFingerprint(candidate);
         var plan = Approve(candidate, intent, "inventory-abc");
@@ -768,10 +779,10 @@ internal static class PermanentPolicyTests
             && PermanentPolicy.Approve(candidate, intent, null!, "inventory-abc") is null);
         check("Exclusion fingerprint changes when the exclusion snapshot changes",
             PermanentPolicy.ComputeExclusionFingerprint(scope.Excluded)
-            != PermanentPolicy.ComputeExclusionFingerprint(["C:\\Keep"]));
+            != PermanentPolicy.ComputeExclusionFingerprint([KeepPath]));
         check("Exclusion fingerprint is order and case insensitive",
-            PermanentPolicy.ComputeExclusionFingerprint(["C:\\Keep", "D:\\Protected"])
-            == PermanentPolicy.ComputeExclusionFingerprint(["d:\\protected", "c:\\keep"]));
+            PermanentPolicy.ComputeExclusionFingerprint([KeepPath, protectedPath])
+            == PermanentPolicy.ComputeExclusionFingerprint([protectedPath.ToLowerInvariant(), KeepPath.ToLowerInvariant()]));
         check("Approve returns null for denied candidates",
             Approve(candidate,
                 Intent(origin: CleanupOrigin.TrayQuickClean, revision: 7, scope: scope), "inventory-abc") is null
@@ -784,7 +795,8 @@ internal static class PermanentPolicyTests
             Approve(candidate, intent, " ") is null
             && Approve(candidate, intent, "") is null);
 
-        var matchingScope = new PathScope(["D:\\", "C:\\"], ["d:\\protected", "c:\\keep"]);
+        var matchingScope = new PathScope(scope.Roots.Reverse(),
+            scope.Excluded.Reverse().Select(path => path.ToLowerInvariant()));
         var oncePlan = Approve(candidate, intent, "inventory-abc")!;
         check("TryConsume succeeds once with matching selection, revision, scope and category version",
             Consume(oncePlan, candidate, 7, matchingScope, PermanentPolicy.CategoryVersion));
@@ -822,21 +834,21 @@ internal static class PermanentPolicyTests
 
         var diskPlan = Approve(candidate, intent, "inventory-abc")!;
         check("Switching the disk scope invalidates the plan",
-            !Consume(diskPlan, candidate, 7, new PathScope(["D:\\"], scope.Excluded),
+            !Consume(diskPlan, candidate, 7, new PathScope([OtherRoots[0]], scope.Excluded),
                 PermanentPolicy.CategoryVersion));
         var extraRootPlan = Approve(candidate, intent, "inventory-abc")!;
         check("Adding a disk to the scope invalidates the plan",
-            !Consume(extraRootPlan, candidate, 7, new PathScope(["C:\\", "D:\\", "E:\\"], scope.Excluded),
+            !Consume(extraRootPlan, candidate, 7, new PathScope(scope.Roots.Append(OtherRoots[1]), scope.Excluded),
                 PermanentPolicy.CategoryVersion));
         var exclusionPlan = Approve(candidate, intent, "inventory-abc")!;
         check("Changing the exclusion snapshot invalidates the plan",
-            !Consume(exclusionPlan, candidate, 7, new PathScope(["C:\\", "D:\\"], ["C:\\Keep"]),
+            !Consume(exclusionPlan, candidate, 7, new PathScope(scope.Roots, [KeepPath]),
                 PermanentPolicy.CategoryVersion));
         var exclusionFingerprintPlan = Approve(candidate, intent, "inventory-abc")!;
         check("Supplying a mismatched exclusion fingerprint rejects and consumes the plan",
             !exclusionFingerprintPlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion,
                 EdgeIdleState.Idle, selectionFingerprint,
-                PermanentPolicy.ComputeExclusionFingerprint(["C:\\Keep"]), "inventory-abc")
+                PermanentPolicy.ComputeExclusionFingerprint([KeepPath]), "inventory-abc")
             && !Consume(exclusionFingerprintPlan, candidate, 7, matchingScope, PermanentPolicy.CategoryVersion));
         var emptyExclusionFingerprintPlan = Approve(candidate, intent, "inventory-abc")!;
         check("Missing or empty exclusion fingerprint is rejected by TryConsume",
@@ -854,31 +866,31 @@ internal static class PermanentPolicyTests
         check("Empty current scope roots are rejected by TryConsume",
             !Consume(emptyScopePlan, candidate, 7, new PathScope([]), PermanentPolicy.CategoryVersion));
 
-        var rootsAttackScope = new PathScope(["C:\\"], []);
+        var rootsAttackScope = new PathScope([LocalRoot], []);
         var rootsAttackPlan = Approve(candidate,
             Intent(scope: rootsAttackScope, revision: 9), "inventory-attack");
         var rootsArray = rootsAttackScope.Roots as string[];
-        if (rootsArray is not null) rootsArray[0] = "D:\\";
+        if (rootsArray is not null) rootsArray[0] = OtherRoots[0];
         check("Cast-mutating the original PathScope.Roots from C: to D: cannot authorize a D: plan",
             rootsAttackPlan is not null
-            && rootsArray is not null && rootsAttackScope.Roots.Count == 1 && rootsAttackScope.Roots[0] == "D:\\"
-            && rootsAttackPlan.ScopeRoots.SequenceEqual(new[] { "C:\\" })
+            && rootsArray is not null && rootsAttackScope.Roots.Count == 1 && rootsAttackScope.Roots[0] == OtherRoots[0]
+            && rootsAttackPlan.ScopeRoots.SequenceEqual(new[] { LocalRoot })
             && !rootsAttackPlan.TryConsume(9, rootsAttackScope, PermanentPolicy.CategoryVersion,
                 EdgeIdleState.Idle, selectionFingerprint,
                 PermanentPolicy.ComputeExclusionFingerprint(rootsAttackScope.Excluded), "inventory-attack"));
 
-        var exclusionAttackScope = new PathScope(["C:\\"], ["C:\\Keep"]);
+        var exclusionAttackScope = new PathScope([LocalRoot], [KeepPath]);
         var exclusionAttackPlan = Approve(candidate,
             Intent(scope: exclusionAttackScope, revision: 10), "inventory-attack")!;
         var exclusionArray = exclusionAttackScope.Excluded as string[];
-        if (exclusionArray is not null) exclusionArray[0] = "C:\\Other";
-        var originalExclusionFingerprint = PermanentPolicy.ComputeExclusionFingerprint(["C:\\Keep"]);
+        if (exclusionArray is not null) exclusionArray[0] = Path.Combine(LocalRoot, "Other");
+        var originalExclusionFingerprint = PermanentPolicy.ComputeExclusionFingerprint([KeepPath]);
         check("Cast-mutating the original PathScope.Excluded cannot slip past the exclusion snapshot",
-            exclusionArray is not null && exclusionAttackScope.Excluded[0] == "C:\\Other"
-            && exclusionAttackPlan.ScopeExclusions.SequenceEqual(new[] { "C:\\Keep" })
+            exclusionArray is not null && exclusionAttackScope.Excluded[0] == Path.Combine(LocalRoot, "Other")
+            && exclusionAttackPlan.ScopeExclusions.SequenceEqual(new[] { KeepPath })
             && !exclusionAttackPlan.TryConsume(10, exclusionAttackScope, PermanentPolicy.CategoryVersion,
                 EdgeIdleState.Idle, selectionFingerprint, originalExclusionFingerprint, "inventory-attack")
-            && !exclusionAttackPlan.TryConsume(10, new PathScope(["C:\\"], ["C:\\Keep"]),
+            && !exclusionAttackPlan.TryConsume(10, new PathScope([LocalRoot], [KeepPath]),
                 PermanentPolicy.CategoryVersion, EdgeIdleState.Idle, selectionFingerprint, originalExclusionFingerprint,
                 "inventory-attack"));
 
@@ -913,12 +925,12 @@ internal static class PermanentPolicyTests
         IReadOnlyDictionary<string, PermanentRule> rules)
     {
         var candidate = CacheCandidate(byKey["chrome"], rules["chrome"].Templates[0]);
-        var normalScope = new PathScope(["C:\\", "D:\\"], ["C:\\Keep", "D:\\Protected"]);
+        var normalScope = DefaultScope;
         var plan = Approve(candidate, Intent(scope: normalScope, revision: 11), "inventory-scope");
         check("Normal allowlisted target inside the scope is approved", plan is not null);
         var targetPath = plan!.TargetPath;
         var targetRoot = Path.GetPathRoot(targetPath)!;
-        var otherRoot = targetRoot.Equals("C:\\", StringComparison.OrdinalIgnoreCase) ? "D:\\" : "C:\\";
+        var otherRoot = OtherRoots[0];
 
         var outOfScope = new PathScope([otherRoot]);
         check("Evaluate rejects a normalized target outside the scope roots",
@@ -970,7 +982,7 @@ internal static class PermanentPolicyTests
         IReadOnlyDictionary<string, PermanentRule> rules)
     {
         var candidate = CacheCandidate(byKey["edge"], rules["edge"].Templates[0]);
-        var scope = new PathScope(["C:\\", "D:\\"], ["C:\\Keep", "D:\\Protected"]);
+        var scope = DefaultScope;
         var idleIntent = Intent(scope: scope, revision: 5, edge: EdgeIdleState.Idle);
         var runningIntent = Intent(scope: scope, revision: 5, edge: EdgeIdleState.Running);
         var unknownIntent = Intent(scope: scope, revision: 5, edge: EdgeIdleState.Unknown);
@@ -996,10 +1008,10 @@ internal static class PermanentPolicyTests
             && !Consume(idlePlan, candidate, 5, scope, PermanentPolicy.CategoryVersion, EdgeIdleState.Idle));
 
         var chromeCandidate = CacheCandidate(byKey["chrome"], rules["chrome"].Templates[0]);
-        var chromePlan = Approve(chromeCandidate, idleIntent, "inventory-chrome")!;
+        var chromePlan = Approve(chromeCandidate, runningIntent, "inventory-chrome")!;
         check("Non-Edge plans ignore the Edge idle state during consumption",
             Consume(chromePlan, chromeCandidate, 5, scope, PermanentPolicy.CategoryVersion, EdgeIdleState.Running));
-        var chromeUnknownPlan = Approve(chromeCandidate, idleIntent, "inventory-chrome")!;
+        var chromeUnknownPlan = Approve(chromeCandidate, unknownIntent, "inventory-chrome")!;
         check("Non-Edge plans also consume when the Edge state is Unknown",
             Consume(chromeUnknownPlan, chromeCandidate, 5, scope, PermanentPolicy.CategoryVersion,
                 EdgeIdleState.Unknown));
@@ -1060,7 +1072,7 @@ internal static class PermanentPolicyTests
         var chrome = byKey["chrome"];
         var chromeTemplate = rules["chrome"].Templates[0];
         var candidate = CacheCandidate(chrome, chromeTemplate);
-        var scope = new PathScope(["C:\\", "D:\\"], ["C:\\Keep", "D:\\Protected"]);
+        var scope = DefaultScope;
         var intent = Intent(scope: scope, revision: 12);
         var plan = Approve(candidate, intent, "inventory-forgery")!;
         var forgedRule = rules["chrome"] with
@@ -1106,11 +1118,10 @@ internal static class PermanentPolicyTests
         var candidate = CacheCandidate(chrome, chromeTemplate);
         var targetPath = ExpectedTargetPath(candidate.Template, candidate.RelativeSegments);
         var targetRoot = Path.GetPathRoot(targetPath)!;
-        var otherRoot = targetRoot.Equals("C:\\", StringComparison.OrdinalIgnoreCase) ? "D:\\" : "C:\\";
-        var thirdRoot = targetRoot.Equals("E:\\", StringComparison.OrdinalIgnoreCase) ||
-            otherRoot.Equals("E:\\", StringComparison.OrdinalIgnoreCase) ? "F:\\" : "E:\\";
+        var otherRoot = OtherRoots[0];
+        var thirdRoot = OtherRoots[1];
         var documentsCandidate = CacheCandidate(chrome, documentsTemplate);
-        var intent = Intent(scope: new PathScope([targetRoot, otherRoot], ["C:\\Keep"]), revision: 31);
+        var intent = Intent(scope: new PathScope([targetRoot, otherRoot], [KeepPath]), revision: 31);
 
         check("Baseline Documents template is denied for chrome",
             IsDenied(PermanentPolicy.Evaluate(documentsCandidate, Intent()),
@@ -1167,7 +1178,7 @@ internal static class PermanentPolicyTests
                 .SequenceEqual(originalChromeTemplates));
 
         var devIntent = Intent(origin: CleanupOrigin.InteractiveDevTools,
-            scope: new PathScope([targetRoot, otherRoot], ["C:\\Keep"]), revision: 32);
+            scope: new PathScope([targetRoot, otherRoot], [KeepPath]), revision: 32);
         var npmRule = PermanentPolicy.DevRules.First(rule => rule.Id == "dev-npm");
         var originalNpmTemplates = npmRule.Templates.ToArray();
         var originalNpmPaths = devSpecs["dev-npm"].Paths.ToArray();
@@ -1231,7 +1242,7 @@ internal static class PermanentPolicyTests
             && DevCatalogRules.GlobalCaches.First(spec => spec.Id == "dev-npm").Paths
                 .SequenceEqual(originalNpmPaths));
 
-        var scopeAttackIntent = Intent(scope: new PathScope([targetRoot, otherRoot], ["C:\\Keep"]), revision: 33);
+        var scopeAttackIntent = Intent(scope: new PathScope([targetRoot, otherRoot], [KeepPath]), revision: 33);
         var scopeAttackPlan = Approve(candidate, scopeAttackIntent, "inventory-scope-tamper")!;
         var publicScopeRoots = scopeAttackPlan.ScopeRoots;
         var publicScopeRootsArray = ImmutableCollectionsMarshal.AsArray(publicScopeRoots);
@@ -1246,7 +1257,7 @@ internal static class PermanentPolicyTests
                 tamperedScopeRoots = true;
             }
         }
-        var unlockedScope = new PathScope([targetRoot, thirdRoot], ["C:\\Keep"]);
+        var unlockedScope = new PathScope([targetRoot, thirdRoot], [KeepPath]);
         check("Mutating public plan ScopeRoots cannot authorize consuming with a different scope",
             tamperedScopeRoots
             && scopeAttackPlan.ScopeRoots.SequenceEqual(new[] { targetRoot, otherRoot })
@@ -1255,7 +1266,7 @@ internal static class PermanentPolicyTests
                 PermanentPolicy.ComputeExclusionFingerprint(unlockedScope.Excluded),
                 "inventory-scope-tamper"));
 
-        var copiesIntent = Intent(scope: new PathScope([targetRoot, otherRoot], ["C:\\Keep"]), revision: 34);
+        var copiesIntent = Intent(scope: new PathScope([targetRoot, otherRoot], [KeepPath]), revision: 34);
         var copiesPlan = Approve(candidate, copiesIntent, "inventory-copies-tamper")!;
         var publicRuleCopy = copiesPlan.Rule;
         var publicRuleTemplates = ImmutableCollectionsMarshal.AsArray(publicRuleCopy.Templates);
@@ -1269,13 +1280,13 @@ internal static class PermanentPolicyTests
         var publicExclusionsCopy = ImmutableCollectionsMarshal.AsArray(copiesPlan.ScopeExclusions);
         bool tamperedExclusionsCopy = publicExclusionsCopy is not null && publicExclusionsCopy.Length > 0;
         if (tamperedExclusionsCopy)
-            publicExclusionsCopy![0] = "C:\\Other";
+            publicExclusionsCopy![0] = Path.Combine(LocalRoot, "Other");
         check("Mutating public plan copies cannot alter trusted rule, segments, exclusions or consumption",
             tamperedRuleCopy && tamperedSegmentsCopy && tamperedExclusionsCopy
             && copiesPlan.Rule.Templates.SequenceEqual(originalChromeTemplates)
             && copiesPlan.RelativeSegments.SequenceEqual(candidate.RelativeSegments)
-            && copiesPlan.ScopeExclusions.SequenceEqual(new[] { "C:\\Keep" })
-            && Consume(copiesPlan, candidate, 34, new PathScope([targetRoot, otherRoot], ["C:\\Keep"]),
+            && copiesPlan.ScopeExclusions.SequenceEqual(new[] { KeepPath })
+            && Consume(copiesPlan, candidate, 34, new PathScope([targetRoot, otherRoot], [KeepPath]),
                 PermanentPolicy.CategoryVersion));
     }
 

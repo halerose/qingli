@@ -112,19 +112,15 @@ public static class PermanentPolicy
     private static readonly object PlanIssuanceToken = new();
 
     /// <summary>
-    /// Single-use authorization for one permanent deletion. Only
-    /// PermanentPolicy.Approve can issue an instance: the constructor is
-    /// private and throws unless it receives the private static issuance token
-    /// held by PermanentPolicy, and TryConsume re-validates that token. This
-    /// guarantees PermanentPolicy.Approve is the only issuance path at .NET
-    /// compile time and through standard APIs; fully trusted same-process
-    /// callers that read private static fields via non-public reflection are
-    /// outside the in-process security model's trust boundary. The plan binds
-    /// the approved candidate template, normalized target path, relative path
-    /// segments, pre-confirmation selection fingerprint, inventory
-    /// fingerprint, immutable scope and exclusion snapshots, fingerprints,
-    /// category version and mode revision. Public properties return fresh
-    /// copies of the trusted snapshots.
+    /// Single-use authorization for one permanent deletion. In trusted code
+    /// that respects normal .NET access controls, only PermanentPolicy.Approve
+    /// can issue a plan. Same-process mechanisms that bypass access controls,
+    /// such as non-public reflection or [UnsafeAccessor], are outside this
+    /// trust boundary. The private constructor and TryConsume both check the
+    /// issuance token. The plan binds the template, normalized target, relative
+    /// segments, selection and inventory fingerprints, scope and exclusions,
+    /// exclusion fingerprint, category version and mode revision. Public
+    /// properties return fresh copies of the trusted snapshots.
     /// </summary>
     public sealed class ApprovedPermanentPlan
     {
@@ -240,6 +236,8 @@ public static class PermanentPolicy
                 if (!TemplateValidForRule(compiledRule, Template, _relativeSegments)) return false;
                 if (!TryNormalizeTargetPath(Template, _relativeSegments, out var currentTargetPath)) return false;
                 if (!string.Equals(currentTargetPath, TargetPath, StringComparison.OrdinalIgnoreCase)) return false;
+                // Only the compiled "edge" rule requires Idle at approval and consumption.
+                // Edge state never blocks other applications or developer caches.
                 if (compiledRule.RequiresEdgeIdle && currentEdgeIdleState != EdgeIdleState.Idle) return false;
 
                 var snapshotScope = new PathScope(currentRoots, currentExclusions);
