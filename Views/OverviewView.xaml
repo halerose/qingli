@@ -74,7 +74,7 @@
             </StackPanel>
           </Grid>
         </ScrollViewer>
-        <c:PurgeButton x:Name="BtnScanAll" Grid.Column="1" Role="Ink" Height="34" CornerRadius="17"
+        <c:PurgeButton x:Name="BtnScanAll" Grid.Column="1" Role="Secondary" Height="34" CornerRadius="17"
                        Padding="18,0" Click="BtnScanAll_Click"/>
       </Grid>
 
@@ -230,19 +230,6 @@
               </StackPanel>
               <TextBlock Grid.Column="2" x:Name="TxtUninstallPercent" Style="{StaticResource OverviewCaption}" VerticalAlignment="Center"/>
               <TextBlock Grid.Column="3" x:Name="TxtUninstallSize" Style="{StaticResource CategorySize}"/>
-            </Grid>
-          </Button>
-          <Border Style="{StaticResource CategoryRule}"/>
-          <Button Click="RowOptimization_Click" Style="{StaticResource CategoryRow}">
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="14">
-              <Border Style="{StaticResource CategoryTile}">
-                <FontIcon Glyph="&#xEC4A;" FontSize="16" Foreground="{ThemeResource OverviewInk}"/>
-              </Border>
-              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                <TextBlock x:Name="TxtOptTitle" Style="{StaticResource CategoryName}"/>
-                <TextBlock x:Name="TxtOptSubtitle" Style="{StaticResource OverviewCaption}"/>
-              </StackPanel>
-              <TextBlock Grid.Column="3" x:Name="TxtOptBadge" Style="{StaticResource CategorySize}"/>
             </Grid>
           </Button>
         </StackPanel>

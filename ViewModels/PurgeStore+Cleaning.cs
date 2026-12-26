@@ -11,11 +11,11 @@ public sealed partial class PurgeStore
     [ObservableProperty] public partial CleanOutcome? LastCleanOutcome { get; set; }
     [ObservableProperty] public partial bool ShowCelebration { get; set; }
     [ObservableProperty] public partial CleanProgress? ActiveClean { get; internal set; }
-    private bool CanClean => !IsScanning && !IsCleaning && ActiveClean is null && HasActiveDrives;
+    private bool CanRunClean => !IsScanning && !IsCleaning && ActiveClean is null && HasActiveDrives;
 
     public async Task<bool> WaitForCleaningAppsAsync(RunningAppDetector.Snapshot apps)
     {
-        if (!CanClean) return false;
+        if (!CanRunClean) return false;
         var run = new CleanProgress(0);
         run.SetStage(CleanStage.WaitingForApps);
         ActiveClean = run;
@@ -40,7 +40,7 @@ public sealed partial class PurgeStore
     internal async Task<FileDeleter.TemporaryCleanupPlan?> PreviewTemporaryAsync(CacheItem item, ScanContext context,
         CancellationToken token)
     {
-        if (!CanClean || !ReferenceEquals(CurrentScanContext, context)) return null;
+        if (!CanRunClean || !ReferenceEquals(CurrentScanContext, context)) return null;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, context.Token);
         var progress = new CleanProgress(0);
         progress.SetStage(CleanStage.CheckingTemporary);
@@ -58,9 +58,15 @@ public sealed partial class PurgeStore
         return RunCleanAsync(selected, [], "manual", temporary: temporary);
     }
 
-    public Task<CleanOutcome?> CleanSafeItemsAsync() => RunCleanAsync(CacheItems.Where(i => AutomaticCleanupPolicy.Includes(i.Entry)).ToList(),
-        DevItems.Where(i => i.IsInAutomaticCleanup)
-            .SelectMany(i => i.Paths.Select(path => (i.Title, path))).ToList(), "safe");
+    public Task<CleanOutcome?> CleanSafeItemsAsync()
+    {
+        if (!CanAutoCleanSafeItems) return Task.FromResult<CleanOutcome?>(null);
+        var caches = CacheItems.Where(i => AutomaticCleanupPolicy.Includes(i.Entry)).ToList();
+        var paths = DevItems.Where(i => i.IsInAutomaticCleanup)
+            .SelectMany(i => i.Paths.Select(path => (i.Title, path))).ToList();
+        if (caches.Count + paths.Count == 0) return Task.FromResult<CleanOutcome?>(null);
+        return RunCleanAsync(caches, paths, "safe");
+    }
 
     public Task<CleanOutcome?> CleanSelectedDevAsync()
     {
@@ -96,7 +102,8 @@ public sealed partial class PurgeStore
         string trigger, IReadOnlyDictionary<string, string>? duplicateKeepers = null,
         IReadOnlySet<string>? gitWorktrees = null, FileDeleter.TemporaryCleanupPlan? temporary = null)
     {
-        if (!CanClean || caches.Count + paths.Count == 0) return null;
+        if (!CanRunClean || caches.Count + paths.Count == 0) return null;
+        if (trigger == "safe" && !CanAutoCleanSafeItems) return null;
         EnsureScanContext();
         var scope = CreateScope();
         var context = _scopeSession.Current;
@@ -219,7 +226,7 @@ public sealed partial class PurgeStore
 
     public bool LaunchAppUninstaller(InstalledAppItem app)
     {
-        if (!app.CanUninstall || !CanClean || string.IsNullOrWhiteSpace(app.UninstallString)) return false;
+        if (!app.CanUninstall || !CanRunClean || string.IsNullOrWhiteSpace(app.UninstallString)) return false;
         try
         {
             // The registered uninstaller owns removal of files, services and
@@ -232,7 +239,7 @@ public sealed partial class PurgeStore
 
     public bool EvictOneDriveFile(LargeFileItem item)
     {
-        if (!CanClean || !item.IsOneDriveSynced || !CreateScope().CanDelete(item.FullPath)) return false;
+        if (!CanRunClean || !item.IsOneDriveSynced || !CreateScope().CanDelete(item.FullPath)) return false;
         var ok = LargeFileScanner.EvictOneDriveLocalCopy(item.FullPath);
         if (ok)
         {

@@ -43,7 +43,7 @@ public sealed partial class PurgeStore
     public async Task<CleanOutcome?> UninstallAppsAndCleanAsync(
         IReadOnlyList<InstalledAppItem> apps, bool cleanLeftovers = true, bool preferUnattended = true)
     {
-        if (!CanClean || apps.Count == 0) return null;
+        if (!CanRunClean || apps.Count == 0) return null;
         var scope = CreateScope();
         var context = _scopeSession.Current;
         IsCleaning = true;

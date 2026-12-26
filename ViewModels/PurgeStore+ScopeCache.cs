@@ -22,7 +22,7 @@ public sealed partial class PurgeStore
     private sealed record ScopeSnapshot(List<CacheItem> Caches, List<DevItem> Dev,
         List<LargeFileItem> Large, List<OneDriveFileItem> OneDrive, List<InstalledAppItem> Apps, List<OrphanLeftoverItem> Orphans,
         List<CliToolItem> Cli, List<EverythingElseFolder> Folders, ScanPhase[] Phases, DateTime? LastScan);
-    private readonly Dictionary<string, ScopeSnapshot> _scopeCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ScopeSnapshotCache<ScopeSnapshot> _scopeCache = new();
 
     public void SaveScanCache()
     {
@@ -94,10 +94,17 @@ public sealed partial class PurgeStore
 
     private void SaveScopeSnapshot()
     {
-        if (_scopeSession.Current.Generation == 0) return;
-        _scopeCache[_scopeSession.Current.Key] = new(CacheItems.ToList(), DevItems.ToList(), LargeFileItems.ToList(),
+        var key = _scopeSession.Current.Key;
+        if (_scopeSession.Current.Generation == 0)
+        {
+            _scopeCache.Remove(key);
+            return;
+        }
+        var phases = new[] { CachePhase, DevPhase, LargePhase, OneDrivePhase, UninstallPhase, OptimizationPhase, EverythingElsePhase };
+        bool complete = phases.All(phase => phase == ScanPhase.Done);
+        _scopeCache.TrySave(key, new(CacheItems.ToList(), DevItems.ToList(), LargeFileItems.ToList(),
             OneDriveItems.ToList(), InstalledApps.ToList(), OrphanLeftovers.ToList(), CliTools.ToList(), EverythingElseFolders.ToList(),
-            [CachePhase, DevPhase, LargePhase, OneDrivePhase, UninstallPhase, EverythingElsePhase], LastScan);
+            phases, complete ? LastScan : null), IsScanning);
     }
 
     private void RestoreScopeSnapshot(string key)
@@ -105,26 +112,33 @@ public sealed partial class PurgeStore
         ClearSelections();
         CacheItems.Clear(); DevItems.Clear(); LargeFileItems.Clear(); OneDriveItems.Clear(); InstalledApps.Clear();
         OrphanLeftovers.Clear(); CliTools.Clear(); EverythingElseFolders.Clear();
-        CachePhase = DevPhase = LargePhase = OneDrivePhase = UninstallPhase = EverythingElsePhase = ScanPhase.NotScanned;
+        CachePhase = DevPhase = LargePhase = OneDrivePhase = UninstallPhase = OptimizationPhase = EverythingElsePhase = ScanPhase.NotScanned;
         LastScan = null;
         ScanLabel = "";
         SetScanNotice(ScanNotice.None);
-        if (HasActiveDrives && _scopeCache.TryGetValue(key, out var saved))
+        if (HasActiveDrives && _scopeCache.TryGet(key, out var saved))
         {
             static ScanPhase Done(ScanPhase phase) => phase == ScanPhase.Scanning ? ScanPhase.NotScanned : phase;
             CachePhase = Done(saved.Phases[0]); DevPhase = Done(saved.Phases[1]); LargePhase = Done(saved.Phases[2]);
-            OneDrivePhase = Done(saved.Phases[3]); UninstallPhase = Done(saved.Phases[4]); EverythingElsePhase = Done(saved.Phases[5]);
+            OneDrivePhase = Done(saved.Phases[3]); UninstallPhase = Done(saved.Phases[4]); OptimizationPhase = Done(saved.Phases[5]);
+            EverythingElsePhase = Done(saved.Phases[6]);
             Replace(CacheItems, saved.Caches); Replace(DevItems, saved.Dev); Replace(LargeFileItems, saved.Large);
             Replace(OneDriveItems, saved.OneDrive); Replace(InstalledApps, saved.Apps); Replace(OrphanLeftovers, saved.Orphans); Replace(CliTools, saved.Cli);
             Replace(EverythingElseFolders, saved.Folders);
-            LastScan = saved.LastScan;
+            LastScan = new[] { CachePhase, DevPhase, LargePhase, OneDrivePhase, UninstallPhase, OptimizationPhase, EverythingElsePhase }
+                .All(phase => phase == ScanPhase.Done) ? saved.LastScan : null;
             ClearSelections();
         }
+        SyncCleanStateFromPhases();
         RefreshAllFilteredViews();
         RefreshAutomaticCleanupEstimate();
         NotifyTotals();
         NotifyScanState();
     }
+
+#if PURGE_UX_TEST
+    internal bool TestHasScopeSnapshot(string key) => _scopeCache.Contains(key);
+#endif
 
     private void ClearSelections()
     {

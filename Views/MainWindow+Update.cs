@@ -8,6 +8,20 @@ namespace PurgeWin.Views;
 public sealed partial class MainWindow
 {
     private string? _dismissedUpdate;
+#if PURGE_UX_TEST
+    private UpdateState? _updateOverride;
+#endif
+
+    private UpdateState CurrentUpdateState
+    {
+        get
+        {
+#if PURGE_UX_TEST
+            if (_updateOverride is { } state) return state;
+#endif
+            return UpdateService.Shared.State;
+        }
+    }
 
     private void InitializeUpdateDetection()
     {
@@ -30,13 +44,16 @@ public sealed partial class MainWindow
 
     private void OnUpdateStateChanged(UpdateState state) => DispatcherQueue.TryEnqueue(RefreshUpdateUI);
 
-    private void RefreshUpdateUI()
+    private void RefreshUpdateUI() => ApplyUpdateStateUI(CurrentUpdateState);
+
+    private void ApplyUpdateStateUI(UpdateState state)
     {
-        var state = UpdateService.Shared.State;
         var text = UpdatePresentation.From(state);
         bool show = PurgeStore.Shared.SelectedTab != AppTab.About && state.HasUpdate && (_dismissedUpdate != state.Info?.LatestVersion
             || state.Stage is UpdateStage.Downloading or UpdateStage.Verifying or UpdateStage.Installing);
-        BadgeNavAboutUpdate.Visibility = state.HasUpdate ? Visibility.Visible : Visibility.Collapsed;
+        BadgeNavMoreUpdate.Visibility = state.HasUpdate ? Visibility.Visible : Visibility.Collapsed;
+        MoreAboutItem.Text = AboutMenuItemText(state);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BadgeNavMoreUpdate, Loc.T("Mise à jour disponible", "Update available"));
         UpdateBanner.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         TxtUpdateBannerTitle.Text = text.Title;
         TxtUpdateBannerDesc.Text = text.Detail;
