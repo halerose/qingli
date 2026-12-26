@@ -7,7 +7,7 @@ namespace PurgeWin.Services;
 /// 1) Reads HKLM/HKCU Uninstall registry keys and pairs each app with its AppData leftovers.
 /// 2) Finds orphaned AppData folders whose owning app is no longer installed.
 /// 3) Scans CLI tools in Scoop, Cargo, npm global, pipx, uv, and ~/.local/bin.
-public static class UninstallScanner
+public static partial class UninstallScanner
 {
     private static readonly HashSet<string> ProtectedAppDataFolders = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -25,7 +25,8 @@ public static class UninstallScanner
         {
             var scope = new PathScope(activeDrives ?? PathScope.AvailableRoots(), excluded);
             var apps = ScanInstalledApps(excluded, token, scope, allDrives);
-            var orphans = ScanOrphanLeftovers(apps, excluded, token);
+            var owners = ReadProtectionIndex(token);
+            var orphans = owners is null ? [] : ScanOrphanLeftovers(owners, excluded, token);
             var cli = ScanCliTools(excluded, token);
             return (apps, orphans.Where(o => scope.CanDelete(o.FullPath)).ToList(), cli.Where(c => scope.CanDelete(c.Path)).ToList());
         }, token);
@@ -40,20 +41,13 @@ public static class UninstallScanner
         var localDirs = SafeTopDirs(localApp).Where(d => scope.CanDelete(d.FullName)).ToList();
         var roamingDirs = SafeTopDirs(roamingApp).Where(d => scope.CanDelete(d.FullName)).ToList();
 
-        (RegistryHive Hive, RegistryView View, string SubKey)[] roots =
-        [
-            (RegistryHive.CurrentUser, RegistryView.Default, @"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
-            (RegistryHive.LocalMachine, RegistryView.Registry64, @"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
-            (RegistryHive.LocalMachine, RegistryView.Registry32, @"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
-        ];
-
-        foreach (var (hive, view, subKeyPath) in roots)
+        foreach (var (hive, view) in RegistryRoots)
         {
             token.ThrowIfCancellationRequested();
             try
             {
                 using var baseKey = RegistryKey.OpenBaseKey(hive, view);
-                using var uninstallKey = baseKey.OpenSubKey(subKeyPath);
+                using var uninstallKey = baseKey.OpenSubKey(UninstallRoot);
                 if (uninstallKey is null) continue;
 
                 foreach (var subName in uninstallKey.GetSubKeyNames())
@@ -80,6 +74,8 @@ public static class UninstallScanner
                         var isMsi = sub.GetValue("WindowsInstaller") is int wi && wi == 1;
                         var displayIcon = (sub.GetValue("DisplayIcon") as string)?.Trim();
                         bool installedHere = string.IsNullOrEmpty(installLoc) ? allDrives : scope.Contains(installLoc);
+                        bool hasUninstallCommand = !string.IsNullOrWhiteSpace(uninstallStr) || !string.IsNullOrWhiteSpace(quietUninstallStr);
+                        var blockReason = UninstallLeftoverRules.ClassifyBlockReason(hasUninstallCommand, installedHere);
 
                         long appBytes = 0;
                         if (installedHere && sub.GetValue("EstimatedSize") is int estKb && estKb > 0)
@@ -93,18 +89,20 @@ public static class UninstallScanner
                         if (!installedHere && leftovers.Count == 0) continue;
 
                         var iconPath = AppIconService.GetAppIconPath(subName, name, displayIcon, installLoc);
+                        var appKey = UninstallLeftoverRules.RegistryAppKey(hive.ToString(), view.ToString(), subName);
 
                         // Display names are not unique: parallel versions, per-user
                         // installs and editions can legitimately share the same name.
-                        raw[$"{hive}:{view}:{subName}"] = new InstalledAppItem
+                        raw[appKey] = new InstalledAppItem
                         {
-                            Key = subName, DisplayName = name, Publisher = publisher, DisplayVersion = version,
+                            Key = appKey, DisplayName = name, Publisher = publisher, DisplayVersion = version,
                             InstallLocation = installLoc, UninstallString = uninstallStr,
                             QuietUninstallString = quietUninstallStr, IsWindowsInstaller = isMsi,
                             DisplayIcon = displayIcon,
                             IconPath = iconPath,
                             AppBytes = appBytes, Leftovers = leftovers,
-                            CanUninstall = installedHere && (!string.IsNullOrWhiteSpace(uninstallStr) || !string.IsNullOrWhiteSpace(quietUninstallStr)),
+                            CanUninstall = blockReason == UninstallBlockReason.None,
+                            BlockReason = blockReason,
                         };
                     }
                     catch { }
@@ -112,12 +110,6 @@ public static class UninstallScanner
             }
             catch { }
         }
-
-        var exactClaimed = raw.Values
-            .SelectMany(a => a.Leftovers.Where(l => l.IsExactMatch).Select(l => l.Path))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var app in raw.Values)
-            app.Leftovers.RemoveAll(l => !l.IsExactMatch && exactClaimed.Contains(l.Path));
 
         return raw.Values.OrderByDescending(a => a.TotalBytes).ToList();
     }
@@ -127,7 +119,7 @@ public static class UninstallScanner
         ISet<string> excluded, CancellationToken token)
     {
         var items = new List<AppLeftoverItem>();
-        var cleanToken = NormalizeToken(appName);
+        var cleanToken = UninstallLeftoverRules.NormalizeNameToken(appName);
         if (cleanToken.Length < 4) return items;
 
         void CheckDirs(List<DirectoryInfo> dirs, string scopeLabel)
@@ -135,7 +127,7 @@ public static class UninstallScanner
             foreach (var dir in dirs)
             {
                 if (ProtectedAppDataFolders.Contains(dir.Name) || excluded.Contains(dir.FullName)) continue;
-                var dirToken = NormalizeToken(dir.Name);
+                var dirToken = UninstallLeftoverRules.NormalizeNameToken(dir.Name);
                 var exact = dirToken.Equals(cleanToken, StringComparison.OrdinalIgnoreCase);
                 var partial = !exact && dirToken.Length >= 5 && cleanToken.Contains(dirToken, StringComparison.OrdinalIgnoreCase);
                 if (!exact && !partial) continue;
@@ -156,16 +148,11 @@ public static class UninstallScanner
     }
 
     private static List<OrphanLeftoverItem> ScanOrphanLeftovers(
-        List<InstalledAppItem> installedApps, ISet<string> excluded, CancellationToken token)
+        IReadOnlyList<UninstallPlanApp> installedApps, ISet<string> excluded, CancellationToken token)
     {
         var orphans = new List<OrphanLeftoverItem>();
-        var claimedPaths = installedApps.SelectMany(a => a.Leftovers.Select(l => l.Path))
+        var claimedPaths = installedApps.SelectMany(a => a.Leftovers.Select(l => l.Path).Append(a.InstallLocation ?? ""))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var appTokens = installedApps
-            .SelectMany(a => new[] { NormalizeToken(a.DisplayName), NormalizeToken(a.Publisher) })
-            .Where(t => t.Length >= 3)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
         var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var roamingApp = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 
@@ -176,14 +163,15 @@ public static class UninstallScanner
                 token.ThrowIfCancellationRequested();
                 if (ProtectedAppDataFolders.Contains(dir.Name) || claimedPaths.Contains(dir.FullName) || excluded.Contains(dir.FullName))
                     continue;
-                var tok = NormalizeToken(dir.Name);
-                if (tok.Length < 4 || appTokens.Any(a => a.Contains(tok, StringComparison.OrdinalIgnoreCase) || tok.Contains(a, StringComparison.OrdinalIgnoreCase)))
+                var tok = UninstallLeftoverRules.NormalizeNameToken(dir.Name);
+                if (tok.Length < 4 || UninstallLeftoverRules.OverlapsAny([dir.FullName], claimedPaths))
                     continue;
-                // Only consider folders untouched for > 30 days as candidate orphans
-                if (dir.LastWriteTime > DateTime.Now.AddDays(-30)) continue;
+                // The age gate checks only the top-level folder timestamp; files inside may be
+                // newer and the newest internal modification stays visible as LastModified.
+                if (dir.LastWriteTime > DateTime.Now.AddDays(-UninstallLeftoverRules.PossibleLeftoverMinAgeDays)) continue;
 
                 var (bytes, mod) = FolderSizing.Measure(dir.FullName, token);
-                if (bytes < 512 * 1024) continue;
+                if (bytes < UninstallLeftoverRules.PossibleLeftoverMinBytes) continue;
                 orphans.Add(new OrphanLeftoverItem
                 {
                     FolderName = dir.Name, FullPath = dir.FullName, LocationKind = kind,
@@ -226,32 +214,6 @@ public static class UninstallScanner
             }
         }
         return tools.OrderByDescending(t => t.Bytes).ToList();
-    }
-
-    private static string NormalizeToken(string input) =>
-        new(input.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
-
-    public static bool IsRegistryEntryPresent(string subKeyName)
-    {
-        if (string.IsNullOrWhiteSpace(subKeyName)) return false;
-        (RegistryHive Hive, RegistryView View)[] roots =
-        [
-            (RegistryHive.CurrentUser, RegistryView.Default),
-            (RegistryHive.LocalMachine, RegistryView.Registry64),
-            (RegistryHive.LocalMachine, RegistryView.Registry32),
-        ];
-        foreach (var (hive, view) in roots)
-        {
-            try
-            {
-                using var baseKey = RegistryKey.OpenBaseKey(hive, view);
-                using var sub = baseKey.OpenSubKey($@"Software\Microsoft\Windows\CurrentVersion\Uninstall\{subKeyName}");
-                if (sub?.GetValue("DisplayName") is string dn && !string.IsNullOrWhiteSpace(dn))
-                    return true;
-            }
-            catch { }
-        }
-        return false;
     }
 
     private static List<DirectoryInfo> SafeTopDirs(string root)

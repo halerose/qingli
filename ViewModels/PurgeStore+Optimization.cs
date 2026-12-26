@@ -10,6 +10,7 @@ public sealed partial class PurgeStore
 {
     public ObservableCollection<StartupAppItem> StartupItems { get; } = new BulkObservableCollection<StartupAppItem>();
     public ObservableCollection<StartupAppItem> FilteredStartupItems { get; } = [];
+    public ObservableCollection<StartupGroupItem> FilteredStartupGroups { get; } = [];
     public ObservableCollection<MaintenanceTaskItem> MaintenanceTasks { get; } =
         new(MaintenanceRunner.CreateDefaultTasks());
 
@@ -56,6 +57,19 @@ public sealed partial class PurgeStore
         }
         FilteredStartupItems.Clear();
         foreach (var item in items) FilteredStartupItems.Add(item);
+
+        FilteredStartupGroups.Clear();
+        foreach (var group in StartupSourceGrouping.OrderedGroups)
+        {
+            var groupItem = new StartupGroupItem { Group = group };
+            foreach (var item in FilteredStartupItems)
+            {
+                if (StartupSourceGrouping.GroupFor(item.SourceKind) == group)
+                    groupItem.Items.Add(item);
+            }
+            if (groupItem.Items.Count > 0)
+                FilteredStartupGroups.Add(groupItem);
+        }
         NotifyOptimizationChanged();
     }
 
@@ -135,6 +149,7 @@ public sealed partial class PurgeStore
     public void RefreshOptimizationLocalization()
     {
         foreach (var item in StartupItems) item.RefreshLocalizedText();
+        foreach (var group in FilteredStartupGroups) group.RefreshLocalizedText();
         foreach (var task in MaintenanceTasks) task.RefreshLocalizedText();
         NotifyOptimizationChanged();
     }

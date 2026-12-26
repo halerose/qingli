@@ -55,7 +55,7 @@
 
         <!-- Content -->
         <Grid Grid.Row="3">
-            <!-- 1. Startup Apps List -->
+            <!-- 1. Startup Apps List grouped by source -->
             <ListView x:Name="StartupListView" SelectionMode="None" Padding="28,14,28,24">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
@@ -64,9 +64,37 @@
                         <Setter Property="MinHeight" Value="0"/>
                     </Style>
                 </ListView.ItemContainerStyle>
+                <ListView.GroupStyle>
+                    <GroupStyle>
+                        <GroupStyle.HeaderTemplate>
+                            <DataTemplate x:DataType="m:StartupGroupItem">
+                                <StackPanel Spacing="4" Margin="0,10,0,4">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource SectionTitleText}"
+                                                   Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
+                                        <Border CornerRadius="{StaticResource RadiusSm}" Padding="7,2"
+                                                Background="{ThemeResource FillSecondary}" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind CountText, Mode=OneWay}" Style="{StaticResource MicroText}"
+                                                       Foreground="{ThemeResource TextSecondary}"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <Border Visibility="{x:Bind AdminNoteVisibility, Mode=OneWay}"
+                                            CornerRadius="{StaticResource RadiusSm}" Padding="8,3"
+                                            Background="{ThemeResource FillSecondary}" HorizontalAlignment="Left">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE72E;" FontSize="11" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{x:Bind AdminNoteText, Mode=OneWay}" Style="{StaticResource MetadataText}"
+                                                       Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </DataTemplate>
+                        </GroupStyle.HeaderTemplate>
+                    </GroupStyle>
+                </ListView.GroupStyle>
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="m:StartupAppItem">
-                        <Border Background="{ThemeResource SurfaceElevated}" BorderBrush="{ThemeResource Hairline}" BorderThickness="1" CornerRadius="12" Padding="16,12" PointerEntered="OnRowPointerEntered" PointerExited="OnRowPointerExited">
+                        <Border Style="{StaticResource Card}" Padding="16,12" PointerEntered="OnRowPointerEntered" PointerExited="OnRowPointerExited">
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
@@ -81,7 +109,7 @@
                                     </Grid>
                                 </Border>
 
-                                <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center" MinWidth="0">
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
@@ -98,9 +126,12 @@
 
                                 <Grid Grid.Column="2" VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind ToggleActionsVisibility}">
-                                        <Button Tag="{x:Bind RevealPath}" Visibility="{x:Bind RevealVisibility}" Click="OnRevealClick" Background="Transparent" BorderThickness="0" Padding="6" ToolTipService.ToolTip="Afficher dans l'Explorateur">
-                                            <FontIcon Glyph="&#xE8DA;" FontSize="13" Foreground="{ThemeResource TextSecondary}"/>
-                                        </Button>
+                                        <c:PurgeButton Tag="{x:Bind RevealPath}" Visibility="{x:Bind RevealVisibility}" Click="OnRevealClick"
+                                                       Variant="Ghost" Size="Compact" VerticalAlignment="Center"
+                                                       ToolTipService.ToolTip="{x:Bind RevealLabel, Mode=OneWay}"
+                                                       AutomationProperties.Name="{x:Bind RevealAccessibleName, Mode=OneWay}">
+                                            <FontIcon Glyph="&#xE8DA;" FontSize="13"/>
+                                        </c:PurgeButton>
                                         <ToggleSwitch Style="{StaticResource LiquidSwitch}" x:Name="StartupToggle" IsEnabled="{x:Bind CanToggle}" AutomationProperties.Name="{x:Bind DisplayName}"
                                                       Loaded="OnStartupToggleLoaded" DataContextChanged="OnStartupToggleContextChanged"
                                                       Toggled="OnStartupItemToggled" OnContent="" OffContent="" MinWidth="0"
@@ -108,7 +139,8 @@
                                     </StackPanel>
                                     <c:PurgeButton Content="{x:Bind StartupSettingsLabel, Mode=OneWay}"
                                                    Visibility="{x:Bind PackagedActionVisibility}"
-                                                   Size="Compact" Variant="Ghost" Click="OnOpenStartupSettingsClick"/>
+                                                   AutomationProperties.Name="{x:Bind StartupSettingsLabel, Mode=OneWay}"
+                                                   Size="Compact" Variant="Ghost" VerticalAlignment="Center" Click="OnOpenStartupSettingsClick"/>
                                 </Grid>
                             </Grid>
                         </Border>
@@ -118,9 +150,6 @@
 
             <!-- 2. System Maintenance Tasks -->
             <ListView x:Name="MaintenanceListView" SelectionMode="None" Padding="28,14,28,24" Visibility="Collapsed">
-                <ListView.Resources>
-                    <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
-                </ListView.Resources>
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
                         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -130,7 +159,7 @@
                 </ListView.ItemContainerStyle>
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="m:MaintenanceTaskItem">
-                        <Border Background="{ThemeResource SurfaceElevated}" BorderBrush="{ThemeResource Hairline}" BorderThickness="1" CornerRadius="12" Padding="16,14" PointerEntered="OnRowPointerEntered" PointerExited="OnRowPointerExited">
+                        <Border Style="{StaticResource Card}" Padding="16,14" PointerEntered="OnRowPointerEntered" PointerExited="OnRowPointerExited">
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
@@ -139,7 +168,7 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
 
-                                <CheckBox IsChecked="{x:Bind IsSelected, Mode=TwoWay}" MinWidth="0" VerticalAlignment="Center"/>
+                                <CheckBox IsChecked="{x:Bind IsSelected, Mode=TwoWay}" AutomationProperties.Name="{x:Bind Title, Mode=OneWay}" MinWidth="0" VerticalAlignment="Center"/>
 
                                 <Border Grid.Column="1" Width="38" Height="38" CornerRadius="9" Background="{x:Bind IconBgBrush, Mode=OneWay}" VerticalAlignment="Center">
                                     <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" Foreground="{x:Bind IconFgBrush, Mode=OneWay}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -153,9 +182,10 @@
                                     </Border>
                                 </StackPanel>
 
-                                <Button Grid.Column="3" Click="OnRunSingleTaskClick" IsEnabled="{x:Bind CanRun, Mode=OneWay}" CornerRadius="14" Padding="14,6" FontSize="12" FontWeight="SemiBold" Background="{ThemeResource FillSecondary}" BorderBrush="{ThemeResource BorderSubtle}" BorderThickness="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{x:Bind RunButtonText, Mode=OneWay}"/>
-                                </Button>
+                                <c:PurgeButton Grid.Column="3" Click="OnRunSingleTaskClick" IsEnabled="{x:Bind CanRun, Mode=OneWay}"
+                                               Content="{x:Bind RunButtonText, Mode=OneWay}" Variant="Secondary" Size="Compact"
+                                               AutomationProperties.Name="{x:Bind RunButtonAccessibleName, Mode=OneWay}"
+                                               VerticalAlignment="Center"/>
                             </Grid>
                         </Border>
                     </DataTemplate>

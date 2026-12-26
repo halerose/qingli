@@ -3,7 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:c="using:PurgeWin.Controls">
-  <Grid Background="#66000000" Padding="16">
+  <Grid Background="{ThemeResource ContentDialogSmokeFill}" Padding="16">
     <Border HorizontalAlignment="Stretch" VerticalAlignment="Center" MaxWidth="440"
             Padding="24" Background="{ThemeResource SurfaceCard}"
             BorderBrush="{ThemeResource BorderSubtle}" BorderThickness="1"
