@@ -13,6 +13,7 @@ public enum LiquidKind { Segment, Navigation }
 /// A single selection surface in the same scrolling space as the controls it follows.
 public sealed partial class LiquidSelection : UserControl
 {
+    internal const double PointerReflectionOpacity = .65;
     private FrameworkElement? _target;
     private Rect _from, _current, _end;
     private (double Stretch, double Shift, double Extra) _shape, _initialShape;
@@ -34,6 +35,7 @@ public sealed partial class LiquidSelection : UserControl
         Unloaded += (_, _) =>
         {
             TrackItems(null);
+            TrackScroll(null);
             ResetSurface();
         };
     }
@@ -50,7 +52,7 @@ public sealed partial class LiquidSelection : UserControl
         var point = args.GetCurrentPoint(_target).Position;
         Light.Center = Light.GradientOrigin = new Point(
             Math.Clamp(point.X / _end.Width, 0, 1), Math.Clamp(point.Y / _end.Height, 0, 1));
-        Reflection.Opacity = .65;
+        Reflection.Opacity = PointerReflectionOpacity;
     }
 
     private void ClearReflection(object sender, PointerRoutedEventArgs args) => Reflection.Opacity = 0;
@@ -76,6 +78,7 @@ public sealed partial class LiquidSelection : UserControl
         _target = target;
         if (target == null)
         {
+            TrackScroll(null);
             ResetSurface();
             return;
         }
@@ -101,9 +104,46 @@ public sealed partial class LiquidSelection : UserControl
     private void Align(bool animate)
     {
         if (!IsLoaded || _target is not { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 }) return;
-        TrackItems(VisualTreeHelper.GetParent(_target) as Panel);
+        TrackScroll(_target);
+        TrackItems(VisualTreeHelper.GetParent(this) as Panel);
         var p = _target.TransformToVisual(this).TransformPoint(default);
-        Move(new Rect(p.X, p.Y, _target.ActualWidth, _target.ActualHeight), animate);
+        var box = new Rect(p.X, p.Y, _target.ActualWidth, _target.ActualHeight);
+        Move(box, animate);
+        ApplyClip(box);
+    }
+
+    private void ApplyClip(Rect box)
+    {
+        if (_target is null || _scroll is null)
+        {
+            Marker.Clip = null;
+            Marker.Visibility = Visibility.Visible;
+            return;
+        }
+        double viewWidth = _scroll.ViewportWidth > 0 ? _scroll.ViewportWidth : _scroll.ActualWidth;
+        double viewHeight = _scroll.ViewportHeight > 0 ? _scroll.ViewportHeight : _scroll.ActualHeight;
+        if (viewWidth <= 0 || viewHeight <= 0)
+        {
+            Marker.Clip = null;
+            Marker.Visibility = Visibility.Visible;
+            return;
+        }
+        var viewport = _scroll.TransformToVisual(this).TransformBounds(new Rect(0, 0, viewWidth, viewHeight));
+        double left = Math.Max(0, viewport.X - box.X);
+        double top = Math.Max(0, viewport.Y - box.Y);
+        double right = Math.Min(box.Width, viewport.X + viewport.Width - box.X);
+        double bottom = Math.Min(box.Height, viewport.Y + viewport.Height - box.Y);
+        if (right <= left + 0.01 || bottom <= top + 0.01)
+        {
+            Marker.Clip = null;
+            Marker.Visibility = Visibility.Collapsed;
+            return;
+        }
+        Marker.Visibility = Visibility.Visible;
+        if (left <= 0.01 && top <= 0.01 && right >= box.Width - 0.01 && bottom >= box.Height - 0.01)
+            Marker.Clip = null;
+        else
+            Marker.Clip = new RectangleGeometry { Rect = new Rect(left, top, right - left, bottom - top) };
     }
 
     private void Move(Rect box, bool animate)
@@ -158,6 +198,8 @@ public sealed partial class LiquidSelection : UserControl
         _current = _end = default;
         Reflection.Opacity = 0;
         Transfer.Visibility = Visibility.Collapsed;
+        Marker.Clip = null;
+        Marker.Visibility = Visibility.Visible;
         Marker.Opacity = 0;
     }
 
@@ -167,6 +209,7 @@ public sealed partial class LiquidSelection : UserControl
         Transfer.Visibility = Visibility.Collapsed;
         Place(_end);
         Marker.Opacity = 1;
+        ApplyClip(_end);
     }
 
     private void Place(Rect box)

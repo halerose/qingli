@@ -26,8 +26,8 @@
           <ResourceDictionary.ThemeDictionaries>
             <ResourceDictionary x:Key="Light">
               <LinearGradientBrush x:Key="GlassNavigation" StartPoint="0,0" EndPoint="0,1">
-                <GradientStop Color="#F22A353C" Offset="0"/>
-                <GradientStop Color="#FA192126" Offset="1"/>
+                <GradientStop Color="#FF263138" Offset="0"/>
+                <GradientStop Color="#FF161D22" Offset="1"/>
               </LinearGradientBrush>
               <SolidColorBrush x:Key="GlassLabel" Color="#FFFFFF"/>
             </ResourceDictionary>
@@ -231,11 +231,16 @@
             </StackPanel>
           </c:PurgeButton>
           <Border Grid.Column="1" Width="1" Height="18" Background="{ThemeResource OverviewRule}" VerticalAlignment="Center"/>
-          <StackPanel x:Name="SubpageBreadcrumb" Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-            <TextBlock x:Name="TxtBreadcrumbRoot" Text="Nettoyer" Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
-            <TextBlock x:Name="TxtBreadcrumbSeparator" Text="/" Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
-            <TextBlock x:Name="TxtSubpageCategory" Text="" Style="{StaticResource RowTitleText}" Foreground="{ThemeResource TextPrimary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-          </StackPanel>
+          <Grid x:Name="SubpageBreadcrumb" Grid.Column="2" ColumnSpacing="6" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="TxtBreadcrumbRoot" Grid.Column="0" Text="Nettoyer" Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
+            <TextBlock x:Name="TxtBreadcrumbSeparator" Grid.Column="1" Text="/" Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
+            <TextBlock x:Name="TxtSubpageCategory" Grid.Column="2" Text="" Style="{StaticResource RowTitleText}" Foreground="{ThemeResource TextPrimary}" VerticalAlignment="Center" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis"/>
+          </Grid>
         </Grid>
       </Border>
 

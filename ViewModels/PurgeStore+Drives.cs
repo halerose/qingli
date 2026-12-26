@@ -33,6 +33,18 @@ public sealed partial class PurgeStore
     public long ScopeRevision => _scopeSession.Current.Generation;
     private PathScope CreateScope() => new(ActiveDriveRoots, Settings.ExcludedPaths ?? []);
 
+#if PURGE_UX_TEST
+    internal bool TestSkipScopeScan { get; set; }
+#endif
+
+    private void StartScopeScanIfAllowed()
+    {
+#if PURGE_UX_TEST
+        if (TestSkipScopeScan) return;
+#endif
+        _ = ScanEverythingAsync(force: false);
+    }
+
     public void SetLanguage(string language)
     {
         Settings.Language = language;
@@ -82,7 +94,7 @@ public sealed partial class PurgeStore
         RefreshDisk();
         SaveSettings();
         NotifyScope();
-        _ = ScanEverythingAsync(force: false);
+        StartScopeScanIfAllowed();
     }
 
     public void RefreshDrives() => RefreshDisk();
@@ -121,7 +133,7 @@ public sealed partial class PurgeStore
             _scopeSession.Change(Settings.SelectedDrive, CreateScope());
             ActivateCleanScope(Settings.SelectedDrive);
             RestoreScopeSnapshot(Settings.SelectedDrive);
-            _ = ScanEverythingAsync(force: false);
+            StartScopeScanIfAllowed();
         }
         DriveCatalogVersion++;
         OnPropertyChanged(nameof(DriveCatalogVersion));
@@ -149,15 +161,18 @@ public sealed partial class PurgeStore
     public void CancelScan()
     {
         _scopeSession.Cancel();
-        if (CachePhase == ScanPhase.Scanning) CachePhase = ScanPhase.NotScanned;
-        if (DevPhase == ScanPhase.Scanning) DevPhase = ScanPhase.NotScanned;
-        if (LargePhase == ScanPhase.Scanning) LargePhase = ScanPhase.NotScanned;
-        if (OneDrivePhase == ScanPhase.Scanning) OneDrivePhase = ScanPhase.NotScanned;
-        if (UninstallPhase == ScanPhase.Scanning) UninstallPhase = ScanPhase.NotScanned;
+        if (CachePhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.AppCaches); CachePhase = ScanPhase.NotScanned; }
+        if (DevPhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.DevTools); DevPhase = ScanPhase.NotScanned; }
+        if (LargePhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.LargeFiles); LargePhase = ScanPhase.NotScanned; }
+        if (OneDrivePhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.OneDrive); OneDrivePhase = ScanPhase.NotScanned; }
+        if (UninstallPhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.Uninstaller); UninstallPhase = ScanPhase.NotScanned; }
         if (OptimizationPhase == ScanPhase.Scanning) OptimizationPhase = ScanPhase.NotScanned;
-        if (EverythingElsePhase == ScanPhase.Scanning) EverythingElsePhase = ScanPhase.NotScanned;
+        if (EverythingElsePhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.EverythingElse); EverythingElsePhase = ScanPhase.NotScanned; }
+        _safeEstimate = null;
         SetScanNotice(ScanNotice.Stopped);
         ScanLabel = "";
+        RefreshAllFilteredViews();
+        NotifyTotals();
         NotifyScanState();
     }
 

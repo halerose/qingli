@@ -110,7 +110,7 @@ public sealed partial class PurgeStore
 
     public bool EvictOneDriveItem(OneDriveFileItem item)
     {
-        if (!CanClean || !item.CanEvictLocalCopy || !CreateScope().CanDelete(item.FullPath)) return false;
+        if (!CanRunClean || !item.CanEvictLocalCopy || !CreateScope().CanDelete(item.FullPath)) return false;
         var ok = OneDriveScanner.EvictLocalCopy(item.FullPath);
         if (ok)
         {
@@ -124,7 +124,7 @@ public sealed partial class PurgeStore
 
     public async Task<int> EvictSelectedOneDriveAsync()
     {
-        if (!CanClean) return 0;
+        if (!CanRunClean) return 0;
         var scope = CreateScope();
         var targets = OneDriveItems.Where(i => i.IsSelected && i.CanEvictLocalCopy && scope.CanDelete(i.FullPath)).ToList();
         if (targets.Count == 0) return 0;

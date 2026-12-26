@@ -32,23 +32,44 @@ public sealed partial class LiquidSelection
             _items.PointerExited -= OnPointerLeft;
             _items.RemoveHandler(PointerPressedEvent, _pressHandler);
         }
-        if (_scroll != null) _scroll.ViewChanged -= Scrolled;
-        _scroll = null;
         _items = panel;
         if (panel == null) return;
         panel.AddHandler(PointerMovedEvent, _moveHandler, true);
         panel.PointerExited += OnPointerLeft;
         panel.AddHandler(PointerPressedEvent, _pressHandler, true);
-        for (var parent = VisualTreeHelper.GetParent(panel); parent != null; parent = VisualTreeHelper.GetParent(parent))
-            if (parent is ScrollViewer scroll)
-            {
-                _scroll = scroll;
-                scroll.ViewChanged += Scrolled;
-                break;
-            }
     }
 
-    private void Scrolled(object? sender, ScrollViewerViewChangedEventArgs e) => HideHover();
+    private void TrackScroll(FrameworkElement? target)
+    {
+        ScrollViewer? scroll = null;
+        for (var parent = target is null ? null : VisualTreeHelper.GetParent(target);
+             parent != null; parent = VisualTreeHelper.GetParent(parent))
+            if (parent is ScrollViewer found)
+            {
+                scroll = found;
+                break;
+            }
+        if (_scroll == scroll) return;
+        if (_scroll != null)
+        {
+            _scroll.ViewChanged -= Scrolled;
+            _scroll.SizeChanged -= ScrolledLayout;
+        }
+        _scroll = scroll;
+        if (_scroll != null)
+        {
+            _scroll.ViewChanged += Scrolled;
+            _scroll.SizeChanged += ScrolledLayout;
+        }
+    }
+
+    private void Scrolled(object? sender, ScrollViewerViewChangedEventArgs e) => RealignAfterScroll();
+    private void ScrolledLayout(object sender, SizeChangedEventArgs e) => RealignAfterScroll();
+    private void RealignAfterScroll()
+    {
+        HideHover();
+        Align(false);
+    }
     private void OnPointerDown(object sender, PointerRoutedEventArgs e) => HideHover();
 
     private void OnPointerLeft(object sender, PointerRoutedEventArgs e)

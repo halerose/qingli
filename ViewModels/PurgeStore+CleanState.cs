@@ -9,6 +9,9 @@ public sealed partial class PurgeStore
     public CleanHomeState CleanHome => _cleanState.BuildHomeState(ScopeRevision);
     public CleanCategoryState GetCleanCategoryState(CleanCategory category) => _cleanState.Get(category);
     public bool CanViewCleanCategory(CleanCategory category) => _cleanState.Get(category).CanView;
+    public bool CanAutoCleanCategory(CleanCategory category) => _cleanState.Get(category).CanAutoClean;
+    public bool CanViewCleanEstimate => CanViewCleanCategory(CleanCategory.AppCaches) && CanViewCleanCategory(CleanCategory.DevTools);
+    public bool CanAutoCleanSafeItems => CanAutoCleanCategory(CleanCategory.AppCaches) && CanAutoCleanCategory(CleanCategory.DevTools);
 
     internal void ActivateCleanScope(string scopeKey) => _cleanState.SetActiveScope(scopeKey);
     internal void InvalidateCleanScope() => _cleanState.InvalidateScope(Settings.SelectedDrive);
@@ -26,6 +29,17 @@ public sealed partial class PurgeStore
             _cleanState.PublishCurrent(category, complete: true, cleanable: IsCleanableCategory(category));
         else
             _cleanState.ClearCurrent(category);
+    }
+
+    private void SyncCleanStateFromPhases()
+    {
+        SyncCleanPhase(CleanCategory.AppCaches, CachePhase);
+        SyncCleanPhase(CleanCategory.DevTools, DevPhase);
+        SyncCleanPhase(CleanCategory.LargeFiles, LargePhase);
+        SyncCleanPhase(CleanCategory.OneDrive, OneDrivePhase);
+        SyncCleanPhase(CleanCategory.Uninstaller, UninstallPhase);
+        SyncCleanPhase(CleanCategory.Optimization, OptimizationPhase);
+        SyncCleanPhase(CleanCategory.EverythingElse, EverythingElsePhase);
     }
 
     partial void OnCachePhaseChanged(ScanPhase value) => SyncCleanPhase(CleanCategory.AppCaches, value);

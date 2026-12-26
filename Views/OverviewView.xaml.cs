@@ -83,10 +83,9 @@ public sealed partial class OverviewView : UserControl
     private void UpdateCleanup()
     {
         long safeBytes = Store.SafeBytes;
-        var cleanHome = Store.CleanHome;
-        bool scanned = cleanHome.CanView(CleanCategory.AppCaches) && cleanHome.CanView(CleanCategory.DevTools);
-        bool showEstimate = Store.SafeEstimateAvailable && Store.HasActiveDrives &&
-            (safeBytes > 0 || scanned);
+        bool canView = Store.CanViewCleanEstimate;
+        bool canAutoClean = Store.CanAutoCleanSafeItems;
+        bool showEstimate = Store.SafeEstimateAvailable && Store.HasActiveDrives && canView;
         bool emptyBin = Store.AutoEmptyRecycleBin;
         string size = ByteFormatter.Format(safeBytes);
         TxtEstimateLabel.Text = emptyBin
@@ -97,7 +96,7 @@ public sealed partial class OverviewView : UserControl
         TxtEmptyWarning.Text = Loc.T("L'estimation exclut les éléments déjà dans la Corbeille des disques sélectionnés, qui seront aussi supprimés définitivement.",
             "The estimate excludes existing Recycle Bin items on the selected drives, which will also be permanently deleted.");
         BtnCleanSafe.IsBusy = Store.IsCleaning;
-        BtnCleanSafe.IsEnabled = Store.HasAutomaticCleanupCandidates && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
+        BtnCleanSafe.IsEnabled = canAutoClean && Store.HasAutomaticCleanupCandidates && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
         BtnCleanSafe.Role = emptyBin && BtnCleanSafe.IsEnabled ? ButtonRole.Destructive : ButtonRole.Safe;
         if (Store.IsCleaning)
         {
@@ -167,11 +166,13 @@ public sealed partial class OverviewView : UserControl
             "Seuls les montants indiqués comptent pour le nettoyage en un clic. Les chemins communs ne sont comptés qu'une fois, dans une seule catégorie ; les autres éléments sont à examiner.",
             "Only the marked amounts count toward one-click cleanup. Shared paths are counted once in one category; other items are for review.");
 
-        TxtCachesSubtitle.Text = Store.CacheItems.Count == 0 || !Store.SafeEstimateAvailable
+        TxtCachesSubtitle.Text = !Store.CanViewCleanCategory(CleanCategory.AppCaches)
+            || Store.CacheItems.Count == 0 || !Store.SafeEstimateAvailable
             ? Store.CacheSubtitle : SafeEstimate(Store.CacheItems.Count, Store.SafeCacheBytes);
         ShowAmount(TxtCachesSize, TxtCachesPercent, Store.CacheBytes, CleanCategory.AppCaches);
 
-        TxtDevSubtitle.Text = Store.DevItems.Count == 0 || !Store.SafeEstimateAvailable
+        TxtDevSubtitle.Text = !Store.CanViewCleanCategory(CleanCategory.DevTools)
+            || Store.DevItems.Count == 0 || !Store.SafeEstimateAvailable
             ? Store.DevSubtitle : SafeEstimate(Store.DevItems.Count, Store.SafeDevBytes);
         ShowAmount(TxtDevSize, TxtDevPercent, Store.DevBytes, CleanCategory.DevTools);
 
@@ -197,7 +198,7 @@ public sealed partial class OverviewView : UserControl
 
         void ShowAmount(TextBlock size, TextBlock percent, long bytes, CleanCategory category)
         {
-            bool measured = Store.DiskTotal > 0 && (bytes > 0 || Store.GetCleanCategoryState(category).CanView);
+            bool measured = Store.DiskTotal > 0 && Store.GetCleanCategoryState(category).CanView;
             size.Text = measured ? ByteFormatter.Format(bytes) : "—";
             percent.Text = measured ? ByteFormatter.Percent(bytes, Store.DiskTotal) : "";
         }

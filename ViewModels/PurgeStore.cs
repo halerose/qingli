@@ -126,12 +126,15 @@ public sealed partial class PurgeStore : ObservableObject
         }
     }
     internal bool SafeEstimateAvailable => SafeEstimate.Available;
-    internal long SafeCacheBytes => SafeEstimate.CacheBytes;
-    internal long SafeDevBytes => SafeEstimate.DevBytes;
-    public long SafeBytes => SafeEstimate.TotalBytes;
-    public int SafeCount => CacheItems.Count(IsInAutomaticCleanupEstimate) + DevItems.Count(i => i.IsInAutomaticCleanup);
-    internal bool HasAutomaticCleanupCandidates => CacheItems.Any(i => AutomaticCleanupPolicy.Includes(i.Entry))
-        || DevItems.Any(i => i.IsInAutomaticCleanup);
+    internal long SafeCacheBytes => CanViewCleanCategory(CleanCategory.AppCaches) ? SafeEstimate.CacheBytes : 0;
+    internal long SafeDevBytes => CanViewCleanCategory(CleanCategory.DevTools) ? SafeEstimate.DevBytes : 0;
+    public long SafeBytes => SafeCacheBytes + SafeDevBytes;
+    public int SafeCount =>
+        (CanViewCleanCategory(CleanCategory.AppCaches) ? CacheItems.Count(IsInAutomaticCleanupEstimate) : 0)
+        + (CanViewCleanCategory(CleanCategory.DevTools) ? DevItems.Count(i => i.IsInAutomaticCleanup) : 0);
+    internal bool HasAutomaticCleanupCandidates => CanAutoCleanSafeItems
+        && (CacheItems.Any(i => AutomaticCleanupPolicy.Includes(i.Entry))
+            || DevItems.Any(i => i.IsInAutomaticCleanup));
 
     private bool IsInAutomaticCleanupEstimate(CacheItem item) => AutomaticCleanupPolicy.Includes(item.Entry)
         && (!AutomaticCleanupPolicy.IsEdge(item.Entry) || _estimatedEdgeActivity == EdgeActivity.Idle);
@@ -152,10 +155,15 @@ public sealed partial class PurgeStore : ObservableObject
         : LastScan == null ? Loc.T("Pas encore analysé", "Not scanned yet")
         : Loc.T("Analysé ", "Scanned ") + RelativeDate.Format(LastScan.Value);
 
+    private bool AllScanPhasesDone => CachePhase == ScanPhase.Done && DevPhase == ScanPhase.Done
+        && LargePhase == ScanPhase.Done && OneDrivePhase == ScanPhase.Done
+        && UninstallPhase == ScanPhase.Done && OptimizationPhase == ScanPhase.Done
+        && EverythingElsePhase == ScanPhase.Done;
+
     public bool IsCacheFresh(TimeSpan? maxAge = null)
     {
         var age = maxAge ?? TimeSpan.FromHours(24);
-        return LastScan.HasValue && (DateTime.Now - LastScan.Value) < age && HasActiveDrives;
+        return LastScan.HasValue && (DateTime.Now - LastScan.Value) < age && HasActiveDrives && AllScanPhasesDone;
     }
 
     public async Task ScanEverythingAsync(bool force = true)
@@ -219,11 +227,31 @@ public sealed partial class PurgeStore : ObservableObject
                     if (saveScanCache) SaveScanCache();
                 }
                 if (finalPhase == ScanPhase.Failed)
+                {
+                    ClearCategoryResults(category);
                     SetScanNotice(ScanNotice.Incomplete);
+                }
                 RefreshAllFilteredViews();
                 NotifyTotals();
                 NotifyScanState();
             });
+        }
+    }
+
+    private void ClearCategoryResults(CleanCategory category)
+    {
+        switch (category)
+        {
+            case CleanCategory.AppCaches: CacheItems.Clear(); break;
+            case CleanCategory.DevTools: DevItems.Clear(); break;
+            case CleanCategory.LargeFiles: LargeFileItems.Clear(); break;
+            case CleanCategory.OneDrive: OneDriveItems.Clear(); break;
+            case CleanCategory.Uninstaller:
+                InstalledApps.Clear();
+                OrphanLeftovers.Clear();
+                CliTools.Clear();
+                break;
+            case CleanCategory.EverythingElse: EverythingElseFolders.Clear(); break;
         }
     }
 

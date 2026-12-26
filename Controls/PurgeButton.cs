@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using PurgeWin.Theme;
+using Windows.UI;
 
 namespace PurgeWin.Controls;
 
@@ -130,8 +131,22 @@ public sealed class PurgeButton : Button
         CornerRadius = new CornerRadius(Height / 2);
     }
 
+#if PURGE_UX_TEST
+    internal void TestSetState(bool hover, bool pressed)
+    {
+        _hover = hover;
+        _pressed = pressed;
+        Refresh();
+    }
+#endif
+
     public void Refresh()
     {
+        if (ThemeBrushes.IsHighContrast)
+        {
+            RefreshHighContrast();
+            return;
+        }
         Opacity = IsBusy ? 0.95 : (IsEnabled || Role == ButtonRole.Safe ? 1.0 : 0.45);
         var state = _pressed ? "Pressed" : _hover ? "Hover" : "";
         string fill, label;
@@ -163,6 +178,44 @@ public sealed class PurgeButton : Button
         Foreground = fg;
         BorderBrush = border is null ? null : ThemeBrushes.Get(this, border);
         BorderThickness = new Thickness(border is null ? 0 : 1);
+        if (_busySpinner is not null) _busySpinner.Foreground = fg;
+        PropagateForeground(Content as DependencyObject, fg);
+    }
+
+    private void RefreshHighContrast()
+    {
+        var colors = ThemeBrushes.HighContrastColors();
+        bool filled = Role is ButtonRole.Primary or ButtonRole.Ink or ButtonRole.Destructive
+            || (Role == ButtonRole.Safe && IsEnabled);
+        Color background, foreground, border;
+        if (!IsEnabled)
+        {
+            (background, foreground, border) = (colors.Window, colors.GrayText, colors.GrayText);
+        }
+        else if (filled)
+        {
+            (background, foreground, border) = (_pressed, _hover) switch
+            {
+                (true, _) => (colors.WindowText, colors.Window, colors.WindowText),
+                (false, true) => (colors.HighlightText, colors.Highlight, colors.HighlightText),
+                _ => (colors.Highlight, colors.HighlightText, colors.HighlightText),
+            };
+        }
+        else
+        {
+            (background, foreground, border) = (_pressed, _hover) switch
+            {
+                (true, _) => (colors.WindowText, colors.Window, colors.WindowText),
+                (false, true) => (colors.Highlight, colors.HighlightText, colors.HighlightText),
+                _ => (colors.Window, colors.WindowText, colors.WindowText),
+            };
+        }
+        Opacity = IsBusy ? 0.95 : 1.0;
+        var fg = new SolidColorBrush(foreground);
+        Background = new SolidColorBrush(background);
+        Foreground = fg;
+        BorderBrush = new SolidColorBrush(border);
+        BorderThickness = new Thickness(1);
         if (_busySpinner is not null) _busySpinner.Foreground = fg;
         PropagateForeground(Content as DependencyObject, fg);
     }

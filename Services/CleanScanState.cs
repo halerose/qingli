@@ -10,7 +10,7 @@ public readonly record struct CleanCategoryState(
     string ScopeKey, CleanCategory Category, long ScanVersion, CleanAvailability Availability)
 {
     public bool CanView => Availability is CleanAvailability.ViewOnly or CleanAvailability.Cleanable;
-    public bool CanClean => Availability == CleanAvailability.Cleanable;
+    public bool CanAutoClean => Availability == CleanAvailability.Cleanable;
 }
 
 public sealed class CleanHomeState
@@ -29,7 +29,7 @@ public sealed class CleanHomeState
     public IReadOnlyDictionary<CleanCategory, CleanCategoryState> Categories => _categories;
     public CleanCategoryState this[CleanCategory category] => _categories[category];
     public bool CanView(CleanCategory category) => _categories.TryGetValue(category, out var state) && state.CanView;
-    public bool CanClean(CleanCategory category) => _categories.TryGetValue(category, out var state) && state.CanClean;
+    public bool CanAutoClean(CleanCategory category) => _categories.TryGetValue(category, out var state) && state.CanAutoClean;
 }
 
 public sealed class CleanStateLedger
@@ -53,6 +53,7 @@ public sealed class CleanStateLedger
 
     private readonly Dictionary<(string Scope, CleanCategory Category), Slot> _slots = new(ScopeCategoryComparer.Instance);
     private string _activeScope = "";
+    private long _nextVersion;
 
     public string ActiveScope => _activeScope;
 
@@ -64,7 +65,7 @@ public sealed class CleanStateLedger
     {
         var scope = NormalizeScope(scopeKey);
         var slot = GetSlot(scope, category);
-        slot.CurrentVersion++;
+        slot.CurrentVersion = ++_nextVersion;
         slot.PublishedVersion = null;
         slot.Complete = false;
         slot.Cleanable = false;
