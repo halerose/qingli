@@ -1401,7 +1401,7 @@ internal static class PermanentDeleterTests
         };
         var scope = new PathScope([sandbox.Root]);
         var operationCalls = 0;
-        const string unavailablePhrase = "回收站不可用/容量不足，已拒绝以免静默永久删除";
+        const string unavailablePhrase = "Recycle Bin unavailable or capacity insufficient";
 #if PURGE_CONSOLE_TEST
         CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
         CarefulRecycleAdapter.TestRecycleOperation = _ =>

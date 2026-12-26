@@ -19,6 +19,7 @@ public static class ThemeBrushes
         ["TextPrimary"] = (0x2E2D2B, 0xECEAE6),
         ["TextSecondary"] = (0x64625E, 0xA6A39D),
         ["TextTertiary"] = (0x85827C, 0x807D78),
+        ["SegmentDisabledForeground"] = (0x55524E, 0xE6E3DD),
         ["SurfaceBase"] = (0xF6F5F3, 0x171615),
         ["SurfacePrimary"] = (0xF6F5F3, 0x171615),
         ["SurfaceCard"] = (0xFFFFFF, 0x1E1D1C),
@@ -47,6 +48,10 @@ public static class ThemeBrushes
         ["OnActionSafe"] = (0x182116, 0x182116),
         ["ActionSafeDisabled"] = (0x404B52, 0x505050),
         ["OnActionSafeDisabled"] = (0xC6CED3, 0xD5D5D5),
+        ["ActionWarning"] = (0x9A5B00, 0xF2B84B),
+        ["ActionWarningHover"] = (0x8A5100, 0xF7C667),
+        ["ActionWarningPressed"] = (0x7A4700, 0xDFA53A),
+        ["OnActionWarning"] = (0xFFFFFF, 0x171615),
         ["ActionDestructive"] = (0xD1312A, 0xD9372D),
         ["ActionDestructiveHover"] = (0xBC2B25, 0xE2453B),
         ["ActionDestructivePressed"] = (0xA92620, 0xC4302A),
@@ -231,9 +236,10 @@ public static class ThemeBrushes
         "ActionPrimary" or "ActionPrimaryHover" or "ActionPrimaryPressed"
             or "ActionInk" or "ActionInkHover" or "ActionInkPressed"
             or "ActionSafe" or "ActionSafeHover" or "ActionSafePressed"
+            or "ActionWarning" or "ActionWarningHover" or "ActionWarningPressed"
             or "ActionDestructive" or "ActionDestructiveHover" or "ActionDestructivePressed"
             or "AccentCelebrate" => colors.Highlight,
-        "OnActionPrimary" or "OnActionInk" or "OnActionSafe" => colors.HighlightText,
+        "OnActionPrimary" or "OnActionInk" or "OnActionSafe" or "OnActionWarning" => colors.HighlightText,
         "OnActionSafeDisabled" => colors.GrayText,
         _ => colors.WindowText,
     };

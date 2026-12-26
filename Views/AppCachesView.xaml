@@ -143,8 +143,9 @@
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
 
-              <CheckBox x:Name="RowCheckBox" Grid.Column="0" x:Load="{x:Bind CanSelect}"
+              <CheckBox x:Name="RowCheckBox" Grid.Column="0" x:Load="{x:Bind CanShowCheckBox}"
                         IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
+                        IsEnabled="{x:Bind CanSelect, Mode=OneWay}"
                         AutomationProperties.Name="{x:Bind SelectLabel, Mode=OneWay}"
                         MinWidth="0" VerticalAlignment="Center" Margin="0,0,4,0"/>
 
@@ -192,6 +193,11 @@
                 <TextBlock x:Name="TxtExplanation" x:Load="{x:Bind ShowStandardExplanation}"
                            Text="{x:Bind Explanation, Mode=OneWay}" Style="{StaticResource CalloutText}"
                            Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap" TextTrimming="None"/>
+
+                <TextBlock x:Name="TxtPermanentHint" Text="{x:Bind PermanentHintText, Mode=OneWay}"
+                           Visibility="{x:Bind PermanentHintVisibility, Mode=OneWay}"
+                           Style="{StaticResource CalloutText}" Foreground="{ThemeResource StatusCheckText}"
+                           TextWrapping="Wrap" TextTrimming="None"/>
 
                 <Border x:Name="ManualGuidance" x:Load="{x:Bind IsManual}"
                         CornerRadius="{StaticResource RadiusMd}" Background="{ThemeResource FillSecondary}"

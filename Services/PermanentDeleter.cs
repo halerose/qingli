@@ -760,6 +760,87 @@ public static class PermanentDeleter
         return run.Run();
     }
 
+    /// <summary>
+    /// Executes an approved Safe-mode batch target by target. Every target
+    /// whose compiled rule requires an idle Microsoft Edge re-queries the live
+    /// Edge state immediately before consuming its single-use plan; Running or
+    /// Unknown rejects that target with an explicit skip reason and touches no
+    /// file for it.
+    /// </summary>
+    public static CleanOutcome ExecuteBatch(
+        IReadOnlyList<PermanentApprovedTarget> approved,
+        CleanProgress run,
+        CancellationToken token,
+        Func<EdgeIdleState>? edgeIdleProbe = null)
+    {
+        if (approved.Count == 0)
+            return new CleanOutcome(0, 0, [], [], Action: CleanAction.PermanentDelete);
+        edgeIdleProbe ??= () => EdgeIdleState.Unknown;
+        int totalLeaves = approved.Sum(target => target.Target.Inventory.Leaves.Length);
+        bool perLeaf = totalLeaves > 0;
+        int total = perLeaf ? totalLeaves : approved.Count;
+        run.BeginDeleting(total, approved[0].Target.DisplayTitle);
+        var outcomes = new List<CleanOutcome>(approved.Count);
+        bool cancelled = token.IsCancellationRequested;
+        foreach (var target in approved)
+        {
+            if (token.IsCancellationRequested)
+            {
+                cancelled = true;
+                break;
+            }
+            run.SetDeletingTitle(target.Target.DisplayTitle);
+            bool requiresEdgeIdle = target.Target.Rule.RequiresEdgeIdle;
+            var liveEdge = target.State.EdgeIdleState;
+            if (requiresEdgeIdle)
+            {
+                try { liveEdge = edgeIdleProbe(); }
+                catch { liveEdge = EdgeIdleState.Unknown; }
+                if (liveEdge != EdgeIdleState.Idle)
+                {
+                    var reason = liveEdge == EdgeIdleState.Running
+                        ? PermanentSkipReason.EdgeRunning : PermanentSkipReason.EdgeUnknown;
+                    outcomes.Add(PermanentCleanPlanner.SkippedOutcome(target.Target, reason));
+                    if (perLeaf) run.AdvanceDeleting(target.Target.Inventory.Leaves.Length);
+                    else run.AdvanceDeleting();
+                    continue;
+                }
+            }
+            var deleteOptions = new PermanentDeleteOptions
+            {
+                Timeout = TimeSpan.FromMinutes(2),
+                Progress = perLeaf
+                    ? deleteEvent =>
+                    {
+                        if (deleteEvent.Kind == PermanentDeleteEventKind.Leaf) run.AdvanceDeleting();
+                    }
+                    : null,
+            };
+            PermanentDeleteOutcome permanent;
+            try
+            {
+                var state = requiresEdgeIdle ? target.State with { EdgeIdleState = liveEdge } : target.State;
+                permanent = Execute(target.Plan, target.Target.Inventory, state, deleteOptions, token);
+            }
+            finally
+            {
+                if (!perLeaf) run.AdvanceDeleting();
+            }
+            var itemOutcome = PermanentCleanPlanner.ToCleanOutcome(target.Target, permanent);
+            outcomes.Add(itemOutcome);
+            cancelled |= permanent.Cancelled;
+            if (permanent.AuthorizationRejected)
+            {
+                cancelled = true;
+                break;
+            }
+        }
+        var combined = PermanentCleanPlanner.CombineOutcomes(outcomes, cancelled);
+        if (outcomes.Count < approved.Count && outcomes.Any(outcome => outcome.DeletedCount > 0))
+            combined = combined with { MayBePartial = true };
+        return combined;
+    }
+
     private static bool IsInteractiveOrigin(CleanupOrigin origin) => origin is
         CleanupOrigin.InteractiveCleanHome or CleanupOrigin.InteractiveAppCaches or
         CleanupOrigin.InteractiveDevTools;

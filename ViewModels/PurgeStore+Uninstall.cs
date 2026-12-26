@@ -148,7 +148,7 @@ public sealed partial class PurgeStore
                         CleaningLabel = Loc.T(
                             "Nettoyage automatique des caches et données résiduelles…",
                             "Automatically cleaning caches and leftover data…");
-                        var cleaned = await FileDeleter.ExecutePlanAsync(new(targets, [], false), scope,
+                        var cleaned = await FileDeleter.ExecutePlanAsync(new(targets, [], false, CarefulRecycle: true), scope,
                             new CleanProgress(targets.Count), token: context.Token);
                         cancelled = cleaned.Cancelled;
                         cleanedBytes = cleaned.FreedBytes;

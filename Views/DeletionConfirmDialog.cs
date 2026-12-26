@@ -1,5 +1,6 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Models;
 using PurgeWin.Services;
@@ -17,12 +18,64 @@ public static class DeletionConfirmDialog
     internal static Func<ContentDialog, Task<ContentDialogResult>>? TestShow { get; set; }
     internal static Func<RunningAppDetector.Snapshot, Task<bool>>? TestClose { get; set; }
 #endif
+    private static readonly object DialogGateLock = new();
+    private static readonly HashSet<XamlRoot> ActiveDialogs = new(ReferenceEqualityComparer.Instance);
+
+    private static bool TryEnterDialog(XamlRoot? xamlRoot, out Action exit)
+    {
+        exit = static () => { };
+        if (xamlRoot is null) return false;
+        lock (DialogGateLock)
+        {
+            if (!ActiveDialogs.Add(xamlRoot)) return false;
+        }
+        exit = () => { lock (DialogGateLock) ActiveDialogs.Remove(xamlRoot); };
+        return true;
+    }
+
+    internal static async Task ShowApprovalRejectedAsync(XamlRoot? xamlRoot)
+    {
+        if (xamlRoot is null || !TryEnterDialog(xamlRoot, out var exitDialog)) return;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = xamlRoot,
+                RequestedTheme = ThemeBrushes.IsDarkTheme() ? ElementTheme.Dark : ElementTheme.Light,
+                Title = Loc.T("Nettoyage annulé", "Cleanup cancelled", "清理已取消"),
+                Content = Loc.T(
+                    "Les conditions de nettoyage ont changé. Aucun fichier n’a été supprimé. Vérifiez la sélection et réessayez.",
+                    "Cleanup conditions changed. No files were deleted. Review your selection and try again.",
+                    "清理条件已变化，未删除任何文件。请检查所选项目后重试。"),
+                CloseButtonText = "OK",
+            };
+#if PURGE_UX_TEST
+            if (TestShow is { } show) { await show(dialog); return; }
+#endif
+            await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            App.LogCrash("Cleanup approval dialog", ex);
+        }
+        finally { exitDialog(); }
+    }
+
     public sealed record Candidate(string Title, string Subtitle, long Bytes, SafetyLevel Level, string? CacheKey = null);
 
     public static Task<bool> ConfirmAsync(XamlRoot? xamlRoot, IReadOnlyList<Candidate> candidates, Func<bool>? stillValid = null) =>
         ConfirmAsync(xamlRoot, candidates, stillValid, temporaryReview: null);
 
     internal static async Task<bool> ConfirmAsync(XamlRoot? xamlRoot, IReadOnlyList<Candidate> candidates, Func<bool>? stillValid,
+        Func<CancellationToken, Task<FileDeleter.TemporaryCleanupPlan?>>? temporaryReview)
+    {
+        if (xamlRoot is null || candidates.Count == 0) return false;
+        if (!TryEnterDialog(xamlRoot, out var exitDialog)) return false;
+        try { return await ConfirmAsyncCore(xamlRoot, candidates, stillValid, temporaryReview); }
+        finally { exitDialog(); }
+    }
+
+    private static async Task<bool> ConfirmAsyncCore(XamlRoot? xamlRoot, IReadOnlyList<Candidate> candidates, Func<bool>? stillValid,
         Func<CancellationToken, Task<FileDeleter.TemporaryCleanupPlan?>>? temporaryReview)
     {
         if (xamlRoot is null || candidates.Count == 0) return false;
@@ -226,6 +279,13 @@ public static class DeletionConfirmDialog
 #endif
                 await dlg.ShowAsync();
         }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Another window-level dialog already occupies this XamlRoot.
+            // Never bypass confirmation: treat the conflict as cancelled.
+            App.LogCrash("Deletion confirmation", ex);
+            return false;
+        }
         finally
         {
             showing = false;
@@ -251,6 +311,365 @@ public static class DeletionConfirmDialog
 #endif
         }
         return true;
+    }
+
+    internal static async Task<bool> ConfirmPermanentAsync(
+        XamlRoot? xamlRoot, PermanentCleanPreparation? preparation, Func<bool>? stillValid = null)
+    {
+        if (xamlRoot is null || preparation is null || !preparation.HasTargets) return false;
+        if (!TryEnterDialog(xamlRoot, out var exitDialog)) return false;
+        try { return await ConfirmPermanentCoreAsync(xamlRoot, preparation, stillValid); }
+        finally { exitDialog(); }
+    }
+
+    private static async Task<bool> ConfirmPermanentCoreAsync(
+        XamlRoot xamlRoot, PermanentCleanPreparation preparation, Func<bool>? stillValid)
+    {
+        var store = PurgeWin.ViewModels.PurgeStore.Shared;
+        var resources = Application.Current.Resources;
+        var expectedModeRevision = store.ModeRevision;
+        var expectedCategoryVersion = PermanentPolicy.CategoryVersion;
+        var expectedContext = store.CurrentScanContext;
+        var expectedScopeRevision = store.ScopeRevision;
+        if (store.Mode != CleanupMode.Safe || preparation.ModeRevision != expectedModeRevision
+            || preparation.CategoryVersion != expectedCategoryVersion)
+            return false;
+
+        var rootPanel = new StackPanel { Spacing = 12, MaxWidth = 520 };
+
+        var warningStack = new StackPanel { Spacing = 4 };
+        warningStack.Children.Add(new TextBlock
+        {
+            Text = Loc.T(
+                "⚠ Suppression définitive irréversible",
+                "⚠ Irreversible permanent deletion",
+                "⚠ 不可逆永久删除"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeBrushes.Get("StatusCheckText"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        warningStack.Children.Add(new TextBlock
+        {
+            Text = Loc.T(
+                "Ces caches seront supprimés définitivement, sans passer par la Corbeille Windows ; cette action est irréversible après confirmation.",
+                "These caches will be permanently deleted directly, bypassing the Windows Recycle Bin; they cannot be recovered after confirmation.",
+                "这些缓存将被直接永久删除，不会进入 Windows 回收站，确认后无法恢复"),
+            FontSize = 12,
+            Foreground = ThemeBrushes.Get("StatusCheckText"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        rootPanel.Children.Add(new Border
+        {
+            Name = "PermanentWarningStrip",
+            Background = ThemeBrushes.Get("StatusCheckFill"),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 8, 12, 8),
+            Child = warningStack,
+        });
+
+        rootPanel.Children.Add(new TextBlock
+        {
+            Text = Loc.T(
+                $"Éléments sur liste blanche à supprimer définitivement ({preparation.Targets.Count} · {ByteFormatter.Format(preparation.LogicalBytes)})",
+                $"Allowlisted items to permanently delete ({preparation.Targets.Count} · {ByteFormatter.Format(preparation.LogicalBytes)})",
+                $"将被永久删除的白名单项目（{preparation.Targets.Count} · {ByteFormatter.Format(preparation.LogicalBytes)}）"),
+            Style = (Style)resources["CalloutText"],
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        var targetItems = new List<UIElement>(preparation.Targets.Count);
+        foreach (var target in preparation.Targets.OrderByDescending(target => target.LogicalBytes))
+        {
+            var grid = new Grid { ColumnSpacing = 10 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var left = new StackPanel { Spacing = 2 };
+            left.Children.Add(new TextBlock
+            {
+                Text = target.DisplayTitle,
+                Style = (Style)resources["RowTitleText"],
+                TextWrapping = TextWrapping.Wrap,
+            });
+            left.Children.Add(new TextBlock
+            {
+                Text = target.TargetPath,
+                Style = (Style)resources["MetadataText"],
+                Foreground = ThemeBrushes.Get("TextTertiary"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+            var right = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            right.Children.Add(new TextBlock
+            {
+                Text = ByteFormatter.Format(target.LogicalBytes),
+                Style = (Style)resources["NumbersText"],
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Foreground = ThemeBrushes.Get("TextSecondary"),
+            });
+            right.Children.Add(new TextBlock
+            {
+                Text = Loc.T($"{target.FileCount} fichier(s)", $"{target.FileCount} file(s)", $"{target.FileCount} 个文件"),
+                Style = (Style)resources["MetadataText"],
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Foreground = ThemeBrushes.Get("TextTertiary"),
+            });
+            Grid.SetColumn(right, 1);
+            grid.Children.Add(left);
+            grid.Children.Add(right);
+            targetItems.Add(new Border
+            {
+                Style = (Style)resources["Card"],
+                Padding = new Thickness(12, 8, 12, 8),
+                Child = grid,
+            });
+        }
+        rootPanel.Children.Add(CreateReviewList("PermanentTargetList",
+            Loc.T("Éléments à supprimer définitivement", "Items to permanently delete", "将永久删除的项目"),
+            targetItems, 240));
+
+        if (preparation.Denied.Count > 0)
+        {
+            rootPanel.Children.Add(new TextBlock
+            {
+                Text = Loc.T(
+                    $"Écartés automatiquement ({preparation.Denied.Count})",
+                    $"Skipped by policy ({preparation.Denied.Count})",
+                    $"被策略自动跳过（{preparation.Denied.Count}）"),
+                Style = (Style)resources["CalloutText"],
+                TextWrapping = TextWrapping.Wrap,
+            });
+            var deniedItems = new List<UIElement>(preparation.Denied.Count);
+            foreach (var denied in preparation.Denied)
+            {
+                var panel = new StackPanel { Spacing = 1 };
+                panel.Children.Add(new TextBlock
+                {
+                    Text = denied.Title,
+                    Style = (Style)resources["MetadataText"],
+                    TextWrapping = TextWrapping.Wrap,
+                });
+                if (!string.IsNullOrWhiteSpace(denied.Path))
+                    panel.Children.Add(new TextBlock
+                    {
+                        Text = denied.Path,
+                        Style = (Style)resources["MetadataText"],
+                        Foreground = ThemeBrushes.Get("TextTertiary"),
+                        TextWrapping = TextWrapping.Wrap,
+                    });
+                panel.Children.Add(new TextBlock
+                {
+                    Text = denied.ReasonText,
+                    Style = (Style)resources["MetadataText"],
+                    Foreground = ThemeBrushes.Get("StatusCheckText"),
+                    TextWrapping = TextWrapping.Wrap,
+                });
+                deniedItems.Add(new Border
+                {
+                    Background = ThemeBrushes.Get("FillSecondary"),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(10, 6, 10, 6),
+                    Child = panel,
+                });
+            }
+            rootPanel.Children.Add(CreateReviewList("PermanentDeniedList",
+                Loc.T("Éléments écartés automatiquement", "Items skipped by policy", "自动跳过的项目"),
+                deniedItems, 150));
+        }
+
+        var dlg = new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            RequestedTheme = ThemeBrushes.IsDarkTheme() ? ElementTheme.Dark : ElementTheme.Light,
+            Title = Loc.T(
+                $"Supprimer définitivement {preparation.Targets.Count} élément(s) ({ByteFormatter.Format(preparation.LogicalBytes)}) ?",
+                $"Permanently delete {preparation.Targets.Count} item(s) ({ByteFormatter.Format(preparation.LogicalBytes)})?",
+                $"永久删除 {preparation.Targets.Count} 项缓存（{ByteFormatter.Format(preparation.LogicalBytes)}）？"),
+            Content = new ScrollViewer
+            {
+                Content = rootPanel,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = Math.Max(120, xamlRoot.Size.Height - 200),
+            },
+            PrimaryButtonText = Loc.T("Supprimer définitivement", "Permanently delete", "永久删除"),
+            CloseButtonText = Loc.T("Annuler", "Cancel", "取消"),
+            DefaultButton = ContentDialogButton.Close,
+            IsPrimaryButtonEnabled = preparation.HasTargets,
+        };
+        if (!new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
+            dlg.Style = (Style)resources["PurgeDialogStyle"];
+
+        bool modeInvalidated = false;
+        bool showing = false;
+        void OnModeSwitched(object? sender, EventArgs e)
+        {
+            modeInvalidated = true;
+            if (!showing) return;
+            try
+            {
+                if (dlg.DispatcherQueue is { } queue && !queue.HasThreadAccess) queue.TryEnqueue(dlg.Hide);
+                else dlg.Hide();
+            }
+            catch { }
+        }
+
+        bool StillValid() => !modeInvalidated
+            && store.Mode == CleanupMode.Safe
+            && store.ModeRevision == expectedModeRevision
+            && PermanentPolicy.CategoryVersion == expectedCategoryVersion
+            && store.ScopeRevision == expectedScopeRevision
+            && ReferenceEquals(store.CurrentScanContext, expectedContext)
+            && (stillValid is null || stillValid());
+
+        store.ModeSwitched += OnModeSwitched;
+        ContentDialogResult result;
+        try
+        {
+            showing = true;
+            result =
+#if PURGE_UX_TEST
+                TestShow is { } show ? await show(dlg) :
+#endif
+                await dlg.ShowAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Another window-level dialog already occupies this XamlRoot.
+            // Never bypass confirmation: treat the conflict as cancelled.
+            App.LogCrash("Permanent deletion confirmation", ex);
+            return false;
+        }
+        finally
+        {
+            showing = false;
+            store.ModeSwitched -= OnModeSwitched;
+        }
+        return result == ContentDialogResult.Primary && dlg.IsPrimaryButtonEnabled && StillValid();
+    }
+
+    private static ListView CreateReviewList(string name, string automationName, List<UIElement> items, double maxHeight)
+    {
+        var itemStyle = new Style(typeof(ListViewItem));
+        itemStyle.Setters.Add(new Setter { Property = Control.HorizontalContentAlignmentProperty, Value = HorizontalAlignment.Stretch });
+        itemStyle.Setters.Add(new Setter { Property = Control.PaddingProperty, Value = new Thickness(0) });
+        itemStyle.Setters.Add(new Setter { Property = FrameworkElement.MinHeightProperty, Value = 0 });
+        itemStyle.Setters.Add(new Setter { Property = FrameworkElement.MarginProperty, Value = new Thickness(0, 0, 0, 6) });
+        var list = new ListView
+        {
+            Name = name,
+            ItemsSource = items,
+            SelectionMode = ListViewSelectionMode.None,
+            IsItemClickEnabled = false,
+            IsTabStop = true,
+            MaxHeight = maxHeight,
+            Padding = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemContainerStyle = itemStyle,
+        };
+        ScrollViewer.SetVerticalScrollBarVisibility(list, ScrollBarVisibility.Auto);
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        AutomationProperties.SetName(list, automationName);
+        return list;
+    }
+
+    /// <summary>
+    /// Explains why a Safe-mode selection produced zero executable permanent
+    /// targets instead of silently returning after the background review.
+    /// </summary>
+    internal static async Task ShowNoPermanentTargetsAsync(
+        XamlRoot? xamlRoot, PermanentCleanPreparation? preparation)
+    {
+        if (xamlRoot is null || preparation is null || preparation.HasTargets || preparation.Denied.Count == 0) return;
+        if (!TryEnterDialog(xamlRoot, out var exitDialog)) return;
+        try { await ShowNoPermanentTargetsCoreAsync(xamlRoot, preparation); }
+        finally { exitDialog(); }
+    }
+
+    private static async Task ShowNoPermanentTargetsCoreAsync(
+        XamlRoot xamlRoot, PermanentCleanPreparation preparation)
+    {
+        var resources = Application.Current.Resources;
+        var rootPanel = new StackPanel { Spacing = 10, MaxWidth = 520 };
+        rootPanel.Children.Add(new TextBlock
+        {
+            Text = Loc.T(
+                "Aucun élément sélectionné ne peut être supprimé définitivement selon la politique de sécurité. Voici pourquoi :",
+                "None of the selected items can be permanently deleted under the safety policy. Reasons:",
+                "所选项目均无法按安全策略永久删除，原因如下："),
+            Style = (Style)resources["CalloutText"],
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var items = new List<UIElement>(preparation.Denied.Count);
+        foreach (var denied in preparation.Denied)
+        {
+            var panel = new StackPanel { Spacing = 1 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = denied.Title,
+                Style = (Style)resources["MetadataText"],
+                TextWrapping = TextWrapping.Wrap,
+            });
+            if (!string.IsNullOrWhiteSpace(denied.Path))
+                panel.Children.Add(new TextBlock
+                {
+                    Text = denied.Path,
+                    Style = (Style)resources["MetadataText"],
+                    Foreground = ThemeBrushes.Get("TextTertiary"),
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            panel.Children.Add(new TextBlock
+            {
+                Text = denied.ReasonText,
+                Style = (Style)resources["MetadataText"],
+                Foreground = ThemeBrushes.Get("StatusCheckText"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+            items.Add(new Border
+            {
+                Background = ThemeBrushes.Get("FillSecondary"),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 6, 10, 6),
+                Child = panel,
+            });
+        }
+        rootPanel.Children.Add(CreateReviewList("PermanentDeniedList",
+            Loc.T("Éléments non supprimables et raisons", "Items that cannot be deleted and why", "无法删除的项目及原因"),
+            items, 240));
+        var dlg = new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            RequestedTheme = ThemeBrushes.IsDarkTheme() ? ElementTheme.Dark : ElementTheme.Light,
+            Title = Loc.T(
+                "Aucun élément supprimable définitivement",
+                "No item can be permanently deleted",
+                "没有可永久删除的项目"),
+            Content = new ScrollViewer
+            {
+                Content = rootPanel,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = Math.Max(120, xamlRoot.Size.Height - 200),
+            },
+            CloseButtonText = "OK",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (!new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
+            dlg.Style = (Style)resources["PurgeDialogStyle"];
+#if PURGE_UX_TEST
+        if (TestShow is { } show)
+        {
+            try { await show(dlg); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                App.LogCrash("No permanent targets dialog", ex);
+            }
+            return;
+        }
+#endif
+        try { await dlg.ShowAsync(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Another window-level dialog already occupies this XamlRoot.
+            App.LogCrash("No permanent targets dialog", ex);
+        }
     }
 
     private static string CheckingTemporaryText() =>

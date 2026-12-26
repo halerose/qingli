@@ -34,11 +34,34 @@ public sealed partial class DevItem : ObservableObject, IDevGroupedItem
     public GitWorktreeState GitState { get; init; } = GitWorktreeState.Clean;
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
+    [ObservableProperty] public partial PermanentSkipReason PermanentRestriction { get; set; }
+
+    partial void OnIsSelectedChanged(bool value)
+    {
+        if (value && PermanentRestriction != PermanentSkipReason.None) IsSelected = false;
+    }
+
+    partial void OnPermanentRestrictionChanged(PermanentSkipReason value)
+    {
+        if (value != PermanentSkipReason.None && IsSelected) IsSelected = false;
+        OnPropertyChanged(nameof(CanSelect));
+        OnPropertyChanged(nameof(IsProtected));
+        OnPropertyChanged(nameof(IsSafeBadge));
+        OnPropertyChanged(nameof(IsCheckBadge));
+        OnPropertyChanged(nameof(PermanentHintText));
+        OnPropertyChanged(nameof(PermanentHintVisibility));
+        OnPropertyChanged(nameof(SelectLabel));
+    }
 
     public bool IsSafe => Level == SafetyLevel.Safe;
     internal bool IsInAutomaticCleanup => IsSafe && Section == DevSectionKind.GlobalCache;
-    public bool CanSelect => Section != DevSectionKind.OrphanWorktree || GitState == GitWorktreeState.Clean;
-    public bool IsProtected => !CanSelect;
+    private bool IsSelectableBase => Section != DevSectionKind.OrphanWorktree || GitState == GitWorktreeState.Clean;
+    public bool CanSelect => IsSelectableBase && PermanentRestriction == PermanentSkipReason.None;
+    public bool IsProtected => !IsSelectableBase;
+    public string PermanentHintText => PermanentRestriction == PermanentSkipReason.None
+        ? "" : PermanentCleanPlanner.Describe(PermanentRestriction);
+    public Visibility PermanentHintVisibility => PermanentRestriction == PermanentSkipReason.None
+        ? Visibility.Collapsed : Visibility.Visible;
     public bool IsSafeBadge => !IsProtected && IsSafe;
     public bool IsCheckBadge => !IsProtected && !IsSafe;
     public string SizeText => ByteFormatter.Format(Bytes);
@@ -81,6 +104,12 @@ public sealed partial class DevItem : ObservableObject, IDevGroupedItem
         OnPropertyChanged(nameof(RevealHint));
         OnPropertyChanged(nameof(ExcludeHint));
         OnPropertyChanged(nameof(SelectLabel));
+        OnPropertyChanged(nameof(CanSelect));
+        OnPropertyChanged(nameof(IsProtected));
+        OnPropertyChanged(nameof(IsSafeBadge));
+        OnPropertyChanged(nameof(IsCheckBadge));
+        OnPropertyChanged(nameof(PermanentHintText));
+        OnPropertyChanged(nameof(PermanentHintVisibility));
         OnPropertyChanged(nameof(SizeText));
     }
 }

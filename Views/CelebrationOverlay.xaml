@@ -18,6 +18,11 @@
           <TextBlock x:Name="TxtDisposition" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
           <TextBlock x:Name="TxtVolumeSpace" Style="{StaticResource MetadataText}"
                      Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap" Visibility="Collapsed"/>
+          <StackPanel x:Name="RecoveryPanel" Spacing="8" Visibility="Collapsed">
+            <TextBlock x:Name="TxtRecoveryHint" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
+            <c:PurgeButton x:Name="BtnEmptyRecycleBin" Role="Destructive" Size="Regular"
+                           HorizontalAlignment="Left" Click="BtnEmptyRecycleBin_Click"/>
+          </StackPanel>
           <TextBlock x:Name="TxtRetained" Style="{StaticResource CalloutText}" TextWrapping="Wrap" Visibility="Collapsed"/>
           <TextBlock x:Name="TxtFailureSummary" Style="{StaticResource CalloutText}"
                      Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap" Visibility="Collapsed"/>

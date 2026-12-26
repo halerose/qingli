@@ -6,8 +6,13 @@ using PurgeWin.Services;
 
 internal sealed class UpdateScenarios
 {
+    public UpdateScenarios(string? folder = null)
+    {
+        Folder = folder ?? Path.Combine(AppContext.BaseDirectory, "fixtures", Guid.NewGuid().ToString("N"));
+    }
+
     public readonly byte[] Payload = Enumerable.Range(0, 131072).Select(i => (byte)(i % 251)).ToArray();
-    public string Folder { get; } = Path.Combine(AppContext.BaseDirectory, "fixtures", Guid.NewGuid().ToString("N"));
+    public string Folder { get; }
     public string Digest => Convert.ToHexString(SHA256.HashData(Payload));
     public int Downloads;
     public int Launches;

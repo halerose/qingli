@@ -34,9 +34,11 @@ public sealed partial class PurgeStore
         }
     }
 
-    public Task<CleanOutcome?> CleanSelectedAsync() => RunCleanAsync(
-        CacheItems.Where(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry)).ToList(), [], "manual",
-        origin: CleanupOrigin.InteractiveAppCaches);
+    public Task<CleanOutcome?> CleanSelectedAsync() => Mode == CleanupMode.Safe
+        ? Task.FromResult<CleanOutcome?>(null)
+        : RunCleanAsync(
+            CacheItems.Where(i => i.IsSelected && i.CanSelect).ToList(), [], "manual",
+            origin: CleanupOrigin.InteractiveAppCaches);
 
     internal async Task<FileDeleter.TemporaryCleanupPlan?> PreviewTemporaryAsync(CacheItem item, ScanContext context,
         CancellationToken token)
@@ -53,7 +55,8 @@ public sealed partial class PurgeStore
 
     internal Task<CleanOutcome?> CleanSelectedAsync(FileDeleter.TemporaryCleanupPlan temporary, ScanContext context)
     {
-        var selected = CacheItems.Where(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry)).ToList();
+        if (Mode == CleanupMode.Safe) return Task.FromResult<CleanOutcome?>(null);
+        var selected = CacheItems.Where(i => i.IsSelected && i.CanSelect).ToList();
         if (!ReferenceEquals(CurrentScanContext, context) || context.Token.IsCancellationRequested ||
             !selected.Contains(temporary.Item)) return Task.FromResult<CleanOutcome?>(null);
         return RunCleanAsync(selected, [], "manual", temporary: temporary,
@@ -62,6 +65,7 @@ public sealed partial class PurgeStore
 
     public Task<CleanOutcome?> CleanSafeItemsAsync()
     {
+        if (Mode == CleanupMode.Safe) return Task.FromResult<CleanOutcome?>(null);
         if (!CanAutoCleanSafeItems) return Task.FromResult<CleanOutcome?>(null);
         var caches = CacheItems.Where(i => AutomaticCleanupPolicy.Includes(i.Entry)).ToList();
         var paths = DevItems.Where(i => i.IsInAutomaticCleanup)
@@ -83,6 +87,7 @@ public sealed partial class PurgeStore
 
     public Task<CleanOutcome?> CleanSelectedDevAsync()
     {
+        if (Mode == CleanupMode.Safe) return Task.FromResult<CleanOutcome?>(null);
         var selected = SelectedDevItems.ToList();
         var worktrees = selected.Where(i => i.Section == DevSectionKind.OrphanWorktree)
             .SelectMany(i => i.Paths).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -142,11 +147,10 @@ public sealed partial class PurgeStore
             NotifyScope();
             try
             {
-                // Tray, onboarding and scheduled cleanups are recycle-only: they
-                // go through the fail-closed CarefulRecycleAdapter, never a Shell
-                // move that could fall back to permanent deletion.
+                // Every recycle cleanup route goes through the fail-closed
+                // CarefulRecycleAdapter; there is no SHFileOperation fallback.
                 var plan = await FileDeleter.PlanAsync(caches, paths, scope, context.Token,
-                    automatic: trigger == "safe" || recycleOnly, temporary: temporary, carefulRecycle: recycleOnly);
+                    automatic: trigger == "safe" || recycleOnly, temporary: temporary, carefulRecycle: true);
                 VolumeSpaceSession? volumeSession = null;
                 try { volumeSession = VolumeSpaceSampler.Begin(plan.Targets.Select(t => t.Path)); }
                 catch { }
@@ -159,11 +163,13 @@ public sealed partial class PurgeStore
                     try { volumes = volumeSession?.Complete() ?? []; }
                     catch { volumes = []; }
                 }
+                var cleanedVolumes = CleanResultCta.BindResultVolumes(volumes, outcome.ExecutionVolumes);
                 outcome = outcome with
                 {
                     Action = CleanAction.RecycleBin,
                     MovedEstimatedBytes = outcome.FreedBytes,
                     Volumes = volumes,
+                    CleanedVolumes = cleanedVolumes,
                     Cancelled = context.Token.IsCancellationRequested,
                 };
                 run.SetStage(CleanStage.Refreshing);
@@ -295,10 +301,12 @@ public sealed partial class PurgeStore
         History.Entries.Insert(0, new() { Date = DateTime.Now, Trigger = trigger, FreedBytes = outcome.FreedBytes,
             RecycleBinEmptied = outcome.RecycleBinEmptied,
             RecycleBinEmptyRequested = outcome.RecycleBinEmptyRequested,
-            ItemCount = outcome.MovedCount, SkippedCount = outcome.SkippedCount, FailedCount = outcome.FailedCount,
+            ItemCount = outcome.Action == CleanAction.PermanentDelete ? outcome.DeletedCount : outcome.MovedCount,
+            SkippedCount = outcome.SkippedCount, FailedCount = outcome.FailedCount,
             Moved = outcome.MovedPaths.ToList(),
             Skipped = outcome.Failures.Select(CleanResultText.Detail).ToList(),
-            Failures = outcome.Failures.ToList(), MayBePartial = outcome.Failures.Any(f => f.MayBePartial),
+            Failures = outcome.Failures.ToList(),
+            MayBePartial = outcome.MayBePartial || outcome.Failures.Any(f => f.MayBePartial),
             Moves = outcome.Moves?.ToList() ?? [],
             Retained = CleanResultText.SummarizeRetained(outcome.Failures).ToList(),
             Action = action, DeletedCount = outcome.DeletedCount, DeletedLogicalBytes = outcome.DeletedLogicalBytes,

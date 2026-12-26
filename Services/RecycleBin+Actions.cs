@@ -57,7 +57,7 @@ public static partial class RecycleBin
         string.Equals(now.VolumeGuid, expected.VolumeGuid, StringComparison.OrdinalIgnoreCase);
 
     public static IReadOnlyList<string> VerifyVolumeStamps(IReadOnlyList<RecycleBinVolumeStamp>? stamps,
-        Func<string, RecycleBinVolumeStamp?>? capture = null)
+        Func<string, RecycleBinVolumeStamp?>? capture = null, bool sinceCleanup = false)
     {
         var failures = new List<string>();
         if (stamps is null) return failures;
@@ -71,8 +71,11 @@ public static partial class RecycleBin
                 continue;
             }
             if (!MatchesStamp(stamp, captureCurrent(stamp.RootPath)))
-                failures.Add($"{stamp.RootPath} — {Loc.T("volume changé depuis la confirmation ; rien n’a été vidé",
-                    "volume changed since confirmation; nothing was emptied", "卷已在确认后发生变化，未清空任何内容")}");
+                failures.Add($"{stamp.RootPath} — " + (sinceCleanup
+                    ? Loc.T("volume changé depuis le nettoyage ; rien n’a été vidé",
+                        "volume changed since cleanup; nothing was emptied", "卷已在清理后发生变化，未清空任何内容")
+                    : Loc.T("volume changé depuis la confirmation ; rien n’a été vidé",
+                        "volume changed since confirmation; nothing was emptied", "卷已在确认后发生变化，未清空任何内容")));
         }
         return failures;
     }

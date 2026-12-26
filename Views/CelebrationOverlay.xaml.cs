@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Models;
 using PurgeWin.Services;
@@ -9,6 +10,7 @@ namespace PurgeWin.Views;
 
 public sealed partial class CelebrationOverlay : UserControl
 {
+    private bool _emptyRecycleBinOpen;
     public CelebrationOverlay()
     {
         InitializeComponent();
@@ -55,7 +57,9 @@ public sealed partial class CelebrationOverlay : UserControl
         int skipped = outcome.SkippedCount ?? outcome.Failures.Count(f => FileDeleter.IsSkipped(f.Kind));
         int failed = outcome.FailedCount ?? outcome.Failures.Count(f => !FileDeleter.IsSkipped(f.Kind)
             && f.Kind is not (CleanFailureKind.Emptying or CleanFailureKind.Inventory));
-        int uncertain = outcome.Failures.Count(f => f.MayBePartial);
+        int uncertain = Math.Max(
+            outcome.Failures.Count(f => f.MayBePartial),
+            outcome.MayBePartial ? 1 : 0);
         skipped = Math.Max(0, skipped - outcome.Failures.Count(f => f.MayBePartial && FileDeleter.IsSkipped(f.Kind)));
         failed = Math.Max(0, failed - outcome.Failures.Count(f => f.MayBePartial && !FileDeleter.IsSkipped(f.Kind)
             && f.Kind is not (CleanFailureKind.Emptying or CleanFailureKind.Inventory)));
@@ -74,7 +78,18 @@ public sealed partial class CelebrationOverlay : UserControl
         bool hasPartialUncertainty = CleanAccounting.HasPartialUncertainty(outcome);
         TxtVolumeSpace.Visibility = hasMovement || hasMeasuredVolume || hasPartialUncertainty
             ? Visibility.Visible : Visibility.Collapsed;
-        TxtFailureSummary.Text = CleanResultText.Summary(outcome.Failures, skipped, failed);
+        bool showRecovery = CleanResultCta.ShowsRecoveryHint(outcome, store.Mode);
+        TxtRecoveryHint.Text = showRecovery ? CleanResultCta.RecoveryHintText() : "";
+        TxtRecoveryHint.Visibility = showRecovery ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetName(TxtRecoveryHint, TxtRecoveryHint.Text);
+        bool showEmpty = CleanResultCta.ShouldShowEmptyButton(outcome, store.Mode);
+        string emptyLabel = showEmpty ? CleanResultCta.EmptyButtonText() : "";
+        BtnEmptyRecycleBin.Content = emptyLabel;
+        AutomationProperties.SetName(BtnEmptyRecycleBin, emptyLabel);
+        BtnEmptyRecycleBin.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
+        BtnEmptyRecycleBin.IsEnabled = showEmpty && !store.IsCleaning && !store.IsScanning;
+        RecoveryPanel.Visibility = showRecovery ? Visibility.Visible : Visibility.Collapsed;
+        TxtFailureSummary.Text = CleanResultText.Summary(outcome.Failures, skipped, failed, outcome.Action);
         TxtFailureSummary.Visibility = TxtFailureSummary.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var retained = CleanResultText.SummarizeRetained(outcome.Failures.Where(f => !f.MayBePartial)).ToList();
         string retainedAmount = CleanResultText.RetainedAmount(retained);
@@ -90,6 +105,99 @@ public sealed partial class CelebrationOverlay : UserControl
     {
         if (XamlRoot is { } root && PurgeStore.Shared.LastCleanOutcome is { } outcome)
             await UncleanedItemsDialog.ShowAsync(root, outcome.Failures);
+    }
+
+    private async void BtnEmptyRecycleBin_Click(object sender, RoutedEventArgs e)
+    {
+        if (_emptyRecycleBinOpen) return;
+        var store = PurgeStore.Shared;
+        if (store.LastCleanOutcome is not { } outcome || XamlRoot is not { } xamlRoot) return;
+        var roots = CleanResultCta.ResultRoots(outcome);
+        if (roots.Count == 0 || store.Mode != CleanupMode.Careful
+            || !CleanResultCta.ShouldShowEmptyButton(outcome, store.Mode)) return;
+        _emptyRecycleBinOpen = true;
+        try
+        {
+            store.RefreshDisk();
+            if (!ReferenceEquals(store.LastCleanOutcome, outcome) || store.Mode != CleanupMode.Careful) return;
+            var stamps = CleanResultCta.ResultStamps(outcome);
+            if (stamps.Count == 0) return;
+            var identityFailures = CleanResultCta.VerifyResultVolumes(outcome);
+            if (identityFailures.Count > 0)
+            {
+                await ShowResultMessageAsync(xamlRoot, Loc.T(
+                        "Les volumes ont changé depuis le nettoyage. Aucun vidage n'a été effectué.",
+                        "Volumes changed since cleanup. Nothing was emptied.",
+                        "卷已在清理后发生变化，未清空任何内容。")
+                    + "\n" + string.Join(Environment.NewLine, identityFailures));
+                return;
+            }
+            var rootsText = string.Join(Loc.T(" ; ", "; ", "；"), stamps.Select(DescribeStamp));
+            string detail = Loc.T(
+                "Les éléments de la Corbeille sur ces volumes seront supprimés définitivement, y compris ceux présents avant le dernier nettoyage.",
+                "Items in the Recycle Bin on these volumes will be permanently deleted, including those present before the last cleanup.",
+                "这些卷回收站中的项目将被永久删除，包括上次清理前已有的项目。");
+            detail += "\n" + Loc.T($"Volumes ciblés : {rootsText}", $"Target volumes: {rootsText}", $"目标卷：{rootsText}");
+            var dialog = new ContentDialog
+            {
+                XamlRoot = xamlRoot,
+                Title = Loc.T(
+                    "Vider la Corbeille pour libérer de l’espace ?",
+                    "Empty Recycle Bin to free space?",
+                    "清空回收站释放空间？"),
+                Content = new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, MaxWidth = 440 },
+                PrimaryButtonText = Loc.T("Vider définitivement", "Permanently empty", "永久清空"),
+                CloseButtonText = Loc.T("Annuler", "Cancel", "取消"),
+                DefaultButton = ContentDialogButton.Close,
+            };
+            ContentDialogResult choice;
+            try { choice = await dialog.ShowAsync(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                App.LogCrash("Result Recycle Bin confirmation", ex);
+                return;
+            }
+            if (choice != ContentDialogResult.Primary) return;
+            if (!ReferenceEquals(store.LastCleanOutcome, outcome) || store.Mode != CleanupMode.Careful) return;
+            var result = await store.EmptyResultRecycleBinAsync(outcome, roots);
+            if (result is null) return;
+            await ShowResultMessageAsync(xamlRoot, result.Message);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            App.LogCrash("Empty Recycle Bin from result", ex);
+        }
+        finally
+        {
+            _emptyRecycleBinOpen = false;
+        }
+    }
+
+    private static async Task ShowResultMessageAsync(Microsoft.UI.Xaml.XamlRoot xamlRoot, string message)
+    {
+        try
+        {
+            await new ContentDialog
+            {
+                XamlRoot = xamlRoot,
+                Title = Loc.T("Corbeille", "Recycle Bin", "回收站"),
+                Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, MaxWidth = 440 },
+                CloseButtonText = "OK",
+                DefaultButton = ContentDialogButton.Close,
+            }.ShowAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            App.LogCrash("Result Recycle Bin outcome dialog", ex);
+        }
+    }
+
+    private static string DescribeStamp(RecycleBinVolumeStamp stamp)
+    {
+        var root = stamp.RootPath.Length == 3 ? stamp.RootPath : stamp.RootPath.TrimEnd('\\', '/');
+        var label = string.IsNullOrWhiteSpace(stamp.VolumeLabel) ? "" : $" · {stamp.VolumeLabel.Trim()}";
+        var unknown = stamp.HasIdentity ? "" : $" ({Loc.T("non vérifiable", "unverifiable", "无法验证")})";
+        return root + label + unknown;
     }
 
     private void BtnDone_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.DismissCelebration();

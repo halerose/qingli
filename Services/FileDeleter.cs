@@ -27,6 +27,7 @@ public static partial class FileDeleter
         var moved = new List<string>();
         var moves = new List<CleanMove>();
         var failures = new List<CleanFailure>();
+        var verifiedVolumes = new List<CleanVolumeIdentity>();
         long freed = 0;
         int skipped = 0, failed = 0;
 
@@ -37,7 +38,8 @@ public static partial class FileDeleter
             {
                 run?.BeginCacheTarget();
                 int start = failures.Count;
-                var result = CleanCacheTarget(item, target, scope, ref freed, moved, failures, run);
+                var result = CleanCacheTarget(item, target, scope, ref freed, moved, failures, run,
+                    verifiedVolumes: verifiedVolumes);
                 AnnotateFailures(failures, start, CacheSource(item), item.Entry.Key, true, result);
                 if (result == TargetResult.Moved) moves.Add(new(target.FullName, CacheSource(item), item.Entry.Key, true));
                 else if (result == TargetResult.Skipped) skipped++;
@@ -45,7 +47,7 @@ public static partial class FileDeleter
             }
         }
         return new CleanOutcome(freed, moved.Count, moved, failures, SkippedCount: skipped, FailedCount: failed,
-            Moves: moves, MovedEstimatedBytes: freed);
+            Moves: moves, MovedEstimatedBytes: freed, ExecutionVolumes: verifiedVolumes);
     }
 
     private static CleanOutcome CleanDirectPaths(List<(string Title, string Path)> targets, IProgress<string>? progress,
@@ -54,6 +56,7 @@ public static partial class FileDeleter
         var moved = new List<string>();
         var moves = new List<CleanMove>();
         var failures = new List<CleanFailure>();
+        var verifiedVolumes = new List<CleanVolumeIdentity>();
         long freed = 0;
         int skipped = 0, failed = 0;
 
@@ -61,14 +64,15 @@ public static partial class FileDeleter
         {
             progress?.Report(title);
             int start = failures.Count;
-            var result = CleanDirectTarget(rawPath, scope, duplicateKeepers, gitWorktrees, ref freed, moved, failures, run);
+            var result = CleanDirectTarget(rawPath, scope, duplicateKeepers, gitWorktrees, ref freed, moved, failures, run,
+                verifiedVolumes: verifiedVolumes);
             AnnotateFailures(failures, start, SourceForPath(title, rawPath), null, false, result);
             if (result == TargetResult.Moved) moves.Add(new(moved[^1], SourceForPath(title, rawPath)));
             else if (result == TargetResult.Skipped) skipped++;
             else failed++;
         }
         return new CleanOutcome(freed, moved.Count, moved, failures, SkippedCount: skipped, FailedCount: failed,
-            Moves: moves, MovedEstimatedBytes: freed);
+            Moves: moves, MovedEstimatedBytes: freed, ExecutionVolumes: verifiedVolumes);
     }
 
     private enum TargetResult { Moved, Skipped, Failed }
@@ -79,7 +83,8 @@ public static partial class FileDeleter
     private static TargetResult CleanCacheTarget(CacheItem item, FileSystemInfo target, PathScope? scope,
         ref long freed, List<string> moved, List<CleanFailure> failures, CleanProgress? run,
         CleanTargetIdentity? identity = null, bool checkIdentity = false, CancellationToken token = default,
-        bool automatic = false, string? temporaryRoot = null, bool carefulRecycle = false)
+        bool automatic = false, string? temporaryRoot = null, bool carefulRecycle = false,
+        List<CleanVolumeIdentity>? verifiedVolumes = null)
     {
         if (scope?.CanDelete(target.FullName) == false)
         {
@@ -100,14 +105,14 @@ public static partial class FileDeleter
         bool inspect = item.Entry.Key is "edge" or "user-temp" or "gpu-driver-cache" or "directx-shader-cache";
         return MoveOne(target, ref freed, moved, failures, run, identity, checkIdentity, token,
             inspect ? item.Entry : null, checkEdge: automatic && AutomaticCleanupPolicy.IsEdge(item.Entry),
-            recycleEntry: item.Entry, carefulRecycle: carefulRecycle, scope: scope);
+            recycleEntry: item.Entry, carefulRecycle: carefulRecycle, scope: scope, verifiedVolumes: verifiedVolumes);
     }
 
     private static TargetResult CleanDirectTarget(string rawPath, PathScope? scope,
         IReadOnlyDictionary<string, string>? duplicateKeepers, IReadOnlySet<string>? gitWorktrees,
         ref long freed, List<string> moved, List<CleanFailure> failures, CleanProgress? run,
         CleanTargetIdentity? identity = null, bool checkIdentity = false, CancellationToken token = default,
-        bool carefulRecycle = false)
+        bool carefulRecycle = false, List<CleanVolumeIdentity>? verifiedVolumes = null)
     {
         string full;
         try { full = Path.GetFullPath(rawPath).TrimEnd('\\'); }
@@ -162,14 +167,25 @@ public static partial class FileDeleter
                 };
         }
         return MoveOne(info, ref freed, moved, failures, run, identity, checkIdentity, token,
-            recycleEntry: recycleEntry, carefulRecycle: carefulRecycle, scope: scope);
+            recycleEntry: recycleEntry, carefulRecycle: carefulRecycle, scope: scope, verifiedVolumes: verifiedVolumes);
     }
 
     private static TargetResult MoveOne(FileSystemInfo target, ref long freed, List<string> moved, List<CleanFailure> failures, CleanProgress? run,
         CleanTargetIdentity? identity = null, bool checkIdentity = false, CancellationToken token = default,
         CatalogEntry? inspectedCache = null, bool checkEdge = false, CatalogEntry? recycleEntry = null,
-        bool carefulRecycle = false, PathScope? scope = null)
+        bool carefulRecycle = false, PathScope? scope = null, List<CleanVolumeIdentity>? verifiedVolumes = null)
     {
+        static void RecordVerifiedVolume(List<CleanVolumeIdentity>? volumes, CleanVolumeIdentity? volume)
+        {
+            if (volumes is null || volume is null || !volume.HasIdentity || string.IsNullOrWhiteSpace(volume.RootPath)) return;
+            foreach (var existing in volumes)
+            {
+                if (string.Equals(existing.RootPath, volume.RootPath, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(existing.VolumeGuid, volume.VolumeGuid, StringComparison.OrdinalIgnoreCase)
+                    && existing.SerialNumber == volume.SerialNumber) return;
+            }
+            volumes.Add(volume);
+        }
         try
         {
             if (inspectedCache is not null && !checkIdentity)
@@ -213,13 +229,38 @@ public static partial class FileDeleter
             }
             if (carefulRecycle)
             {
-                // Recycle-only entry points (tray, onboarding, scheduled) never fall
-                // back to a Shell move that could silently delete permanently. The
-                // adapter is fail-closed on disabled/full bins and verifies the item
-                // in the Recycle Bin; every refusal stays a recorded failure.
+#if PURGE_UX_TEST
+                // UX probes may simulate the Shell boundary to keep fixtures
+                // isolated; explicit adapter hooks always take precedence so
+                // fail-closed adapter checks stay exercised. Production always
+                // uses the fail-closed adapter.
+                if (!CarefulRecycleAdapter.HasTestHooks && TestMove is { } simulatedLegacy && TestMoveDetailed is null)
+                {
+                    var legacyError = simulatedLegacy(target.FullName);
+                    if (legacyError is null) { freed += size; moved.Add(target.FullName); return TargetResult.Moved; }
+                    failures.Add(new CleanFailure(target.FullName, legacyError));
+                    return TargetResult.Failed;
+                }
+                if (!CarefulRecycleAdapter.HasTestHooks && TestMoveDetailed is { } simulatedDetailed)
+                {
+                    var simulated = simulatedDetailed(target.FullName);
+                    if (simulated.Success) { freed += size; moved.Add(target.FullName); return TargetResult.Moved; }
+                    var simulatedKind = simulated.ErrorCode is 0x20 or 0x21 ? CleanFailureKind.Sharing
+                        : simulated.ErrorCode != 0 ? CleanFailureKind.MoveError : CleanFailureKind.PartialMove;
+                    failures.Add(new CleanFailure(target.FullName, RecycleBin.DescribeMove(simulated) ?? "", simulatedKind,
+                        simulated.ErrorCode != 0 ? simulated.ErrorCode : null,
+                        MayBePartial: target is DirectoryInfo || simulated.Aborted || (simulated.ErrorCode == 0 && simulated.SourceRemains)));
+                    return TargetResult.Failed;
+                }
+#endif
+                // Recycle-only entry points never fall back to a Shell move that
+                // could silently delete permanently. The adapter is fail-closed
+                // on disabled/full bins and verifies the item in the Recycle Bin;
+                // every refusal stays a recorded failure.
                 var carefulResult = CarefulRecycleAdapter.Recycle(target.FullName, recycleEntry, scope);
                 if (carefulResult.Success)
                 {
+                    RecordVerifiedVolume(verifiedVolumes, carefulResult.VolumeIdentity);
                     freed += size;
                     moved.Add(target.FullName);
                     return TargetResult.Moved;
@@ -230,9 +271,12 @@ public static partial class FileDeleter
                         or CarefulRecycleError.PostDeleteFailed or CarefulRecycleError.RecycleTargetMissing
                         or CarefulRecycleError.RecycleTargetNotInRecycleBin or CarefulRecycleError.ComFailure
                         or CarefulRecycleError.PreDeleteTargetMismatch or CarefulRecycleError.PreDeleteRecycleFlagMissing;
+                if (uncertain) RecordVerifiedVolume(verifiedVolumes, carefulResult.VolumeIdentity);
                 failures.Add(new CleanFailure(target.FullName,
                     carefulResult.Detail.Length > 0 ? carefulResult.Detail : $"Careful recycle failed ({carefulResult.Error})",
-                    CleanFailureKind.MoveError, MayBePartial: uncertain));
+                    CleanFailureKind.MoveError,
+                    carefulResult.HResult != 0 ? carefulResult.HResult : null,
+                    MayBePartial: uncertain, RecycleError: carefulResult.Error));
                 return TargetResult.Failed;
             }
 #if PURGE_UX_TEST
@@ -473,6 +517,7 @@ public static partial class FileDeleter
         var moved = new List<string>();
         var moves = new List<CleanMove>();
         var failures = plan.Failures.ToList();
+        var verifiedVolumes = new List<CleanVolumeIdentity>();
         long freed = 0;
         // Scope and link exclusions found during inventory are skipped selections too;
         // inventory errors themselves remain a separate category.
@@ -490,9 +535,9 @@ public static partial class FileDeleter
                 int failureStart = failures.Count;
                 var result = target.Cache is not null && target.Info is not null
                     ? CleanCacheTarget(target.Cache, target.Info, scope, ref freed, moved, failures, run, target.Identity, true,
-                        token, plan.Automatic, target.TemporaryRoot, plan.CarefulRecycle)
+                        token, plan.Automatic, target.TemporaryRoot, plan.CarefulRecycle, verifiedVolumes)
                     : CleanDirectTarget(target.Path, scope, duplicateKeepers, gitWorktrees, ref freed, moved, failures, run, target.Identity, true, token,
-                        plan.CarefulRecycle);
+                        plan.CarefulRecycle, verifiedVolumes);
                 AnnotateFailures(failures, failureStart, target.Cache is not null ? CacheSource(target.Cache) : SourceForPath(target.Title, target.Path),
                     target.Cache?.Entry.Key, target.Cache is not null, result);
                 if (target.TemporaryRoot is not null)
@@ -514,7 +559,7 @@ public static partial class FileDeleter
             }
         }
         return new(freed, moved.Count, moved, failures, SkippedCount: skipped, FailedCount: failed, Moves: moves,
-            MovedEstimatedBytes: freed);
+            MovedEstimatedBytes: freed, ExecutionVolumes: verifiedVolumes);
     }
 
     private static IEnumerable<FileSystemInfo> Targets(CacheItem item) =>

@@ -205,13 +205,14 @@ internal static class DevLargeFilesTests
         var cleaning = File.ReadAllText(Path.Combine(root, "ViewModels", "PurgeStore+Cleaning.cs"));
         var view = File.ReadAllText(Path.Combine(root, "Views", "DevToolsView.xaml.cs"));
         var xaml = File.ReadAllText(Path.Combine(root, "Views", "DevToolsView.xaml"));
-        check("Dev selection summary and clean action only count the current tab's visible items",
-            filter.Contains("public int SelectedDevCount => FilteredDevItems.Count(i => i.IsSelected);")
-            && filter.Contains("public long SelectedDevBytes => FilteredDevItems.Where(i => i.IsSelected).Sum(i => i.Bytes);")
+        check("Dev selection summary and clean action only count the current tab's visible items and Safe-mode cleanable bytes",
+            filter.Contains("FilteredDevItems.Count(i => i.IsSelected")
+            && filter.Contains("FilteredDevItems.Where(i => i.IsSelected)")
+            && filter.Contains("CleanableDevBytes(i, intent)")
             && cleaning.Contains("var selected = SelectedDevItems.ToList();"));
         check("Dev select-all state recalculates from the visible tab on every selection change",
             filter.Contains("IsAllDevSelected = DevTabSelection.SelectAllState(FilteredDevItems.Select(i => (i.CanSelect, i.IsSelected)))")
-            && Regex.IsMatch(filter, @"public void NotifyDevSelection\(\)\s*\{\s*UpdateDevSelectAllState\(\);")
+            && Regex.IsMatch(filter, @"public void NotifyDevSelection\(\)\s*\{\s*if \(_refreshingRestrictions\) return;\s*UpdateDevSelectAllState\(\);")
             && filter.Contains("_filteredDev.Replace(items.ToList(), GroupsForDevFilter(DevFilter));"));
         var list = XDocument.Parse(xaml).Descendants().Single(node => node.Name.LocalName == "ListView");
         check("Dev headers and items share one virtualizing panel without nested item controls",

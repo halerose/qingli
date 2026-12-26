@@ -51,25 +51,220 @@ public sealed partial class PurgeStore
         _largeCategoryCounts.TryGetValue(category, out var count) ? count : 0;
 
     public int AllCount => CacheItems.Count;
-    public int SafeCacheFilterCount => CacheItems.Count(item => MatchesCacheFilter(item, SafetyFilter.Safe));
-    public int CheckFirstCount => CacheItems.Count(item => MatchesCacheFilter(item, SafetyFilter.CheckFirst));
-    public int ManualCleanupCount => CacheItems.Count(item => MatchesCacheFilter(item, SafetyFilter.ManualOnly));
-    public long SafeCacheFilterBytes => CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.Safe)).Sum(item => item.Bytes);
-    public long CheckFirstBytes => CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.CheckFirst)).Sum(item => item.Bytes);
-    public long ManualCleanupBytes => CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.ManualOnly)).Sum(item => item.Bytes);
-    public int SelectedCount => CacheItems.Count(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry));
-    public long SelectedBytes => CacheItems.Where(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry)).Sum(i => i.Bytes);
+    private static long SaturatingCapacityAdd(long left, long right)
+    {
+        try { return checked(left + right); }
+        catch (OverflowException) { return long.MaxValue; }
+    }
 
-    public int SelectedDevCount => FilteredDevItems.Count(i => i.IsSelected);
-    public long SelectedDevBytes => FilteredDevItems.Where(i => i.IsSelected).Sum(i => i.Bytes);
+    private long CleanableCacheBytes(CacheItem item, PermanentIntent? intent) =>
+        PermanentCleanPlanner.CacheRowCleanableBytes(item.Entry, item.Paths, item.CleanupTargets,
+            item.Bytes, Mode, intent);
+
+    private long CleanableDevBytes(DevItem item, PermanentIntent? intent) =>
+        PermanentCleanPlanner.DevRowCleanableBytes(item.Id, item.Level, ToPermanentSection(item.Section),
+            item.Paths, item.CleanupTargets, item.Bytes, Mode, intent);
+
+    public int SafeCacheFilterCount
+    {
+        get
+        {
+            if (Mode != CleanupMode.Safe)
+                return CacheItems.Count(item => MatchesCacheFilter(item, SafetyFilter.Safe));
+            var intent = SafeEstimateIntent();
+            return CacheItems.Count(item => MatchesCacheFilter(item, SafetyFilter.Safe)
+                && CleanableCacheBytes(item, intent) > 0);
+        }
+    }
+    public int CheckFirstCount
+    {
+        get
+        {
+            var items = CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.CheckFirst));
+            if (Mode != CleanupMode.Safe) return items.Count();
+            var intent = SafeEstimateIntent();
+            return items.Count(i => CleanableCacheBytes(i, intent) > 0);
+        }
+    }
+    public int ManualCleanupCount
+    {
+        get
+        {
+            var items = CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.ManualOnly));
+            if (Mode != CleanupMode.Safe) return items.Count();
+            var intent = SafeEstimateIntent();
+            return items.Count(i => CleanableCacheBytes(i, intent) > 0);
+        }
+    }
+    public long SafeCacheFilterBytes
+    {
+        get
+        {
+            if (Mode != CleanupMode.Safe)
+                return CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.Safe)).Sum(item => item.Bytes);
+            var intent = SafeEstimateIntent();
+            long total = 0;
+            foreach (var item in CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.Safe)))
+            {
+                var bytes = CleanableCacheBytes(item, intent);
+                if (bytes > 0) total = SaturatingCapacityAdd(total, bytes);
+            }
+            return total;
+        }
+    }
+    public long CheckFirstBytes
+    {
+        get
+        {
+            var items = CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.CheckFirst));
+            if (Mode != CleanupMode.Safe) return items.Sum(item => item.Bytes);
+            var intent = SafeEstimateIntent();
+            long total = 0;
+            foreach (var item in items)
+            {
+                var bytes = CleanableCacheBytes(item, intent);
+                if (bytes > 0) total = SaturatingCapacityAdd(total, bytes);
+            }
+            return total;
+        }
+    }
+    public long ManualCleanupBytes
+    {
+        get
+        {
+            var items = CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.ManualOnly));
+            if (Mode != CleanupMode.Safe) return items.Sum(item => item.Bytes);
+            var intent = SafeEstimateIntent();
+            long total = 0;
+            foreach (var item in items)
+            {
+                var bytes = CleanableCacheBytes(item, intent);
+                if (bytes > 0) total = SaturatingCapacityAdd(total, bytes);
+            }
+            return total;
+        }
+    }
+    public int SelectedCount => CacheItems.Count(i => i.IsSelected && i.CanSelect);
+    public long SelectedBytes
+    {
+        get
+        {
+            if (Mode != CleanupMode.Safe)
+                return CacheItems.Where(i => i.IsSelected && i.CanSelect).Sum(i => i.Bytes);
+            var intent = SafeEstimateIntent();
+            long total = 0;
+            foreach (var item in CacheItems.Where(i => i.IsSelected && i.CanSelect))
+            {
+                var bytes = CleanableCacheBytes(item, intent);
+                if (bytes > 0) total = SaturatingCapacityAdd(total, bytes);
+            }
+            return total;
+        }
+    }
+
+    public int SelectedDevCount
+    {
+        get
+        {
+            if (Mode != CleanupMode.Safe) return FilteredDevItems.Count(i => i.IsSelected);
+            return FilteredDevItems.Count(i => i.IsSelected && i.CanSelect);
+        }
+    }
+    public long SelectedDevBytes
+    {
+        get
+        {
+            if (Mode != CleanupMode.Safe) return FilteredDevItems.Where(i => i.IsSelected).Sum(i => i.Bytes);
+            var intent = SafeEstimateIntent();
+            long total = 0;
+            foreach (var item in FilteredDevItems.Where(i => i.IsSelected && i.CanSelect))
+            {
+                var bytes = CleanableDevBytes(item, intent);
+                if (bytes > 0) total = SaturatingCapacityAdd(total, bytes);
+            }
+            return total;
+        }
+    }
     public IReadOnlyList<DevItem> SelectedDevItems => FilteredDevItems.Where(i => i.IsSelected).ToList();
 
-    public int DevGlobalCacheCount => DevItems.Count(i => i.Section == DevSectionKind.GlobalCache);
-    public long DevGlobalCacheBytes => DevItems.Where(i => i.Section == DevSectionKind.GlobalCache).Sum(i => i.Bytes);
-    public int DevProjectArtifactCount => DevItems.Count(i => i.Section == DevSectionKind.ProjectArtifact);
-    public long DevProjectArtifactBytes => DevItems.Where(i => i.Section == DevSectionKind.ProjectArtifact).Sum(i => i.Bytes);
-    public int DevOnDemandCount => DevItems.Count(i => i.Section is DevSectionKind.AndroidAvd or DevSectionKind.OrphanWorktree);
-    public long DevOnDemandBytes => DevItems.Where(i => i.Section is DevSectionKind.AndroidAvd or DevSectionKind.OrphanWorktree).Sum(i => i.Bytes);
+    public int DevGlobalCacheCount
+    {
+        get
+        {
+            var items = DevItems.Where(i => i.Section == DevSectionKind.GlobalCache);
+            if (Mode != CleanupMode.Safe) return items.Count();
+            var intent = SafeEstimateIntent();
+            return items.Count(i => CleanableDevBytes(i, intent) > 0);
+        }
+    }
+    public long DevGlobalCacheBytes
+    {
+        get
+        {
+            var items = DevItems.Where(i => i.Section == DevSectionKind.GlobalCache);
+            if (Mode != CleanupMode.Safe) return items.Sum(i => i.Bytes);
+            var intent = SafeEstimateIntent();
+            long total = 0;
+            foreach (var item in items)
+            {
+                var bytes = CleanableDevBytes(item, intent);
+                if (bytes > 0) total = SaturatingCapacityAdd(total, bytes);
+            }
+            return total;
+        }
+    }
+    public int DevProjectArtifactCount
+    {
+        get
+        {
+            var items = DevItems.Where(i => i.Section == DevSectionKind.ProjectArtifact);
+            if (Mode != CleanupMode.Safe) return items.Count();
+            var intent = SafeEstimateIntent();
+            return items.Count(i => CleanableDevBytes(i, intent) > 0);
+        }
+    }
+    public long DevProjectArtifactBytes
+    {
+        get
+        {
+            var items = DevItems.Where(i => i.Section == DevSectionKind.ProjectArtifact);
+            if (Mode != CleanupMode.Safe) return items.Sum(i => i.Bytes);
+            var intent = SafeEstimateIntent();
+            long total = 0;
+            foreach (var item in items)
+            {
+                var bytes = CleanableDevBytes(item, intent);
+                if (bytes > 0) total = SaturatingCapacityAdd(total, bytes);
+            }
+            return total;
+        }
+    }
+    public int DevOnDemandCount
+    {
+        get
+        {
+            var items = DevItems.Where(i => i.Section is DevSectionKind.AndroidAvd or DevSectionKind.OrphanWorktree);
+            if (Mode != CleanupMode.Safe) return items.Count();
+            var intent = SafeEstimateIntent();
+            return items.Count(i => CleanableDevBytes(i, intent) > 0);
+        }
+    }
+    public long DevOnDemandBytes
+    {
+        get
+        {
+            var items = DevItems.Where(i => i.Section is DevSectionKind.AndroidAvd or DevSectionKind.OrphanWorktree);
+            if (Mode != CleanupMode.Safe) return items.Sum(i => i.Bytes);
+            var intent = SafeEstimateIntent();
+            long total = 0;
+            foreach (var item in items)
+            {
+                var bytes = CleanableDevBytes(item, intent);
+                if (bytes > 0) total = SaturatingCapacityAdd(total, bytes);
+            }
+            return total;
+        }
+    }
 
     public int SelectedLargeCount => LargeFileItems.Count(i => i.IsSelected);
     public long SelectedLargeBytes => LargeFileItems.Where(i => i.IsSelected).Sum(i => i.Bytes);
@@ -91,13 +286,21 @@ public sealed partial class PurgeStore
 
     public string CacheSubtitle => !CanViewCleanCategory(CleanCategory.AppCaches) || CacheItems.Count == 0
         ? CategoryStatusText(CleanCategory.AppCaches)
-        : Loc.T($"{CacheItems.Count} éléments · {ByteFormatter.Format(CacheBytes)} détectés",
+        : Mode == CleanupMode.Safe
+            ? Loc.T($"{CacheItems.Count} éléments · {ByteFormatter.Format(CacheBytes)} analysés au total",
+                $"{CacheItems.Count} items · {ByteFormatter.Format(CacheBytes)} scanned total",
+                $"{CacheItems.Count} 项 · 扫描总量 {ByteFormatter.Format(CacheBytes)}")
+            : Loc.T($"{CacheItems.Count} éléments · {ByteFormatter.Format(CacheBytes)} détectés",
                 $"{CacheItems.Count} items · {ByteFormatter.Format(CacheBytes)} scanned",
                 $"{CacheItems.Count} 项 · 扫描到 {ByteFormatter.Format(CacheBytes)}");
 
     public string DevSubtitle => !CanViewCleanCategory(CleanCategory.DevTools) || DevItems.Count == 0
         ? CategoryStatusText(CleanCategory.DevTools)
-        : Loc.Format($"{DevItems.Count} éléments · {ByteFormatter.Format(DevBytes)} récupérables",
+        : Mode == CleanupMode.Safe
+            ? Loc.T($"{DevItems.Count} éléments · {ByteFormatter.Format(DevBytes)} analysés au total",
+                $"{DevItems.Count} items · {ByteFormatter.Format(DevBytes)} scanned total",
+                $"{DevItems.Count} 项 · 扫描总量 {ByteFormatter.Format(DevBytes)}")
+            : Loc.Format($"{DevItems.Count} éléments · {ByteFormatter.Format(DevBytes)} récupérables",
                 $"{DevItems.Count} items · {ByteFormatter.Format(DevBytes)} reclaimable");
 
     public string LargeSubtitle => !CanViewCleanCategory(CleanCategory.LargeFiles) || LargeFileItems.Count == 0
@@ -137,8 +340,12 @@ public sealed partial class PurgeStore
         _ => Loc.T("Pas encore analysé sur ce périmètre", "This scope has not been scanned yet")
     };
 
-    public string SelectedSummaryText => FormatSelected(SelectedCount, SelectedBytes);
-    public string SelectedDevSummaryText => FormatSelected(SelectedDevCount, SelectedDevBytes);
+    public string SelectedSummaryText => Mode == CleanupMode.Safe
+        ? FormatSelectedPermanent(SelectedCount, SelectedBytes)
+        : FormatSelected(SelectedCount, SelectedBytes);
+    public string SelectedDevSummaryText => Mode == CleanupMode.Safe
+        ? FormatSelectedPermanent(SelectedDevCount, SelectedDevBytes)
+        : FormatSelected(SelectedDevCount, SelectedDevBytes);
     public string SelectedLargeSummaryText => FormatSelected(SelectedLargeCount, SelectedLargeBytes);
     public string SelectedUninstallSummaryText => FormatSelected(SelectedUninstallCount, SelectedUninstallBytes);
 
@@ -147,7 +354,18 @@ public sealed partial class PurgeStore
         : Loc.Format($"{count} sélectionné{(count > 1 ? "s" : "")} ({ByteFormatter.Format(bytes)})",
                 $"{count} selected ({ByteFormatter.Format(bytes)})");
 
-    public void SetFilter(SafetyFilter filter) { CurrentFilter = filter; ApplyFilter(); }
+    private static string FormatSelectedPermanent(int count, long bytes) => count == 0
+        ? Loc.T("Aucun élément sélectionné", "No items selected", "未选择任何项目")
+        : Loc.T($"{count} sélectionné{(count > 1 ? "s" : "")} · {ByteFormatter.Format(bytes)} supprimables définitivement",
+            $"{count} selected · {ByteFormatter.Format(bytes)} permanently deletable",
+            $"{count} 项已选 · 可永久删除 {ByteFormatter.Format(bytes)}");
+
+    public void SetFilter(SafetyFilter filter)
+    {
+        if (Mode == CleanupMode.Safe && filter == SafetyFilter.CheckFirst) return;
+        CurrentFilter = filter;
+        ApplyFilter();
+    }
     public void SetSort(SortOrder sort) { CurrentSort = sort; ApplyFilter(); }
 
     private static bool MatchesCacheFilter(CacheItem item, SafetyFilter filter) => filter switch
@@ -159,6 +377,8 @@ public sealed partial class PurgeStore
 
     public void ApplyFilter()
     {
+        if (Mode == CleanupMode.Safe && CurrentFilter == SafetyFilter.CheckFirst)
+            CurrentFilter = SafetyFilter.Safe;
         var items = CacheItems.Where(item => MatchesCacheFilter(item, CurrentFilter));
         items = CurrentSort switch
         {
@@ -268,7 +488,7 @@ public sealed partial class PurgeStore
     public void SelectAll(bool select)
     {
         foreach (var item in FilteredCacheItems)
-            item.IsSelected = select && CacheLayerPolicy.CanBatchSelect(item.Entry);
+            item.IsSelected = select && item.CanSelect;
         UpdateSelectAllState();
         NotifySelection();
     }
@@ -277,6 +497,7 @@ public sealed partial class PurgeStore
 
     public void NotifySelection()
     {
+        if (_refreshingRestrictions) return;
         OnPropertyChanged(nameof(SelectedCount));
         OnPropertyChanged(nameof(SelectedBytes));
         OnPropertyChanged(nameof(SelectedSummaryText));
@@ -285,6 +506,7 @@ public sealed partial class PurgeStore
 
     public void NotifyDevSelection()
     {
+        if (_refreshingRestrictions) return;
         UpdateDevSelectAllState();
         OnPropertyChanged(string.Empty);
     }
@@ -319,6 +541,7 @@ public sealed partial class PurgeStore
         OnPropertyChanged(nameof(SafeCacheFilterBytes));
         OnPropertyChanged(nameof(CheckFirstBytes));
         OnPropertyChanged(nameof(ManualCleanupBytes));
+        OnPropertyChanged(nameof(HasAutomaticCleanupCandidates));
         OnPropertyChanged(nameof(CacheSubtitle));
         OnPropertyChanged(nameof(DevSubtitle));
         OnPropertyChanged(nameof(DevGlobalCacheCount));
@@ -336,16 +559,8 @@ public sealed partial class PurgeStore
         NotifyUninstallSelection();
     }
 
-    private void UpdateSelectAllState()
-    {
-        var selectable = FilteredCacheItems.Where(i => CacheLayerPolicy.CanBatchSelect(i.Entry)).ToList();
-        if (selectable.Count == 0) IsAllSelected = false;
-        else
-        {
-            var sel = selectable.Count(i => i.IsSelected);
-            IsAllSelected = sel == selectable.Count ? true : sel == 0 ? false : null;
-        }
-    }
+    private void UpdateSelectAllState() =>
+        IsAllSelected = DevTabSelection.SelectAllState(FilteredCacheItems.Select(i => (i.CanSelect, i.IsSelected)));
 
     private void UpdateDevSelectAllState() =>
         IsAllDevSelected = DevTabSelection.SelectAllState(FilteredDevItems.Select(i => (i.CanSelect, i.IsSelected)));

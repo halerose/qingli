@@ -125,7 +125,7 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
 
-                                        <CheckBox IsChecked="{x:Bind IsSelected, Mode=TwoWay}" IsEnabled="{x:Bind CanSelect}"
+                                        <CheckBox IsChecked="{x:Bind IsSelected, Mode=TwoWay}" IsEnabled="{x:Bind CanSelect, Mode=OneWay}"
                                                   AutomationProperties.Name="{x:Bind SelectLabel, Mode=OneWay}" MinWidth="0" VerticalAlignment="Center"/>
 
                                         <Border Grid.Column="1" Width="32" Height="32" CornerRadius="{StaticResource RadiusMd}" Background="{ThemeResource FillSecondary}" VerticalAlignment="Center">
@@ -159,6 +159,10 @@
                                                 </Grid>
                                             </StackPanel>
                                             <TextBlock Text="{x:Bind Explanation, Mode=OneWay}" Style="{StaticResource PurgeCaption}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock x:Name="TxtPermanentHint" Text="{x:Bind PermanentHintText, Mode=OneWay}"
+                                                       Visibility="{x:Bind PermanentHintVisibility, Mode=OneWay}"
+                                                       Style="{StaticResource PurgeCaption}" Foreground="{ThemeResource StatusCheckText}"
+                                                       TextWrapping="Wrap" TextTrimming="None"/>
                                             <TextBlock Text="{x:Bind Subtitle}" FontSize="11" Foreground="{ThemeResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
                                         </StackPanel>
 

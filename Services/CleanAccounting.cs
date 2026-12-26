@@ -29,7 +29,7 @@ public static class CleanAccounting
         outcome.Action == CleanAction.PermanentDelete ? outcome.DeletedCount > 0 : outcome.MovedCount > 0;
 
     internal static bool HasPartialUncertainty(CleanOutcome outcome) =>
-        outcome.Failures.Any(failure => failure.MayBePartial);
+        outcome.MayBePartial || outcome.Failures.Any(failure => failure.MayBePartial);
 
     public static string DispositionSummary(CleanOutcome outcome) => MovementSummary(
         outcome.Action, outcome.MovedCount, EstimatedLogicalBytes(outcome),
@@ -76,10 +76,16 @@ public static class CleanAccounting
         {
             if (action == CleanAction.RecycleBin && !isMaintenance && !isMixedUninstall && movedCount == 0)
                 return WithUnknownCount(PartialMovementSummary(0), unknownCount);
+            if (action == CleanAction.PermanentDelete && !isMaintenance && !isMixedUninstall
+                && deletedCount <= 0 && deletedBytes <= 0)
+                return WithUnknownCount(PartialPermanentSummary(0), unknownCount);
             return MovementSummary(action, movedCount, movedBytes, deletedCount, deletedBytes, unknownCount,
-                isMaintenance, isMixedUninstall) + Loc.T(
-                " ; une partie du contenu a peut-être été déplacée vers la Corbeille",
-                "; some contents may have been moved to the Recycle Bin", "；部分内容可能已移入回收站");
+                isMaintenance, isMixedUninstall) + (action == CleanAction.PermanentDelete
+                ? Loc.T(" ; une partie du contenu a peut-être été supprimée définitivement",
+                    "; some contents may have been permanently deleted", "；部分内容可能已被永久删除")
+                : Loc.T(
+                    " ; une partie du contenu a peut-être été déplacée vers la Corbeille",
+                    "; some contents may have been moved to the Recycle Bin", "；部分内容可能已移入回收站"));
         }
         if (isMaintenance)
         {
@@ -124,6 +130,11 @@ public static class CleanAccounting
         $"{confirmedCount} élément(s) confirmé(s) déplacé(s) vers la Corbeille ; une partie du contenu a peut-être été déplacée vers la Corbeille",
         $"Confirmed {confirmedCount} item(s) moved to the Recycle Bin; some contents may have been moved to the Recycle Bin",
         $"已确认移入回收站 {confirmedCount} 项；部分内容可能已移入回收站");
+
+    private static string PartialPermanentSummary(int confirmedCount) => Loc.T(
+        $"{confirmedCount} élément(s) confirmé(s) supprimé(s) définitivement ; une partie du contenu a peut-être été supprimée définitivement",
+        $"Confirmed {confirmedCount} item(s) permanently deleted; some contents may have been permanently deleted",
+        $"已确认永久删除 {confirmedCount} 项；部分内容可能已被永久删除");
 
     private static string WithUnknownCount(string text, int unknownCount) => unknownCount <= 0 ? text
         : text + Loc.T(

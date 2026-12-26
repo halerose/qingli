@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Input;
+using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
@@ -58,6 +59,7 @@ public sealed partial class MainWindow : Window
         ThemeBrushes.ApplyAppearance(store.Settings.Appearance, this);
         CleanupProgress.SetProgress(store.ActiveClean);
         SyncSidebarTexts();
+        UpdateModeBar();
         UpdateActiveTabUI();
         UpdateBadges();
         InitializeUpdateDetection();
@@ -189,6 +191,7 @@ public sealed partial class MainWindow : Window
     {
         ApplyMoreMenuAppearance();
         UpdateActiveTabUI();
+        UpdateModeBar();
     }
 
     private void SyncSidebarTexts()
@@ -209,6 +212,7 @@ public sealed partial class MainWindow : Window
         UpdateBadges();
         UpdateLogoCleaningState();
         CleanupProgress.RefreshProgress();
+        UpdateModeBar();
         OnThemeUpdated();
     }
 
@@ -221,7 +225,16 @@ public sealed partial class MainWindow : Window
         }
 
         if (e.PropertyName == nameof(PurgeStore.ActiveClean))
+        {
             CleanupProgress.SetProgress(PurgeStore.Shared.ActiveClean);
+            UpdateModeBar();
+        }
+        else if (e.PropertyName is nameof(PurgeStore.Mode) or nameof(PurgeStore.ModeRevision)
+                 or nameof(PurgeStore.CanSwitchMode)
+                 or nameof(PurgeStore.CachePhase) or nameof(PurgeStore.DevPhase) or nameof(PurgeStore.LargePhase)
+                 or nameof(PurgeStore.OneDrivePhase) or nameof(PurgeStore.UninstallPhase)
+                 or nameof(PurgeStore.OptimizationPhase) or nameof(PurgeStore.EverythingElsePhase))
+            UpdateModeBar();
         else if (e.PropertyName == nameof(PurgeStore.SelectedTab))
         {
             UpdateActiveTabUI();
@@ -233,12 +246,64 @@ public sealed partial class MainWindow : Window
                  or nameof(PurgeStore.EnabledStartupCount) or nameof(PurgeStore.DiskFree))
             UpdateBadges();
         else if (e.PropertyName == nameof(PurgeStore.IsScanning))
+        {
             UpdateLogoCleaningState();
+            UpdateModeBar();
+        }
         else if (e.PropertyName is nameof(PurgeStore.IsCleaning) or nameof(PurgeStore.CleaningLabel))
         {
             UpdateLogoCleaningState();
             RefreshUpdateUI();
+            UpdateModeBar();
         }
+    }
+
+    private void UpdateModeBar()
+    {
+        var store = PurgeStore.Shared;
+        if (ModeCarefulBtn is null || ModeSafeBtn is null) return;
+        string careful = CleanupModeText.Label(CleanupMode.Careful);
+        string safe = CleanupModeText.Label(CleanupMode.Safe);
+        if (!Equals(ModeCarefulBtn.Content, careful)) ModeCarefulBtn.Content = careful;
+        if (!Equals(ModeSafeBtn.Content, safe)) ModeSafeBtn.Content = safe;
+        AutomationProperties.SetName(ModeCarefulBtn, careful);
+        AutomationProperties.SetName(ModeSafeBtn, safe);
+        AutomationProperties.SetName(ModeSwitchWell, CleanupModeText.SwitchAutomationName());
+        AutomationProperties.SetName(ModeBar, CleanupModeText.SwitchAutomationName());
+        bool isSafe = store.Mode == CleanupMode.Safe;
+        string description = CleanupModeText.Description(store.Mode);
+        TxtModeHint.Text = description;
+        AutomationProperties.SetName(TxtModeHint, description);
+        AutomationProperties.SetName(ModeHintStrip, description);
+        ModeHintIcon.Glyph = isSafe ? "\uE7BA" : "\uE946";
+        var foreground = ThemeBrushes.Get(RootGrid, isSafe ? "StatusCheckText" : "TextSecondary");
+        ModeHintIcon.Foreground = foreground;
+        TxtModeHint.Foreground = foreground;
+        ModeHintStrip.Background = ThemeBrushes.Get(RootGrid, isSafe ? "StatusCheckFill" : "FillSecondary");
+        ModeHintStrip.BorderBrush = ThemeBrushes.Get(RootGrid, isSafe ? "StatusCheckText" : "BorderSubtle");
+        var primary = ThemeBrushes.Get(RootGrid, "TextPrimary");
+        ModeCarefulBtn.Foreground = primary;
+        ModeSafeBtn.Foreground = primary;
+        ModeCarefulBtn.Opacity = 1;
+        ModeSafeBtn.Opacity = 1;
+        bool enabled = store.CanSwitchMode;
+        ModeCarefulBtn.IsEnabled = enabled;
+        ModeSafeBtn.IsEnabled = enabled;
+        AutomationProperties.SetItemStatus(ModeCarefulBtn, CleanupModeText.SelectionStatus(!isSafe));
+        AutomationProperties.SetItemStatus(ModeSafeBtn, CleanupModeText.SelectionStatus(isSafe));
+        ModeSelection.Select(isSafe ? ModeSafeBtn : ModeCarefulBtn);
+    }
+
+    private void ModeCarefulBtn_Click(object sender, RoutedEventArgs e)
+    {
+        PurgeStore.Shared.TrySwitchMode(CleanupMode.Careful);
+        UpdateModeBar();
+    }
+
+    private void ModeSafeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        PurgeStore.Shared.TrySwitchMode(CleanupMode.Safe);
+        UpdateModeBar();
     }
 
     private void UpdateBadges()

@@ -252,6 +252,9 @@ CacheLayerTests.Run(Check);
 PermanentPolicyTests.Run(Check);
 ModeAndOutcomeTests.Run(Check);
 PermanentDeleterTests.Run(Check);
+SafeModeTests.Run(Check);
+MaintenanceTests.Run(Check);
+await MaintenanceTests.RunActiveDownloadConcurrencyAsync(Check);
 LocalizationTests.Run(Check);
 OptimizationAndUninstallTests.Run(Check);
 DevLargeFilesTests.Run(Check);
@@ -295,18 +298,34 @@ Check("Credential vaults and SSH/GPG keys are hardware-protected",
     && DeletionSafetyPolicy.IsProtected(Path.Combine(userRoaming, "1Password", "data")));
 var tmpUpd = Path.Combine(Path.GetTempPath(), "PurgeStaleTest_" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(tmpUpd);
+var stalePolicyProbe = CarefulRecycleAdapter.TestVolumePolicyProbe;
+var staleUsageProbe = CarefulRecycleAdapter.TestRecycleBinUsageProbe;
+var staleOperationProbe = CarefulRecycleAdapter.TestRecycleOperation;
 try
 {
     File.WriteAllBytes(Path.Combine(tmpUpd, "Purge-1.0.2-win-x64-Setup.exe"), [1, 2, 3]);
     File.WriteAllBytes(Path.Combine(tmpUpd, "Purge-1.0.5-win-x64-Setup.exe"), [1, 2, 3, 4]);
     File.WriteAllBytes(Path.Combine(tmpUpd, "Purge-1.0.5-win-x64-Setup.exe.partial-abc"), [9]);
+    CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096);
+    CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
+    CarefulRecycleAdapter.TestRecycleOperation = path =>
+    {
+        File.Delete(path);
+        return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+    };
     var freedStale = UpdateService.PurgeStaleInstallers(tmpUpd, "1.0.3");
-    Check("Stale installed updates and partial files are cleaned while newer ready updates stay",
+    Check("Stale installed updates and partial files are recycled through the adapter while newer ready updates stay",
         freedStale == 4 && !File.Exists(Path.Combine(tmpUpd, "Purge-1.0.2-win-x64-Setup.exe"))
         && !File.Exists(Path.Combine(tmpUpd, "Purge-1.0.5-win-x64-Setup.exe.partial-abc"))
         && File.Exists(Path.Combine(tmpUpd, "Purge-1.0.5-win-x64-Setup.exe")));
 }
-finally { if (Directory.Exists(tmpUpd)) Directory.Delete(tmpUpd, true); }
+finally
+{
+    CarefulRecycleAdapter.TestVolumePolicyProbe = stalePolicyProbe;
+    CarefulRecycleAdapter.TestRecycleBinUsageProbe = staleUsageProbe;
+    CarefulRecycleAdapter.TestRecycleOperation = staleOperationProbe;
+    if (Directory.Exists(tmpUpd)) Directory.Delete(tmpUpd, true);
+}
 var fallbackDigestHex = new string('a', 64);
 var bodyFallbackJson = $$"""
 {"tag_name":"v1.0.9","draft":false,"prerelease":false,"name":"v1.0.9","body":"{{fallbackDigestHex}}  Purge-1.0.9-win-x64-Setup.exe","assets":[{"id":123,"name":"Purge-1.0.9-win-x64-Setup.exe","size":1024}]}

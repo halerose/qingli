@@ -3,7 +3,7 @@ using PurgeWin.Models;
 namespace PurgeWin.Services;
 
 // A measured cleanup target, rather than an entire category or a contents root.
-internal sealed record CleanupTargetSize(string Path, long Bytes);
+public sealed record CleanupTargetSize(string Path, long Bytes);
 
 internal readonly record struct CleanupEstimateResult(bool Available, long CacheBytes, long DevBytes)
 {

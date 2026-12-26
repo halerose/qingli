@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Controls;
 using PurgeWin.Models;
+using PurgeWin.Services;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
@@ -84,6 +85,9 @@ public sealed partial class LargeFilesView : UserControl
 
         PageTitle.Text = Loc.T("Fichiers volumineux", "Large Files");
         SubtitleText.Text = Store.LargeSubtitle;
+        TxtSafeModeNotice.Text = Store.Mode == CleanupMode.Safe ? CleanupModeText.RecycleOnlyPageNotice() : "";
+        TxtSafeModeNotice.Visibility = Store.Mode == CleanupMode.Safe ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetName(TxtSafeModeNotice, TxtSafeModeNotice.Text);
 
         ScanBtn.IsBusy = Store.LargePhase == ScanPhase.Scanning;
         ScanBtn.Content = Store.LargePhase == ScanPhase.Scanning

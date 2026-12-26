@@ -10,6 +10,7 @@
     <Compile Remove="Performance\**\*.cs" />
     <Compile Remove="LocalizationTests.cs" />
     <Compile Include="LocalizationTests.cs" />
+    <Content Include="..\Resources\windows-cache-catalog.json" Link="Resources\windows-cache-catalog.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\Resources\windows-cache-catalog.json" Link="windows-cache-catalog.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\Services\Update*.cs" Link="Services\%(Filename)%(Extension)" />
     <Compile Include="..\Services\StartupRecovery.cs" Link="Services\StartupRecovery.cs" />
@@ -49,9 +50,16 @@
     <Compile Include="..\Views\ConfirmationGuard.cs" Link="Views\ConfirmationGuard.cs" />
     <Compile Include="..\Services\DevCatalogRules.cs" Link="Services\DevCatalogRules.cs" />
     <Compile Include="..\Services\PermanentPolicy.cs" Link="Services\PermanentPolicy.cs" />
+    <Compile Include="..\Services\PermanentCleanPlanner.cs" Link="Services\PermanentCleanPlanner.cs" />
+    <Compile Include="..\Services\CleanupModeText.cs" Link="Services\CleanupModeText.cs" />
+    <Compile Include="..\Services\CleanResultCta.cs" Link="Services\CleanResultCta.cs" />
     <Compile Include="..\Services\NtfsTree.cs" Link="Services\NtfsTree.cs" />
     <Compile Include="..\Services\PermanentDeleter.cs" Link="Services\PermanentDeleter.cs" />
     <Compile Include="..\Services\CarefulRecycleAdapter.cs" Link="Services\CarefulRecycleAdapter.cs" />
+    <Compile Include="..\Services\CleanResultText.cs" Link="Services\CleanResultText.cs" />
+    <Compile Include="..\Services\RecycleErrorText.cs" Link="Services\RecycleErrorText.cs" />
+    <Compile Include="..\Services\CacheCatalog.cs" Link="Services\CacheCatalog.cs" />
+    <Compile Include="..\Services\MaintenanceRunner.cs" Link="Services\MaintenanceRunner.cs" />
     <Compile Include="..\Services\FolderExplorer.cs" Link="Services\FolderExplorer.cs" />
     <Compile Include="..\Services\EverythingElseScanner.cs" Link="Services\EverythingElseScanner.cs" />
     <Compile Include="..\Services\RecycleBin*.cs" Link="Services\%(Filename)%(Extension)" />

@@ -8,7 +8,7 @@ using Windows.UI;
 
 namespace PurgeWin.Controls;
 
-public enum ButtonRole { Primary, Secondary, Destructive, Quiet, Soft, Ghost, Safe, Ink }
+public enum ButtonRole { Primary, Secondary, Destructive, Quiet, Soft, Ghost, Safe, Ink, Warning }
 public enum ButtonSize { Small, Compact, Regular, Large }
 
 public enum PurgeButtonVariant { Primary, Secondary, Destructive, Ghost, Soft }
@@ -187,6 +187,8 @@ public sealed class PurgeButton : Button
                 fill = "ActionSafeDisabled"; label = "OnActionSafeDisabled"; break;
             case ButtonRole.Safe:
                 fill = "ActionSafe" + state; label = "OnActionSafe"; break;
+            case ButtonRole.Warning:
+                fill = "ActionWarning" + state; label = "OnActionWarning"; break;
             case ButtonRole.Destructive:
                 fill = "ActionDestructive" + state; label = "OnActionPrimary"; break;
             case ButtonRole.Quiet or ButtonRole.Ghost:
@@ -222,7 +224,7 @@ public sealed class PurgeButton : Button
     private void RefreshHighContrast()
     {
         var colors = ThemeBrushes.HighContrastColors();
-        bool filled = Role is ButtonRole.Primary or ButtonRole.Ink or ButtonRole.Destructive
+        bool filled = Role is ButtonRole.Primary or ButtonRole.Ink or ButtonRole.Destructive or ButtonRole.Warning
             || (Role == ButtonRole.Safe && IsEnabled);
         Color background, foreground, border;
         if (!IsEnabled)

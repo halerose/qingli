@@ -322,6 +322,64 @@ public static class PermanentPolicy
 
     private static readonly Lazy<IReadOnlyList<CatalogEntry>> DefaultCatalog = new(LoadDefaultCatalog);
 
+    public static bool IsCacheRule(string? key) =>
+        !string.IsNullOrEmpty(key) && RulesById.ContainsKey((PermanentSource.CacheCatalog, key));
+
+    public static bool IsDevRule(string? id) =>
+        !string.IsNullOrEmpty(id) && RulesById.ContainsKey((PermanentSource.DevCatalog, id));
+
+    public static bool RuleRequiresEdgeIdle(PermanentSource source, string? id) =>
+        !string.IsNullOrEmpty(id) && RulesById.TryGetValue((source, id), out var rule) && rule.RequiresEdgeIdle;
+
+    /// <summary>
+    /// Builds a candidate for a concrete local target only when its path matches
+    /// one of the locked templates (or explicit exclusions) of the compiled rule.
+    /// Returned candidates still have to pass Evaluate/Approve; unknown ids and
+    /// unmatched paths fail closed.
+    /// </summary>
+    public static bool TryCreateCandidate(
+        PermanentSource source, string? id, string? rawTag, string? rawMode, PermanentSection section,
+        string? concretePath, out PermanentCandidate candidate)
+    {
+        candidate = null!;
+        if (string.IsNullOrEmpty(id) || concretePath is null) return false;
+        if (!RulesById.TryGetValue((source, id), out var rule)) return false;
+        var normalized = PathScope.Normalize(concretePath);
+        if (normalized is null) return false;
+        foreach (var template in rule.Templates.Concat(rule.ExcludedTemplates))
+        {
+            if (!TryMatchLockedTemplate(template, normalized, out var segments)) continue;
+            candidate = new PermanentCandidate(
+                source, id, section, rawTag ?? "", rawMode ?? "", template, segments);
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryMatchLockedTemplate(string template, string normalizedPath, out string[] segments)
+    {
+        segments = [];
+        if (string.IsNullOrWhiteSpace(template)) return false;
+        if (!TryParseTemplate(template, out var templateSegments)) return false;
+        var parts = template.Split('\\');
+        var envName = parts[0][1..^1];
+        var envValue = Environment.GetEnvironmentVariable(envName);
+        if (string.IsNullOrWhiteSpace(envValue) || envValue.Contains('%')) return false;
+        var root = PathScope.Normalize(envValue);
+        if (root is null || !PathScope.IsWithin(normalizedPath, root)) return false;
+        if (normalizedPath.Equals(root, StringComparison.OrdinalIgnoreCase)) return false;
+        var relative = normalizedPath[root.Length..].TrimStart('\\');
+        if (relative.Length == 0) return false;
+        var concreteSegments = relative.Split('\\');
+        if (concreteSegments.Length != templateSegments.Length) return false;
+        for (int i = 0; i < concreteSegments.Length; i++)
+        {
+            if (!SegmentMatches(templateSegments[i], concreteSegments[i])) return false;
+        }
+        segments = concreteSegments;
+        return true;
+    }
+
     public static PermanentDecision Evaluate(PermanentCandidate candidate, PermanentIntent intent) =>
         Evaluate(candidate, intent, DefaultCatalog.Value);
 
