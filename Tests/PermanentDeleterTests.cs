@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using PurgeWin.Models;
 using PurgeWin.Services;
 
@@ -27,10 +28,14 @@ internal static class PermanentDeleterTests
         RunTest(check, "careful recycle adapter isolation", () => CheckCarefulRecycleAdapterIsolation(check));
         RunTest(check, "manifest immutable array tampering", () => CheckInventoryManifestTampering(check));
         RunTest(check, "progress callback exception isolation", () => CheckProgressCallbackIsolation(check));
+        RunTest(check, "post-commit verification exception", () => CheckPostCommitVerificationFailure(check));
         RunTest(check, "concurrent attribute modification isolation", () => CheckConcurrentAttributeModification(check));
         RunTest(check, "directory info malformed buffer parsing", () => CheckMalformedDirectoryInfoParsing(check));
         RunTest(check, "sandbox cleanup reparse safety", () => CheckSandboxCleanupReparseSafety(check));
+        RunTest(check, "sandbox cleanup handle pinning", () => CheckSandboxCleanupHandlePinning(check));
         RunTest(check, "careful recycle path guards", () => CheckCarefulRecyclePathGuards(check));
+        RunTest(check, "careful recycle ancestor pinning", () => CheckCarefulRecycleAncestorPinning(check));
+        RunTest(check, "careful recycle pre-delete verification", () => CheckCarefulRecyclePreDeleteVerification(check));
         RunTest(check, "careful recycle bin pre-gate", () => CheckCarefulRecycleBinPreGate(check));
     }
 
@@ -777,6 +782,70 @@ internal static class PermanentDeleterTests
                 outcome.DeletedCount == 1 && outcome.SkippedCount == 1 && outcome.MayBePartial &&
                 !File.Exists(freePath) && File.Exists(lockedPath));
         }
+
+        using (var sandbox = new Sandbox())
+        {
+            var target = sandbox.Target;
+            File.WriteAllText(Path.Combine(target, "a.txt"), "a");
+            var inventory = Inspect(target).Inventory!;
+            var (plan, state) = ApproveChrome(sandbox, inventory);
+            var tampered = false;
+            string[]? eventSegments = null;
+            var outcome = Execute(plan, inventory, state, ev =>
+            {
+                if (ev.Leaf is null) return;
+                var segments = ImmutableCollectionsMarshal.AsArray(ev.Leaf.RelativeSegments);
+                if (segments is not { Length: > 0 }) return;
+                eventSegments = segments;
+                segments[0] = "tampered.txt";
+                tampered = true;
+            });
+            var resultSegments = ImmutableCollectionsMarshal.AsArray(outcome.Leaves[0].RelativeSegments);
+            check("Progress callback AsArray tampering of RelativeSegments cannot alter the cumulative outcome",
+                tampered && eventSegments is { Length: 1 } &&
+                !ReferenceEquals(eventSegments, resultSegments) &&
+                FindLeaf(outcome, "a.txt") is { Status: PermanentLeafStatus.Deleted } &&
+                outcome.Leaves.Length == 1 && outcome.Leaves[0].RelativePath == "a.txt" &&
+                resultSegments is { Length: 1 } && resultSegments[0] == "a.txt");
+        }
+    }
+
+    private static void CheckPostCommitVerificationFailure(Action<string, bool> check)
+    {
+        using var sandbox = new Sandbox();
+        var target = sandbox.Target;
+        var firstPath = Path.Combine(target, "a.txt");
+        var secondPath = Path.Combine(target, "b.txt");
+        File.WriteAllText(firstPath, "a");
+        File.WriteAllText(secondPath, "b");
+        var inventory = Inspect(target).Inventory!;
+        var (plan, state) = ApproveChrome(sandbox, inventory);
+#if PURGE_CONSOLE_TEST
+        PermanentDeleter.TestPostCommitLeafVerificationHook = (_, name) =>
+        {
+            if (string.Equals(name, "a.txt", StringComparison.Ordinal))
+                throw new IOException("injected post-commit verification failure");
+        };
+#endif
+        PermanentDeleteOutcome outcome;
+        try
+        {
+            outcome = Execute(plan, inventory, state);
+        }
+        finally
+        {
+#if PURGE_CONSOLE_TEST
+            PermanentDeleter.TestPostCommitLeafVerificationHook = null;
+#endif
+        }
+        var failedLeaf = FindLeaf(outcome, "a.txt");
+        check("Post-commit parent-handle verification exception records UnknownState",
+            failedLeaf is { Status: PermanentLeafStatus.UnknownState } &&
+            failedLeaf.Detail?.Contains("post-commit verification failed", StringComparison.Ordinal) == true);
+        check("Post-commit verification exception preserves cumulative committed count and MayBePartial",
+            FindLeaf(outcome, "b.txt") is { Status: PermanentLeafStatus.Deleted } &&
+            outcome.CommittedCount == 2 && outcome.DeletedCount == 1 &&
+            outcome.MayBePartial && !File.Exists(firstPath) && !File.Exists(secondPath));
     }
 
     private static void CheckConcurrentAttributeModification(Action<string, bool> check)
@@ -962,6 +1031,33 @@ internal static class PermanentDeleterTests
         }
     }
 
+    private static void CheckSandboxCleanupHandlePinning(Action<string, bool> check)
+    {
+        using var sandbox = new Sandbox();
+        var open = NtfsTree.Open(sandbox.Target);
+        check("Sandbox target opens as a handle-pinned tree", open.Success && open.Tree is not null);
+        if (!open.Success || open.Tree is null) return;
+        var tree = open.Tree;
+        var movedRoot = sandbox.Root + "-moved";
+        var blocked = false;
+        try
+        {
+            try { Directory.Move(sandbox.Root, movedRoot); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { blocked = true; }
+            check("Pinned ancestor directory handles block concurrent rename of the sandbox root",
+                blocked && Directory.Exists(sandbox.Root) && !Directory.Exists(movedRoot));
+        }
+        finally
+        {
+            tree.Dispose();
+        }
+        var renamed = false;
+        try { Directory.Move(sandbox.Root, movedRoot); renamed = true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        check("Releasing pinned handles allows the sandbox root rename", renamed);
+        if (renamed) Directory.Move(movedRoot, sandbox.Root);
+    }
+
     private static void CheckCarefulRecyclePathGuards(Action<string, bool> check)
     {
         using var sandbox = new Sandbox();
@@ -999,6 +1095,7 @@ internal static class PermanentDeleterTests
         string? operatedPath = null;
 #if PURGE_CONSOLE_TEST
         CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096);
+        CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
         CarefulRecycleAdapter.TestRecycleOperation = path =>
         {
             Interlocked.Increment(ref operationCalls);
@@ -1038,9 +1135,127 @@ internal static class PermanentDeleterTests
         {
 #if PURGE_CONSOLE_TEST
             CarefulRecycleAdapter.TestVolumePolicyProbe = null;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = null;
             CarefulRecycleAdapter.TestRecycleOperation = null;
 #endif
         }
+    }
+
+    private static void CheckCarefulRecycleAncestorPinning(Action<string, bool> check)
+    {
+        using var sandbox = new Sandbox();
+        var targetDir = Path.Combine(sandbox.Root, "pin-target");
+        Directory.CreateDirectory(targetDir);
+        var targetFile = Path.Combine(targetDir, "cache.bin");
+        File.WriteAllText(targetFile, "cache");
+        var entry = new CatalogEntry
+        {
+            Key = "fixture", Mode = "contents", MinAgeHours = 0, Paths = [targetDir],
+        };
+        var scope = new PathScope([sandbox.Root]);
+        var operationCalls = 0;
+        var ancestorRenameBlocked = false;
+#if PURGE_CONSOLE_TEST
+        CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096);
+        CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
+        CarefulRecycleAdapter.TestRecycleOperation = path =>
+        {
+            Interlocked.Increment(ref operationCalls);
+            var parent = Path.GetDirectoryName(path)!;
+            var moved = parent + "-moved";
+            var blocked = false;
+            try { Directory.Move(parent, moved); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { blocked = true; }
+            if (!blocked && Directory.Exists(moved)) Directory.Move(moved, parent);
+            ancestorRenameBlocked = blocked;
+            return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+        };
+#endif
+        try
+        {
+            var allowed = CarefulRecycleAdapter.Recycle(targetFile, entry, scope);
+            check("Ancestor rename is blocked while the careful recycle operation is pinned",
+                allowed.Success && operationCalls == 1 && ancestorRenameBlocked &&
+                Directory.Exists(targetDir) && File.Exists(targetFile));
+        }
+        finally
+        {
+#if PURGE_CONSOLE_TEST
+            CarefulRecycleAdapter.TestVolumePolicyProbe = null;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = null;
+            CarefulRecycleAdapter.TestRecycleOperation = null;
+#endif
+        }
+        var movedAfter = targetDir + "-renamed";
+        var released = false;
+        try { Directory.Move(targetDir, movedAfter); released = true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        check("Pinned ancestor handles are released after the careful recycle operation",
+            released && Directory.Exists(movedAfter));
+        if (released) Directory.Move(movedAfter, targetDir);
+    }
+
+    private static void CheckCarefulRecyclePreDeleteVerification(Action<string, bool> check)
+    {
+        using var sandbox = new Sandbox();
+        var targetDir = Path.Combine(sandbox.Root, "pre-delete");
+        Directory.CreateDirectory(targetDir);
+        var targetFile = Path.Combine(targetDir, "authorized.bin");
+        File.WriteAllText(targetFile, "authorized");
+        var otherFile = Path.Combine(targetDir, "other.bin");
+        File.WriteAllText(otherFile, "other");
+#if PURGE_CONSOLE_TEST
+        check("Pre-delete verification rejects a missing shell item path",
+            !CarefulRecycleAdapter.ValidatePreDeleteTargetPath(
+                null, new AuthorizedRecycleTarget(targetFile, default, false), out var missingDetail) &&
+            missingDetail.Length > 0);
+        var authorized = CarefulRecycleAdapter.CreateAuthorizedTargetForTest(targetFile, out var authorizationFailure);
+        check("Pre-delete verification fixture authorizes the target path and identity",
+            authorized is not null && authorizationFailure is null);
+        if (authorized is null) return;
+        check("Pre-delete verification accepts the authorized target path and identity",
+            CarefulRecycleAdapter.ValidatePreDeleteTargetPath(targetFile, authorized, out var acceptedDetail) &&
+            acceptedDetail.Length == 0);
+        check("Pre-delete verification rejects a different path with a different identity",
+            !CarefulRecycleAdapter.ValidatePreDeleteTargetPath(otherFile, authorized, out var pathDetail) &&
+            pathDetail.Length > 0);
+
+        var hardLink = Path.Combine(targetDir, "alias.bin");
+        var hardLinkCreated = CreateHardLinkW(hardLink, targetFile, IntPtr.Zero);
+        check("Pre-delete hard link alias fixture was created", hardLinkCreated);
+        if (hardLinkCreated)
+        {
+            check("Pre-delete verification rejects a hard link alias with the same identity",
+                !CarefulRecycleAdapter.ValidatePreDeleteTargetPath(hardLink, authorized, out var aliasDetail) &&
+                aliasDetail.Length > 0);
+        }
+
+        var otherAuthorized = CarefulRecycleAdapter.CreateAuthorizedTargetForTest(otherFile, out _);
+        File.Delete(targetFile);
+        File.WriteAllText(targetFile, "replacement");
+        check("Pre-delete verification rejects a same-path replacement with a different identity",
+            !CarefulRecycleAdapter.ValidatePreDeleteTargetPath(targetFile, authorized, out var identityDetail) &&
+            identityDetail.Contains("identity", StringComparison.OrdinalIgnoreCase));
+        check("Pre-delete verification accepts the replacement's own authorized identity",
+            otherAuthorized is not null &&
+            CarefulRecycleAdapter.ValidatePreDeleteTargetPath(otherFile, otherAuthorized, out _));
+
+        var junctionDir = Path.Combine(targetDir, "junction-target");
+        var junctionCreated = TryCreateJunction(junctionDir, sandbox.SentinelDirectory);
+        check("Pre-delete junction fixture was created", junctionCreated);
+        if (junctionCreated)
+        {
+            var junctionTarget = new AuthorizedRecycleTarget(PathScope.Normalize(junctionDir)!, default, true);
+            check("Pre-delete verification rejects a reparse point even when the path matches",
+                !CarefulRecycleAdapter.ValidatePreDeleteTargetPath(junctionDir, junctionTarget, out var reparseDetail) &&
+                reparseDetail.Contains("reparse", StringComparison.OrdinalIgnoreCase));
+        }
+
+        var directoryAuthorized = CarefulRecycleAdapter.CreateAuthorizedTargetForTest(targetDir, out _);
+        check("Pre-delete verification accepts an authorized directory target",
+            directoryAuthorized is { IsDirectory: true } &&
+            CarefulRecycleAdapter.ValidatePreDeleteTargetPath(targetDir, directoryAuthorized, out _));
+#endif
     }
 
     private static void CheckCarefulRecycleBinPreGate(Action<string, bool> check)
@@ -1061,6 +1276,7 @@ internal static class PermanentDeleterTests
         var operationCalls = 0;
         const string unavailablePhrase = "回收站不可用/容量不足，已拒绝以免静默永久删除";
 #if PURGE_CONSOLE_TEST
+        CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
         CarefulRecycleAdapter.TestRecycleOperation = _ =>
         {
             Interlocked.Increment(ref operationCalls);
@@ -1076,6 +1292,15 @@ internal static class PermanentDeleterTests
             check("NukeOnDelete=1 is rejected before any IFileOperation call",
                 !disabled.Success && disabled.Error == CarefulRecycleError.RecycleBinDisabled &&
                 disabled.Detail.Contains(unavailablePhrase, StringComparison.Ordinal) &&
+                operationCalls == 0 && File.Exists(smallPath));
+
+#if PURGE_CONSOLE_TEST
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096, 1);
+#endif
+            var groupDisabled = CarefulRecycleAdapter.Recycle(smallPath, entry, scope);
+            check("NoRecycleFiles=1 is rejected even when NukeOnDelete=0",
+                !groupDisabled.Success && groupDisabled.Error == CarefulRecycleError.RecycleBinDisabled &&
+                groupDisabled.Detail.Contains(unavailablePhrase, StringComparison.Ordinal) &&
                 operationCalls == 0 && File.Exists(smallPath));
 
 #if PURGE_CONSOLE_TEST
@@ -1099,7 +1324,31 @@ internal static class PermanentDeleterTests
                 operationCalls == 0 && File.Exists(bigPath));
 
 #if PURGE_CONSOLE_TEST
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 100);
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ =>
+                new RecycleBinUsageProbe(true, 99L * 1024 * 1024, 0);
+#endif
+            var existingUsage = CarefulRecycleAdapter.Recycle(bigPath, entry, scope);
+            check("Current Recycle Bin usage plus target bytes over capacity is rejected",
+                !existingUsage.Success &&
+                existingUsage.Error == CarefulRecycleError.RecycleBinCapacityExceeded &&
+                existingUsage.Detail.Contains(unavailablePhrase, StringComparison.Ordinal) &&
+                operationCalls == 0 && File.Exists(bigPath));
+
+#if PURGE_CONSOLE_TEST
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096);
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(false, 0, -2147467259);
+#endif
+            var usageUnverifiable = CarefulRecycleAdapter.Recycle(smallPath, entry, scope);
+            check("Unverifiable current Recycle Bin usage is rejected before any IFileOperation call",
+                !usageUnverifiable.Success &&
+                usageUnverifiable.Error == CarefulRecycleError.RecycleBinPolicyUnverifiable &&
+                usageUnverifiable.Detail.Contains(unavailablePhrase, StringComparison.Ordinal) &&
+                operationCalls == 0 && File.Exists(smallPath));
+
+#if PURGE_CONSOLE_TEST
             CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(4, 0, 4096);
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
 #endif
             var remote = CarefulRecycleAdapter.Recycle(smallPath, entry, scope);
             check("Non-fixed volume is rejected before any IFileOperation call",
@@ -1120,6 +1369,7 @@ internal static class PermanentDeleterTests
         {
 #if PURGE_CONSOLE_TEST
             CarefulRecycleAdapter.TestRecycleOperation = null;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = null;
             CarefulRecycleAdapter.TestVolumePolicyProbe = null;
 #endif
         }
@@ -1260,106 +1510,98 @@ internal static class PermanentDeleterTests
             name.StartsWith(SandboxPrefix, StringComparison.Ordinal);
     }
 
+    private const uint CleanupFileWriteAttributes = 0x0100;
+    private const uint FILE_ATTRIBUTE_NORMAL = 0x0080;
+    private const uint CleanupShareAll =
+        NtfsNative.FILE_SHARE_READ | NtfsNative.FILE_SHARE_WRITE | NtfsNative.FILE_SHARE_DELETE;
+
     // Sandbox cleanup is restricted to a fixed sandbox root directly under the
-    // temp directory. Every directory is checked for reparse points before it
-    // is enumerated or queued; junctions/symlinks are removed as links only and
-    // never traversed. Directories are then deleted non-recursively from the
-    // deepest entry back up, so no recursive delete can follow a link out of
-    // the sandbox.
+    // temp directory. The temp directory is pinned through NtfsTree, then the
+    // sandbox root and every descendant are opened relative to their pinned
+    // parent handle with FILE_OPEN_REPARSE_POINT. Junctions and symlinks are
+    // deleted as links only and never traversed; nothing is enumerated or
+    // deleted by a rebuilt string path.
     private static void DeleteSandboxTree(string root)
     {
         if (!IsSandboxRootPath(root)) return;
         var rootFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        FileAttributes rootAttributes;
-        try { rootAttributes = File.GetAttributes(rootFull); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
-        if ((rootAttributes & FileAttributes.ReparsePoint) != 0)
-        {
-            DeleteReparseEntry(rootFull, rootAttributes);
-            return;
-        }
-        if ((rootAttributes & FileAttributes.Directory) == 0) return;
-
-        var directories = new List<string>();
-        var stack = new Stack<string>();
-        stack.Push(rootFull);
-        while (stack.Count > 0)
-        {
-            var directory = stack.Pop();
-            FileAttributes attributes;
-            try { attributes = File.GetAttributes(directory); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
-            if ((attributes & FileAttributes.ReparsePoint) != 0)
-            {
-                DeleteReparseEntry(directory, attributes);
-                continue;
-            }
-            if ((attributes & FileAttributes.Directory) == 0) continue;
-            if (!IsWithinDirectory(rootFull, directory)) continue;
-            directories.Add(directory);
-
-            List<string> entries;
-            try
-            {
-                entries = Directory.EnumerateFileSystemEntries(directory, "*", new EnumerationOptions
-                {
-                    AttributesToSkip = 0,
-                    RecurseSubdirectories = false,
-                    IgnoreInaccessible = true,
-                }).ToList();
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
-            foreach (var entry in entries)
-            {
-                FileAttributes entryAttributes;
-                try { entryAttributes = File.GetAttributes(entry); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
-                if ((entryAttributes & FileAttributes.ReparsePoint) != 0)
-                {
-                    DeleteReparseEntry(entry, entryAttributes);
-                    continue;
-                }
-                if ((entryAttributes & FileAttributes.ReadOnly) != 0)
-                {
-                    try
-                    {
-                        var cleared = entryAttributes & ~FileAttributes.ReadOnly;
-                        File.SetAttributes(entry, cleared == 0 ? FileAttributes.Normal : cleared);
-                    }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-                }
-                if ((entryAttributes & FileAttributes.Directory) != 0)
-                {
-                    stack.Push(entry);
-                }
-                else
-                {
-                    try { File.Delete(entry); }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-                }
-            }
-        }
-        for (var i = directories.Count - 1; i >= 0; i--)
-        {
-            try { Directory.Delete(directories[i], false); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        }
+        var open = NtfsTree.OpenForDelete(rootFull);
+        if (!open.Success) return;
+        using var tree = open.Tree!;
+        var enumeration = tree.Enumerate(tree.Target.Handle);
+        if (!enumeration.Success) return;
+        foreach (var entry in enumeration.Entries)
+            DeleteSandboxEntry(tree, tree.Target.Handle, entry);
+        ClearReadOnlyAttribute(tree.Target.Handle);
+        NtfsTree.TrySetDeleteDisposition(tree.Target.Handle, out _);
     }
 
-    private static bool IsWithinDirectory(string root, string path) =>
-        string.Equals(path, root, StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
-            StringComparison.OrdinalIgnoreCase);
-
-    private static void DeleteReparseEntry(string entry, FileAttributes attributes)
+    private static void DeleteSandboxEntry(NtfsTree tree, SafeFileHandle parentHandle, NtfsEntry entry)
     {
-        try
+        var isDirectory = (entry.Attributes & NtfsNative.FILE_ATTRIBUTE_DIRECTORY) != 0;
+        var isReparse = (entry.Attributes & NtfsNative.FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        var attempt = OpenCleanupChild(parentHandle, entry.Name, isDirectory);
+        if (!attempt.Success) return;
+        using var handle = attempt.Handle!;
+        if (!VerifyCleanupEntry(handle, entry, isDirectory, isReparse)) return;
+        if (!isReparse && isDirectory)
         {
-            if ((attributes & FileAttributes.Directory) != 0) Directory.Delete(entry, false);
-            else File.Delete(entry);
+            var enumeration = tree.Enumerate(handle);
+            if (enumeration.Success)
+            {
+                foreach (var child in enumeration.Entries)
+                    DeleteSandboxEntry(tree, handle, child);
+            }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        ClearReadOnlyAttribute(handle);
+        NtfsTree.TrySetDeleteDisposition(handle, out _);
     }
+
+    private static NtfsOpenAttempt OpenCleanupChild(SafeFileHandle parentHandle, string name, bool directory)
+    {
+        var access = NtfsNative.FILE_READ_ATTRIBUTES | NtfsNative.SYNCHRONIZE | NtfsNative.DELETE |
+            CleanupFileWriteAttributes;
+        if (directory)
+            access |= NtfsNative.FILE_LIST_DIRECTORY | NtfsNative.FILE_TRAVERSE;
+        var options = NtfsNative.FILE_OPEN_REPARSE_POINT | (directory
+            ? NtfsNative.FILE_DIRECTORY_FILE | NtfsNative.FILE_SYNCHRONOUS_IO_NONALERT
+            : NtfsNative.FILE_NON_DIRECTORY_FILE);
+        var status = NtfsNative.CreateFileRelative(
+            parentHandle.DangerousGetHandle(), name, access, CleanupShareAll,
+            NtfsNative.FILE_OPEN, options, caseInsensitive: false, out var handle, out _);
+        return status >= 0
+            ? new NtfsOpenAttempt(status, new SafeFileHandle(handle, ownsHandle: true))
+            : new NtfsOpenAttempt(status, null);
+    }
+
+    private static bool VerifyCleanupEntry(
+        SafeFileHandle handle, NtfsEntry entry, bool isDirectory, bool isReparse)
+    {
+        if (!NtfsTree.TryQueryBasic(handle, out var basic, out _)) return false;
+        if (((basic.Attributes & NtfsNative.FILE_ATTRIBUTE_DIRECTORY) != 0) != isDirectory) return false;
+        if (((basic.Attributes & NtfsNative.FILE_ATTRIBUTE_REPARSE_POINT) != 0) != isReparse) return false;
+        if (!NtfsTree.TryQueryId(handle, out var id, out _)) return false;
+        if (id != entry.Identity) return false;
+        return basic.CreationTimeUtcTicks == entry.CreationTimeUtcTicks;
+    }
+
+    private static void ClearReadOnlyAttribute(SafeFileHandle handle)
+    {
+        if (!NtfsTree.TryQueryBasic(handle, out var basic, out _)) return;
+        if ((basic.Attributes & NtfsNative.FILE_ATTRIBUTE_READONLY) == 0) return;
+        var cleared = basic.Attributes & ~NtfsNative.FILE_ATTRIBUTE_READONLY;
+        if (cleared == 0) cleared = FILE_ATTRIBUTE_NORMAL;
+        var raw = new NtfsNative.FileBasicInfoRaw { FileAttributes = cleared };
+        SetFileInformationByHandleBasic(
+            handle, NtfsNative.FileBasicInfoClass, ref raw,
+            (uint)Marshal.SizeOf<NtfsNative.FileBasicInfoRaw>());
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetFileInformationByHandleBasic(
+        SafeFileHandle hFile, int fileInformationClass, ref NtfsNative.FileBasicInfoRaw lpFileInformation,
+        uint dwBufferSize);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -28,6 +28,7 @@ public enum PermanentLeafStatus
     TimedOut,
     Cancelled,
     DeletePending,
+    ExternalDeletePending,
     ReplacedAfterDelete,
     UnknownState,
     Failed,
@@ -49,6 +50,7 @@ public enum PermanentDirectoryStatus
     AccessDenied,
     EnumerationError,
     DeletePending,
+    ExternalDeletePending,
     ReplacedAfterDelete,
     UnknownState,
     Failed,
@@ -452,7 +454,8 @@ public sealed class PermanentDeleteOutcome
 
     private static bool IsFailed(PermanentLeafStatus status) => status is
         PermanentLeafStatus.AccessDenied or PermanentLeafStatus.EnumerationError or
-        PermanentLeafStatus.LimitExceeded or PermanentLeafStatus.TimedOut or PermanentLeafStatus.Failed;
+        PermanentLeafStatus.LimitExceeded or PermanentLeafStatus.TimedOut or
+        PermanentLeafStatus.ExternalDeletePending or PermanentLeafStatus.Failed;
 }
 
 /// Handle-based permanent deletion engine. Execution only accepts a
@@ -462,6 +465,10 @@ public sealed class PermanentDeleteOutcome
 /// the inventory identity, and deleted on that same handle.
 public static class PermanentDeleter
 {
+#if PURGE_CONSOLE_TEST
+    internal static Action<SafeFileHandle, string>? TestPostCommitLeafVerificationHook { get; set; }
+#endif
+
     public static PermanentInspectResult Inspect(
         string? targetPath, PermanentInspectOptions? options = null, CancellationToken cancellationToken = default)
     {
@@ -807,7 +814,7 @@ public static class PermanentDeleter
         NtfsNative.ERROR_SHARING_VIOLATION or NtfsNative.ERROR_LOCK_VIOLATION =>
             PermanentLeafStatus.SharingSkipped,
         NtfsNative.ERROR_ACCESS_DENIED => PermanentLeafStatus.AccessDenied,
-        NtfsNative.ERROR_DELETE_PENDING => PermanentLeafStatus.DeletePending,
+        NtfsNative.ERROR_DELETE_PENDING => PermanentLeafStatus.ExternalDeletePending,
         _ => PermanentLeafStatus.Failed,
     };
 
@@ -817,7 +824,7 @@ public static class PermanentDeleter
             PermanentDirectoryStatus.SharingSkipped,
         NtfsNative.ERROR_ACCESS_DENIED => PermanentDirectoryStatus.AccessDenied,
         NtfsNative.ERROR_DIR_NOT_EMPTY => PermanentDirectoryStatus.SkippedNotEmpty,
-        NtfsNative.ERROR_DELETE_PENDING => PermanentDirectoryStatus.DeletePending,
+        NtfsNative.ERROR_DELETE_PENDING => PermanentDirectoryStatus.ExternalDeletePending,
         _ => PermanentDirectoryStatus.Failed,
     };
 
@@ -1160,24 +1167,26 @@ public static class PermanentDeleter
                 outcome = VerifyLeafForCommit(handle, leaf);
                 if (outcome is null)
                 {
-                    // Win32 user-mode boundary: FILE_SHARE_READ on this leaf
-                    // handle blocks new write/delete opens, but a handle opened
-                    // earlier with FILE_WRITE_ATTRIBUTES can still change
-                    // attributes or timestamps. The pinned ancestor chain
-                    // denies new links, and this last-moment recheck of
-                    // non-reparse and minimum-age state sits immediately before
-                    // SetFileInformationByHandle(FileDispositionInfo) to
-                    // minimise the attribute race window; closing it fully would
-                    // require a kernel filter.
+                    // Win32 user-mode boundary: FILE_SHARE_* does not block
+                    // attribute-only handles (FILE_WRITE_ATTRIBUTES) from
+                    // changing attributes or timestamps. The pinned ancestor
+                    // chain denies new links, and this same-handle recheck of
+                    // non-reparse, identity and minimum-age state sits
+                    // immediately before SetFileInformationByHandle(
+                    // FileDispositionInfo) to minimise the race window;
+                    // closing it fully would require a kernel filter.
                     outcome = RecheckLeafBeforeCommit(handle, leaf);
                 }
                 if (outcome is null)
                 {
                     if (!NtfsTree.TrySetDeleteDisposition(handle, out var setError))
                     {
-                        outcome = MakeLeaf(
-                            leaf, MapSetDispositionError(setError), setError, false,
-                            $"SetFileInformationByHandle(FileDispositionInfo) failed (Win32 {setError})");
+                        var status = MapSetDispositionError(setError);
+                        var detail = status == PermanentLeafStatus.ExternalDeletePending
+                            ? $"SetFileInformationByHandle(FileDispositionInfo) failed (Win32 {setError}): " +
+                              "object is externally delete pending and was not committed"
+                            : $"SetFileInformationByHandle(FileDispositionInfo) failed (Win32 {setError})";
+                        outcome = MakeLeaf(leaf, status, setError, false, detail);
                     }
                     else
                     {
@@ -1299,6 +1308,9 @@ public static class PermanentDeleter
         private PermanentLeafOutcome VerifyLeafGone(
             SafeFileHandle parentHandle, string name, PermanentInventoryLeaf leaf)
         {
+#if PURGE_CONSOLE_TEST
+            TestPostCommitLeafVerificationHook?.Invoke(parentHandle, name);
+#endif
             var probe = NtfsTree.ProbeChild(parentHandle, name);
             if (probe.Success)
             {
@@ -1427,16 +1439,26 @@ public static class PermanentDeleter
                     {
                         return;
                     }
-                    else if (!NtfsTree.TrySetDeleteDisposition(childHandle, out var setError))
-                    {
-                        outcome = MakeDirectory(
-                            directory, MapSetDispositionErrorToDirectory(setError), setError, false,
-                            $"SetFileInformationByHandle(FileDispositionInfo) failed (Win32 {setError})");
-                    }
                     else
                     {
-                        removed = true;
-                        _committedAny = true;
+                        outcome = RecheckDirectoryBeforeCommit(childHandle, directory);
+                        if (outcome is null)
+                        {
+                            if (!NtfsTree.TrySetDeleteDisposition(childHandle, out var setError))
+                            {
+                                var status = MapSetDispositionErrorToDirectory(setError);
+                                var detail = status == PermanentDirectoryStatus.ExternalDeletePending
+                                    ? $"SetFileInformationByHandle(FileDispositionInfo) failed (Win32 {setError}): " +
+                                      "directory is externally delete pending and was not committed"
+                                    : $"SetFileInformationByHandle(FileDispositionInfo) failed (Win32 {setError})";
+                                outcome = MakeDirectory(directory, status, setError, false, detail);
+                            }
+                            else
+                            {
+                                removed = true;
+                                _committedAny = true;
+                            }
+                        }
                     }
                 }
             }
@@ -1511,6 +1533,48 @@ public static class PermanentDeleter
             return null;
         }
 
+        private PermanentDirectoryOutcome? RecheckDirectoryBeforeCommit(
+            SafeFileHandle handle, PermanentInventoryDirectory directory)
+        {
+            if (!NtfsTree.TryQueryBasic(handle, out var basic, out var basicError))
+            {
+                return MakeDirectory(directory, PermanentDirectoryStatus.SkippedAttributeFailure, basicError, false,
+                    $"commit recheck FileBasicInfo failed (Win32 {basicError})");
+            }
+            if ((basic.Attributes & NtfsNative.FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                return MakeDirectory(directory, PermanentDirectoryStatus.SkippedReparsePoint,
+                    detail: "directory became a reparse point before commit");
+            if ((basic.Attributes & NtfsNative.OfflineMask) != 0)
+                return MakeDirectory(directory, PermanentDirectoryStatus.SkippedOffline,
+                    detail: "directory became offline or a cloud placeholder before commit");
+            if ((basic.Attributes & NtfsNative.FILE_ATTRIBUTE_READONLY) != 0)
+                return MakeDirectory(directory, PermanentDirectoryStatus.SkippedReadOnly,
+                    detail: "read-only attribute is preserved");
+            if (!NtfsTree.TryQueryStandard(handle, out var standard, out var standardError))
+            {
+                return MakeDirectory(directory, PermanentDirectoryStatus.SkippedAttributeFailure, standardError, false,
+                    $"commit recheck FileStandardInfo failed (Win32 {standardError})");
+            }
+            if (!standard.Directory)
+                return MakeDirectory(directory, PermanentDirectoryStatus.SkippedChanged,
+                    detail: "object is no longer a directory before commit");
+            if (standard.DeletePending)
+                return MakeDirectory(directory, PermanentDirectoryStatus.SkippedDeletePending,
+                    detail: "directory is already delete pending before commit");
+            if (!NtfsTree.TryQueryId(handle, out var id, out var idError))
+            {
+                return MakeDirectory(directory, PermanentDirectoryStatus.SkippedAttributeFailure, idError, false,
+                    $"commit recheck FileIdInfo failed (Win32 {idError})");
+            }
+            if (id.VolumeSerialNumber != _tree!.VolumeSerialNumber || id.FileId != directory.Identity.FileId ||
+                basic.CreationTimeUtcTicks != directory.CreationTimeUtcTicks)
+            {
+                return MakeDirectory(directory, PermanentDirectoryStatus.SkippedChanged,
+                    detail: "directory identity changed before commit");
+            }
+            return null;
+        }
+
         private PermanentDirectoryOutcome VerifyDirectoryGone(
             SafeFileHandle parentHandle, string name, PermanentInventoryDirectory directory)
         {
@@ -1567,20 +1631,57 @@ public static class PermanentDeleter
 
         private void RecordLeaf(PermanentLeafOutcome outcome)
         {
-            _leaves.Add(outcome);
+            _leaves.Add(DeepCopyLeafOutcome(outcome));
             if (outcome.Status is PermanentLeafStatus.DeletePending or
                 PermanentLeafStatus.ReplacedAfterDelete or PermanentLeafStatus.UnknownState)
                 _mayBePartial = true;
-            NotifyProgress(new PermanentDeleteEvent(PermanentDeleteEventKind.Leaf, Leaf: outcome));
+            NotifyProgress(new PermanentDeleteEvent(
+                PermanentDeleteEventKind.Leaf, Leaf: DeepCopyLeafOutcome(outcome)));
         }
 
         private void RecordDirectory(PermanentDirectoryOutcome outcome)
         {
-            _directories.Add(outcome);
+            _directories.Add(DeepCopyDirectoryOutcome(outcome));
             if (outcome.Status is PermanentDirectoryStatus.DeletePending or
                 PermanentDirectoryStatus.ReplacedAfterDelete or PermanentDirectoryStatus.UnknownState)
                 _mayBePartial = true;
-            NotifyProgress(new PermanentDeleteEvent(PermanentDeleteEventKind.Directory, Directory: outcome));
+            NotifyProgress(new PermanentDeleteEvent(
+                PermanentDeleteEventKind.Directory, Directory: DeepCopyDirectoryOutcome(outcome)));
+        }
+
+        private static PermanentLeafOutcome DeepCopyLeafOutcome(PermanentLeafOutcome outcome) => new(
+            PermanentInventory.CopySegments(outcome.RelativeSegments), outcome.Status, outcome.Length,
+            outcome.NativeError, outcome.NativeErrorIsNtStatus, outcome.Detail);
+
+        private static PermanentDirectoryOutcome DeepCopyDirectoryOutcome(PermanentDirectoryOutcome outcome) => new(
+            PermanentInventory.CopySegments(outcome.RelativeSegments), outcome.Status, outcome.NativeError,
+            outcome.NativeErrorIsNtStatus, outcome.Detail);
+
+        private static PermanentIssue DeepCopyIssue(PermanentIssue issue) => new(
+            issue.Kind, PermanentInventory.CopySegments(issue.RelativeSegments), issue.Status,
+            issue.NativeError, issue.NativeErrorIsNtStatus, issue.Detail);
+
+        private static ImmutableArray<PermanentLeafOutcome> DeepCopyLeafOutcomes(
+            List<PermanentLeafOutcome> source)
+        {
+            var copy = new PermanentLeafOutcome[source.Count];
+            for (var i = 0; i < copy.Length; i++) copy[i] = DeepCopyLeafOutcome(source[i]);
+            return ImmutableCollectionsMarshal.AsImmutableArray(copy);
+        }
+
+        private static ImmutableArray<PermanentDirectoryOutcome> DeepCopyDirectoryOutcomes(
+            List<PermanentDirectoryOutcome> source)
+        {
+            var copy = new PermanentDirectoryOutcome[source.Count];
+            for (var i = 0; i < copy.Length; i++) copy[i] = DeepCopyDirectoryOutcome(source[i]);
+            return ImmutableCollectionsMarshal.AsImmutableArray(copy);
+        }
+
+        private static ImmutableArray<PermanentIssue> DeepCopyIssues(List<PermanentIssue> source)
+        {
+            var copy = new PermanentIssue[source.Count];
+            for (var i = 0; i < copy.Length; i++) copy[i] = DeepCopyIssue(source[i]);
+            return ImmutableCollectionsMarshal.AsImmutableArray(copy);
         }
 
         private void NotifyProgress(PermanentDeleteEvent deleteEvent)
@@ -1629,9 +1730,9 @@ public static class PermanentDeleter
             cancelled: _cancelled,
             timedOut: _timedOut,
             mayBePartial: _mayBePartial || (_committedAny && !IsCleanFullSuccess()),
-            leaves: ImmutableArray.CreateRange(_leaves),
-            directories: ImmutableArray.CreateRange(_directories),
-            issues: ImmutableArray.CreateRange(_issues));
+            leaves: DeepCopyLeafOutcomes(_leaves),
+            directories: DeepCopyDirectoryOutcomes(_directories),
+            issues: DeepCopyIssues(_issues));
 
         // MayBePartial is true only when some deletion/commit occurred without
         // a clean complete result, when cancellation/timeout interrupted work,

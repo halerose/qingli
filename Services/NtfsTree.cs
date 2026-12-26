@@ -259,7 +259,14 @@ public sealed class NtfsTree : IDisposable
         return new NtfsPathValidation(true, NtfsPathError.None, "", normalized, driveRoot, volumeGuid);
     }
 
-    public static NtfsOpenResult Open(string? targetPath, CancellationToken cancellationToken = default)
+    public static NtfsOpenResult Open(string? targetPath, CancellationToken cancellationToken = default) =>
+        OpenCore(targetPath, cancellationToken, deleteTarget: false);
+
+    internal static NtfsOpenResult OpenForDelete(string? targetPath, CancellationToken cancellationToken = default) =>
+        OpenCore(targetPath, cancellationToken, deleteTarget: true);
+
+    private static NtfsOpenResult OpenCore(
+        string? targetPath, CancellationToken cancellationToken, bool deleteTarget)
     {
         var validation = ValidatePath(targetPath);
         if (!validation.Success)
@@ -322,8 +329,10 @@ public sealed class NtfsTree : IDisposable
                     "drive root volume mapping changed while opening");
 
             var current = rootDirectory;
-            foreach (var segment in normalized[3..].Split('\\'))
+            var segments = normalized[3..].Split('\\');
+            for (var segmentIndex = 0; segmentIndex < segments.Length; segmentIndex++)
             {
+                var segment = segments[segmentIndex];
                 if (cancellationToken.IsCancellationRequested)
                     return FailAndDispose(chain, null, NtfsPathError.Cancelled, "cancelled");
 
@@ -361,7 +370,8 @@ public sealed class NtfsTree : IDisposable
                     return FailAndDispose(chain, null, NtfsPathError.NotDirectory,
                         $"path segment '{segment}' is not a directory");
 
-                var attempt = OpenChildDirectory(current.Handle, found.Name, forDelete: false);
+                var attempt = OpenChildDirectory(
+                    current.Handle, found.Name, forDelete: deleteTarget && segmentIndex == segments.Length - 1);
                 if (!attempt.Success)
                     return FailAndDispose(chain, null, MapOpenStatus(attempt.NtStatus),
                         $"opening directory '{found.Name}' failed with NTSTATUS 0x{attempt.NtStatus:X8}",
@@ -781,13 +791,12 @@ internal static class NtfsNative
     internal const uint SYNCHRONIZE = 0x00100000;
     internal const uint DirectoryAccess = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
 
-    // Win32 user-mode boundary: FILE_SHARE_* is checked only when a handle is
-    // opened. Opening a leaf with FILE_OPEN_REPARSE_POINT and FILE_SHARE_READ
-    // denies any new opener write or delete access, but an already-open handle
-    // that was granted FILE_WRITE_ATTRIBUTES can still change attributes or
-    // timestamps while this handle is held. The deleter pins the verified
-    // ancestor chain, uses this access/share pair for leaves, and rechecks
-    // non-reparse and minimum-age state immediately before
+    // Win32 user-mode boundary: FILE_SHARE_* modes are checked when a handle
+    // is opened, but they do not block attribute-only handles
+    // (FILE_WRITE_ATTRIBUTES) from changing attributes or timestamps while this
+    // handle is held. The deleter pins the verified ancestor chain, uses this
+    // access/share pair for leaves, and rechecks non-reparse, identity and
+    // minimum-age state on the same pinned handle immediately before
     // SetFileInformationByHandle(FileDispositionInfo) to minimise the race
     // window; closing it completely requires a kernel file-system filter.
     internal const uint LeafAccess = DELETE | FILE_READ_ATTRIBUTES;
@@ -795,6 +804,10 @@ internal static class NtfsNative
     internal const uint FILE_SHARE_READ = 0x1;
     internal const uint FILE_SHARE_WRITE = 0x2;
     internal const uint FILE_SHARE_DELETE = 0x4;
+    // DirectoryShare omits FILE_SHARE_DELETE so the pinned ancestor chain
+    // cannot be renamed or replaced while held; it does not block
+    // attribute-only (FILE_WRITE_ATTRIBUTES) changes, which the immediate
+    // same-handle rechecks before commit are designed to observe.
     internal const uint DirectoryShare = FILE_SHARE_READ | FILE_SHARE_WRITE;
     internal const uint LeafShare = FILE_SHARE_READ;
 
