@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 using PurgeWin.Models;
 
 namespace PurgeWin.Services;
@@ -11,10 +12,76 @@ public sealed record DevProjectArtifactRule(
     string Folder, string ProjectType, string Icon, ImmutableArray<string> RootMarkers, SafetyLevel Level, string Reinstall);
 
 /// UI-free source of truth for developer cache rules shared by DevScanner and
-/// PermanentPolicy.
+/// PermanentPolicy. Internal validation reads only private trusted path arrays;
+/// public properties always return fresh copies so same-process
+/// ImmutableCollectionsMarshal.AsArray tampering cannot poison the trusted rules.
 public static class DevCatalogRules
 {
-    public static ImmutableArray<DevGlobalCacheRule> GlobalCaches { get; } =
+    private sealed class TrustedGlobalCacheRule
+    {
+        private readonly string[] _paths;
+
+        public string Id { get; }
+        public string TitleFr { get; }
+        public string TitleEn { get; }
+        public string Icon { get; }
+        public SafetyLevel Level { get; }
+        public string ExplainFr { get; }
+        public string ExplainEn { get; }
+
+        public TrustedGlobalCacheRule(
+            string id, string titleFr, string titleEn, string icon, SafetyLevel level,
+            string explainFr, string explainEn, params string[] paths)
+        {
+            Id = id;
+            TitleFr = titleFr;
+            TitleEn = titleEn;
+            Icon = icon;
+            Level = level;
+            ExplainFr = explainFr;
+            ExplainEn = explainEn;
+            _paths = [.. paths];
+        }
+
+        public ImmutableArray<string> CopyPaths()
+        {
+            var copy = new string[_paths.Length];
+            Array.Copy(_paths, copy, _paths.Length);
+            return ImmutableCollectionsMarshal.AsImmutableArray(copy);
+        }
+    }
+
+    private sealed class TrustedProjectArtifactRule
+    {
+        private readonly string[] _rootMarkers;
+
+        public string Folder { get; }
+        public string ProjectType { get; }
+        public string Icon { get; }
+        public SafetyLevel Level { get; }
+        public string Reinstall { get; }
+
+        public TrustedProjectArtifactRule(
+            string folder, string projectType, string icon, SafetyLevel level, string reinstall,
+            params string[] rootMarkers)
+        {
+            Folder = folder;
+            ProjectType = projectType;
+            Icon = icon;
+            Level = level;
+            Reinstall = reinstall;
+            _rootMarkers = [.. rootMarkers];
+        }
+
+        public ImmutableArray<string> CopyRootMarkers()
+        {
+            var copy = new string[_rootMarkers.Length];
+            Array.Copy(_rootMarkers, copy, _rootMarkers.Length);
+            return ImmutableCollectionsMarshal.AsImmutableArray(copy);
+        }
+    }
+
+    private static readonly TrustedGlobalCacheRule[] GlobalCacheStore =
     [
         new("dev-npm", "Cache npm", "npm Cache", "nodedotjs", SafetyLevel.Safe,
             "Archive des paquets téléchargés par npm. Recréé automatiquement lors du prochain npm install.",
@@ -78,18 +145,48 @@ public static class DevCatalogRules
             ["%LOCALAPPDATA%\\Composer\\cache"]),
     ];
 
-    public static ImmutableArray<DevProjectArtifactRule> ProjectArtifacts { get; } =
+    private static readonly TrustedProjectArtifactRule[] ProjectArtifactStore =
     [
-        new("node_modules", "Node.js", "nodedotjs", ["package.json"], SafetyLevel.Safe, "npm install / pnpm install / yarn"),
-        new(".next", "Next.js", "nextdotjs", ["package.json"], SafetyLevel.Safe, "npm run build"),
-        new(".nuxt", "Nuxt", "nodedotjs", ["nuxt.config.ts", "nuxt.config.js"], SafetyLevel.Safe, "npm run build"),
-        new(".svelte-kit", "SvelteKit", "nodedotjs", ["package.json"], SafetyLevel.Safe, "npm run build"),
-        new(".astro", "Astro", "nodedotjs", ["package.json"], SafetyLevel.Safe, "npm run build"),
-        new(".turbo", "Turborepo", "turbo", ["package.json"], SafetyLevel.Safe, "npx turbo build"),
-        new("target", "Rust", "rust", ["Cargo.toml"], SafetyLevel.Safe, "cargo build"),
-        new(".venv", "Python venv", "python", ["pyproject.toml", "requirements.txt"], SafetyLevel.Medium, "uv venv / python -m venv .venv"),
-        new("venv", "Python venv", "python", ["pyproject.toml", "requirements.txt"], SafetyLevel.Medium, "python -m venv venv"),
-        new(".pytest_cache", "Pytest", "python", ["pyproject.toml", "requirements.txt"], SafetyLevel.Safe, "pytest"),
-        new(".gradle", "Gradle", "gradle", ["build.gradle", "build.gradle.kts"], SafetyLevel.Safe, "gradlew build"),
+        new("node_modules", "Node.js", "nodedotjs", SafetyLevel.Safe, "npm install / pnpm install / yarn", ["package.json"]),
+        new(".next", "Next.js", "nextdotjs", SafetyLevel.Safe, "npm run build", ["package.json"]),
+        new(".nuxt", "Nuxt", "nodedotjs", SafetyLevel.Safe, "npm run build", ["nuxt.config.ts", "nuxt.config.js"]),
+        new(".svelte-kit", "SvelteKit", "nodedotjs", SafetyLevel.Safe, "npm run build", ["package.json"]),
+        new(".astro", "Astro", "nodedotjs", SafetyLevel.Safe, "npm run build", ["package.json"]),
+        new(".turbo", "Turborepo", "turbo", SafetyLevel.Safe, "npx turbo build", ["package.json"]),
+        new("target", "Rust", "rust", SafetyLevel.Safe, "cargo build", ["Cargo.toml"]),
+        new(".venv", "Python venv", "python", SafetyLevel.Medium, "uv venv / python -m venv .venv", ["pyproject.toml", "requirements.txt"]),
+        new("venv", "Python venv", "python", SafetyLevel.Medium, "python -m venv venv", ["pyproject.toml", "requirements.txt"]),
+        new(".pytest_cache", "Pytest", "python", SafetyLevel.Safe, "pytest", ["pyproject.toml", "requirements.txt"]),
+        new(".gradle", "Gradle", "gradle", SafetyLevel.Safe, "gradlew build", ["build.gradle", "build.gradle.kts"]),
     ];
+
+    public static ImmutableArray<DevGlobalCacheRule> GlobalCaches => CreateGlobalCaches();
+    public static ImmutableArray<DevProjectArtifactRule> ProjectArtifacts => CreateProjectArtifacts();
+
+    internal static ImmutableArray<DevGlobalCacheRule> TrustedGlobalCachesSnapshot() => CreateGlobalCaches();
+
+    private static ImmutableArray<DevGlobalCacheRule> CreateGlobalCaches()
+    {
+        var copy = new DevGlobalCacheRule[GlobalCacheStore.Length];
+        for (int i = 0; i < copy.Length; i++)
+        {
+            var rule = GlobalCacheStore[i];
+            copy[i] = new DevGlobalCacheRule(
+                rule.Id, rule.TitleFr, rule.TitleEn, rule.Icon, rule.Level,
+                rule.ExplainFr, rule.ExplainEn, rule.CopyPaths());
+        }
+        return ImmutableCollectionsMarshal.AsImmutableArray(copy);
+    }
+
+    private static ImmutableArray<DevProjectArtifactRule> CreateProjectArtifacts()
+    {
+        var copy = new DevProjectArtifactRule[ProjectArtifactStore.Length];
+        for (int i = 0; i < copy.Length; i++)
+        {
+            var rule = ProjectArtifactStore[i];
+            copy[i] = new DevProjectArtifactRule(
+                rule.Folder, rule.ProjectType, rule.Icon, rule.CopyRootMarkers(), rule.Level, rule.Reinstall);
+        }
+        return ImmutableCollectionsMarshal.AsImmutableArray(copy);
+    }
 }

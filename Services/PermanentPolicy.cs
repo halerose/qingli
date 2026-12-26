@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -98,7 +99,10 @@ public sealed record PermanentDecision(
 /// truth: every cache rule locks source + id + raw mode + path templates and
 /// is intersected with the shipped JSON catalog (or DevCatalogRules for dev
 /// tools) at evaluation time. Anything unlisted, drifted, forged or unknown
-/// fails closed.
+/// fails closed. Internal validation reads only private trusted string arrays;
+/// every public property and method returns fresh copies so in-process
+/// ImmutableCollectionsMarshal.AsArray tampering of published values cannot
+/// poison the trusted allowlist or scope snapshots.
 public static class PermanentPolicy
 {
     public const int CategoryVersion = 1;
@@ -107,57 +111,92 @@ public static class PermanentPolicy
     private const string ContentsMode = "contents";
     private static readonly object PlanIssuanceToken = new();
 
+    /// <summary>
     /// Single-use authorization for one permanent deletion. Only
-    /// PermanentPolicy.Approve can issue an instance: the constructor is private
-    /// and Issue requires the private issuance token held by PermanentPolicy, so
-    /// other code in the same assembly cannot assemble a forged plan from a
-    /// PermanentRule. It binds the approved candidate template, normalized target
-    /// path, relative path segments, pre-confirmation selection fingerprint,
-    /// immutable scope and exclusion snapshots, fingerprints, category version
-    /// and mode revision.
+    /// PermanentPolicy.Approve can issue an instance: the constructor is
+    /// private and throws unless it receives the private static issuance token
+    /// held by PermanentPolicy, and TryConsume re-validates that token. This
+    /// guarantees PermanentPolicy.Approve is the only issuance path at .NET
+    /// compile time and through standard APIs; fully trusted same-process
+    /// callers that read private static fields via non-public reflection are
+    /// outside the in-process security model's trust boundary. The plan binds
+    /// the approved candidate template, normalized target path, relative path
+    /// segments, pre-confirmation selection fingerprint, inventory
+    /// fingerprint, immutable scope and exclusion snapshots, fingerprints,
+    /// category version and mode revision. Public properties return fresh
+    /// copies of the trusted snapshots.
+    /// </summary>
     public sealed class ApprovedPermanentPlan
     {
+        private static readonly object s_issuerToken = PlanIssuanceToken;
+
+        private readonly object _issuerToken;
+        private readonly TrustedRule _rule;
+        private readonly string[] _relativeSegments;
+        private readonly string[] _scopeRoots;
+        private readonly string[] _scopeExclusions;
         private int _consumed;
 
         private ApprovedPermanentPlan(
-            PermanentRule rule, string template, ImmutableArray<string> relativeSegments,
-            string targetPath, string selectionFingerprint, string inventoryFingerprint,
-            ImmutableArray<string> scopeRoots, ImmutableArray<string> scopeExclusions,
-            string exclusionFingerprint, int categoryVersion, long modeRevision)
+            object? issuerToken,
+            PermanentRule rule,
+            string template,
+            string[] relativeSegments,
+            string targetPath,
+            string selectionFingerprint,
+            string inventoryFingerprint,
+            string[] scopeRoots,
+            string[] scopeExclusions,
+            string exclusionFingerprint,
+            int categoryVersion,
+            long modeRevision)
         {
-            Rule = rule;
+            if (!ReferenceEquals(issuerToken, s_issuerToken))
+                throw new InvalidOperationException(
+                    "ApprovedPermanentPlan can only be issued by PermanentPolicy.Approve.");
+            _issuerToken = issuerToken;
+            _rule = new TrustedRule(rule);
             Template = template;
-            RelativeSegments = relativeSegments;
+            _relativeSegments = CopyStrings(relativeSegments);
             TargetPath = targetPath;
             SelectionFingerprint = selectionFingerprint;
             InventoryFingerprint = inventoryFingerprint;
-            ScopeRoots = scopeRoots;
-            ScopeExclusions = scopeExclusions;
+            _scopeRoots = CopyStrings(scopeRoots);
+            _scopeExclusions = CopyStrings(scopeExclusions);
             ExclusionFingerprint = exclusionFingerprint;
             CategoryVersion = categoryVersion;
             ModeRevision = modeRevision;
         }
 
         internal static ApprovedPermanentPlan? Issue(
-            object? issuanceToken, PermanentRule rule, string template, ImmutableArray<string> relativeSegments,
-            string targetPath, string selectionFingerprint, string inventoryFingerprint,
-            ImmutableArray<string> scopeRoots, ImmutableArray<string> scopeExclusions,
-            string exclusionFingerprint, int categoryVersion, long modeRevision)
+            object? issuanceToken,
+            PermanentRule rule,
+            string template,
+            string[] relativeSegments,
+            string targetPath,
+            string selectionFingerprint,
+            string inventoryFingerprint,
+            string[] scopeRoots,
+            string[] scopeExclusions,
+            string exclusionFingerprint,
+            int categoryVersion,
+            long modeRevision)
         {
-            if (!ReferenceEquals(issuanceToken, PermanentPolicy.PlanIssuanceToken)) return null;
+            if (!ReferenceEquals(issuanceToken, s_issuerToken)) return null;
             return new ApprovedPermanentPlan(
-                rule, template, relativeSegments, targetPath, selectionFingerprint, inventoryFingerprint,
-                scopeRoots, scopeExclusions, exclusionFingerprint, categoryVersion, modeRevision);
+                issuanceToken, rule, template, relativeSegments, targetPath,
+                selectionFingerprint, inventoryFingerprint, scopeRoots, scopeExclusions,
+                exclusionFingerprint, categoryVersion, modeRevision);
         }
 
-        public PermanentRule Rule { get; }
+        public PermanentRule Rule => _rule.ToPublicRule();
         public string Template { get; }
-        public ImmutableArray<string> RelativeSegments { get; }
+        public ImmutableArray<string> RelativeSegments => ToImmutableArrayCopy(_relativeSegments);
         public string TargetPath { get; }
         public string SelectionFingerprint { get; }
         public string InventoryFingerprint { get; }
-        public ImmutableArray<string> ScopeRoots { get; }
-        public ImmutableArray<string> ScopeExclusions { get; }
+        public ImmutableArray<string> ScopeRoots => ToImmutableArrayCopy(_scopeRoots);
+        public ImmutableArray<string> ScopeExclusions => ToImmutableArrayCopy(_scopeExclusions);
         public string ExclusionFingerprint { get; }
         public int CategoryVersion { get; }
         public long ModeRevision { get; }
@@ -168,11 +207,13 @@ public static class PermanentPolicy
             int currentCategoryVersion,
             EdgeIdleState currentEdgeIdleState,
             string? currentSelectionFingerprint,
-            string? currentExclusionFingerprint)
+            string? currentExclusionFingerprint,
+            string? currentInventoryFingerprint)
         {
             if (Interlocked.CompareExchange(ref _consumed, 1, 0) != 0) return false;
             try
             {
+                if (!ReferenceEquals(_issuerToken, s_issuerToken)) return false;
                 if (currentScope is null) return false;
                 if (currentModeRevision != ModeRevision) return false;
                 if (currentCategoryVersion != CategoryVersion) return false;
@@ -182,19 +223,22 @@ public static class PermanentPolicy
                 if (string.IsNullOrEmpty(currentExclusionFingerprint) ||
                     !string.Equals(currentExclusionFingerprint, ExclusionFingerprint, StringComparison.Ordinal))
                     return false;
+                if (string.IsNullOrEmpty(currentInventoryFingerprint) ||
+                    !string.Equals(currentInventoryFingerprint, InventoryFingerprint, StringComparison.Ordinal))
+                    return false;
 
                 var currentRoots = SnapshotPaths(currentScope.Roots);
-                if (currentRoots.IsEmpty) return false;
-                if (!PathSetsMatch(ScopeRoots, currentRoots)) return false;
+                if (currentRoots.Length == 0) return false;
+                if (!PathSetsMatch(_scopeRoots, currentRoots)) return false;
                 var currentExclusions = SnapshotPaths(currentScope.Excluded);
                 var recomputedExclusionFingerprint = ComputeExclusionFingerprint(currentExclusions);
                 if (!string.Equals(recomputedExclusionFingerprint, ExclusionFingerprint, StringComparison.Ordinal))
                     return false;
 
-                if (!RulesById.TryGetValue((Rule.Source, Rule.Id), out var compiledRule)) return false;
-                if (!RulesEquivalent(Rule, compiledRule)) return false;
-                if (!TemplateValidForRule(compiledRule, Template, RelativeSegments)) return false;
-                if (!TryNormalizeTargetPath(Template, RelativeSegments, out var currentTargetPath)) return false;
+                if (!RulesById.TryGetValue((_rule.Source, _rule.Id), out var compiledRule)) return false;
+                if (!RulesEquivalent(_rule, compiledRule)) return false;
+                if (!TemplateValidForRule(compiledRule, Template, _relativeSegments)) return false;
+                if (!TryNormalizeTargetPath(Template, _relativeSegments, out var currentTargetPath)) return false;
                 if (!string.Equals(currentTargetPath, TargetPath, StringComparison.OrdinalIgnoreCase)) return false;
                 if (compiledRule.RequiresEdgeIdle && currentEdgeIdleState != EdgeIdleState.Idle) return false;
 
@@ -208,124 +252,58 @@ public static class PermanentPolicy
         }
     }
 
-    public static ImmutableArray<PermanentRule> CacheRules { get; } =
-    [
-        Cache("chrome",
-            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache",
-            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Code Cache",
-            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\GPUCache",
-            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\ShaderCache",
-            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\GrShaderCache"),
-        Cache("brave",
-            "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Cache",
-            "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Code Cache",
-            "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\GPUCache"),
-        Cache("opera",
-            "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Cache",
-            "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Code Cache",
-            "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\GPUCache",
-            "%LOCALAPPDATA%\\Opera Software\\Opera GX Stable\\Cache",
-            "%LOCALAPPDATA%\\Opera Software\\Opera GX Stable\\Code Cache",
-            "%LOCALAPPDATA%\\Opera Software\\Opera GX Stable\\GPUCache"),
-        Cache("vivaldi",
-            "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\Cache",
-            "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\Code Cache",
-            "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\GPUCache"),
-        Cache("arc",
-            "%LOCALAPPDATA%\\Packages\\TheBrowserCompany.Arc_*\\LocalCache\\Local\\Arc\\User Data\\*\\Cache",
-            "%LOCALAPPDATA%\\Packages\\TheBrowserCompany.Arc_*\\LocalCache\\Local\\Arc\\User Data\\*\\Code Cache",
-            "%LOCALAPPDATA%\\Packages\\TheBrowserCompany.Arc_*\\LocalCache\\Local\\Arc\\User Data\\*\\GPUCache"),
-        Cache("zen",
-            "%LOCALAPPDATA%\\zen\\Profiles\\*\\cache2",
-            "%LOCALAPPDATA%\\zen\\Profiles\\*\\startupCache"),
-        Cache("firefox",
-            "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\*\\cache2",
-            "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\*\\startupCache"),
-        Cache("discord",
-            "%APPDATA%\\discord\\Cache",
-            "%APPDATA%\\discord\\Code Cache",
-            "%APPDATA%\\discord\\GPUCache"),
-        Cache("teams",
-            "%APPDATA%\\Microsoft\\Teams\\Cache",
-            "%APPDATA%\\Microsoft\\Teams\\Code Cache",
-            "%APPDATA%\\Microsoft\\Teams\\GPUCache",
-            "%LOCALAPPDATA%\\Packages\\MSTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\\Default\\Cache"),
-        Cache("notion",
-            "%APPDATA%\\Notion\\Cache",
-            "%APPDATA%\\Notion\\Code Cache",
-            "%APPDATA%\\Notion\\GPUCache"),
-        Cache("figma",
-            "%APPDATA%\\Figma\\DesktopProfile\\*\\Cache",
-            "%APPDATA%\\Figma\\DesktopProfile\\*\\Code Cache",
-            "%APPDATA%\\Figma\\DesktopProfile\\*\\GPUCache"),
-        Cache("steam-htmlcache",
-            "%LOCALAPPDATA%\\Steam\\htmlcache"),
-        Cache("adobe-media-cache-files",
-            "%APPDATA%\\Adobe\\Common\\Media Cache Files",
-            "%APPDATA%\\Adobe\\Common\\Media Cache"),
-        Cache("adobe-camera-raw",
-            "%LOCALAPPDATA%\\Adobe\\CameraRaw\\Cache"),
-        Cache("capcut",
-            "%LOCALAPPDATA%\\CapCut\\User Data\\Cache"),
-        Cache("canva",
-            "%APPDATA%\\Canva\\Cache",
-            "%APPDATA%\\Canva\\Code Cache",
-            "%APPDATA%\\Canva\\GPUCache"),
-        Cache("epic-games",
-            "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\webcache",
-            "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\webcache_4147",
-            "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\webcache_4430"),
-        Cache("battlenet",
-            "%LOCALAPPDATA%\\Battle.net\\BrowserCaches",
-            "%LOCALAPPDATA%\\Battle.net\\Cache"),
-        Cache("postman",
-            "%APPDATA%\\Postman\\Cache",
-            "%APPDATA%\\Postman\\Code Cache",
-            "%APPDATA%\\Postman\\GPUCache"),
-        Cache("insomnia",
-            "%APPDATA%\\Insomnia\\Cache",
-            "%APPDATA%\\Insomnia\\Code Cache",
-            "%APPDATA%\\Insomnia\\GPUCache"),
-        ConditionalCache("slack",
-            ["%APPDATA%\\Slack\\Cache", "%APPDATA%\\Slack\\Code Cache", "%APPDATA%\\Slack\\GPUCache"],
-            ["%APPDATA%\\Slack\\Service Worker\\CacheStorage"]),
-        ConditionalCache("zoom",
-            ["%APPDATA%\\Zoom\\data\\Cache"],
-            ["%APPDATA%\\Zoom\\logs"]),
-        ConditionalCache("edge",
-            [
-                "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Cache",
-                "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Code Cache",
-                "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\GPUCache",
-                "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\ShaderCache",
-                "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\GrShaderCache",
-            ],
-            [],
-            requiresEdgeIdle: true),
-    ];
+    private sealed class TrustedRule
+    {
+        private readonly string[] _templates;
+        private readonly string[] _excludedTemplates;
 
-    public static ImmutableArray<PermanentRule> DevRules { get; } =
-    [
-        Dev("dev-npm", ["%LOCALAPPDATA%\\npm-cache", "%APPDATA%\\npm-cache"], []),
-        Dev("dev-yarn", ["%LOCALAPPDATA%\\Yarn\\Cache"], []),
-        Dev("dev-bun", ["%USERPROFILE%\\.bun\\install\\cache"], []),
-        Dev("dev-pip", ["%LOCALAPPDATA%\\pip\\Cache"], []),
-        Dev("dev-uv", ["%LOCALAPPDATA%\\uv\\cache"], []),
-        Dev("dev-cargo", ["%USERPROFILE%\\.cargo\\registry\\cache"], []),
-        Dev("dev-go", ["%LOCALAPPDATA%\\go-build"], []),
-        Dev("dev-jetbrains", ["%LOCALAPPDATA%\\JetBrains\\*\\caches", "%LOCALAPPDATA%\\JetBrains\\*\\index"], []),
-        Dev("dev-composer", ["%LOCALAPPDATA%\\Composer\\cache"], []),
-        Dev("dev-nuget-http", ["%LOCALAPPDATA%\\NuGet\\v3-cache"], ["%LOCALAPPDATA%\\Temp\\NuGetScratch"]),
-        Dev("dev-gradle", ["%USERPROFILE%\\.gradle\\caches"], ["%USERPROFILE%\\.gradle\\daemon"]),
-        Dev("dev-vscode",
-            ["%APPDATA%\\Code\\CachedData", "%APPDATA%\\Code\\Cache", "%APPDATA%\\Code\\GPUCache"],
-            ["%APPDATA%\\Code\\CachedExtensionVSIXs"]),
-        Dev("dev-cursor",
-            ["%APPDATA%\\Cursor\\CachedData", "%APPDATA%\\Cursor\\Cache", "%APPDATA%\\Cursor\\GPUCache"],
-            ["%APPDATA%\\Cursor\\CachedExtensionVSIXs"]),
-    ];
+        public PermanentSource Source { get; }
+        public string Id { get; }
+        public PermanentSection Section { get; }
+        public string RawMode { get; }
+        public bool RequiresEdgeIdle { get; }
+        public bool SkipHardLinks { get; }
 
-    private static readonly Dictionary<(PermanentSource, string), PermanentRule> RulesById = BuildRuleIndex();
+        public TrustedRule(PermanentRule rule)
+            : this(rule.Source, rule.Id, rule.Section, rule.RawMode,
+                CopyImmutableStrings(rule.Templates), CopyImmutableStrings(rule.ExcludedTemplates),
+                rule.RequiresEdgeIdle, rule.SkipHardLinks)
+        {
+        }
+
+        public TrustedRule(
+            PermanentSource source, string id, PermanentSection section, string rawMode,
+            string[] templates, string[] excludedTemplates, bool requiresEdgeIdle, bool skipHardLinks)
+        {
+            Source = source;
+            Id = id;
+            Section = section;
+            RawMode = rawMode;
+            RequiresEdgeIdle = requiresEdgeIdle;
+            SkipHardLinks = skipHardLinks;
+            _templates = CopyStrings(templates);
+            _excludedTemplates = CopyStrings(excludedTemplates);
+        }
+
+        public IReadOnlyList<string> Templates => _templates;
+        public IReadOnlyList<string> ExcludedTemplates => _excludedTemplates;
+
+        public bool HasTemplate(string template) => Array.IndexOf(_templates, template) >= 0;
+        public bool HasExcludedTemplate(string template) => Array.IndexOf(_excludedTemplates, template) >= 0;
+
+        public PermanentRule ToPublicRule() => new(
+            Source, Id, Section, RawMode,
+            ToImmutableArrayCopy(_templates), ToImmutableArrayCopy(_excludedTemplates),
+            RequiresEdgeIdle, SkipHardLinks);
+    }
+
+    private static readonly TrustedRule[] TrustedCacheRules = BuildTrustedCacheRules();
+    private static readonly TrustedRule[] TrustedDevRules = BuildTrustedDevRules();
+
+    public static ImmutableArray<PermanentRule> CacheRules => ToPublicRules(TrustedCacheRules);
+    public static ImmutableArray<PermanentRule> DevRules => ToPublicRules(TrustedDevRules);
+
+    private static readonly Dictionary<(PermanentSource, string), TrustedRule> RulesById = BuildRuleIndex();
 
     private static readonly Dictionary<string, string> ForbiddenCacheDetails = new(StringComparer.Ordinal)
     {
@@ -367,55 +345,71 @@ public static class PermanentPolicy
             return Deny(PermanentDenyReason.InvalidIntent, "scope is missing");
 
         var scopeRoots = SnapshotPaths(intent.Scope.Roots);
-        if (scopeRoots.IsEmpty)
+        if (scopeRoots.Length == 0)
             return Deny(PermanentDenyReason.EmptyScope, "scope has no root drives");
         var snapshotScope = new PathScope(scopeRoots, SnapshotPaths(intent.Scope.Excluded));
         var effectiveIntent = intent with { Scope = snapshotScope };
+        var snapshotCandidate = SnapshotCandidate(candidate);
 
-        var decision = candidate.Source switch
+        var decision = snapshotCandidate.Source switch
         {
-            PermanentSource.CacheCatalog => EvaluateCache(candidate, effectiveIntent, catalogEntries ?? []),
-            PermanentSource.DevCatalog => EvaluateDev(candidate, effectiveIntent),
-            _ => Deny(PermanentDenyReason.UnknownSource, $"unknown candidate source '{candidate.Source}'"),
+            PermanentSource.CacheCatalog => EvaluateCache(snapshotCandidate, effectiveIntent, catalogEntries ?? []),
+            PermanentSource.DevCatalog => EvaluateDev(snapshotCandidate, effectiveIntent),
+            _ => Deny(PermanentDenyReason.UnknownSource, $"unknown candidate source '{snapshotCandidate.Source}'"),
         };
         if (!decision.Allowed || decision.Rule is null) return decision;
-        return ValidateTargetScope(candidate, decision.Rule, snapshotScope);
+        return ValidateTargetScope(snapshotCandidate, decision.Rule, snapshotScope);
     }
 
     /// Creates a single-use plan only when the candidate and intent pass the
-    /// full permanent policy. The inventory fingerprint must be captured
-    /// before the user confirms permanent deletion. The plan deep-copies the
-    /// normalized scope into immutable snapshots before it is issued.
+    /// full permanent policy. expectedSelectionFingerprint must be captured by
+    /// the caller before the user confirms permanent deletion and must match
+    /// the selection fingerprint recomputed from the candidate at approval
+    /// time. The inventory fingerprint must be captured before confirmation
+    /// and is re-verified when the plan is consumed. The plan deep-copies the
+    /// normalized scope into private immutable snapshots before it is issued.
     public static ApprovedPermanentPlan? Approve(
-        PermanentCandidate candidate, PermanentIntent intent, string inventoryFingerprint)
+        PermanentCandidate candidate,
+        PermanentIntent intent,
+        string expectedSelectionFingerprint,
+        string inventoryFingerprint)
     {
-        if (candidate is null || intent is null || string.IsNullOrWhiteSpace(inventoryFingerprint)) return null;
+        if (candidate is null || intent is null) return null;
+        if (string.IsNullOrWhiteSpace(expectedSelectionFingerprint) ||
+            string.IsNullOrWhiteSpace(inventoryFingerprint)) return null;
         if (intent.Scope is null) return null;
 
+        var snapshotCandidate = SnapshotCandidate(candidate);
+        var confirmedSelectionFingerprint = ComputeSelectionFingerprint(snapshotCandidate);
+        if (string.IsNullOrEmpty(confirmedSelectionFingerprint) ||
+            !string.Equals(expectedSelectionFingerprint, confirmedSelectionFingerprint, StringComparison.Ordinal))
+            return null;
         var scopeRoots = SnapshotPaths(intent.Scope.Roots);
-        if (scopeRoots.IsEmpty) return null;
+        if (scopeRoots.Length == 0) return null;
         var scopeExclusions = SnapshotPaths(intent.Scope.Excluded);
         var snapshotScope = new PathScope(scopeRoots, scopeExclusions);
-        var decision = Evaluate(candidate, intent with { Scope = snapshotScope });
+        var decision = Evaluate(snapshotCandidate, intent with { Scope = snapshotScope });
         if (!decision.Allowed || decision.Rule is null) return null;
         if (!RulesById.TryGetValue((decision.Rule.Source, decision.Rule.Id), out var compiledRule)) return null;
         if (!RulesEquivalent(decision.Rule, compiledRule)) return null;
 
-        var template = candidate.Template;
-        var segments = candidate.RelativeSegments.IsDefault
-            ? ImmutableArray<string>.Empty
-            : candidate.RelativeSegments;
+        var template = snapshotCandidate.Template;
+        var segments = SnapshotSegments(snapshotCandidate.RelativeSegments);
         if (!TemplateValidForRule(compiledRule, template, segments)) return null;
         if (!TryNormalizeTargetPath(template, segments, out var targetPath)) return null;
         if (!CanDeleteTarget(snapshotScope, targetPath)) return null;
 
+        var selectionFingerprint = ComputeSelectionFingerprint(snapshotCandidate, targetPath);
+        if (!string.Equals(confirmedSelectionFingerprint, selectionFingerprint, StringComparison.Ordinal))
+            return null;
+
         return ApprovedPermanentPlan.Issue(
             PlanIssuanceToken,
-            compiledRule,
+            compiledRule.ToPublicRule(),
             template,
             segments,
             targetPath,
-            ComputeSelectionFingerprint(candidate, targetPath),
+            selectionFingerprint,
             inventoryFingerprint,
             scopeRoots,
             scopeExclusions,
@@ -548,16 +542,16 @@ public static class PermanentPolicy
             return Deny(PermanentDenyReason.TargetOutOfScope,
                 $"{rule.Id}: target '{targetPath}' is outside the active scope");
         }
-        return PermanentDecision.Allow(compiledRule);
+        return PermanentDecision.Allow(compiledRule.ToPublicRule());
     }
 
     private static bool TemplateValidForRule(
-        PermanentRule rule, string? template, ImmutableArray<string> segments)
+        TrustedRule rule, string? template, IReadOnlyList<string> segments)
     {
         if (string.IsNullOrWhiteSpace(template)) return false;
-        if (segments.IsDefaultOrEmpty) return false;
-        if (rule.ExcludedTemplates.Contains(template, StringComparer.Ordinal)) return false;
-        if (!rule.Templates.Contains(template, StringComparer.Ordinal)) return false;
+        if (segments is null || segments.Count == 0) return false;
+        if (rule.HasExcludedTemplate(template)) return false;
+        if (!rule.HasTemplate(template)) return false;
         if (!TryParseTemplate(template, out var templateSegments)) return false;
         if (!ValidateRelativeSegments(segments, out _)) return false;
         if (!MatchesSegments(templateSegments, segments)) return false;
@@ -571,7 +565,7 @@ public static class PermanentPolicy
     }
 
     private static bool TryNormalizeTargetPath(
-        string? template, ImmutableArray<string> segments, out string targetPath)
+        string? template, IReadOnlyList<string> segments, out string targetPath)
     {
         targetPath = "";
         if (!TryParseTemplate(template ?? "", out var templateSegments)) return false;
@@ -599,29 +593,52 @@ public static class PermanentPolicy
         }
     }
 
-    private static ImmutableArray<string> SnapshotPaths(IEnumerable<string>? paths)
+    private static string[] SnapshotPaths(IEnumerable<string>? paths)
     {
-        if (paths is null) return ImmutableArray<string>.Empty;
-        var builder = ImmutableArray.CreateBuilder<string>();
+        if (paths is null) return [];
+        var snapshot = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in paths)
         {
             var normalized = PathScope.Normalize(path);
             if (normalized is null || !seen.Add(normalized)) continue;
-            builder.Add(normalized);
+            snapshot.Add(normalized);
         }
-        return builder.ToImmutable();
+        return [.. snapshot];
     }
 
-    private static bool PathSetsMatch(ImmutableArray<string> bound, ImmutableArray<string> current)
+    private static string[] SnapshotSegments(ImmutableArray<string> segments)
     {
-        if (bound.IsDefaultOrEmpty || current.IsDefaultOrEmpty) return false;
+        if (segments.IsDefaultOrEmpty) return [];
+        var copy = new string[segments.Length];
+        for (int i = 0; i < copy.Length; i++) copy[i] = segments[i];
+        return copy;
+    }
+
+    private static PermanentCandidate SnapshotCandidate(PermanentCandidate candidate) => new(
+        candidate.Source, candidate.Id, candidate.Section,
+        candidate.RawTag, candidate.RawMode, candidate.Template,
+        SnapshotSegments(candidate.RelativeSegments));
+
+    private static bool PathSetsMatch(string[] bound, string[] current)
+    {
+        if (bound.Length == 0 || current.Length == 0) return false;
         if (bound.Length != current.Length) return false;
         var boundSet = new HashSet<string>(bound, StringComparer.OrdinalIgnoreCase);
         return current.All(boundSet.Contains);
     }
 
-    private static bool RulesEquivalent(PermanentRule left, PermanentRule right) =>
+    private static bool RulesEquivalent(PermanentRule left, TrustedRule right) =>
+        left.Source == right.Source
+        && string.Equals(left.Id, right.Id, StringComparison.Ordinal)
+        && left.Section == right.Section
+        && string.Equals(left.RawMode, right.RawMode, StringComparison.Ordinal)
+        && left.RequiresEdgeIdle == right.RequiresEdgeIdle
+        && left.SkipHardLinks == right.SkipHardLinks
+        && left.Templates.SequenceEqual(right.Templates, StringComparer.Ordinal)
+        && left.ExcludedTemplates.SequenceEqual(right.ExcludedTemplates, StringComparer.Ordinal);
+
+    private static bool RulesEquivalent(TrustedRule left, TrustedRule right) =>
         left.Source == right.Source
         && string.Equals(left.Id, right.Id, StringComparison.Ordinal)
         && left.Section == right.Section
@@ -719,7 +736,7 @@ public static class PermanentPolicy
 
         DevGlobalCacheRule? spec = null;
         int matches = 0;
-        foreach (var item in DevCatalogRules.GlobalCaches)
+        foreach (var item in DevCatalogRules.TrustedGlobalCachesSnapshot())
         {
             if (!string.Equals(item.Id, id, StringComparison.Ordinal)) continue;
             matches++;
@@ -754,15 +771,15 @@ public static class PermanentPolicy
         return EvaluateTemplateAndSegments(candidate, rule);
     }
 
-    private static PermanentDecision EvaluateTemplateAndSegments(PermanentCandidate candidate, PermanentRule rule)
+    private static PermanentDecision EvaluateTemplateAndSegments(PermanentCandidate candidate, TrustedRule rule)
     {
         var template = candidate.Template;
         if (string.IsNullOrWhiteSpace(template))
             return Deny(PermanentDenyReason.InvalidTemplate, $"candidate template is empty for '{rule.Id}'");
-        if (rule.ExcludedTemplates.Contains(template, StringComparer.Ordinal))
+        if (rule.HasExcludedTemplate(template))
             return Deny(PermanentDenyReason.ExcludedSubpath,
                 $"{rule.Id}: template '{template}' is explicitly excluded from permanent deletion");
-        if (!rule.Templates.Contains(template, StringComparer.Ordinal))
+        if (!rule.HasTemplate(template))
             return Deny(PermanentDenyReason.TemplateNotAllowed,
                 $"{rule.Id}: template '{template}' is not in the locked permanent allowlist");
         if (!TryParseTemplate(template, out var templateSegments))
@@ -784,13 +801,13 @@ public static class PermanentPolicy
             return Deny(PermanentDenyReason.RelativePathMismatch,
                 $"{rule.Id}: relative segments do not match the locked template '{template}'");
 
-        return PermanentDecision.Allow(rule);
+        return PermanentDecision.Allow(rule.ToPublicRule());
     }
 
-    private static bool ValidateRelativeSegments(ImmutableArray<string> segments, out string error)
+    private static bool ValidateRelativeSegments(IReadOnlyList<string>? segments, out string error)
     {
         error = "";
-        if (segments.IsDefaultOrEmpty)
+        if (segments is null || segments.Count == 0)
         {
             error = "relative path is empty";
             return false;
@@ -855,9 +872,9 @@ public static class PermanentPolicy
         return true;
     }
 
-    private static bool MatchesSegments(string[] templateSegments, ImmutableArray<string> concreteSegments)
+    private static bool MatchesSegments(string[] templateSegments, IReadOnlyList<string> concreteSegments)
     {
-        if (templateSegments.Length != concreteSegments.Length) return false;
+        if (templateSegments.Length != concreteSegments.Count) return false;
         for (int i = 0; i < templateSegments.Length; i++)
             if (!SegmentMatches(templateSegments[i], concreteSegments[i])) return false;
         return true;
@@ -893,7 +910,7 @@ public static class PermanentPolicy
         return p == pattern.Length;
     }
 
-    private static bool TemplateSetMatches(IReadOnlyList<string> rawPaths, PermanentRule rule)
+    private static bool TemplateSetMatches(IReadOnlyList<string> rawPaths, TrustedRule rule)
     {
         var expected = new HashSet<string>(rule.Templates, StringComparer.Ordinal);
         foreach (var excluded in rule.ExcludedTemplates) expected.Add(excluded);
@@ -924,23 +941,164 @@ public static class PermanentPolicy
             ? detail
             : $"dev entry '{id}' is not in the compiled permanent allowlist";
 
-    private static PermanentRule Cache(string id, params string[] templates) =>
-        new(PermanentSource.CacheCatalog, id, PermanentSection.AppCaches, FolderMode,
-            [.. templates], [], false, false);
+    private static ImmutableArray<PermanentRule> ToPublicRules(TrustedRule[] trustedRules)
+    {
+        var rules = new PermanentRule[trustedRules.Length];
+        for (int i = 0; i < rules.Length; i++) rules[i] = trustedRules[i].ToPublicRule();
+        return ImmutableCollectionsMarshal.AsImmutableArray(rules);
+    }
 
-    private static PermanentRule ConditionalCache(
+    private static string[] CopyStrings(IEnumerable<string>? source) => source is null ? [] : [.. source];
+
+    private static string[] CopyImmutableStrings(ImmutableArray<string> values)
+    {
+        if (values.IsDefaultOrEmpty) return [];
+        var copy = new string[values.Length];
+        for (int i = 0; i < copy.Length; i++) copy[i] = values[i];
+        return copy;
+    }
+
+    private static ImmutableArray<string> ToImmutableArrayCopy(string[] source)
+    {
+        var copy = new string[source.Length];
+        Array.Copy(source, copy, source.Length);
+        return ImmutableCollectionsMarshal.AsImmutableArray(copy);
+    }
+
+    private static TrustedRule Cache(string id, params string[] templates) =>
+        new(PermanentSource.CacheCatalog, id, PermanentSection.AppCaches, FolderMode,
+            templates, [], false, false);
+
+    private static TrustedRule ConditionalCache(
         string id, string[] templates, string[] excluded, bool requiresEdgeIdle = false) =>
         new(PermanentSource.CacheCatalog, id, PermanentSection.AppCaches, FolderMode,
-            [.. templates], [.. excluded], requiresEdgeIdle, false);
+            templates, excluded, requiresEdgeIdle, false);
 
-    private static PermanentRule Dev(string id, string[] templates, string[] excluded) =>
+    private static TrustedRule Dev(string id, string[] templates, string[] excluded) =>
         new(PermanentSource.DevCatalog, id, PermanentSection.DevGlobalCache, FolderMode,
-            [.. templates], [.. excluded], false, true);
+            templates, excluded, false, true);
 
-    private static Dictionary<(PermanentSource, string), PermanentRule> BuildRuleIndex()
+    private static TrustedRule[] BuildTrustedCacheRules() =>
+    [
+        Cache("chrome",
+            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache",
+            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Code Cache",
+            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\GPUCache",
+            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\ShaderCache",
+            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\GrShaderCache"),
+        Cache("brave",
+            "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Cache",
+            "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Code Cache",
+            "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\GPUCache"),
+        Cache("opera",
+            "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Cache",
+            "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Code Cache",
+            "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\GPUCache",
+            "%LOCALAPPDATA%\\Opera Software\\Opera GX Stable\\Cache",
+            "%LOCALAPPDATA%\\Opera Software\\Opera GX Stable\\Code Cache",
+            "%LOCALAPPDATA%\\Opera Software\\Opera GX Stable\\GPUCache"),
+        Cache("vivaldi",
+            "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\Cache",
+            "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\Code Cache",
+            "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\GPUCache"),
+        Cache("arc",
+            "%LOCALAPPDATA%\\Packages\\TheBrowserCompany.Arc_*\\LocalCache\\Local\\Arc\\User Data\\*\\Cache",
+            "%LOCALAPPDATA%\\Packages\\TheBrowserCompany.Arc_*\\LocalCache\\Local\\Arc\\User Data\\*\\Code Cache",
+            "%LOCALAPPDATA%\\Packages\\TheBrowserCompany.Arc_*\\LocalCache\\Local\\Arc\\User Data\\*\\GPUCache"),
+        Cache("zen",
+            "%LOCALAPPDATA%\\zen\\Profiles\\*\\cache2",
+            "%LOCALAPPDATA%\\zen\\Profiles\\*\\startupCache"),
+        Cache("firefox",
+            "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\*\\cache2",
+            "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\*\\startupCache"),
+        Cache("discord",
+            "%APPDATA%\\discord\\Cache",
+            "%APPDATA%\\discord\\Code Cache",
+            "%APPDATA%\\discord\\GPUCache"),
+        Cache("teams",
+            "%APPDATA%\\Microsoft\\Teams\\Cache",
+            "%APPDATA%\\Microsoft\\Teams\\Code Cache",
+            "%APPDATA%\\Microsoft\\Teams\\GPUCache",
+            "%LOCALAPPDATA%\\Packages\\MSTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\\Default\\Cache"),
+        Cache("notion",
+            "%APPDATA%\\Notion\\Cache",
+            "%APPDATA%\\Notion\\Code Cache",
+            "%APPDATA%\\Notion\\GPUCache"),
+        Cache("figma",
+            "%APPDATA%\\Figma\\DesktopProfile\\*\\Cache",
+            "%APPDATA%\\Figma\\DesktopProfile\\*\\Code Cache",
+            "%APPDATA%\\Figma\\DesktopProfile\\*\\GPUCache"),
+        Cache("steam-htmlcache",
+            "%LOCALAPPDATA%\\Steam\\htmlcache"),
+        Cache("adobe-media-cache-files",
+            "%APPDATA%\\Adobe\\Common\\Media Cache Files",
+            "%APPDATA%\\Adobe\\Common\\Media Cache"),
+        Cache("adobe-camera-raw",
+            "%LOCALAPPDATA%\\Adobe\\CameraRaw\\Cache"),
+        Cache("capcut",
+            "%LOCALAPPDATA%\\CapCut\\User Data\\Cache"),
+        Cache("canva",
+            "%APPDATA%\\Canva\\Cache",
+            "%APPDATA%\\Canva\\Code Cache",
+            "%APPDATA%\\Canva\\GPUCache"),
+        Cache("epic-games",
+            "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\webcache",
+            "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\webcache_4147",
+            "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\webcache_4430"),
+        Cache("battlenet",
+            "%LOCALAPPDATA%\\Battle.net\\BrowserCaches",
+            "%LOCALAPPDATA%\\Battle.net\\Cache"),
+        Cache("postman",
+            "%APPDATA%\\Postman\\Cache",
+            "%APPDATA%\\Postman\\Code Cache",
+            "%APPDATA%\\Postman\\GPUCache"),
+        Cache("insomnia",
+            "%APPDATA%\\Insomnia\\Cache",
+            "%APPDATA%\\Insomnia\\Code Cache",
+            "%APPDATA%\\Insomnia\\GPUCache"),
+        ConditionalCache("slack",
+            ["%APPDATA%\\Slack\\Cache", "%APPDATA%\\Slack\\Code Cache", "%APPDATA%\\Slack\\GPUCache"],
+            ["%APPDATA%\\Slack\\Service Worker\\CacheStorage"]),
+        ConditionalCache("zoom",
+            ["%APPDATA%\\Zoom\\data\\Cache"],
+            ["%APPDATA%\\Zoom\\logs"]),
+        ConditionalCache("edge",
+            [
+                "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Cache",
+                "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Code Cache",
+                "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\GPUCache",
+                "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\ShaderCache",
+                "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\GrShaderCache",
+            ],
+            [],
+            requiresEdgeIdle: true),
+    ];
+
+    private static TrustedRule[] BuildTrustedDevRules() =>
+    [
+        Dev("dev-npm", ["%LOCALAPPDATA%\\npm-cache", "%APPDATA%\\npm-cache"], []),
+        Dev("dev-yarn", ["%LOCALAPPDATA%\\Yarn\\Cache"], []),
+        Dev("dev-bun", ["%USERPROFILE%\\.bun\\install\\cache"], []),
+        Dev("dev-pip", ["%LOCALAPPDATA%\\pip\\Cache"], []),
+        Dev("dev-uv", ["%LOCALAPPDATA%\\uv\\cache"], []),
+        Dev("dev-cargo", ["%USERPROFILE%\\.cargo\\registry\\cache"], []),
+        Dev("dev-go", ["%LOCALAPPDATA%\\go-build"], []),
+        Dev("dev-jetbrains", ["%LOCALAPPDATA%\\JetBrains\\*\\caches", "%LOCALAPPDATA%\\JetBrains\\*\\index"], []),
+        Dev("dev-composer", ["%LOCALAPPDATA%\\Composer\\cache"], []),
+        Dev("dev-nuget-http", ["%LOCALAPPDATA%\\NuGet\\v3-cache"], ["%LOCALAPPDATA%\\Temp\\NuGetScratch"]),
+        Dev("dev-gradle", ["%USERPROFILE%\\.gradle\\caches"], ["%USERPROFILE%\\.gradle\\daemon"]),
+        Dev("dev-vscode",
+            ["%APPDATA%\\Code\\CachedData", "%APPDATA%\\Code\\Cache", "%APPDATA%\\Code\\GPUCache"],
+            ["%APPDATA%\\Code\\CachedExtensionVSIXs"]),
+        Dev("dev-cursor",
+            ["%APPDATA%\\Cursor\\CachedData", "%APPDATA%\\Cursor\\Cache", "%APPDATA%\\Cursor\\GPUCache"],
+            ["%APPDATA%\\Cursor\\CachedExtensionVSIXs"]),
+    ];
+
+    private static Dictionary<(PermanentSource, string), TrustedRule> BuildRuleIndex()
     {
-        var index = new Dictionary<(PermanentSource, string), PermanentRule>();
-        foreach (var rule in CacheRules.Concat(DevRules))
+        var index = new Dictionary<(PermanentSource, string), TrustedRule>();
+        foreach (var rule in TrustedCacheRules.Concat(TrustedDevRules))
             index.Add((rule.Source, rule.Id), rule);
         return index;
     }
