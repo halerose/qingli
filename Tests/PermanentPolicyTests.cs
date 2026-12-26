@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.Reflection;
 using PurgeWin.Models;
 using PurgeWin.Services;
 
@@ -23,6 +25,9 @@ internal static class PermanentPolicyTests
         CheckDevForbidden(check, devSpecs);
         CheckCatalogDriftAndDuplicates(check, catalog, byKey, rules);
         CheckApprovedPlan(check, byKey, rules, devSpecs);
+        CheckTargetScopeBoundaries(check, byKey, rules);
+        CheckApprovedEdgePlan(check, byKey, rules);
+        CheckForgeryBoundaries(check, byKey, rules);
     }
 
     private static void CheckAllowlistShape(
@@ -84,7 +89,14 @@ internal static class PermanentPolicyTests
         check("Dev global cache table keeps all 15 rules including pnpm and Playwright",
             devSpecs.Count == 15 && devSpecs.ContainsKey("dev-pnpm") && devSpecs.ContainsKey("dev-playwright"));
         check("Dev project artifact table keeps all 11 project rules",
-            DevCatalogRules.ProjectArtifacts.Count == 11);
+            DevCatalogRules.ProjectArtifacts.Length == 11);
+        check("Dev catalog rule collections and path arrays are immutable arrays",
+            typeof(DevCatalogRules).GetProperty(nameof(DevCatalogRules.GlobalCaches))!.PropertyType
+                == typeof(ImmutableArray<DevGlobalCacheRule>)
+            && typeof(DevCatalogRules).GetProperty(nameof(DevCatalogRules.ProjectArtifacts))!.PropertyType
+                == typeof(ImmutableArray<DevProjectArtifactRule>)
+            && DevCatalogRules.GlobalCaches.All(spec => spec.Paths.GetType() == typeof(ImmutableArray<string>))
+            && DevCatalogRules.ProjectArtifacts.All(rule => rule.RootMarkers.GetType() == typeof(ImmutableArray<string>)));
     }
 
     private static void CheckCatalogEntries(
@@ -126,8 +138,9 @@ internal static class PermanentPolicyTests
                 var expected = entry.ManualOnly ? PermanentDenyReason.ManualOnly
                     : entry.Tag != "safe" ? PermanentDenyReason.TagNotSafe
                     : PermanentDenyReason.ForbiddenId;
-                check($"Forbidden cache {entry.Key} is denied with {expected}",
-                    IsDenied(PermanentPolicy.Evaluate(CacheCandidate(entry, entry.Paths[0]), Intent()), expected));
+                check($"Forbidden cache {entry.Key} is denied for all {entry.Paths.Count} paths with {expected}",
+                    entry.Paths.Count > 0 && entry.Paths.All(path =>
+                        IsDenied(PermanentPolicy.Evaluate(CacheCandidate(entry, path), Intent()), expected)));
             }
         }
         check("All 36 real catalog entries were verified item by item (23 allowlisted, 13 forbidden)",
@@ -459,17 +472,19 @@ internal static class PermanentPolicyTests
             else
             {
                 forbiddenCount++;
-                var honest = PermanentPolicy.Evaluate(DevCandidate(spec, spec.Paths[0]), devIntent);
-                check($"Dev rule {spec.Id} ranked {spec.Level} is denied for permanent deletion",
-                    !honest.Allowed && honest.Reason == (spec.Level == SafetyLevel.Safe
-                        ? PermanentDenyReason.ForbiddenId
-                        : PermanentDenyReason.TagNotSafe));
-                var forged = PermanentPolicy.Evaluate(
-                    DevCandidate(spec, spec.Paths[0], rawTag: "safe"), devIntent);
-                check($"Dev rule {spec.Id} with forged safe tag is denied",
-                    IsDenied(forged, spec.Level == SafetyLevel.Safe
-                        ? PermanentDenyReason.ForbiddenId
-                        : PermanentDenyReason.ForgedTag));
+                var expectedHonest = spec.Level == SafetyLevel.Safe
+                    ? PermanentDenyReason.ForbiddenId
+                    : PermanentDenyReason.TagNotSafe;
+                var expectedForged = spec.Level == SafetyLevel.Safe
+                    ? PermanentDenyReason.ForbiddenId
+                    : PermanentDenyReason.ForgedTag;
+                check($"Dev rule {spec.Id} ranked {spec.Level} is denied for all {spec.Paths.Length} paths",
+                    spec.Paths.Length > 0 && spec.Paths.All(path =>
+                        IsDenied(PermanentPolicy.Evaluate(DevCandidate(spec, path), devIntent), expectedHonest)));
+                check($"Dev rule {spec.Id} with forged safe tag is denied for all paths",
+                    spec.Paths.Length > 0 && spec.Paths.All(path =>
+                        IsDenied(PermanentPolicy.Evaluate(DevCandidate(spec, path, rawTag: "safe"), devIntent),
+                            expectedForged)));
             }
         }
         check("All 15 dev global cache rules were verified (13 allowlisted, 2 forbidden)",
@@ -534,15 +549,17 @@ internal static class PermanentPolicyTests
         Action<string, bool> check, IReadOnlyDictionary<string, DevGlobalCacheRule> devSpecs)
     {
         var devIntent = Intent(origin: CleanupOrigin.InteractiveDevTools);
-        check("dev-pnpm is denied even when honestly tagged and absent from the allowlist",
-            IsDenied(PermanentPolicy.Evaluate(
-                    DevCandidate(devSpecs["dev-pnpm"], "%LOCALAPPDATA%\\pnpm\\store"), devIntent),
-                PermanentDenyReason.TagNotSafe)
+        var pnpm = devSpecs["dev-pnpm"];
+        check("dev-pnpm is denied for every path even when honestly tagged and absent from the allowlist",
+            pnpm.Paths.Length > 0 && pnpm.Paths.All(path =>
+                IsDenied(PermanentPolicy.Evaluate(DevCandidate(pnpm, path), devIntent),
+                    PermanentDenyReason.TagNotSafe))
             && !PermanentPolicy.DevRules.Any(rule => rule.Id == "dev-pnpm"));
-        check("dev-playwright is denied even when honestly tagged and absent from the allowlist",
-            IsDenied(PermanentPolicy.Evaluate(
-                    DevCandidate(devSpecs["dev-playwright"], "%LOCALAPPDATA%\\ms-playwright"), devIntent),
-                PermanentDenyReason.TagNotSafe)
+        var playwright = devSpecs["dev-playwright"];
+        check("dev-playwright is denied for every path even when honestly tagged and absent from the allowlist",
+            playwright.Paths.Length > 0 && playwright.Paths.All(path =>
+                IsDenied(PermanentPolicy.Evaluate(DevCandidate(playwright, path), devIntent),
+                    PermanentDenyReason.TagNotSafe))
             && !PermanentPolicy.DevRules.Any(rule => rule.Id == "dev-playwright"));
 
         int projectCount = 0;
@@ -661,6 +678,45 @@ internal static class PermanentPolicyTests
             parsedDuplicates.Count == 2
             && IsDenied(PermanentPolicy.Evaluate(chromeCandidate, intent, parsedDuplicates),
                 PermanentDenyReason.DuplicateId));
+
+        const string duplicatePropertyJson = """
+        [
+          {"key":"chrome","tag":"safe","tag":"medium","mode":"folder","paths":["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache"]}
+        ]
+        """;
+        var parsedDuplicateProperty = PermanentPolicy.ParseCatalog(duplicatePropertyJson);
+        check("Duplicate property names inside a JSON catalog object fail closed",
+            parsedDuplicateProperty.Count == 0
+            && IsDenied(PermanentPolicy.Evaluate(chromeCandidate, intent, parsedDuplicateProperty),
+                PermanentDenyReason.UnknownId));
+        const string mixedDuplicatePropertyJson = """
+        [
+          {"key":"chrome","tag":"safe","paths":["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache"]},
+          {"key":"brave","tag":"safe","tag":"safe","paths":["%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Cache"]}
+        ]
+        """;
+        check("One duplicate-property catalog object rejects the whole catalog",
+            PermanentPolicy.ParseCatalog(mixedDuplicatePropertyJson).Count == 0);
+
+        string[] emptyOrMalformedCatalogs =
+        [
+            "[]",
+            "{}",
+            "[null]",
+            "[{}]",
+            """[{"key":"","tag":"safe","paths":["%LOCALAPPDATA%\\X"]}]""",
+            """[{"key":"chrome","tag":"","paths":["%LOCALAPPDATA%\\X"]}]""",
+            """[{"key":"chrome","tag":"safe","paths":[]}]""",
+            """[{"key":"chrome","tag":"safe","paths":[""]}]""",
+            """[{"key":"chrome","tag":"safe","paths":["%LOCALAPPDATA%\\X",null]}]""",
+            """[{"key":"chrome","tag":"safe","paths":["%LOCALAPPDATA%\\X"]},null]""",
+        ];
+        check("Empty, null or malformed catalog entries fail closed", emptyOrMalformedCatalogs.All(json =>
+        {
+            var parsed = PermanentPolicy.ParseCatalog(json);
+            return parsed.Count == 0
+                && IsDenied(PermanentPolicy.Evaluate(chromeCandidate, intent, parsed), PermanentDenyReason.UnknownId);
+        }));
         check("Missing or invalid catalog JSON fails closed",
             !PermanentPolicy.Evaluate(chromeCandidate, intent, PermanentPolicy.ParseCatalog("not json")).Allowed
             && !PermanentPolicy.Evaluate(chromeCandidate, intent, []).Allowed);
@@ -671,16 +727,27 @@ internal static class PermanentPolicyTests
         IReadOnlyDictionary<string, PermanentRule> rules, IReadOnlyDictionary<string, DevGlobalCacheRule> devSpecs)
     {
         var candidate = CacheCandidate(byKey["chrome"], rules["chrome"].Templates[0]);
+        var otherCandidate = CacheCandidate(byKey["chrome"], rules["chrome"].Templates[1]);
         var scope = new PathScope(["C:\\", "D:\\"], ["C:\\Keep", "D:\\Protected"]);
         var intent = Intent(origin: CleanupOrigin.InteractiveCleanHome, revision: 7, scope: scope);
+        var selectionFingerprint = PermanentPolicy.ComputeSelectionFingerprint(candidate);
         var plan = PermanentPolicy.Approve(candidate, intent, "inventory-abc");
-        check("Approve binds inventory fingerprint, scope, exclusions, category version and mode revision",
+        var expectedTarget = ExpectedTargetPath(candidate.Template, candidate.RelativeSegments);
+        check("Approve binds the exact candidate selection, target, scope and fingerprints",
             plan is not null && plan.Rule.Id == "chrome" && plan.InventoryFingerprint == "inventory-abc"
             && plan.CategoryVersion == PermanentPolicy.CategoryVersion && plan.ModeRevision == 7
-            && plan.Scope.Roots.SequenceEqual(scope.Roots)
-            && plan.Scope.Excluded.SequenceEqual(scope.Excluded)
-            && plan.ExclusionFingerprint == PermanentPolicy.ComputeExclusionFingerprint(scope.Excluded)
-            && !plan.IsConsumed);
+            && plan.Template == candidate.Template
+            && plan.RelativeSegments.SequenceEqual(candidate.RelativeSegments)
+            && plan.TargetPath == expectedTarget
+            && plan.SelectionFingerprint == selectionFingerprint
+            && plan.ScopeRoots.SequenceEqual(scope.Roots)
+            && plan.ScopeExclusions.SequenceEqual(scope.Excluded)
+            && plan.ExclusionFingerprint == PermanentPolicy.ComputeExclusionFingerprint(scope.Excluded));
+        check("Selection fingerprint changes when the candidate template or segments change",
+            selectionFingerprint != PermanentPolicy.ComputeSelectionFingerprint(otherCandidate)
+            && selectionFingerprint != PermanentPolicy.ComputeSelectionFingerprint(
+                CacheCandidate(byKey["chrome"], candidate.Template,
+                    segments: ["Google", "Chrome", "User Data", "Other", "Cache"])));
         check("Exclusion fingerprint changes when the exclusion snapshot changes",
             PermanentPolicy.ComputeExclusionFingerprint(scope.Excluded)
             != PermanentPolicy.ComputeExclusionFingerprint(["C:\\Keep"]));
@@ -701,53 +768,287 @@ internal static class PermanentPolicyTests
 
         var matchingScope = new PathScope(["D:\\", "C:\\"], ["d:\\protected", "c:\\keep"]);
         var oncePlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
-        check("TryConsume succeeds once with matching revision, scope and category version",
-            oncePlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion) && oncePlan.IsConsumed);
+        check("TryConsume succeeds once with matching selection, revision, scope and category version",
+            Consume(oncePlan, candidate, 7, matchingScope, PermanentPolicy.CategoryVersion));
         check("Replaying a consumed plan is rejected",
-            !oncePlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion));
+            !Consume(oncePlan, candidate, 7, matchingScope, PermanentPolicy.CategoryVersion));
+
+        var selectionPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        check("Changing the selection fingerprint after approval rejects and consumes the plan",
+            !selectionPlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion, EdgeIdleState.Idle,
+                PermanentPolicy.ComputeSelectionFingerprint(otherCandidate),
+                PermanentPolicy.ComputeExclusionFingerprint(matchingScope.Excluded))
+            && !Consume(selectionPlan, candidate, 7, matchingScope, PermanentPolicy.CategoryVersion));
+        var emptySelectionPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        check("Missing or empty selection fingerprint is rejected by TryConsume",
+            !emptySelectionPlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion, EdgeIdleState.Idle,
+                null, PermanentPolicy.ComputeExclusionFingerprint(matchingScope.Excluded))
+            && !Consume(emptySelectionPlan, candidate, 7, matchingScope, PermanentPolicy.CategoryVersion));
 
         var revisionPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
         check("Changing ModeRevision after a mode switch invalidates the plan",
-            !revisionPlan.TryConsume(8, matchingScope, PermanentPolicy.CategoryVersion));
+            !Consume(revisionPlan, candidate, 8, matchingScope, PermanentPolicy.CategoryVersion));
         check("A failed consume attempt still consumes the plan",
-            !revisionPlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion));
+            !Consume(revisionPlan, candidate, 7, matchingScope, PermanentPolicy.CategoryVersion));
 
         var diskPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
         check("Switching the disk scope invalidates the plan",
-            !diskPlan.TryConsume(7, new PathScope(["D:\\"], scope.Excluded), PermanentPolicy.CategoryVersion));
+            !Consume(diskPlan, candidate, 7, new PathScope(["D:\\"], scope.Excluded),
+                PermanentPolicy.CategoryVersion));
         var extraRootPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
         check("Adding a disk to the scope invalidates the plan",
-            !extraRootPlan.TryConsume(7, new PathScope(["C:\\", "D:\\", "E:\\"], scope.Excluded),
+            !Consume(extraRootPlan, candidate, 7, new PathScope(["C:\\", "D:\\", "E:\\"], scope.Excluded),
                 PermanentPolicy.CategoryVersion));
         var exclusionPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
         check("Changing the exclusion snapshot invalidates the plan",
-            !exclusionPlan.TryConsume(7, new PathScope(["C:\\", "D:\\"], ["C:\\Keep"]),
+            !Consume(exclusionPlan, candidate, 7, new PathScope(["C:\\", "D:\\"], ["C:\\Keep"]),
                 PermanentPolicy.CategoryVersion));
+        var exclusionFingerprintPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        check("Supplying a mismatched exclusion fingerprint rejects and consumes the plan",
+            !exclusionFingerprintPlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion,
+                EdgeIdleState.Idle, selectionFingerprint,
+                PermanentPolicy.ComputeExclusionFingerprint(["C:\\Keep"]))
+            && !Consume(exclusionFingerprintPlan, candidate, 7, matchingScope, PermanentPolicy.CategoryVersion));
+        var emptyExclusionFingerprintPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        check("Missing or empty exclusion fingerprint is rejected by TryConsume",
+            !emptyExclusionFingerprintPlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion,
+                EdgeIdleState.Idle, selectionFingerprint, null)
+            && !Consume(emptyExclusionFingerprintPlan, candidate, 7, matchingScope, PermanentPolicy.CategoryVersion));
         var versionPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
         check("Changing the category version invalidates the plan",
-            !versionPlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion + 1));
+            !Consume(versionPlan, candidate, 7, matchingScope, PermanentPolicy.CategoryVersion + 1));
         var nullScopePlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
         check("Missing current scope is rejected by TryConsume",
-            !nullScopePlan.TryConsume(7, null, PermanentPolicy.CategoryVersion));
+            !nullScopePlan.TryConsume(7, null, PermanentPolicy.CategoryVersion, EdgeIdleState.Idle,
+                selectionFingerprint, PermanentPolicy.ComputeExclusionFingerprint(scope.Excluded)));
+        var emptyScopePlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        check("Empty current scope roots are rejected by TryConsume",
+            !Consume(emptyScopePlan, candidate, 7, new PathScope([]), PermanentPolicy.CategoryVersion));
+
+        var rootsAttackScope = new PathScope(["C:\\"], []);
+        var rootsAttackPlan = PermanentPolicy.Approve(candidate,
+            Intent(scope: rootsAttackScope, revision: 9), "inventory-attack");
+        var rootsArray = rootsAttackScope.Roots as string[];
+        if (rootsArray is not null) rootsArray[0] = "D:\\";
+        check("Cast-mutating the original PathScope.Roots from C: to D: cannot authorize a D: plan",
+            rootsAttackPlan is not null
+            && rootsArray is not null && rootsAttackScope.Roots.Count == 1 && rootsAttackScope.Roots[0] == "D:\\"
+            && rootsAttackPlan.ScopeRoots.SequenceEqual(new[] { "C:\\" })
+            && !rootsAttackPlan.TryConsume(9, rootsAttackScope, PermanentPolicy.CategoryVersion,
+                EdgeIdleState.Idle, selectionFingerprint,
+                PermanentPolicy.ComputeExclusionFingerprint(rootsAttackScope.Excluded)));
+
+        var exclusionAttackScope = new PathScope(["C:\\"], ["C:\\Keep"]);
+        var exclusionAttackPlan = PermanentPolicy.Approve(candidate,
+            Intent(scope: exclusionAttackScope, revision: 10), "inventory-attack")!;
+        var exclusionArray = exclusionAttackScope.Excluded as string[];
+        if (exclusionArray is not null) exclusionArray[0] = "C:\\Other";
+        var originalExclusionFingerprint = PermanentPolicy.ComputeExclusionFingerprint(["C:\\Keep"]);
+        check("Cast-mutating the original PathScope.Excluded cannot slip past the exclusion snapshot",
+            exclusionArray is not null && exclusionAttackScope.Excluded[0] == "C:\\Other"
+            && exclusionAttackPlan.ScopeExclusions.SequenceEqual(new[] { "C:\\Keep" })
+            && !exclusionAttackPlan.TryConsume(10, exclusionAttackScope, PermanentPolicy.CategoryVersion,
+                EdgeIdleState.Idle, selectionFingerprint, originalExclusionFingerprint)
+            && !exclusionAttackPlan.TryConsume(10, new PathScope(["C:\\"], ["C:\\Keep"]),
+                PermanentPolicy.CategoryVersion, EdgeIdleState.Idle, selectionFingerprint, originalExclusionFingerprint));
 
         var concurrentPlan = PermanentPolicy.Approve(candidate, intent, "inventory-abc")!;
+        var concurrentExclusionFingerprint = PermanentPolicy.ComputeExclusionFingerprint(matchingScope.Excluded);
         int successes = 0;
         Parallel.For(0, 32, _ =>
         {
-            if (concurrentPlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion))
+            if (concurrentPlan.TryConsume(7, matchingScope, PermanentPolicy.CategoryVersion,
+                    EdgeIdleState.Idle, selectionFingerprint, concurrentExclusionFingerprint))
                 Interlocked.Increment(ref successes);
         });
         check("Concurrent TryConsume calls allow exactly one consumption",
-            successes == 1 && concurrentPlan.IsConsumed);
+            successes == 1
+            && !Consume(concurrentPlan, candidate, 7, matchingScope, PermanentPolicy.CategoryVersion));
 
         var npmSpec = devSpecs["dev-npm"];
         var npmTemplate = PermanentPolicy.DevRules.First(rule => rule.Id == "dev-npm").Templates[0];
+        var devCandidate = DevCandidate(npmSpec, npmTemplate);
         var devIntent = Intent(origin: CleanupOrigin.InteractiveDevTools, revision: 3, scope: scope);
-        var devPlan = PermanentPolicy.Approve(DevCandidate(npmSpec, npmTemplate), devIntent, "dev-inventory");
-        check("Approved dev plan locks the dev rule, skips hard links and consumes once",
+        var devPlan = PermanentPolicy.Approve(devCandidate, devIntent, "dev-inventory");
+        check("Approved dev plan locks the dev rule, template, target, skips hard links and consumes once",
             devPlan is { Rule.Id: "dev-npm", Rule.SkipHardLinks: true }
-            && devPlan.TryConsume(3, matchingScope, PermanentPolicy.CategoryVersion)
-            && !devPlan.TryConsume(3, matchingScope, PermanentPolicy.CategoryVersion));
+            && devPlan.Template == npmTemplate
+            && devPlan.TargetPath == ExpectedTargetPath(npmTemplate, devCandidate.RelativeSegments)
+            && Consume(devPlan, devCandidate, 3, matchingScope, PermanentPolicy.CategoryVersion)
+            && !Consume(devPlan, devCandidate, 3, matchingScope, PermanentPolicy.CategoryVersion));
+    }
+
+    private static void CheckTargetScopeBoundaries(
+        Action<string, bool> check, IReadOnlyDictionary<string, CatalogEntry> byKey,
+        IReadOnlyDictionary<string, PermanentRule> rules)
+    {
+        var candidate = CacheCandidate(byKey["chrome"], rules["chrome"].Templates[0]);
+        var normalScope = new PathScope(["C:\\", "D:\\"], ["C:\\Keep", "D:\\Protected"]);
+        var plan = PermanentPolicy.Approve(candidate, Intent(scope: normalScope, revision: 11), "inventory-scope");
+        check("Normal allowlisted target inside the scope is approved", plan is not null);
+        var targetPath = plan!.TargetPath;
+        var targetRoot = Path.GetPathRoot(targetPath)!;
+        var otherRoot = targetRoot.Equals("C:\\", StringComparison.OrdinalIgnoreCase) ? "D:\\" : "C:\\";
+
+        var outOfScope = new PathScope([otherRoot]);
+        check("Evaluate rejects a normalized target outside the scope roots",
+            IsDenied(PermanentPolicy.Evaluate(candidate, Intent(scope: outOfScope)),
+                PermanentDenyReason.TargetOutOfScope));
+        check("Approve rejects a normalized target outside the scope roots",
+            PermanentPolicy.Approve(candidate, Intent(scope: outOfScope, revision: 11), "inventory-scope") is null);
+
+        var emptyScope = new PathScope([]);
+        check("Evaluate rejects an empty root scope",
+            IsDenied(PermanentPolicy.Evaluate(candidate, Intent(scope: emptyScope)),
+                PermanentDenyReason.EmptyScope));
+        check("Approve rejects an empty root scope",
+            PermanentPolicy.Approve(candidate, Intent(scope: emptyScope, revision: 11), "inventory-scope") is null);
+
+        var exactExcluded = new PathScope([targetRoot], [targetPath]);
+        check("Evaluate rejects a target that is itself an excluded directory",
+            IsDenied(PermanentPolicy.Evaluate(candidate, Intent(scope: exactExcluded)),
+                PermanentDenyReason.ExcludedTarget));
+        check("Approve rejects a target that is itself an excluded directory",
+            PermanentPolicy.Approve(candidate, Intent(scope: exactExcluded, revision: 11), "inventory-scope") is null);
+
+        var childExcluded = new PathScope([targetRoot], [Path.Combine(targetPath, "child")]);
+        check("Evaluate rejects a target that contains an excluded descendant",
+            IsDenied(PermanentPolicy.Evaluate(candidate, Intent(scope: childExcluded)),
+                PermanentDenyReason.ExcludedTarget));
+        check("Approve rejects a target that contains an excluded descendant",
+            PermanentPolicy.Approve(candidate, Intent(scope: childExcluded, revision: 11), "inventory-scope") is null);
+
+        var parent = Path.GetDirectoryName(targetPath);
+        if (!string.IsNullOrEmpty(parent))
+        {
+            var parentExcluded = new PathScope([targetRoot], [parent]);
+            check("Evaluate rejects a target nested inside an excluded directory",
+                IsDenied(PermanentPolicy.Evaluate(candidate, Intent(scope: parentExcluded)),
+                    PermanentDenyReason.ExcludedTarget));
+            check("Approve rejects a target nested inside an excluded directory",
+                PermanentPolicy.Approve(candidate, Intent(scope: parentExcluded, revision: 11),
+                    "inventory-scope") is null);
+        }
+
+        check("PathScope.CanDelete refuses empty root scopes and excluded targets",
+            !emptyScope.CanDelete(targetPath) && !exactExcluded.CanDelete(targetPath)
+            && !childExcluded.CanDelete(targetPath) && normalScope.CanDelete(targetPath));
+    }
+
+    private static void CheckApprovedEdgePlan(
+        Action<string, bool> check, IReadOnlyDictionary<string, CatalogEntry> byKey,
+        IReadOnlyDictionary<string, PermanentRule> rules)
+    {
+        var candidate = CacheCandidate(byKey["edge"], rules["edge"].Templates[0]);
+        var scope = new PathScope(["C:\\", "D:\\"], ["C:\\Keep", "D:\\Protected"]);
+        var idleIntent = Intent(scope: scope, revision: 5, edge: EdgeIdleState.Idle);
+        var runningIntent = Intent(scope: scope, revision: 5, edge: EdgeIdleState.Running);
+        var unknownIntent = Intent(scope: scope, revision: 5, edge: EdgeIdleState.Unknown);
+        check("Edge permanent plan cannot be approved while Edge is running or unknown",
+            PermanentPolicy.Approve(candidate, runningIntent, "inventory-edge") is null
+            && PermanentPolicy.Approve(candidate, unknownIntent, "inventory-edge") is null);
+
+        var runningPlan = PermanentPolicy.Approve(candidate, idleIntent, "inventory-edge")!;
+        check("Edge plan approved while idle is rejected if Edge becomes Running and is consumed",
+            !Consume(runningPlan, candidate, 5, scope, PermanentPolicy.CategoryVersion, EdgeIdleState.Running)
+            && !Consume(runningPlan, candidate, 5, scope, PermanentPolicy.CategoryVersion, EdgeIdleState.Idle));
+        var unknownPlan = PermanentPolicy.Approve(candidate, idleIntent, "inventory-edge")!;
+        check("Edge plan approved while idle is rejected if Edge state becomes Unknown and is consumed",
+            !Consume(unknownPlan, candidate, 5, scope, PermanentPolicy.CategoryVersion, EdgeIdleState.Unknown)
+            && !Consume(unknownPlan, candidate, 5, scope, PermanentPolicy.CategoryVersion, EdgeIdleState.Idle));
+        var invalidIdlePlan = PermanentPolicy.Approve(candidate, idleIntent, "inventory-edge")!;
+        check("Edge plan rejects an out-of-range idle state at consumption",
+            !Consume(invalidIdlePlan, candidate, 5, scope, PermanentPolicy.CategoryVersion, (EdgeIdleState)42)
+            && !Consume(invalidIdlePlan, candidate, 5, scope, PermanentPolicy.CategoryVersion, EdgeIdleState.Idle));
+        var idlePlan = PermanentPolicy.Approve(candidate, idleIntent, "inventory-edge")!;
+        check("Edge plan consumes exactly once while Edge remains Idle",
+            Consume(idlePlan, candidate, 5, scope, PermanentPolicy.CategoryVersion, EdgeIdleState.Idle)
+            && !Consume(idlePlan, candidate, 5, scope, PermanentPolicy.CategoryVersion, EdgeIdleState.Idle));
+
+        var chromeCandidate = CacheCandidate(byKey["chrome"], rules["chrome"].Templates[0]);
+        var chromePlan = PermanentPolicy.Approve(chromeCandidate, idleIntent, "inventory-chrome")!;
+        check("Non-Edge plans ignore the Edge idle state during consumption",
+            Consume(chromePlan, chromeCandidate, 5, scope, PermanentPolicy.CategoryVersion, EdgeIdleState.Running));
+        var chromeUnknownPlan = PermanentPolicy.Approve(chromeCandidate, idleIntent, "inventory-chrome")!;
+        check("Non-Edge plans also consume when the Edge state is Unknown",
+            Consume(chromeUnknownPlan, chromeCandidate, 5, scope, PermanentPolicy.CategoryVersion,
+                EdgeIdleState.Unknown));
+    }
+
+    private static void CheckForgeryBoundaries(
+        Action<string, bool> check, IReadOnlyDictionary<string, CatalogEntry> byKey,
+        IReadOnlyDictionary<string, PermanentRule> rules)
+    {
+        var planType = typeof(PermanentPolicy.ApprovedPermanentPlan);
+        check("ApprovedPermanentPlan is a sealed nested class",
+            planType.IsNested && planType.IsNestedPublic && planType.IsSealed && !planType.IsAbstract);
+        var constructors = planType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        check("ApprovedPermanentPlan exposes no public or internal constructor",
+            constructors.Length > 0 && constructors.All(constructor =>
+                constructor.IsPrivate && !constructor.IsPublic && !constructor.IsAssembly
+                && !constructor.IsFamily && !constructor.IsFamilyOrAssembly));
+        var matchingTypes = typeof(PermanentPolicy).Assembly.GetTypes()
+            .Where(type => type.Name == "ApprovedPermanentPlan").ToArray();
+        check("The assembly has exactly one ApprovedPermanentPlan type and only private constructors",
+            matchingTypes.Length == 1 && matchingTypes[0] == planType
+            && matchingTypes[0].GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                .All(constructor => constructor.IsPrivate));
+        check("ApprovedPermanentPlan no longer exposes IsConsumed",
+            planType.GetProperty("IsConsumed", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is null
+            && planType.GetField("IsConsumed", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is null);
+        bool activatorRejected = false;
+        try { Activator.CreateInstance(planType); }
+        catch (MissingMethodException) { activatorRejected = true; }
+        check("ApprovedPermanentPlan cannot be activated through a public constructor", activatorRejected);
+
+        var chrome = byKey["chrome"];
+        var chromeTemplate = rules["chrome"].Templates[0];
+        var candidate = CacheCandidate(chrome, chromeTemplate);
+        var scope = new PathScope(["C:\\", "D:\\"], ["C:\\Keep", "D:\\Protected"]);
+        var intent = Intent(scope: scope, revision: 12);
+        var plan = PermanentPolicy.Approve(candidate, intent, "inventory-forgery")!;
+        var forgedRule = rules["chrome"] with
+        {
+            Templates = [.. rules["chrome"].Templates, "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Evil"],
+        };
+        check("A forged PermanentRule copy cannot alter the approved plan's compiled rule",
+            !ReferenceEquals(forgedRule, plan.Rule)
+            && !plan.Rule.Templates.Contains("%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Evil")
+            && plan.Rule.Templates.SequenceEqual(rules["chrome"].Templates));
+
+        check("Approve refuses forged selection boundaries",
+            PermanentPolicy.Approve(
+                CacheCandidate(chrome, "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Evil"),
+                intent, "inventory-forgery") is null
+            && PermanentPolicy.Approve(
+                CacheCandidate(chrome, chromeTemplate,
+                    segments: ["Google", "Chrome", "User Data", "Default", "Evil"]),
+                intent, "inventory-forgery") is null
+            && PermanentPolicy.Approve(
+                CacheCandidate(chrome, chromeTemplate, segments: ["Google", "Chrome", "Evil"]),
+                intent, "inventory-forgery") is null
+            && PermanentPolicy.Approve(
+                new PermanentCandidate(PermanentSource.Unknown, "chrome", PermanentSection.AppCaches,
+                    "safe", "folder", chromeTemplate, SegmentsFor(chromeTemplate)),
+                intent, "inventory-forgery") is null);
+    }
+
+    private static bool Consume(
+        PermanentPolicy.ApprovedPermanentPlan plan, PermanentCandidate candidate,
+        long revision, PathScope? scope, int categoryVersion, EdgeIdleState edge = EdgeIdleState.Idle) =>
+        plan.TryConsume(revision, scope, categoryVersion, edge,
+            PermanentPolicy.ComputeSelectionFingerprint(candidate),
+            scope is null ? null : PermanentPolicy.ComputeExclusionFingerprint(scope.Excluded));
+
+    private static string ExpectedTargetPath(string template, IEnumerable<string> segments)
+    {
+        var parts = template.Split('\\');
+        var root = Environment.GetEnvironmentVariable(parts[0][1..^1])
+            ?? throw new InvalidOperationException($"Missing environment variable for {parts[0]}");
+        var combined = root;
+        foreach (var segment in segments) combined = Path.Combine(combined, segment);
+        return PathScope.Normalize(combined)
+            ?? throw new InvalidOperationException($"Invalid target path for {template}");
     }
 
     private static IReadOnlyList<CatalogEntry> LoadCatalog()

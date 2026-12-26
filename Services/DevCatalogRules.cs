@@ -1,19 +1,20 @@
+using System.Collections.Immutable;
 using PurgeWin.Models;
 
 namespace PurgeWin.Services;
 
 public sealed record DevGlobalCacheRule(
     string Id, string TitleFr, string TitleEn, string Icon, SafetyLevel Level,
-    string ExplainFr, string ExplainEn, string[] Paths);
+    string ExplainFr, string ExplainEn, ImmutableArray<string> Paths);
 
 public sealed record DevProjectArtifactRule(
-    string Folder, string ProjectType, string Icon, string[] RootMarkers, SafetyLevel Level, string Reinstall);
+    string Folder, string ProjectType, string Icon, ImmutableArray<string> RootMarkers, SafetyLevel Level, string Reinstall);
 
 /// UI-free source of truth for developer cache rules shared by DevScanner and
 /// PermanentPolicy.
 public static class DevCatalogRules
 {
-    public static IReadOnlyList<DevGlobalCacheRule> GlobalCaches { get; } =
+    public static ImmutableArray<DevGlobalCacheRule> GlobalCaches { get; } =
     [
         new("dev-npm", "Cache npm", "npm Cache", "nodedotjs", SafetyLevel.Safe,
             "Archive des paquets téléchargés par npm. Recréé automatiquement lors du prochain npm install.",
@@ -77,7 +78,7 @@ public static class DevCatalogRules
             ["%LOCALAPPDATA%\\Composer\\cache"]),
     ];
 
-    public static IReadOnlyList<DevProjectArtifactRule> ProjectArtifacts { get; } =
+    public static ImmutableArray<DevProjectArtifactRule> ProjectArtifacts { get; } =
     [
         new("node_modules", "Node.js", "nodedotjs", ["package.json"], SafetyLevel.Safe, "npm install / pnpm install / yarn"),
         new(".next", "Next.js", "nextdotjs", ["package.json"], SafetyLevel.Safe, "npm run build"),

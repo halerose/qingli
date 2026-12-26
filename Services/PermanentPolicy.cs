@@ -30,6 +30,10 @@ public enum PermanentDenyReason
     ExcludedSubpath,
     InvalidRelativePath,
     RelativePathMismatch,
+    EmptyScope,
+    InvalidTargetPath,
+    TargetOutOfScope,
+    ExcludedTarget,
     EdgeRunning,
     EdgeUnknown,
 }
@@ -90,45 +94,6 @@ public sealed record PermanentDecision(
         new(false, CleanupDisposition.Deny, null, reason, detail);
 }
 
-/// Single-use authorization for one permanent deletion. Constructed only by
-/// PermanentPolicy.Approve; binds the pre-confirmation inventory fingerprint,
-/// scope, exclusion snapshot, category version and mode revision.
-public sealed class ApprovedPermanentPlan
-{
-    private int _consumed;
-
-    internal ApprovedPermanentPlan(
-        PermanentRule rule, string inventoryFingerprint, PathScope scope,
-        string exclusionFingerprint, int categoryVersion, long modeRevision)
-    {
-        Rule = rule;
-        InventoryFingerprint = inventoryFingerprint;
-        Scope = scope;
-        ExclusionFingerprint = exclusionFingerprint;
-        CategoryVersion = categoryVersion;
-        ModeRevision = modeRevision;
-    }
-
-    public PermanentRule Rule { get; }
-    public string InventoryFingerprint { get; }
-    public PathScope Scope { get; }
-    public string ExclusionFingerprint { get; }
-    public int CategoryVersion { get; }
-    public long ModeRevision { get; }
-    public bool IsConsumed => Volatile.Read(ref _consumed) != 0;
-
-    public bool TryConsume(long currentModeRevision, PathScope? currentScope, int currentCategoryVersion)
-    {
-        if (Interlocked.CompareExchange(ref _consumed, 1, 0) != 0) return false;
-        if (currentScope is null) return false;
-        if (currentModeRevision != ModeRevision) return false;
-        if (currentCategoryVersion != CategoryVersion) return false;
-        if (!PermanentPolicy.ScopeMatches(Scope, currentScope)) return false;
-        var currentFingerprint = PermanentPolicy.ComputeExclusionFingerprint(currentScope.Excluded);
-        return string.Equals(currentFingerprint, ExclusionFingerprint, StringComparison.Ordinal);
-    }
-}
-
 /// Pure permanent-deletion policy. The compiled allowlist is the positive
 /// truth: every cache rule locks source + id + raw mode + path templates and
 /// is intersected with the shipped JSON catalog (or DevCatalogRules for dev
@@ -140,8 +105,110 @@ public static class PermanentPolicy
 
     private const string FolderMode = "folder";
     private const string ContentsMode = "contents";
+    private static readonly object PlanIssuanceToken = new();
 
-    public static IReadOnlyList<PermanentRule> CacheRules { get; } =
+    /// Single-use authorization for one permanent deletion. Only
+    /// PermanentPolicy.Approve can issue an instance: the constructor is private
+    /// and Issue requires the private issuance token held by PermanentPolicy, so
+    /// other code in the same assembly cannot assemble a forged plan from a
+    /// PermanentRule. It binds the approved candidate template, normalized target
+    /// path, relative path segments, pre-confirmation selection fingerprint,
+    /// immutable scope and exclusion snapshots, fingerprints, category version
+    /// and mode revision.
+    public sealed class ApprovedPermanentPlan
+    {
+        private int _consumed;
+
+        private ApprovedPermanentPlan(
+            PermanentRule rule, string template, ImmutableArray<string> relativeSegments,
+            string targetPath, string selectionFingerprint, string inventoryFingerprint,
+            ImmutableArray<string> scopeRoots, ImmutableArray<string> scopeExclusions,
+            string exclusionFingerprint, int categoryVersion, long modeRevision)
+        {
+            Rule = rule;
+            Template = template;
+            RelativeSegments = relativeSegments;
+            TargetPath = targetPath;
+            SelectionFingerprint = selectionFingerprint;
+            InventoryFingerprint = inventoryFingerprint;
+            ScopeRoots = scopeRoots;
+            ScopeExclusions = scopeExclusions;
+            ExclusionFingerprint = exclusionFingerprint;
+            CategoryVersion = categoryVersion;
+            ModeRevision = modeRevision;
+        }
+
+        internal static ApprovedPermanentPlan? Issue(
+            object? issuanceToken, PermanentRule rule, string template, ImmutableArray<string> relativeSegments,
+            string targetPath, string selectionFingerprint, string inventoryFingerprint,
+            ImmutableArray<string> scopeRoots, ImmutableArray<string> scopeExclusions,
+            string exclusionFingerprint, int categoryVersion, long modeRevision)
+        {
+            if (!ReferenceEquals(issuanceToken, PermanentPolicy.PlanIssuanceToken)) return null;
+            return new ApprovedPermanentPlan(
+                rule, template, relativeSegments, targetPath, selectionFingerprint, inventoryFingerprint,
+                scopeRoots, scopeExclusions, exclusionFingerprint, categoryVersion, modeRevision);
+        }
+
+        public PermanentRule Rule { get; }
+        public string Template { get; }
+        public ImmutableArray<string> RelativeSegments { get; }
+        public string TargetPath { get; }
+        public string SelectionFingerprint { get; }
+        public string InventoryFingerprint { get; }
+        public ImmutableArray<string> ScopeRoots { get; }
+        public ImmutableArray<string> ScopeExclusions { get; }
+        public string ExclusionFingerprint { get; }
+        public int CategoryVersion { get; }
+        public long ModeRevision { get; }
+
+        public bool TryConsume(
+            long currentModeRevision,
+            PathScope? currentScope,
+            int currentCategoryVersion,
+            EdgeIdleState currentEdgeIdleState,
+            string? currentSelectionFingerprint,
+            string? currentExclusionFingerprint)
+        {
+            if (Interlocked.CompareExchange(ref _consumed, 1, 0) != 0) return false;
+            try
+            {
+                if (currentScope is null) return false;
+                if (currentModeRevision != ModeRevision) return false;
+                if (currentCategoryVersion != CategoryVersion) return false;
+                if (string.IsNullOrEmpty(currentSelectionFingerprint) ||
+                    !string.Equals(currentSelectionFingerprint, SelectionFingerprint, StringComparison.Ordinal))
+                    return false;
+                if (string.IsNullOrEmpty(currentExclusionFingerprint) ||
+                    !string.Equals(currentExclusionFingerprint, ExclusionFingerprint, StringComparison.Ordinal))
+                    return false;
+
+                var currentRoots = SnapshotPaths(currentScope.Roots);
+                if (currentRoots.IsEmpty) return false;
+                if (!PathSetsMatch(ScopeRoots, currentRoots)) return false;
+                var currentExclusions = SnapshotPaths(currentScope.Excluded);
+                var recomputedExclusionFingerprint = ComputeExclusionFingerprint(currentExclusions);
+                if (!string.Equals(recomputedExclusionFingerprint, ExclusionFingerprint, StringComparison.Ordinal))
+                    return false;
+
+                if (!RulesById.TryGetValue((Rule.Source, Rule.Id), out var compiledRule)) return false;
+                if (!RulesEquivalent(Rule, compiledRule)) return false;
+                if (!TemplateValidForRule(compiledRule, Template, RelativeSegments)) return false;
+                if (!TryNormalizeTargetPath(Template, RelativeSegments, out var currentTargetPath)) return false;
+                if (!string.Equals(currentTargetPath, TargetPath, StringComparison.OrdinalIgnoreCase)) return false;
+                if (compiledRule.RequiresEdgeIdle && currentEdgeIdleState != EdgeIdleState.Idle) return false;
+
+                var snapshotScope = new PathScope(currentRoots, currentExclusions);
+                return CanDeleteTarget(snapshotScope, currentTargetPath);
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return false;
+            }
+        }
+    }
+
+    public static ImmutableArray<PermanentRule> CacheRules { get; } =
     [
         Cache("chrome",
             "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache",
@@ -237,7 +304,7 @@ public static class PermanentPolicy
             requiresEdgeIdle: true),
     ];
 
-    public static IReadOnlyList<PermanentRule> DevRules { get; } =
+    public static ImmutableArray<PermanentRule> DevRules { get; } =
     [
         Dev("dev-npm", ["%LOCALAPPDATA%\\npm-cache", "%APPDATA%\\npm-cache"], []),
         Dev("dev-yarn", ["%LOCALAPPDATA%\\Yarn\\Cache"], []),
@@ -299,34 +366,65 @@ public static class PermanentPolicy
         if (intent.Scope is null)
             return Deny(PermanentDenyReason.InvalidIntent, "scope is missing");
 
-        return candidate.Source switch
+        var scopeRoots = SnapshotPaths(intent.Scope.Roots);
+        if (scopeRoots.IsEmpty)
+            return Deny(PermanentDenyReason.EmptyScope, "scope has no root drives");
+        var snapshotScope = new PathScope(scopeRoots, SnapshotPaths(intent.Scope.Excluded));
+        var effectiveIntent = intent with { Scope = snapshotScope };
+
+        var decision = candidate.Source switch
         {
-            PermanentSource.CacheCatalog => EvaluateCache(candidate, intent, catalogEntries ?? []),
-            PermanentSource.DevCatalog => EvaluateDev(candidate, intent),
+            PermanentSource.CacheCatalog => EvaluateCache(candidate, effectiveIntent, catalogEntries ?? []),
+            PermanentSource.DevCatalog => EvaluateDev(candidate, effectiveIntent),
             _ => Deny(PermanentDenyReason.UnknownSource, $"unknown candidate source '{candidate.Source}'"),
         };
+        if (!decision.Allowed || decision.Rule is null) return decision;
+        return ValidateTargetScope(candidate, decision.Rule, snapshotScope);
     }
 
     /// Creates a single-use plan only when the candidate and intent pass the
     /// full permanent policy. The inventory fingerprint must be captured
-    /// before the user confirms permanent deletion.
+    /// before the user confirms permanent deletion. The plan deep-copies the
+    /// normalized scope into immutable snapshots before it is issued.
     public static ApprovedPermanentPlan? Approve(
         PermanentCandidate candidate, PermanentIntent intent, string inventoryFingerprint)
     {
         if (candidate is null || intent is null || string.IsNullOrWhiteSpace(inventoryFingerprint)) return null;
         if (intent.Scope is null) return null;
-        var decision = Evaluate(candidate, intent);
+
+        var scopeRoots = SnapshotPaths(intent.Scope.Roots);
+        if (scopeRoots.IsEmpty) return null;
+        var scopeExclusions = SnapshotPaths(intent.Scope.Excluded);
+        var snapshotScope = new PathScope(scopeRoots, scopeExclusions);
+        var decision = Evaluate(candidate, intent with { Scope = snapshotScope });
         if (!decision.Allowed || decision.Rule is null) return null;
-        return new ApprovedPermanentPlan(
-            decision.Rule,
+        if (!RulesById.TryGetValue((decision.Rule.Source, decision.Rule.Id), out var compiledRule)) return null;
+        if (!RulesEquivalent(decision.Rule, compiledRule)) return null;
+
+        var template = candidate.Template;
+        var segments = candidate.RelativeSegments.IsDefault
+            ? ImmutableArray<string>.Empty
+            : candidate.RelativeSegments;
+        if (!TemplateValidForRule(compiledRule, template, segments)) return null;
+        if (!TryNormalizeTargetPath(template, segments, out var targetPath)) return null;
+        if (!CanDeleteTarget(snapshotScope, targetPath)) return null;
+
+        return ApprovedPermanentPlan.Issue(
+            PlanIssuanceToken,
+            compiledRule,
+            template,
+            segments,
+            targetPath,
+            ComputeSelectionFingerprint(candidate, targetPath),
             inventoryFingerprint,
-            intent.Scope,
-            ComputeExclusionFingerprint(intent.Scope.Excluded),
+            scopeRoots,
+            scopeExclusions,
+            ComputeExclusionFingerprint(scopeExclusions),
             intent.CategoryVersion,
             intent.ModeRevision);
     }
 
-    public static string ComputeExclusionFingerprint(IEnumerable<string> excluded)
+    public static string ComputeExclusionFingerprint(IEnumerable<string>? excluded)
     {
         var normalized = (excluded ?? [])
             .Select(PathScope.Normalize)
@@ -340,11 +438,35 @@ public static class PermanentPolicy
         return Convert.ToHexString(hash);
     }
 
-    internal static bool ScopeMatches(PathScope bound, PathScope current)
+    public static string ComputeSelectionFingerprint(PermanentCandidate candidate)
     {
-        if (bound.Roots.Count != current.Roots.Count) return false;
-        var roots = new HashSet<string>(bound.Roots, StringComparer.OrdinalIgnoreCase);
-        return current.Roots.All(roots.Contains);
+        if (candidate is null) return "";
+        var segments = candidate.RelativeSegments.IsDefault
+            ? ImmutableArray<string>.Empty
+            : candidate.RelativeSegments;
+        var targetPath = TryNormalizeTargetPath(candidate.Template, segments, out var normalized)
+            ? normalized
+            : "";
+        return ComputeSelectionFingerprint(candidate, targetPath);
+    }
+
+    private static string ComputeSelectionFingerprint(PermanentCandidate candidate, string targetPath)
+    {
+        var segments = candidate.RelativeSegments.IsDefault
+            ? ImmutableArray<string>.Empty
+            : candidate.RelativeSegments;
+        var payload = new StringBuilder();
+        payload.Append("source=").Append((int)candidate.Source).Append('\n');
+        payload.Append("id=").Append(candidate.Id ?? "").Append('\n');
+        payload.Append("section=").Append((int)candidate.Section).Append('\n');
+        payload.Append("tag=").Append(candidate.RawTag ?? "").Append('\n');
+        payload.Append("mode=").Append(candidate.RawMode ?? "").Append('\n');
+        payload.Append("template=").Append(candidate.Template ?? "").Append('\n');
+        payload.Append("segments=")
+            .Append(string.Join("\\", segments.Select(segment => (segment ?? "").ToUpperInvariant())))
+            .Append('\n');
+        payload.Append("target=").Append((targetPath ?? "").ToUpperInvariant());
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload.ToString())));
     }
 
     public static IReadOnlyList<CatalogEntry> ParseCatalog(string json)
@@ -352,12 +474,168 @@ public static class PermanentPolicy
         if (string.IsNullOrWhiteSpace(json)) return [];
         try
         {
-            return JsonSerializer.Deserialize<List<CatalogEntry>>(json) ?? [];
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return [];
+            var entries = new List<CatalogEntry>();
+            foreach (var element in document.RootElement.EnumerateArray())
+            {
+                if (element.ValueKind != JsonValueKind.Object) return [];
+                if (HasDuplicateProperties(element)) return [];
+                var entry = element.Deserialize<CatalogEntry>();
+                if (entry is null || !IsValidCatalogEntry(entry)) return [];
+                entries.Add(entry);
+            }
+            return entries;
         }
         catch (JsonException)
         {
             return [];
         }
+    }
+
+    private static bool HasDuplicateProperties(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in element.EnumerateObject())
+            {
+                if (!names.Add(property.Name)) return true;
+                if (HasDuplicateProperties(property.Value)) return true;
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+                if (HasDuplicateProperties(item)) return true;
+        }
+        return false;
+    }
+
+    private static bool IsValidCatalogEntry(CatalogEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.Key)) return false;
+        if (string.IsNullOrWhiteSpace(entry.Tag)) return false;
+        if (entry.Paths is null || entry.Paths.Count == 0) return false;
+        return entry.Paths.All(path => !string.IsNullOrWhiteSpace(path));
+    }
+
+    private static PermanentDecision ValidateTargetScope(
+        PermanentCandidate candidate, PermanentRule rule, PathScope scope)
+    {
+        if (!RulesById.TryGetValue((rule.Source, rule.Id), out var compiledRule) ||
+            !RulesEquivalent(rule, compiledRule))
+            return Deny(PermanentDenyReason.ForbiddenId,
+                $"{rule.Id}: rule is not in the compiled permanent allowlist");
+        if (scope.Roots.Count == 0)
+            return Deny(PermanentDenyReason.EmptyScope, $"{rule.Id}: scope has no root drives");
+
+        var segments = candidate.RelativeSegments.IsDefault
+            ? ImmutableArray<string>.Empty
+            : candidate.RelativeSegments;
+        if (!TemplateValidForRule(compiledRule, candidate.Template, segments))
+            return Deny(PermanentDenyReason.TemplateNotAllowed,
+                $"{rule.Id}: candidate selection is not valid for the locked rule");
+        if (!TryNormalizeTargetPath(candidate.Template, segments, out var targetPath))
+            return Deny(PermanentDenyReason.InvalidTargetPath,
+                $"{rule.Id}: target path for template '{candidate.Template}' cannot be normalized");
+        if (!CanDeleteTarget(scope, targetPath))
+        {
+            if (scope.Excluded.Any(excluded =>
+                    PathScope.IsWithin(targetPath, excluded) || PathScope.IsWithin(excluded, targetPath)))
+                return Deny(PermanentDenyReason.ExcludedTarget,
+                    $"{rule.Id}: target '{targetPath}' intersects an excluded path");
+            return Deny(PermanentDenyReason.TargetOutOfScope,
+                $"{rule.Id}: target '{targetPath}' is outside the active scope");
+        }
+        return PermanentDecision.Allow(compiledRule);
+    }
+
+    private static bool TemplateValidForRule(
+        PermanentRule rule, string? template, ImmutableArray<string> segments)
+    {
+        if (string.IsNullOrWhiteSpace(template)) return false;
+        if (segments.IsDefaultOrEmpty) return false;
+        if (rule.ExcludedTemplates.Contains(template, StringComparer.Ordinal)) return false;
+        if (!rule.Templates.Contains(template, StringComparer.Ordinal)) return false;
+        if (!TryParseTemplate(template, out var templateSegments)) return false;
+        if (!ValidateRelativeSegments(segments, out _)) return false;
+        if (!MatchesSegments(templateSegments, segments)) return false;
+        foreach (var excluded in rule.ExcludedTemplates)
+        {
+            if (TryParseTemplate(excluded, out var excludedSegments) &&
+                MatchesSegments(excludedSegments, segments))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool TryNormalizeTargetPath(
+        string? template, ImmutableArray<string> segments, out string targetPath)
+    {
+        targetPath = "";
+        if (!TryParseTemplate(template ?? "", out var templateSegments)) return false;
+        if (!ValidateRelativeSegments(segments, out _)) return false;
+        if (!MatchesSegments(templateSegments, segments)) return false;
+
+        var parts = template!.Split('\\');
+        var expandedRoot = Environment.GetEnvironmentVariable(parts[0][1..^1]);
+        if (string.IsNullOrWhiteSpace(expandedRoot) || expandedRoot.Contains('%')) return false;
+        var root = PathScope.Normalize(expandedRoot);
+        if (root is null) return false;
+
+        try
+        {
+            var combined = root;
+            foreach (var segment in segments) combined = Path.Combine(combined, segment);
+            var normalized = PathScope.Normalize(combined);
+            if (normalized is null) return false;
+            targetPath = normalized;
+            return true;
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    private static ImmutableArray<string> SnapshotPaths(IEnumerable<string>? paths)
+    {
+        if (paths is null) return ImmutableArray<string>.Empty;
+        var builder = ImmutableArray.CreateBuilder<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths)
+        {
+            var normalized = PathScope.Normalize(path);
+            if (normalized is null || !seen.Add(normalized)) continue;
+            builder.Add(normalized);
+        }
+        return builder.ToImmutable();
+    }
+
+    private static bool PathSetsMatch(ImmutableArray<string> bound, ImmutableArray<string> current)
+    {
+        if (bound.IsDefaultOrEmpty || current.IsDefaultOrEmpty) return false;
+        if (bound.Length != current.Length) return false;
+        var boundSet = new HashSet<string>(bound, StringComparer.OrdinalIgnoreCase);
+        return current.All(boundSet.Contains);
+    }
+
+    private static bool RulesEquivalent(PermanentRule left, PermanentRule right) =>
+        left.Source == right.Source
+        && string.Equals(left.Id, right.Id, StringComparison.Ordinal)
+        && left.Section == right.Section
+        && string.Equals(left.RawMode, right.RawMode, StringComparison.Ordinal)
+        && left.RequiresEdgeIdle == right.RequiresEdgeIdle
+        && left.SkipHardLinks == right.SkipHardLinks
+        && left.Templates.SequenceEqual(right.Templates, StringComparer.Ordinal)
+        && left.ExcludedTemplates.SequenceEqual(right.ExcludedTemplates, StringComparer.Ordinal);
+
+    private static bool CanDeleteTarget(PathScope? scope, string? targetPath)
+    {
+        if (scope is null || string.IsNullOrEmpty(targetPath)) return false;
+        if (scope.Roots.Count == 0) return false;
+        return scope.CanDelete(targetPath);
     }
 
     private static PermanentDecision EvaluateCache(
