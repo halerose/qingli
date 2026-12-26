@@ -18,7 +18,12 @@ public sealed partial class PurgeStore
 
     [ObservableProperty] public partial DevSectionFilter DevFilter { get; set; } = DevSectionFilter.GlobalCache;
     [ObservableProperty] public partial SortOrder DevSort { get; set; } = SortOrder.Largest;
-    [ObservableProperty] public partial bool? IsAllDevSelected { get; set; } = false;
+    private bool? _isAllDevSelected = false;
+    public bool? IsAllDevSelected
+    {
+        get => _isAllDevSelected;
+        private set => _isAllDevSelected = value;
+    }
 
     [ObservableProperty] public partial LargeFileCategory LargeCategory { get; set; } = LargeFileCategory.All;
     [ObservableProperty] public partial long LargeMinBytes { get; set; } = LargeFileScannerThreshold;
@@ -35,7 +40,7 @@ public sealed partial class PurgeStore
     public ObservableCollection<CacheItem> FilteredCacheItems { get; } = [];
     public BulkObservableCollection<DevItem> FilteredDevItems { get; } = [];
     public BulkObservableCollection<DevItemGroup> FilteredDevGroups { get; } = [];
-    public ObservableCollection<LargeFileItem> FilteredLargeFiles { get; } = [];
+    public BulkObservableCollection<LargeFileItem> FilteredLargeFiles { get; } = [];
     public ObservableCollection<InstalledAppItem> FilteredInstalledApps { get; } = [];
     public ObservableCollection<OrphanLeftoverItem> FilteredOrphanLeftovers { get; } = [];
     public ObservableCollection<CliToolItem> FilteredCliTools { get; } = [];
@@ -227,8 +232,7 @@ public sealed partial class PurgeStore
             LargeFileCategory.OneDrive => baseItems.Where(i => i.IsOneDriveSynced),
             _ => baseItems.Where(i => i.Category == LargeCategory)
         };
-        FilteredLargeFiles.Clear();
-        foreach (var item in items.OrderByDescending(i => i.Bytes)) FilteredLargeFiles.Add(item);
+        FilteredLargeFiles.ReplaceAll(items.OrderByDescending(i => i.Bytes));
         NotifyLargeSelection();
     }
 
@@ -281,12 +285,7 @@ public sealed partial class PurgeStore
         NotifySelection();
     }
 
-    public void SelectAllDev(bool select)
-    {
-        foreach (var item in FilteredDevItems)
-            item.IsSelected = DevTabSelection.ShouldSelect(item.CanSelect, select);
-        NotifyDevSelection();
-    }
+    public void SelectAllDev(bool select) => _devSelection.SelectAll(FilteredDevItems, select);
 
     public void NotifySelection()
     {
@@ -299,16 +298,12 @@ public sealed partial class PurgeStore
     public void NotifyDevSelection()
     {
         UpdateDevSelectAllState();
-        OnPropertyChanged(nameof(SelectedDevCount));
-        OnPropertyChanged(nameof(SelectedDevBytes));
-        OnPropertyChanged(nameof(SelectedDevSummaryText));
+        OnPropertyChanged(string.Empty);
     }
 
     public void NotifyLargeSelection()
     {
-        OnPropertyChanged(nameof(SelectedLargeCount));
-        OnPropertyChanged(nameof(SelectedLargeBytes));
-        OnPropertyChanged(nameof(SelectedLargeSummaryText));
+        OnPropertyChanged(string.Empty);
     }
 
     public void NotifyUninstallSelection()

@@ -1,3 +1,5 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -16,6 +18,7 @@ internal static class DevLargeFilesTests
             RunSpecialExplanationChecks(check, root);
             RunDevGroupMappingChecks(check, root);
             RunDevSelectionChecks(check, root);
+            RunBulkNotificationChecks(check, root);
             RunLargeFileDisplayChecks(check, root);
             RunSegmentContrastChecks(check, root);
         }
@@ -262,6 +265,94 @@ internal static class DevLargeFilesTests
             && largeFilesView.Contains("store.FilteredLargeFiles.CollectionChanged -= OnFilteredLargeFilesChanged;")
             && largeFilesView.Contains("Loc.LanguageChanged -= OnLanguageChanged;")
             && largeFilesView.Contains("ThemeBrushes.ThemeChanged -= OnThemeChanged;"));
+    }
+
+    private static void RunBulkNotificationChecks(Action<string, bool> check, string root)
+    {
+        var filtered = new BulkObservableCollection<FakeLargeFile>();
+        var changes = new List<NotifyCollectionChangedAction>();
+        filtered.CollectionChanged += (_, e) => changes.Add(e.Action);
+        var largeFiles = Enumerable.Range(0, 1000)
+            .Select(index => new FakeLargeFile($"file-{index}.bin", (index + 1) * 1024L * 1024L, index % 3 == 0))
+            .ToList();
+        filtered.ReplaceAll(largeFiles.OrderByDescending(file => file.Bytes));
+        check("Filtering 1000 large files replaces the filtered list with one reset notification",
+            changes.Count == 1 && changes[0] == NotifyCollectionChangedAction.Reset
+            && filtered.Count == 1000 && filtered[0].Bytes == largeFiles.Max(file => file.Bytes));
+        filtered.ReplaceAll(largeFiles.Where(file => file.Keep).OrderByDescending(file => file.Bytes));
+        check("Re-filtering large files keeps one reset notification per replace",
+            changes.Count == 2 && changes[1] == NotifyCollectionChangedAction.Reset
+            && filtered.Count == largeFiles.Count(file => file.Keep));
+
+        var devItems = Enumerable.Range(0, 1000)
+            .Select(index => new FakeDevSelectionItem { CanSelect = index % 10 != 0 })
+            .ToList();
+        var notifications = 0;
+        var controller = new DevSelectionController(() => notifications++);
+        controller.Synchronize(devItems);
+        controller.SelectAll(devItems, true);
+        check("Selecting all 1000 dev items emits one summary notification",
+            notifications == 1 && controller.AttachedCount == 1000
+            && devItems.All(item => item.IsSelected == item.CanSelect));
+        controller.SelectAll(devItems, false);
+        check("Clearing 1000 dev selections emits one summary notification",
+            notifications == 2 && devItems.All(item => !item.IsSelected));
+
+        var callbacks = 0;
+        var tracked = new FakeDevSelectionItem();
+        var single = new DevSelectionController(() => callbacks++);
+        single.Attach(tracked);
+        single.Attach(tracked);
+        single.Synchronize([tracked, tracked]);
+        tracked.IsSelected = true;
+        check("Repeated attach and replace keep a single selection listener per dev item",
+            callbacks == 1 && single.AttachedCount == 1);
+        single.Synchronize([]);
+        tracked.IsSelected = false;
+        check("Replacing dev items detaches removed selection listeners",
+            callbacks == 1 && single.AttachedCount == 0);
+
+        var filter = File.ReadAllText(Path.Combine(root, "ViewModels", "PurgeStore+Filter.cs"));
+        var store = File.ReadAllText(Path.Combine(root, "ViewModels", "PurgeStore.cs"));
+        var largeView = File.ReadAllText(Path.Combine(root, "Views", "LargeFilesView.xaml.cs"));
+        check("FilteredLargeFiles uses the bulk replacement collection instead of per-item adds",
+            filter.Contains("public BulkObservableCollection<LargeFileItem> FilteredLargeFiles { get; } = [];")
+            && filter.Contains("FilteredLargeFiles.ReplaceAll(items.OrderByDescending(i => i.Bytes));")
+            && !filter.Contains("FilteredLargeFiles.Clear()")
+            && !filter.Contains("FilteredLargeFiles.Add("));
+        check("LargeFilesView coalesces store and collection changes into one UI sync",
+            largeView.Contains("OnFilteredLargeFilesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RequestSyncUi();")
+            && largeView.Contains("OnStorePropertyChanged(object? sender, PropertyChangedEventArgs e) => RequestSyncUi();")
+            && largeView.Contains("if (_syncQueued) return;"));
+        check("Dev select-all and replacements go through the batched selection controller",
+            filter.Contains("public void SelectAllDev(bool select) => _devSelection.SelectAll(FilteredDevItems, select);")
+            && filter.Contains("OnPropertyChanged(string.Empty);")
+            && store.Contains("_devSelection.Attach(item)")
+            && store.Contains("_devSelection.Synchronize(snapshot)")
+            && store.Contains("_devSelection.Clear()")
+            && !store.Contains("nameof(DevItem.IsSelected)"));
+    }
+
+    private sealed record FakeLargeFile(string Name, long Bytes, bool Keep);
+
+    private sealed class FakeDevSelectionItem : IDevSelectableItem
+    {
+        private bool _isSelected;
+
+        public bool CanSelect { get; init; } = true;
+
+        public bool IsSelected
+        {
+            get => _isSelected;
+            set
+            {
+                if (_isSelected == value) return;
+                _isSelected = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
     }
 
     private static void RunLargeFileDisplayChecks(Action<string, bool> check, string root)

@@ -88,7 +88,7 @@ public sealed class DevItemGroup
 
 /// One row in Dev Tools (global cache, Android emulator, project artifact, or
 /// orphaned AI worktree). Represents a developer cache, build artifact, Android AVD, or AI worktree.
-public sealed partial class DevItem : ObservableObject
+public sealed partial class DevItem : ObservableObject, IDevSelectableItem
 {
     public required string Id { get; init; }
     private string _titleFr = "";

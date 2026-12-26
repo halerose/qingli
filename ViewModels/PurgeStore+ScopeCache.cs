@@ -116,6 +116,7 @@ public sealed partial class PurgeStore
     private void RestoreScopeSnapshot(string key)
     {
         ClearSelections();
+        _devSelection.Clear();
         CacheItems.Clear(); DevItems.Clear(); LargeFileItems.Clear(); OneDriveItems.Clear(); InstalledApps.Clear();
         OrphanLeftovers.Clear(); CliTools.Clear(); EverythingElseFolders.Clear();
         CachePhase = DevPhase = LargePhase = OneDrivePhase = UninstallPhase = OptimizationPhase = EverythingElsePhase = ScanPhase.NotScanned;
@@ -129,6 +130,7 @@ public sealed partial class PurgeStore
             OneDrivePhase = Done(saved.Phases[3]); UninstallPhase = Done(saved.Phases[4]); OptimizationPhase = Done(saved.Phases[5]);
             EverythingElsePhase = Done(saved.Phases[6]);
             Replace(CacheItems, saved.Caches); Replace(DevItems, saved.Dev); Replace(LargeFileItems, saved.Large);
+            _devSelection.Synchronize(DevItems);
             Replace(OneDriveItems, saved.OneDrive); Replace(InstalledApps, saved.Apps); Replace(OrphanLeftovers, saved.Orphans); Replace(CliTools, saved.Cli);
             Replace(EverythingElseFolders, saved.Folders);
             LastScan = new[] { CachePhase, DevPhase, LargePhase, OneDrivePhase, UninstallPhase, OptimizationPhase, EverythingElsePhase }
@@ -149,7 +151,7 @@ public sealed partial class PurgeStore
     private void ClearSelections()
     {
         foreach (var item in CacheItems) item.IsSelected = false;
-        foreach (var item in DevItems) item.IsSelected = false;
+        _devSelection.SelectAll(DevItems, false);
         foreach (var item in LargeFileItems) item.IsSelected = false;
         foreach (var item in OneDriveItems) item.IsSelected = false;
         foreach (var item in InstalledApps)

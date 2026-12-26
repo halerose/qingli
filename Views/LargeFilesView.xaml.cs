@@ -14,6 +14,7 @@ namespace PurgeWin.Views;
 public sealed partial class LargeFilesView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
+    private bool _syncQueued;
 
     public LargeFilesView()
     {
@@ -46,10 +47,35 @@ public sealed partial class LargeFilesView : UserControl
         ThemeBrushes.ThemeChanged -= OnThemeChanged;
     }
 
-    private void OnStorePropertyChanged(object? sender, PropertyChangedEventArgs e) => SyncUi();
-    private void OnFilteredLargeFilesChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncUi();
-    private void OnLanguageChanged() => SyncUi();
-    private void OnThemeChanged() => SyncUi();
+    private void OnStorePropertyChanged(object? sender, PropertyChangedEventArgs e) => RequestSyncUi();
+    private void OnFilteredLargeFilesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RequestSyncUi();
+    private void OnLanguageChanged() => RequestSyncUi();
+    private void OnThemeChanged() => RequestSyncUi();
+
+    private void RequestSyncUi()
+    {
+        if (DispatcherQueue is not { } queue)
+        {
+            SyncUi();
+            return;
+        }
+        if (!queue.HasThreadAccess)
+        {
+            queue.TryEnqueue(RequestSyncUi);
+            return;
+        }
+        if (_syncQueued) return;
+        _syncQueued = true;
+        if (!queue.TryEnqueue(() =>
+            {
+                _syncQueued = false;
+                SyncUi();
+            }))
+        {
+            _syncQueued = false;
+            SyncUi();
+        }
+    }
 
     private void SyncUi()
     {
