@@ -138,6 +138,7 @@ public sealed partial class CleanProgressFlyout : UserControl
             CleanStage.CheckingTemporary => Loc.T("Vérification des fichiers temporaires…", "Checking temporary files…", "正在检查临时文件…"),
             CleanStage.Measuring => Loc.Format($"Calcul de la taille de {title}", $"Measuring {title}"),
             CleanStage.Recycling => Loc.Format($"Envoi à la Corbeille : {title}", $"Moving to Recycle Bin: {title}"),
+            CleanStage.Deleting => Loc.T($"Suppression définitive : {title}", $"Permanently deleting: {title}", $"正在永久删除：{title}"),
             CleanStage.Cleaning when state.Total == 0 => Loc.T("Aucune cible à traiter", "No targets to process", "没有需要处理的目标"),
             CleanStage.Cleaning => Loc.Format($"Nettoyage de {title}", $"Cleaning {title}"),
             CleanStage.WaitingForApps => Loc.T("Attente de la fermeture des applications", "Waiting for apps to close", "正在等待应用关闭"),

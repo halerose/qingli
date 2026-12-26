@@ -44,7 +44,8 @@ public static partial class FileDeleter
                 else failed++;
             }
         }
-        return new CleanOutcome(freed, moved.Count, moved, failures, SkippedCount: skipped, FailedCount: failed, Moves: moves);
+        return new CleanOutcome(freed, moved.Count, moved, failures, SkippedCount: skipped, FailedCount: failed,
+            Moves: moves, MovedEstimatedBytes: freed);
     }
 
     private static CleanOutcome CleanDirectPaths(List<(string Title, string Path)> targets, IProgress<string>? progress,
@@ -66,7 +67,8 @@ public static partial class FileDeleter
             else if (result == TargetResult.Skipped) skipped++;
             else failed++;
         }
-        return new CleanOutcome(freed, moved.Count, moved, failures, SkippedCount: skipped, FailedCount: failed, Moves: moves);
+        return new CleanOutcome(freed, moved.Count, moved, failures, SkippedCount: skipped, FailedCount: failed,
+            Moves: moves, MovedEstimatedBytes: freed);
     }
 
     private enum TargetResult { Moved, Skipped, Failed }
@@ -465,7 +467,8 @@ public static partial class FileDeleter
                 failed++;
             }
         }
-        return new(freed, moved.Count, moved, failures, SkippedCount: skipped, FailedCount: failed, Moves: moves);
+        return new(freed, moved.Count, moved, failures, SkippedCount: skipped, FailedCount: failed, Moves: moves,
+            MovedEstimatedBytes: freed);
     }
 
     private static IEnumerable<FileSystemInfo> Targets(CacheItem item) =>

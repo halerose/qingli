@@ -137,13 +137,11 @@
                 <Ellipse Style="{StaticResource Orbit}" Height="94" Width="94"/>
               </Grid>
             </Canvas>
-            <Grid x:Name="CleanupDetails" Padding="20,17" RowDefinitions="Auto,*,Auto,Auto" MaxWidth="296">
+            <Grid x:Name="CleanupDetails" Padding="20,17" RowDefinitions="Auto,*,Auto" MaxWidth="296">
               <TextBlock x:Name="TxtEstimateLabel" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource OverviewOnPanel}"/>
               <TextBlock x:Name="TxtEstimate" Grid.Row="1" FontFamily="{StaticResource Numbers}" FontSize="29"
                          FontWeight="SemiBold" Foreground="{ThemeResource OverviewOnPanel}" Margin="0,2,0,10"/>
-              <TextBlock x:Name="TxtEmptyWarning" Grid.Row="2" TextWrapping="Wrap" Margin="0,0,0,12"
-                         Foreground="{ThemeResource OverviewOnPanel}" FontSize="12" Visibility="Collapsed"/>
-              <c:PurgeButton x:Name="BtnCleanSafe" Grid.Row="3" Role="Safe" Height="38" CornerRadius="19"
+              <c:PurgeButton x:Name="BtnCleanSafe" Grid.Row="2" Role="Safe" Height="38" CornerRadius="19"
                              HorizontalAlignment="Stretch" Padding="12,0" Click="BtnCleanSafe_Click">
                 <c:PurgeButton.ContentTemplate>
                   <DataTemplate>

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
+using PurgeWin.Models;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
 
@@ -126,6 +127,11 @@ public sealed class TrayIconService : IDisposable
             AppendMenu(hMenu, MF_STRING, (UIntPtr)CMD_QUICK_CLEAN,
                 Loc.Format($"Nettoyage rapide sûr ({ByteFormatter.Format(s.SafeBytes)})", $"Quick Safe Clean ({ByteFormatter.Format(s.SafeBytes)})"));
         }
+        else
+        {
+            AppendMenu(hMenu, MF_STRING, (UIntPtr)CMD_QUICK_CLEAN,
+                Loc.T("Nettoyage rapide sûr", "Quick Safe Clean", "快速安全清理"));
+        }
         AppendMenu(hMenu, MF_SEPARATOR, UIntPtr.Zero, string.Empty);
         AppendMenu(hMenu, MF_STRING, (UIntPtr)CMD_CACHES, Loc.T("Caches d'applications", "App Caches"));
         AppendMenu(hMenu, MF_STRING, (UIntPtr)CMD_DEV_TOOLS, Loc.T("Outils de développement", "Developer Tools"));
@@ -168,7 +174,16 @@ public sealed class TrayIconService : IDisposable
             int cmdId = (int)(wParam.ToInt64() & 0xFFFF);
             if (cmdId == CMD_OPEN) { ShowWindow(); return IntPtr.Zero; }
             if (cmdId == CMD_SCAN) { ShowWindow(); _ = PurgeStore.Shared.ScanEverythingAsync(force: true); return IntPtr.Zero; }
-            if (cmdId == CMD_QUICK_CLEAN) { ShowWindow(); _ = PurgeStore.Shared.CleanSafeItemsAsync(); return IntPtr.Zero; }
+            if (cmdId == CMD_QUICK_CLEAN)
+            {
+                ShowWindow();
+                var store = PurgeStore.Shared;
+                if (store.CanAutoCleanSafeItems && store.HasAutomaticCleanupCandidates)
+                    _ = store.CleanSafeToRecycleBinAsync(CleanupOrigin.TrayQuickClean);
+                else
+                    _ = store.ScanEverythingAsync(force: false);
+                return IntPtr.Zero;
+            }
             if (cmdId == CMD_CACHES) { _navigate?.Invoke(AppTab.AppCaches); return IntPtr.Zero; }
             if (cmdId == CMD_TRASH) { ShowWindow(); _ = PurgeStore.Shared.ActOnTrashAsync(restore: false); return IntPtr.Zero; }
             if (cmdId == CMD_UNINSTALLER) { _navigate?.Invoke(AppTab.Uninstaller); return IntPtr.Zero; }

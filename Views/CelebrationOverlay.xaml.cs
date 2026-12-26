@@ -38,20 +38,18 @@ public sealed partial class CelebrationOverlay : UserControl
         }
         TxtTitle.Text = Loc.T("Résultat du nettoyage", "Cleanup result", "清理结果");
         BtnDone.Content = Loc.T("Terminé", "Done", "完成");
-        TxtFreedBytes.Visibility = outcome.MovedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TxtFreedBytes.Text = ByteFormatter.Format(outcome.FreedBytes);
-        TxtSubtitle.Text = (outcome.IsMaintenance || outcome.IsMixedUninstall)
-            ? Loc.T("Taille traitée (estimation)", "Size processed (estimate)", "已处理项目大小（估算）")
-            : outcome.MovedCount == 0
-                ? Loc.T("Aucun élément déplacé vers la Corbeille", "No items moved to the Recycle Bin", "没有项目移入回收站")
-                : outcome.RecycleBinEmptyRequested
-                    ? Loc.T("Taille des éléments déplacés (estimation)", "Size of items moved (estimate)", "已移入项目大小（估算）")
-                    : Loc.T("Déplacés vers la Corbeille (taille estimée, espace non encore libéré)",
-                        "Moved to Recycle Bin (estimated size; space not yet freed)", "已移入回收站（大小为估算，空间尚未释放）");
-        TxtSubtitle.Visibility = outcome.MovedCount == 0 && outcome.Failures.Any(f => f.MayBePartial)
+        long logicalBytes = CleanAccounting.EstimatedLogicalBytes(outcome);
+        bool hasMovement = CleanAccounting.HasMovement(outcome);
+        TxtFreedBytes.Visibility = hasMovement ? Visibility.Visible : Visibility.Collapsed;
+        TxtFreedBytes.Text = ByteFormatter.Format(logicalBytes);
+        TxtSubtitle.Text = CleanAccounting.OutcomeSubtitle(outcome);
+        TxtSubtitle.Visibility = !hasMovement && outcome.Failures.Any(f => f.MayBePartial)
             ? Visibility.Collapsed : Visibility.Visible;
         var counts = new List<string>();
-        if (outcome.MovedCount > 0)
+        if (outcome.Action == CleanAction.PermanentDelete && outcome.DeletedCount > 0)
+            counts.Add(Loc.T($"{outcome.DeletedCount} élément(s) supprimé(s) définitivement",
+                $"{outcome.DeletedCount} item(s) permanently deleted", $"已永久删除 {outcome.DeletedCount} 项"));
+        else if (outcome.MovedCount > 0)
             counts.Add(outcome.IsMixedUninstall
                 ? Loc.T($"{outcome.MovedCount} élément{(outcome.MovedCount > 1 ? "s" : "")} traité{(outcome.MovedCount > 1 ? "s" : "")}", $"{outcome.MovedCount} item{(outcome.MovedCount == 1 ? "" : "s")} processed", $"已处理 {outcome.MovedCount} 项")
                 : Loc.T($"{outcome.MovedCount} élément{(outcome.MovedCount > 1 ? "s" : "")} nettoyé{(outcome.MovedCount > 1 ? "s" : "")}", $"{outcome.MovedCount} item{(outcome.MovedCount == 1 ? "" : "s")} cleaned", $"已清理 {outcome.MovedCount} 项"));
@@ -62,10 +60,10 @@ public sealed partial class CelebrationOverlay : UserControl
         if (failed > 0) counts.Add(Loc.T($"{failed} non nettoyé(s)", $"{failed} not cleaned", $"未清理 {failed} 项"));
         TxtItemCount.Text = string.Join(" · ", counts);
         TxtItemCount.Visibility = counts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TxtStatus.Visibility = outcome.RecycleBinEmptyRequested ? Visibility.Visible : Visibility.Collapsed;
-        TxtStatus.Text = outcome.RecycleBinEmptied
-            ? Loc.T("Corbeille vidée.", "Recycle Bin emptied.", "回收站已清空。")
-            : Loc.T("La Corbeille n’a pas pu être entièrement vidée.", "Recycle Bin could not be completely emptied.", "回收站未能完全清空。");
+        TxtDisposition.Text = CleanAccounting.DispositionSummary(outcome);
+        TxtDisposition.Visibility = TxtDisposition.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TxtVolumeSpace.Text = CleanAccounting.VolumeSpaceSummary(outcome.Volumes);
+        TxtVolumeSpace.Visibility = hasMovement ? Visibility.Visible : Visibility.Collapsed;
         TxtFailureSummary.Text = CleanResultText.Summary(outcome.Failures, skipped, failed);
         TxtFailureSummary.Visibility = TxtFailureSummary.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var retained = CleanResultText.SummarizeRetained(outcome.Failures).ToList();

@@ -22,7 +22,6 @@ public sealed partial class MainWindow
         {
             if (Directory.Exists(fixture)) throw new InvalidOperationException("Fixture directory must be new");
             if (!store.HasActiveDrives) throw new InvalidOperationException("No active guest drive");
-            store.SetAutoEmptyRecycleBin(true);
             for (int trial = 1; trial <= 3; trial++)
             {
                 string data = Directory.CreateDirectory(Path.Combine(fixture, "data")).FullName;
@@ -49,7 +48,7 @@ public sealed partial class MainWindow
                     shell += sw.ElapsedTicks - start;
                     return new RecycleBin.MoveResult(0, false, false);
                 };
-                RecycleBin.TestEmptyAsync = _ => { long start = sw.ElapsedTicks; var result = Task.FromResult(new TrashActionResult(1, [])); empty += sw.ElapsedTicks - start; return result; };
+                RecycleBin.TestEmptyAsync = _ => throw new InvalidOperationException("Auto-empty is retired");
                 PropertyChangedEventHandler observer = (_, e) =>
                 {
                     if (e.PropertyName == nameof(PurgeStore.ActiveClean) && store.ActiveClean is { } run)
@@ -69,7 +68,8 @@ public sealed partial class MainWindow
                 var outcome = await store.CleanSelectedAsync();
                 long done = sw.ElapsedTicks;
                 store.PropertyChanged -= observer;
-                if (outcome is not { MovedCount: 1, RecycleBinEmptied: true } || calls != 1 || visible < 0)
+                if (outcome is not { MovedCount: 1, RecycleBinEmptied: false, RecycleBinEmptyRequested: false,
+                        Action: CleanAction.RecycleBin } || calls != 1 || visible < 0)
                     throw new InvalidOperationException("Cleanup or result visibility was not confirmed.");
                 double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
                 string F(double n) => n.ToString("F3", CultureInfo.InvariantCulture);

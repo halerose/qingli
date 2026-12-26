@@ -136,7 +136,6 @@
               <MenuFlyoutItem x:Name="OpenTrashItem" Text="Ouvrir dans Windows" Click="OnOpenTrashInWindows"/>
               <MenuFlyoutItem x:Name="RestoreTrashItem" Text="Restaurer les éléments…" Click="OnRestoreTrash"/>
               <MenuFlyoutSeparator x:Name="TrashMenuDivider"/>
-              <ToggleMenuFlyoutItem x:Name="AutoEmptyTrashItem" Text="Vider après nettoyage…" Click="OnAutoEmptyTrash"/>
               <MenuFlyoutItem x:Name="EmptyTrashItem" Text="Vider la Corbeille…" Click="OnEmptyTrash"/>
             </MenuFlyoutSubItem>
           </MenuFlyout>

@@ -101,7 +101,8 @@ public sealed partial class PurgeStore
         {
             var (freed, _) = await MaintenanceRunner.RunTaskAsync(task);
             if (freed > 0)
-                RecordOutcome(new CleanOutcome(freed, 1, [task.Title], [], IsMaintenance: true), "optimization");
+                RecordOutcome(new CleanOutcome(freed, 1, [task.Title], [], IsMaintenance: true,
+                    Action: CleanAction.Maintenance, MovedEstimatedBytes: freed), "optimization");
             RefreshDisk();
         }
         finally
@@ -134,7 +135,8 @@ public sealed partial class PurgeStore
                 if (ok) { okCount++; completed.Add(task.Title); }
             }
             if (totalFreed > 0)
-                RecordOutcome(new CleanOutcome(totalFreed, okCount, completed, [], IsMaintenance: true), "optimization");
+                RecordOutcome(new CleanOutcome(totalFreed, okCount, completed, [], IsMaintenance: true,
+                    Action: CleanAction.Maintenance, MovedEstimatedBytes: totalFreed), "optimization");
             RefreshDisk();
         }
         finally

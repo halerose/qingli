@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PurgeWin.Models;
 
 /// What one clean did, for the completion dialog and Cleaning History.
@@ -12,9 +14,35 @@ public sealed record CleanOutcome(
     int? FailedCount = null,
     IReadOnlyList<CleanMove>? Moves = null,
     bool IsMaintenance = false,
-    bool IsMixedUninstall = false);
+    bool IsMixedUninstall = false,
+    CleanAction Action = CleanAction.RecycleBin,
+    int DeletedCount = 0,
+    long DeletedLogicalBytes = 0,
+    long MovedEstimatedBytes = 0,
+    IReadOnlyList<VolumeSpaceDelta>? Volumes = null,
+    bool Cancelled = false,
+    int UnknownCount = 0);
 
 public sealed record CleanMove(string Path, string? SourceName = null, string? SourceKey = null, bool IsCache = false);
+
+public enum CleanAction { RecycleBin, PermanentDelete, Maintenance, Mixed, Unknown }
+
+public sealed record VolumeSpaceDelta(
+    string RootPath,
+    string VolumeGuid,
+    uint SerialNumber,
+    long? BeforeFreeBytes,
+    long? AfterFreeBytes)
+{
+    [JsonIgnore]
+    public long? Delta => !string.IsNullOrEmpty(VolumeGuid)
+        && BeforeFreeBytes is long before && AfterFreeBytes is long after
+            ? after - before
+            : null;
+
+    [JsonIgnore]
+    public bool IsMeasured => Delta is not null;
+}
 
 // Optional fields retain compatibility with older history and other cleanup callers.
 public enum CleanFailureKind { Other, Skipped, Inventory, Sharing, MoveError, PartialMove, Emptying, SharingSkipped, AppInUseSkipped, UnverifiedSkipped }

@@ -130,11 +130,13 @@ public static class DeletionConfirmDialog
                 $"Move {candidates.Count} item{(candidates.Count > 1 ? "s" : "")} ({ByteFormatter.Format(totalBytes)}) to Recycle Bin?"),
             Content = new ScrollViewer { Content = rootPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 MaxHeight = Math.Max(120, xamlRoot.Size.Height - 200) },
-            PrimaryButtonText = Loc.Format(
-                $"Envoyer à la Corbeille ({ByteFormatter.Format(totalBytes)})",
-                $"Move to Recycle Bin ({ByteFormatter.Format(totalBytes)})"),
+            PrimaryButtonText = temporaryReview is not null
+                ? Loc.T("Envoyer à la Corbeille", "Move to Recycle Bin", "移入回收站")
+                : Loc.Format(
+                    $"Envoyer à la Corbeille ({ByteFormatter.Format(totalBytes)})",
+                    $"Move to Recycle Bin ({ByteFormatter.Format(totalBytes)})"),
             CloseButtonText = Loc.T("Annuler", "Cancel"),
-            DefaultButton = ContentDialogButton.Primary,
+            DefaultButton = temporaryReview is not null ? ContentDialogButton.Close : ContentDialogButton.Primary,
         };
         if (!new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
             dlg.Style = (Style)resources["PurgeDialogStyle"];
@@ -159,46 +161,25 @@ public static class DeletionConfirmDialog
         });
 
         var store = PurgeWin.ViewModels.PurgeStore.Shared;
-        var empty = new CheckBox
-        {
-            IsChecked = store.AutoEmptyRecycleBin,
-            FontFamily = (Microsoft.UI.Xaml.Media.FontFamily)resources["Onest"],
-            FontSize = 13,
-            FontWeight = FontWeights.Medium,
-            Content = new TextBlock
-            {
-                Text = Loc.T("Vider aussi la Corbeille après nettoyage", "Also empty Recycle Bin after cleaning"),
-                TextWrapping = TextWrapping.Wrap,
-            },
-        };
-        rootPanel.Children.Add(empty);
-        rootPanel.Children.Add(new TextBlock { Style = (Style)resources["MetadataText"], TextWrapping = TextWrapping.Wrap,
-            Text = Loc.T("Si coché : suppression définitive de toute la Corbeille du périmètre, anciens éléments compris.",
-                "When checked: permanently empties the entire Recycle Bin in this scope, including older items."),
-            Foreground = ThemeBrushes.Get("StatusDangerText") });
-        object initialTitle = dlg.Title;
-        void UpdateAction()
-        {
-            bool permanent = empty.IsChecked == true;
-            dlg.DefaultButton = permanent ? ContentDialogButton.Close : ContentDialogButton.Primary;
-            dlg.PrimaryButtonText = permanent ? Loc.T("Nettoyer et vider la Corbeille", "Clean and empty Recycle Bin")
-                : temporaryReview is not null ? Loc.T("Envoyer à la Corbeille", "Move to Recycle Bin", "移入回收站")
-                : Loc.Format($"Envoyer à la Corbeille ({ByteFormatter.Format(totalBytes)})", $"Move to Recycle Bin ({ByteFormatter.Format(totalBytes)})");
-            dlg.Title = permanent ? Loc.T("Nettoyer et vider la Corbeille ?", "Clean and empty Recycle Bin?") : initialTitle;
-            if (rootPanel.Children[0] is TextBlock summary) summary.Text = permanent
-                ? Loc.T("Le nettoyage sera suivi d'un vidage définitif de toute la Corbeille du périmètre.", "Cleaning will be followed by permanently emptying the entire Recycle Bin in this scope.")
-                : Loc.T("Les éléments seront envoyés dans la Corbeille Windows et pourront être restaurés.", "Items will be moved to the Windows Recycle Bin and can be restored.");
-        }
-        empty.Checked += (_, _) => UpdateAction(); empty.Unchecked += (_, _) => UpdateAction(); UpdateAction();
+        var modeRevision = store.ModeRevision;
+        var mode = store.Mode;
+        var categoryVersion = PermanentPolicy.CategoryVersion;
         using var reviewCancellation = new CancellationTokenSource();
+        bool modeInvalidated = false;
+
+        bool StillValid() => !modeInvalidated
+            && store.ModeRevision == modeRevision && store.Mode == mode
+            && PermanentPolicy.CategoryVersion == categoryVersion
+            && (stillValid is null || stillValid());
+
         async Task UpdateReviewAsync()
         {
             if (temporaryReview is null || reviewPanel is null) return;
             var preview = await temporaryReview(reviewCancellation.Token);
-            if (reviewCancellation.IsCancellationRequested) return;
+            if (reviewCancellation.IsCancellationRequested || !StillValid()) return;
             reviewPanel.Children.Clear();
             AddReviewLine(Loc.T("Vérification des fichiers temporaires", "Temporary file review", "临时文件检查结果"), "HeadlineText");
-            if (preview is null || stillValid?.Invoke() == false)
+            if (preview is null || !StillValid())
             {
                 AddReviewLine(Loc.T("Vérification interrompue. Fermez cette fenêtre et réessayez.",
                     "Review stopped. Close this dialog and try again.", "检查已停止，请关闭弹窗后重试。"));
@@ -218,10 +199,26 @@ public static class DeletionConfirmDialog
             dlg.IsPrimaryButtonEnabled = count > 0 || candidates.Any(candidate => candidate.CacheKey != "user-temp");
         }
 
+        bool showing = false;
+        void OnModeSwitched(object? sender, EventArgs e)
+        {
+            modeInvalidated = true;
+            reviewCancellation.Cancel();
+            if (!showing) return;
+            try
+            {
+                if (dlg.DispatcherQueue is { } queue && !queue.HasThreadAccess) queue.TryEnqueue(dlg.Hide);
+                else dlg.Hide();
+            }
+            catch { }
+        }
+
         var review = UpdateReviewAsync();
         ContentDialogResult result;
+        store.ModeSwitched += OnModeSwitched;
         try
         {
+            showing = true;
             result =
 #if PURGE_UX_TEST
                 TestShow is { } show ? await show(dlg) :
@@ -230,19 +227,21 @@ public static class DeletionConfirmDialog
         }
         finally
         {
+            showing = false;
             reviewCancellation.Cancel();
             await review;
+            store.ModeSwitched -= OnModeSwitched;
         }
-        if (result != ContentDialogResult.Primary || !dlg.IsPrimaryButtonEnabled ||
-            (stillValid is not null && !stillValid())) return false;
-        store.SetAutoEmptyRecycleBin(empty.IsChecked == true);
+        if (result != ContentDialogResult.Primary || !dlg.IsPrimaryButtonEnabled || !StillValid()) return false;
         if (closeRunningCheck?.IsChecked == true && runningApps.Apps.Count > 0)
+        {
 #if PURGE_UX_TEST
             return (TestClose is { } close ? await close(runningApps) : await store.WaitForCleaningAppsAsync(runningApps))
-                && (stillValid is null || stillValid());
+                && StillValid();
 #else
-            return await store.WaitForCleaningAppsAsync(runningApps) && (stillValid is null || stillValid());
+            return await store.WaitForCleaningAppsAsync(runningApps) && StillValid();
 #endif
+        }
         return true;
     }
 

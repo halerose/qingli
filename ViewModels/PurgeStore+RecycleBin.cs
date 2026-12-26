@@ -5,7 +5,6 @@ namespace PurgeWin.ViewModels;
 
 public sealed partial class PurgeStore
 {
-    public bool AutoEmptyRecycleBin => Settings.EmptyRecycleBinAfterCleaning;
     private string _trashActionMessageFr = "", _trashActionMessageEn = "", _trashActionMessageZh = "";
     public string TrashActionMessage => Loc.T(_trashActionMessageFr, _trashActionMessageEn, _trashActionMessageZh);
 
@@ -17,17 +16,11 @@ public sealed partial class PurgeStore
         OnPropertyChanged(nameof(TrashActionMessage));
     }
 
-    public void SetAutoEmptyRecycleBin(bool enabled)
-    {
-        Settings.EmptyRecycleBinAfterCleaning = enabled;
-        SaveSettings();
-        OnPropertyChanged(nameof(AutoEmptyRecycleBin));
-    }
-
-    public async Task<TrashActionResult?> ActOnTrashAsync(bool restore)
+    public async Task<TrashActionResult?> ActOnTrashAsync(bool restore, IReadOnlyList<string>? roots = null)
     {
         if (IsCleaning || IsScanning || ActiveClean is not null || !HasActiveDrives) return null;
-        var roots = ActiveDriveRoots;
+        var scopedRoots = roots is { Count: > 0 } ? RecycleBin.ValidRoots(roots) : ActiveDriveRoots;
+        if (scopedRoots.Count == 0) return null;
         var run = restore ? null : new CleanProgress(0);
         run?.SetStage(CleanStage.EmptyingBin);
         if (run is not null) ActiveClean = run;
@@ -37,7 +30,7 @@ public sealed partial class PurgeStore
         NotifyScope();
         try
         {
-            var result = restore ? await RecycleBin.RestoreAsync(roots) : await RecycleBin.EmptyAsync(roots);
+            var result = restore ? await RecycleBin.RestoreAsync(scopedRoots) : await RecycleBin.EmptyAsync(scopedRoots);
             if (result.Failures.Count > 0)
                 SetTrashActionMessage("Opération partielle. Certains éléments nécessitent une action dans Windows.",
                     "Partial operation. Some items need attention in Windows.",

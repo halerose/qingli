@@ -55,7 +55,6 @@ public sealed partial class MainWindow
             else if (File.ReadAllText(readyMarker) != marker) throw new InvalidOperationException("Invalid ready marker.");
             CacheCatalog.TestEntries = entries;
             var store = PurgeStore.Shared;
-            store.SetAutoEmptyRecycleBin(false);
             for (int i = 0; i < largeCount; i++)
                 store.LargeFileItems.Add(new LargeFileItem { FullPath = Path.Combine(fixture, $"large-{i:D5}.dat"),
                     Name = $"large-{i:D5}.dat", FolderDisplay = fixture, Bytes = 1,
@@ -78,6 +77,7 @@ public sealed partial class MainWindow
                     Directory.Move(path, Path.Combine(archive, Path.GetFileName(path)));
                     return new RecycleBin.MoveResult(0, false, false);
                 };
+                RecycleBin.TestEmptyAsync = _ => throw new InvalidOperationException("Auto-empty is retired");
                 AppData.TestSaveObserver = (name, ticks) => { if (name == "scan-cache.json") { scanSaves++; scanSaveTicks += ticks; } };
                 PropertyChangedEventHandler observer = (_, e) =>
                 {
@@ -93,7 +93,9 @@ public sealed partial class MainWindow
                 long done = sw.ElapsedTicks;
                 store.PropertyChanged -= observer;
                 AppData.TestSaveObserver = null;
-                if (outcome is null || outcome.MovedCount != selectedCount || outcome.Failures.Count != 0 || calls != selectedCount
+                if (outcome is null || outcome.MovedCount != selectedCount || outcome.Failures.Count != 0
+                    || outcome.Action != CleanAction.RecycleBin || outcome.RecycleBinEmptyRequested || outcome.RecycleBinEmptied
+                    || calls != selectedCount
                     || visible < ready || ready < refreshing || refreshing < 0 || store.CachePhase != ScanPhase.Done
                     || store.CacheItems.Count != 120 - selectedCount
                     || store.CacheItems.Single(i => i.Entry == entries[119]).Bytes != 50 * 2048 + 4096
@@ -116,6 +118,7 @@ public sealed partial class MainWindow
         {
             CacheCatalog.TestEntries = null;
             FileDeleter.TestMoveDetailed = null;
+            RecycleBin.TestEmptyAsync = null;
             AppData.TestSaveObserver = null;
         }
         Environment.Exit(Environment.ExitCode);

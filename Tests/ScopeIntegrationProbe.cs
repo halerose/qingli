@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
+using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.ViewModels;
 
@@ -51,7 +52,15 @@ internal static class ScopeIntegrationProbe
                 results["Cached scope switches immediately"] = !store.IsScanning && timer.ElapsedMilliseconds < 1500;
                 results["Cached selection stays empty"] = store.SelectedLargeCount == 0;
             }
-            results["Automatic empty defaults to off"] = !store.AutoEmptyRecycleBin;
+            var legacySettings = JsonSerializer.Deserialize<AppSettings>(
+                "{\"EmptyRecycleBinAfterCleaning\":true,\"SelectedDrive\":\"ALL\"}");
+            results["Legacy auto-empty true is ignored and default mode stays Careful"] =
+                legacySettings?.SelectedDrive == "ALL"
+                && typeof(AppSettings).GetProperty("EmptyRecycleBinAfterCleaning") is null
+                && store.Mode == CleanupMode.Careful && store.ModeRevision == 0
+                && !CleanupEntryPointPolicy.ShouldAutoEmptyRecycleBinAfterClean(CleanupOrigin.TrayQuickClean, CleanupMode.Safe)
+                && !CleanupEntryPointPolicy.ShouldAutoEmptyRecycleBinAfterClean(CleanupOrigin.OnboardingQuickClean, CleanupMode.Safe)
+                && !CleanupEntryPointPolicy.ShouldAutoEmptyRecycleBinAfterClean(CleanupOrigin.ScheduledClean, CleanupMode.Safe);
         }
         catch (Exception ex) { metrics["error"] = ex.ToString(); results["probe"] = false; }
         await File.WriteAllTextAsync(Path.Combine(AppData.Folder, "scope-probe.json"), JsonSerializer.Serialize(new { results, metrics }, new JsonSerializerOptions { WriteIndented = true }));

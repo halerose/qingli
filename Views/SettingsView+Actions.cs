@@ -44,46 +44,6 @@ public sealed partial class SettingsView
         PurgeStore.Shared.SaveSettings();
     }
 
-    private async void OnAutoEmptyChanged(object sender, RoutedEventArgs e)
-    {
-        if (_loading || ChkAutoEmptyTrash is null) return;
-        bool enable = ChkAutoEmptyTrash.IsChecked == true;
-        if (enable && !PurgeStore.Shared.AutoEmptyRecycleBin)
-        {
-            ChkAutoEmptyTrash.IsEnabled = false;
-            try
-            {
-                if (XamlRoot is null) enable = false;
-                else
-                {
-                    var confirmation = new ContentDialog
-                    {
-                        XamlRoot = XamlRoot,
-                        Title = Loc.T("Vider automatiquement toute la Corbeille ?", "Automatically empty the entire Recycle Bin?"),
-                        Content = new TextBlock
-                        {
-                            Text = Loc.T("Après chaque nettoyage, les éléments déjà présents dans la Corbeille des disques concernés seront aussi supprimés définitivement. Cette opération ne peut pas être annulée.",
-                                "After each cleanup, older items already in the Recycle Bin on the affected drives will also be permanently deleted. This cannot be undone."),
-                            TextWrapping = TextWrapping.Wrap,
-                        },
-                        PrimaryButtonText = Loc.T("Activer", "Enable"),
-                        CloseButtonText = Loc.T("Annuler", "Cancel"),
-                        DefaultButton = ContentDialogButton.Close,
-                    };
-                    enable = await confirmation.ShowAsync() == ContentDialogResult.Primary;
-                }
-            }
-            finally { ChkAutoEmptyTrash.IsEnabled = true; }
-        }
-        PurgeStore.Shared.SetAutoEmptyRecycleBin(enable);
-        if (ChkAutoEmptyTrash.IsChecked != enable)
-        {
-            _loading = true;
-            ChkAutoEmptyTrash.IsChecked = enable;
-            _loading = false;
-        }
-    }
-
     private async void OnAddProjectFolderClick(object sender, RoutedEventArgs e)
     {
         if (App.CurrentWindow is null) return;

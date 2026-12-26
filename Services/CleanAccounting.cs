@@ -1,0 +1,124 @@
+using PurgeWin.Models;
+using PurgeWin.Utilities;
+
+namespace PurgeWin.Services;
+
+public static class CleanAccounting
+{
+    public static long EstimatedLogicalBytes(CleanOutcome outcome) =>
+        outcome.Action == CleanAction.PermanentDelete
+            ? outcome.DeletedLogicalBytes
+            : outcome.MovedEstimatedBytes > 0 ? outcome.MovedEstimatedBytes : outcome.FreedBytes;
+
+    public static bool HasMovement(CleanOutcome outcome) =>
+        outcome.Action == CleanAction.PermanentDelete ? outcome.DeletedCount > 0 : outcome.MovedCount > 0;
+
+    public static string DispositionSummary(CleanOutcome outcome) => MovementSummary(
+        outcome.Action, outcome.MovedCount, EstimatedLogicalBytes(outcome),
+        outcome.DeletedCount, outcome.DeletedLogicalBytes, outcome.UnknownCount,
+        outcome.IsMaintenance, outcome.IsMixedUninstall);
+
+    public static string HistoryDisposition(
+        CleanAction action, int itemCount, long freedBytes, long movedEstimatedBytes,
+        int deletedCount, long deletedLogicalBytes, int unknownCount, bool isMixedUninstall)
+    {
+        long movedBytes = movedEstimatedBytes > 0 ? movedEstimatedBytes : freedBytes;
+        return MovementSummary(action, itemCount, movedBytes, deletedCount, deletedLogicalBytes,
+            unknownCount, isMaintenance: false, isMixedUninstall);
+    }
+
+    public static string MovementSummary(
+        CleanAction action, int movedCount, long movedBytes, int deletedCount, long deletedBytes,
+        int unknownCount = 0, bool isMaintenance = false, bool isMixedUninstall = false)
+    {
+        if (isMaintenance)
+        {
+            string size = ByteFormatter.Format(movedBytes);
+            return WithUnknownCount(Loc.T(
+                $"{movedCount} tâche(s) de maintenance traitée(s), taille estimée {size}",
+                $"{movedCount} maintenance task(s) processed, estimated size {size}",
+                $"已处理 {movedCount} 项维护任务，估算大小 {size}"), unknownCount);
+        }
+        if (isMixedUninstall || action == CleanAction.Mixed || action == CleanAction.Unknown)
+        {
+            string size = ByteFormatter.Format(movedBytes);
+            return WithUnknownCount(Loc.T(
+                $"{movedCount} élément(s) traité(s), taille estimée {size}",
+                $"{movedCount} item(s) processed, estimated size {size}",
+                $"已处理 {movedCount} 项，估算大小 {size}"), unknownCount);
+        }
+        if (action == CleanAction.PermanentDelete)
+        {
+            if (deletedCount <= 0 && deletedBytes <= 0)
+                return Loc.T("Aucun élément supprimé définitivement", "No items permanently deleted", "没有永久删除的项目");
+            string size = ByteFormatter.Format(deletedBytes);
+            return WithUnknownCount(Loc.T(
+                $"{deletedCount} élément(s) supprimé(s) définitivement, taille logique {size}",
+                $"Permanently deleted {deletedCount} item(s), logical size {size}",
+                $"已永久删除 {deletedCount} 项，逻辑大小 {size}"), unknownCount);
+        }
+        if (movedCount <= 0 && movedBytes <= 0)
+            return Loc.T("Aucun élément déplacé vers la Corbeille", "No items moved to Recycle Bin", "没有项目移入回收站");
+        {
+            string size = ByteFormatter.Format(movedBytes);
+            return WithUnknownCount(Loc.T(
+                $"{movedCount} élément(s) déplacé(s) vers la Corbeille, taille estimée {size}",
+                $"Moved {movedCount} item(s) to Recycle Bin, estimated size {size}",
+                $"已移入回收站 {movedCount} 项，估算大小 {size}"), unknownCount);
+        }
+    }
+
+    private static string WithUnknownCount(string text, int unknownCount) => unknownCount <= 0 ? text
+        : text + Loc.T(
+            $" ({unknownCount} élément(s) de taille inconnue)",
+            $" ({unknownCount} with unknown size)",
+            $"（{unknownCount} 项大小未知）");
+
+    public static string OutcomeSubtitle(CleanOutcome outcome)
+    {
+        if (outcome.IsMaintenance || outcome.IsMixedUninstall)
+            return Loc.T("Taille traitée (estimation)", "Size processed (estimate)", "已处理项目大小（估算）");
+        if (outcome.Action == CleanAction.PermanentDelete)
+            return Loc.T("Suppression définitive (taille logique)", "Permanently deleted (logical size)", "已永久删除（逻辑大小）");
+        if (!HasMovement(outcome))
+            return Loc.T("Aucun élément déplacé vers la Corbeille", "No items moved to the Recycle Bin", "没有项目移入回收站");
+        return Loc.T("Déplacés vers la Corbeille (taille estimée, espace non encore libéré)",
+            "Moved to Recycle Bin (estimated size; space not yet freed)", "已移入回收站（大小为估算，空间尚未释放）");
+    }
+
+    public static string SignedBytes(long? delta)
+    {
+        if (delta is not long value) return Loc.T("未能测量", "not measured", "未能测量");
+        if (value == 0) return "0";
+        return (value > 0 ? "+" : "-") + ByteFormatter.Format(Math.Abs(value));
+    }
+
+    public static string VolumeSpaceSummary(IReadOnlyList<VolumeSpaceDelta>? volumes)
+    {
+        string details;
+        if (volumes is null || volumes.Count == 0)
+            details = Loc.T("未能测量", "not measured", "未能测量");
+        else
+            details = string.Join(Loc.T(" ; ", "; ", "；"),
+                volumes.Select(volume => $"{volume.RootPath.TrimEnd('\\', '/')} {SignedBytes(volume.Delta)}"));
+        return Loc.T(
+            $"Variation mesurée de l'espace libre sur le disque cible : {details} (influencée par les écritures concurrentes, la compression et la libération différée)",
+            $"Measured free-space change on target drive(s): {details} (affected by concurrent writes, compression and delayed release)",
+            $"目标盘可用空间实测变化：{details}（受并发写入、压缩和延迟释放影响）");
+    }
+
+    public static long? SumMeasuredDelta(IEnumerable<VolumeSpaceDelta>? volumes)
+    {
+        if (volumes is null) return null;
+        bool any = false;
+        long total = 0;
+        foreach (var volume in volumes)
+        {
+            if (volume.Delta is not long delta) continue;
+            any = true;
+            try { total = checked(total + delta); }
+            catch (OverflowException) { return null; }
+        }
+        return any ? total : null;
+    }
+}

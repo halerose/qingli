@@ -370,7 +370,30 @@ public static class UninstallReviewDialog
         if (!ThemeBrushes.IsHighContrast)
             dialog.Style = (Style)Application.Current.Resources["PurgeDialogStyle"];
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || !guard.IsValid()) return false;
+        bool showing = false;
+        void OnModeSwitched(object? sender, EventArgs e)
+        {
+            if (!showing) return;
+            try
+            {
+                if (dialog.DispatcherQueue is { } queue && !queue.HasThreadAccess) queue.TryEnqueue(dialog.Hide);
+                else dialog.Hide();
+            }
+            catch { }
+        }
+        store.ModeSwitched += OnModeSwitched;
+        ContentDialogResult result;
+        try
+        {
+            showing = true;
+            result = await dialog.ShowAsync();
+        }
+        finally
+        {
+            showing = false;
+            store.ModeSwitched -= OnModeSwitched;
+        }
+        if (result != ContentDialogResult.Primary || !guard.IsValid()) return false;
 
         await store.UninstallAppsAndCleanAsync(
             apps, cleanupPlan,

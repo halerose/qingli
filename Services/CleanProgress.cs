@@ -1,6 +1,6 @@
 namespace PurgeWin.Services;
 
-public enum CleanStage { Preparing, WaitingForApps, Cleaning, Measuring, Recycling, EmptyingBin, Refreshing, CheckingTemporary }
+public enum CleanStage { Preparing, WaitingForApps, Cleaning, Measuring, Recycling, EmptyingBin, Refreshing, CheckingTemporary, Deleting }
 public enum BinEmptyResult { NotRequested, Emptied, Incomplete }
 
 public readonly record struct CleanProgressSnapshot(CleanStage Stage, string Title, int Processed, int Total, int CacheTarget = 0,
@@ -30,7 +30,7 @@ public sealed class CleanProgress(int total)
         lock (_gate) _current = _current with { Stage = stage };
         Observe();
         // These short transitions need not wait for the sampled target counter.
-        if (stage is CleanStage.EmptyingBin or CleanStage.Refreshing) PhaseChanged?.Invoke();
+        if (stage is CleanStage.EmptyingBin or CleanStage.Refreshing or CleanStage.Deleting) PhaseChanged?.Invoke();
     }
 
     internal void SetEmptyingResult(bool succeeded)

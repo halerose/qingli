@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using PurgeWin.Models;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
 
@@ -105,7 +106,7 @@ public sealed partial class OnboardingOverlay : UserControl
     {
         CompleteOnboarding();
         if (Store.SafeBytes > 0)
-            await Store.CleanSafeItemsAsync();
+            await Store.CleanSafeToRecycleBinAsync(CleanupOrigin.OnboardingQuickClean);
     }
 
     private void OnReviewFirstClick(object sender, RoutedEventArgs e)

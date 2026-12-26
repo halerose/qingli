@@ -38,7 +38,6 @@ public sealed partial class SettingsView : UserControl
             30 => 1, 90 => 2, 180 => 3, _ => 0
         };
         TglAutoUpdate.IsOn = settings.AutoCheckUpdates;
-        ChkAutoEmptyTrash.IsChecked = settings.EmptyRecycleBinAfterCleaning;
         _loading = false;
 
         SyncTexts();
@@ -148,9 +147,6 @@ public sealed partial class SettingsView : UserControl
         RefreshComboSelection(CmbStale);
         TxtAutoUpdateTitle.Text = Loc.T("Vérifier les mises à jour au démarrage", "Check for updates on startup");
         TxtAutoUpdateSub.Text = Loc.T("Recherche discrètement si une nouvelle version est disponible sur GitHub", "Silently checks if a newer version is available on GitHub");
-        ChkAutoEmptyTrash.Content = Loc.T("Vider la Corbeille après nettoyage", "Empty Recycle Bin after cleaning");
-        TxtAutoEmptyHint.Text = Loc.T("Désactivé par défaut. Après un nettoyage manuel ou planifié, supprime définitivement toute la Corbeille des disques concernés, anciens éléments compris.",
-            "Off by default. After manual or scheduled cleaning, permanently empties the entire Recycle Bin on the affected drives, including older items.");
         TxtCustomRootsTitle.Text = Loc.T("Dossiers de projets personnalisés", "Custom Project Folders");
         TxtCustomRootsSub.Text = Loc.T("Dossiers supplémentaires inspectés par Outils de dev", "Extra folders scanned by Dev Tools");
         BtnAddProjectFolder.Content = Loc.T("+ Ajouter", "+ Add Folder");
@@ -158,10 +154,19 @@ public sealed partial class SettingsView : UserControl
         TxtSecHistory.Text = Loc.T("Historique des nettoyages", "Cleaning History");
         TxtHistoryEmpty.Text = Loc.T("Aucun nettoyage effectué pour le moment.", "No cleanups recorded yet.");
         var history = PurgeStore.Shared.History;
-        long lifetime = history.Entries.Sum(entry => entry.FreedBytes);
-        TxtLifetimeTotal.Text = lifetime > 0
-            ? $"{Loc.T("Volume traité enregistré (estimation) :", "Recorded processed size (estimate):", "记录的处理量（估算）：")} {ByteFormatter.Format(lifetime)}"
-            : "";
+        if (history.Entries.Count == 0) TxtLifetimeTotal.Text = "";
+        else
+        {
+            long logical = history.Entries.Sum(entry => entry.LogicalBytes);
+            long? measured = CleanAccounting.SumMeasuredDelta(history.Entries.SelectMany(entry => entry.Volumes ?? []));
+            string measuredText = measured is long delta
+                ? CleanAccounting.SignedBytes(delta)
+                : Loc.T("未能测量", "not measured", "未能测量");
+            TxtLifetimeTotal.Text = Loc.T(
+                $"Taille estimée traitée (non mesurée) : {ByteFormatter.Format(logical)} · Variation mesurée de l'espace libre : {measuredText}",
+                $"Estimated processed size (not measured): {ByteFormatter.Format(logical)} · Measured free-space change: {measuredText}",
+                $"估算处理大小（非实测释放）：{ByteFormatter.Format(logical)} · 目标盘可用空间实测变化：{measuredText}");
+        }
         // HistoryEntry does not raise property changes. Recreate the item
         // templates so computed summaries use the newly selected locale.
         HistoryList.ItemsSource = null;
