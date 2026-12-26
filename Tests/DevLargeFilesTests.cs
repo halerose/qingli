@@ -212,7 +212,7 @@ internal static class DevLargeFilesTests
             && cleaning.Contains("var selected = SelectedDevItems.ToList();"));
         check("Dev select-all state recalculates from the visible tab on every selection change",
             filter.Contains("IsAllDevSelected = DevTabSelection.SelectAllState(FilteredDevItems.Select(i => (i.CanSelect, i.IsSelected)))")
-            && Regex.IsMatch(filter, @"public void NotifyDevSelection\(\)\s*\{\s*UpdateDevSelectAllState\(\);")
+            && Regex.IsMatch(filter, @"public void NotifyDevSelection\(\)\s*\{\s*if \(_refreshingRestrictions\) return;\s*UpdateDevSelectAllState\(\);")
             && filter.Contains("_filteredDev.Replace(items.ToList(), GroupsForDevFilter(DevFilter));"));
         var list = XDocument.Parse(xaml).Descendants().Single(node => node.Name.LocalName == "ListView");
         check("Dev headers and items share one virtualizing panel without nested item controls",

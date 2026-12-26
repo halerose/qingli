@@ -191,7 +191,7 @@ public sealed partial class AppCachesView : UserControl
                 }
                 if (await DeletionConfirmDialog.ConfirmPermanentAsync(XamlRoot, session.Plan, guard.IsValid)
                     && guard.IsValid())
-                    await store.ExecuteSafePermanentAsync(session);
+                    await store.ExecuteSafePermanentAsync(session, () => DeletionConfirmDialog.ShowApprovalRejectedAsync(XamlRoot));
             }
             finally
             {

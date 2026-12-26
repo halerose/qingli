@@ -33,6 +33,34 @@ public static class DeletionConfirmDialog
         return true;
     }
 
+    internal static async Task ShowApprovalRejectedAsync(XamlRoot? xamlRoot)
+    {
+        if (xamlRoot is null || !TryEnterDialog(xamlRoot, out var exitDialog)) return;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = xamlRoot,
+                RequestedTheme = ThemeBrushes.IsDarkTheme() ? ElementTheme.Dark : ElementTheme.Light,
+                Title = Loc.T("Nettoyage annulé", "Cleanup cancelled", "清理已取消"),
+                Content = Loc.T(
+                    "Les conditions de nettoyage ont changé. Aucun fichier n’a été supprimé. Vérifiez la sélection et réessayez.",
+                    "Cleanup conditions changed. No files were deleted. Review your selection and try again.",
+                    "清理条件已变化，未删除任何文件。请检查所选项目后重试。"),
+                CloseButtonText = "OK",
+            };
+#if PURGE_UX_TEST
+            if (TestShow is { } show) { await show(dialog); return; }
+#endif
+            await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            App.LogCrash("Cleanup approval dialog", ex);
+        }
+        finally { exitDialog(); }
+    }
+
     public sealed record Candidate(string Title, string Subtitle, long Bytes, SafetyLevel Level, string? CacheKey = null);
 
     public static Task<bool> ConfirmAsync(XamlRoot? xamlRoot, IReadOnlyList<Candidate> candidates, Func<bool>? stillValid = null) =>

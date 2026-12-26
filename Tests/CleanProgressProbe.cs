@@ -4538,6 +4538,7 @@ public sealed partial class MainWindow
 
     private async Task VerifyZeroCleanableSafeModeUiAsync(PurgeStore store, Action<bool, string> check)
     {
+        var originalEdge = AutomaticCleanupPolicy.TestEdgeActivity;
         var originalCaches = store.CacheItems.ToArray();
         var originalDev = store.DevItems.ToArray();
         var originalPhases = new[] { store.CachePhase, store.DevPhase, store.LargePhase, store.OneDrivePhase,
@@ -4647,6 +4648,43 @@ public sealed partial class MainWindow
                 "A zero-cleanable app-cache row is disabled with a plain-language hint, excluded from select-all and never counted as selected"
                 + $" [restriction={zeroSlack.PermanentRestriction};hint={slackHint?.Text};check={slackCheck?.IsEnabled};selected={store.SelectedCount}/{store.SelectedBytes};button={btnClean.IsEnabled};summary={summary.Text}]");
 
+            string chromePath = Path.Combine(sandboxLocal, "Google", "Chrome", "User Data", "Default", "Cache");
+            string edgePath = Path.Combine(sandboxLocal, "Microsoft", "Edge", "User Data", "Default", "Cache");
+            CacheItem Browser(string key, string path, long bytes) => new()
+            {
+                Entry = Real(key), Paths = [path], Bytes = bytes, LastModified = DateTime.Now,
+                CleanupTargets = [new(path, bytes)],
+            };
+            var chrome = Browser("chrome", chromePath, 120_000_000);
+            var edge = Browser("edge", edgePath, 80_000_000);
+            var selectAll = (CheckBox)cacheView.FindName("ChkSelectAll");
+            AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Running;
+            store.CacheItems.Add(chrome);
+            store.CacheItems.Add(edge);
+            store.RefreshAllFilteredViews();
+            store.RefreshAutomaticCleanupEstimate();
+            store.SelectAll(true);
+            bool Matches(bool? all) => store.IsAllSelected == all && selectAll.IsChecked == all
+                && chrome.IsSelected && !edge.IsSelected && !zeroSlack.IsSelected
+                && store.SelectedCount == 1 && store.SelectedBytes == chrome.Bytes
+                && summary.Text == store.SelectedSummaryText;
+            bool initialAll = Matches(true);
+            AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Idle;
+            store.RefreshAutomaticCleanupEstimate();
+            check(initialAll && edge.CanSelect && Matches(null),
+                "Running to idle Edge immediately changes select-all to partial and keeps the Chrome summary");
+            AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Running;
+            store.RefreshAutomaticCleanupEstimate();
+            check(!edge.CanSelect && Matches(true),
+                "Idle to running Edge restores select-all while ignoring a zero-cleanable row");
+            AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Idle;
+            store.RefreshAutomaticCleanupEstimate();
+            store.SelectAll(true);
+            bool bothSelected = store.SelectedBytes == chrome.Bytes + edge.Bytes;
+            AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Running;
+            store.RefreshAutomaticCleanupEstimate();
+            check(bothSelected && Matches(true), "Starting Edge clears its selection and removes its bytes");
+
             store.SelectedTab = AppTab.DevTools;
             store.DevFilter = DevSectionFilter.GlobalCache;
             store.ApplyDevFilter();
@@ -4674,6 +4712,7 @@ public sealed partial class MainWindow
         catch (Exception ex) { check(false, "Zero-cleanable Safe-mode probe threw: " + ex); }
         finally
         {
+            AutomaticCleanupPolicy.TestEdgeActivity = originalEdge;
             if (store.Mode != originalMode && store.CanSwitchMode)
             {
                 try { store.TrySwitchMode(originalMode); } catch { }

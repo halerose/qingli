@@ -150,21 +150,26 @@ public sealed partial class PurgeStore
         };
     }
 
-    public async Task<CleanOutcome?> ExecuteSafePermanentAsync(SafeCleanPreparation preparation)
+    public async Task<CleanOutcome?> ExecuteSafePermanentAsync(
+        SafeCleanPreparation preparation, Func<Task>? onApprovalRejected = null)
     {
         if (preparation is null) return null;
         var plan = preparation.Plan;
-        if (Mode != CleanupMode.Safe || !CanRunClean) return null;
-        if (ModeRevision != plan.ModeRevision
+        async Task<CleanOutcome?> RejectAsync()
+        {
+            if (onApprovalRejected is not null) await onApprovalRejected();
+            return null;
+        }
+        if (Mode != CleanupMode.Safe || !CanRunClean || ModeRevision != plan.ModeRevision
             || PermanentPolicy.CategoryVersion != plan.CategoryVersion
             || !ReferenceEquals(CurrentScanContext, preparation.Context)
             || !_scopeSession.IsCurrent(preparation.Context)
             || (preparation.RequiresAutoCleanGate && !CanAutoCleanSafeItems))
-            return null;
+            return await RejectAsync();
         RefreshAutomaticCleanupEstimate();
         var approved = PermanentCleanPlanner.ApproveAll(
             plan, ModeRevision, CreateScope(), PermanentPolicy.CategoryVersion, CurrentEdgeIdleState);
-        if (approved is null || approved.Count == 0) return null;
+        if (approved is null || approved.Count == 0) return await RejectAsync();
         var context = preparation.Context;
         var trigger = plan.Origin == CleanupOrigin.InteractiveCleanHome ? "safe" : "manual";
         bool hasCacheTargets = approved.Any(target => target.Target.Source == PermanentSource.CacheCatalog);

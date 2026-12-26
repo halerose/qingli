@@ -497,6 +497,7 @@ public sealed partial class PurgeStore
 
     public void NotifySelection()
     {
+        if (_refreshingRestrictions) return;
         OnPropertyChanged(nameof(SelectedCount));
         OnPropertyChanged(nameof(SelectedBytes));
         OnPropertyChanged(nameof(SelectedSummaryText));
@@ -505,6 +506,7 @@ public sealed partial class PurgeStore
 
     public void NotifyDevSelection()
     {
+        if (_refreshingRestrictions) return;
         UpdateDevSelectAllState();
         OnPropertyChanged(string.Empty);
     }
@@ -557,16 +559,8 @@ public sealed partial class PurgeStore
         NotifyUninstallSelection();
     }
 
-    private void UpdateSelectAllState()
-    {
-        var selectable = FilteredCacheItems.Where(i => i.CanSelect).ToList();
-        if (selectable.Count == 0) IsAllSelected = false;
-        else
-        {
-            var sel = selectable.Count(i => i.IsSelected);
-            IsAllSelected = sel == selectable.Count ? true : sel == 0 ? false : null;
-        }
-    }
+    private void UpdateSelectAllState() =>
+        IsAllSelected = DevTabSelection.SelectAllState(FilteredCacheItems.Select(i => (i.CanSelect, i.IsSelected)));
 
     private void UpdateDevSelectAllState() =>
         IsAllDevSelected = DevTabSelection.SelectAllState(FilteredDevItems.Select(i => (i.CanSelect, i.IsSelected)));

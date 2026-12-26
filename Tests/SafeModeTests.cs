@@ -100,7 +100,7 @@ internal static class SafeModeTests
         check("Preparation-denied items feed the independent skipped accounting",
             mergedDenied.SkippedCount == prepared.Denied.Count && (mergedDenied.FailedCount ?? 0) == 0
             && mergedDenied.Failures.Count == prepared.Denied.Count
-            && mergedDenied.Failures.Any(f => f.SourceName == "user-temp" && f.Kind == CleanFailureKind.Skipped)
+            && mergedDenied.Failures.Any(f => f.SourceName == "user-temp" && f.SourceKey == "user-temp" && f.IsCache && f.Kind == CleanFailureKind.Skipped)
             && mergedDenied.Failures.Any(f => f.SourceName == "Slack"
                 && f.RetentionReason == CleanRetentionReason.ProtectedLocation));
         var deniedOnly = PermanentCleanPlanner.Build(
@@ -160,12 +160,11 @@ internal static class SafeModeTests
             preparation.Targets.Count == 1
             && preparation.Targets[0].TargetPath.Equals(sandbox.ChromeDir, StringComparison.OrdinalIgnoreCase)
             && preparation.Denied.Count == 0);
-        check("ApproveAll refuses mode revision, category version, scope, exclusion and Edge mismatches",
+        check("ApproveAll refuses mode revision, category version, scope and exclusion mismatches",
             PermanentCleanPlanner.ApproveAll(preparation, 8, scope, version, EdgeIdleState.Idle) is null
             && PermanentCleanPlanner.ApproveAll(preparation, 7, scope, version + 1, EdgeIdleState.Idle) is null
-            && PermanentCleanPlanner.ApproveAll(preparation, 7, new PathScope(scope.Roots, [sandbox.ChromeDir]), version, EdgeIdleState.Idle) is null
-            && PermanentCleanPlanner.ApproveAll(preparation, 7, scope, version, EdgeIdleState.Running) is null);
-        var approved = PermanentCleanPlanner.ApproveAll(preparation, 7, scope, version, EdgeIdleState.Idle);
+            && PermanentCleanPlanner.ApproveAll(preparation, 7, new PathScope(scope.Roots, [sandbox.ChromeDir]), version, EdgeIdleState.Idle) is null);
+        var approved = PermanentCleanPlanner.ApproveAll(preparation, 7, scope, version, EdgeIdleState.Running);
         check("ApproveAll issues one single-use plan bound to the inspected inventory",
             approved is { Count: 1 }
             && approved[0].Plan.SelectionFingerprint == PermanentPolicy.ComputeSelectionFingerprint(preparation.Targets[0].Candidate)
@@ -177,7 +176,7 @@ internal static class SafeModeTests
 
         var plan = approved![0];
         var first = PermanentDeleter.Execute(plan.Plan, plan.Target.Inventory, plan.State);
-        check("Approved plan deletes the white-listed target once",
+        check("Chrome-only approval and execution succeed even when Edge starts after preview",
             first.DeletedCount == 1 && first.DeletedBytes == 2048
             && !first.AuthorizationRejected && !first.MayBePartial
             && !File.Exists(sandbox.ChromeFile));
@@ -207,6 +206,9 @@ internal static class SafeModeTests
         var edgeInput = new PermanentCacheInput(Entry("edge"), [sandbox.EdgeDir], "Edge", 512);
         var edgePrep = PermanentCleanPlanner.Build(
             CleanupOrigin.InteractiveAppCaches, CleanupMode.Safe, 12, scope, version, EdgeIdleState.Idle, [edgeInput]);
+        check("Edge approval still requires a confirmed idle state",
+            PermanentCleanPlanner.ApproveAll(edgePrep, 12, scope, version, EdgeIdleState.Running) is null
+            && PermanentCleanPlanner.ApproveAll(edgePrep, 12, scope, version, EdgeIdleState.Unknown) is null);
         var edgeApproved = PermanentCleanPlanner.ApproveAll(edgePrep, 12, scope, version, EdgeIdleState.Idle)!;
         var edgeOutcome = PermanentDeleter.Execute(
             edgeApproved[0].Plan, edgeApproved[0].Target.Inventory,
@@ -437,6 +439,18 @@ internal static class SafeModeTests
             && PermanentCleanPlanner.ClassifyCacheEntry(Entry("chrome"), [sandbox.ChromeDir], null, 0,
                 EdgeIdleState.Idle, intent) == PermanentSkipReason.NoPermanentContent);
 
+        bool? AllSelected(EdgeIdleState state)
+        {
+            var edge = PermanentCleanPlanner.ClassifyCacheEntry(Entry("edge"), [sandbox.EdgeDir],
+                [new(sandbox.EdgeDir, 512)], 512, state, intent with { EdgeIdleState = state });
+            return DevTabSelection.SelectAllState([(slackSelectable == PermanentSkipReason.None, true),
+                (slackEmpty == PermanentSkipReason.None, false), (edge == PermanentSkipReason.None, false)]);
+        }
+        check("Running to idle Edge makes select-all partial with a zero-cleanable row",
+            AllSelected(EdgeIdleState.Running) == true && AllSelected(EdgeIdleState.Idle) is null);
+        check("Idle to running Edge restores select-all without counting zero-cleanable rows",
+            AllSelected(EdgeIdleState.Idle) is null && AllSelected(EdgeIdleState.Running) == true);
+
         Loc.SetLanguage("zh");
         check("The zero-cleanable safe-mode hint uses the expected plain-language Chinese copy",
             PermanentCleanPlanner.Describe(PermanentSkipReason.NoPermanentContent)
@@ -543,7 +557,7 @@ internal static class SafeModeTests
 
     private static void CheckPermanentReasonLocalization(Action<string, bool> check)
     {
-        var denied = new PermanentDeniedItem("Temp", @"C:\fixture\temp", PermanentSkipReason.NoPermanentContent, 42);
+        var denied = new PermanentDeniedItem("Temporary files", @"C:\fixture\temp", PermanentSkipReason.NoPermanentContent, 42, "user-temp");
         var outcome = PermanentCleanPlanner.IncludeDenied(
             new CleanOutcome(0, 0, [], [], Action: CleanAction.PermanentDelete), [denied]);
         var log = new HistoryLog
@@ -563,6 +577,9 @@ internal static class SafeModeTests
         string en = CleanResultText.Detail(reloadedFailure);
         Loc.SetLanguage("fr");
         string fr = CleanResultText.Detail(reloadedFailure);
+        check("Reloaded cache titles use the current language and legacy records retain the saved name",
+            en.StartsWith("Temporary files") && fr.StartsWith("Fichiers temporaires")
+            && CleanResultText.Detail(reloadedFailure with { SourceKey = null, IsCache = false }).StartsWith("Temporary files"));
         Loc.SetLanguage("zh");
         string zh = CleanResultText.Detail(reloadedFailure);
         check("Reloaded permanent skip reasons re-translate live across en/fr/zh without stale language text",

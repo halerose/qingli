@@ -13,7 +13,7 @@ public sealed record PermanentDevInput(
     IReadOnlyList<CleanupTargetSize>? CleanupTargets = null);
 
 public sealed record PermanentDeniedItem(
-    string Title, string Path, PermanentSkipReason Reason, long? Bytes = null)
+    string Title, string Path, PermanentSkipReason Reason, long? Bytes = null, string? CacheKey = null)
 {
     public string ReasonText => PermanentCleanPlanner.Describe(Reason);
 }
@@ -337,22 +337,22 @@ public static class PermanentCleanPlanner
             }
             if (input.Entry.ManualOnly)
             {
-                AddEntryDenied(denied, title, paths, PermanentSkipReason.ManualOrCheckFirst, pathBytes);
+                AddEntryDenied(denied, title, paths, PermanentSkipReason.ManualOrCheckFirst, pathBytes, input.Entry.Key);
                 continue;
             }
             if (!string.Equals(input.Entry.Tag, "safe", StringComparison.Ordinal))
             {
-                AddEntryDenied(denied, title, paths, PermanentSkipReason.ManualOrCheckFirst, pathBytes);
+                AddEntryDenied(denied, title, paths, PermanentSkipReason.ManualOrCheckFirst, pathBytes, input.Entry.Key);
                 continue;
             }
             if (!PermanentPolicy.IsCacheRule(input.Entry.Key))
             {
-                AddEntryDenied(denied, title, paths, PermanentSkipReason.OnlyCarefulMode, pathBytes);
+                AddEntryDenied(denied, title, paths, PermanentSkipReason.OnlyCarefulMode, pathBytes, input.Entry.Key);
                 continue;
             }
             if (paths.Count == 0)
             {
-                denied.Add(new(title, "", PermanentSkipReason.TargetUnavailable));
+                denied.Add(new(title, "", PermanentSkipReason.TargetUnavailable, CacheKey: input.Entry.Key));
                 continue;
             }
             foreach (var rawPath in paths)
@@ -432,11 +432,12 @@ public static class PermanentCleanPlanner
     }
 
     private static void AddEntryDenied(List<PermanentDeniedItem> denied, string title,
-        IReadOnlyList<string> paths, PermanentSkipReason reason, Dictionary<string, long> pathBytes)
+        IReadOnlyList<string> paths, PermanentSkipReason reason, Dictionary<string, long> pathBytes,
+        string? cacheKey = null)
     {
         if (paths.Count == 0)
         {
-            denied.Add(new(title, "", reason));
+            denied.Add(new(title, "", reason, CacheKey: cacheKey));
             return;
         }
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -444,7 +445,7 @@ public static class PermanentCleanPlanner
         {
             var path = PathScope.Normalize(rawPath) ?? rawPath ?? "";
             if (!seen.Add(path)) continue;
-            denied.Add(new(title, path, reason, LookupPathBytes(pathBytes, rawPath)));
+            denied.Add(new(title, path, reason, LookupPathBytes(pathBytes, rawPath), cacheKey));
         }
     }
 
@@ -458,7 +459,7 @@ public static class PermanentCleanPlanner
         if (path is null)
         {
             denied.Add(new(title, rawPath ?? "", PermanentSkipReason.TargetUnavailable,
-                LookupPathBytes(pathBytes, rawPath)));
+                LookupPathBytes(pathBytes, rawPath), input.Entry?.Key));
             return;
         }
         var measuredBytes = LookupPathBytes(pathBytes, path);
@@ -468,14 +469,14 @@ public static class PermanentCleanPlanner
             var reason = decision is not null
                 ? MapDenyReason(decision.Reason)
                 : PermanentSkipReason.OnlyCarefulMode;
-            denied.Add(new(title, path, reason, measuredBytes));
+            denied.Add(new(title, path, reason, measuredBytes, input.Entry?.Key));
             return;
         }
         if (seenTargets.Contains(path)) return;
         var inspection = InspectTarget(path, token);
         if (inspection.Failure is not null)
         {
-            denied.Add(new(title, path, inspection.Failure.Value, measuredBytes));
+            denied.Add(new(title, path, inspection.Failure.Value, measuredBytes, input.Entry?.Key));
             return;
         }
         if (!seenTargets.Add(path)) return;
@@ -594,7 +595,7 @@ public static class PermanentCleanPlanner
     /// <summary>
     /// Issues one single-use ApprovedPermanentPlan per prepared target only
     /// after the user explicitly confirmed. Any mismatch in mode revision,
-    /// category version, Edge state, scope roots or exclusions approves nothing.
+    /// category version, required Edge idle state, scope roots or exclusions approves nothing.
     /// </summary>
     public static IReadOnlyList<PermanentApprovedTarget>? ApproveAll(
         PermanentCleanPreparation? preparation,
@@ -607,7 +608,8 @@ public static class PermanentCleanPlanner
         if (preparation.Mode != CleanupMode.Safe || preparation.Targets.Count == 0) return [];
         if (currentModeRevision != preparation.ModeRevision
             || categoryVersion != preparation.CategoryVersion
-            || currentEdgeIdleState != preparation.EdgeIdleState)
+            || (currentEdgeIdleState != EdgeIdleState.Idle
+                && preparation.Targets.Any(target => target.Rule.RequiresEdgeIdle)))
             return null;
         if (currentScope is null
             || !SamePathSet(preparation.Scope.Roots, currentScope.Roots)
@@ -862,6 +864,7 @@ public static class PermanentCleanPlanner
                 string.IsNullOrWhiteSpace(item.Path) ? item.Title : item.Path,
                 item.ReasonText, kind,
                 SourceName: string.IsNullOrWhiteSpace(item.Title) ? null : item.Title,
+                SourceKey: item.CacheKey, IsCache: item.CacheKey is not null,
                 Bytes: item.Bytes,
                 RetentionReason: retention,
                 SkipReason: item.Reason));

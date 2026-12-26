@@ -37,6 +37,8 @@ public sealed partial class PurgeStore
     partial void OnIsCleaningChanged(bool value) => OnPropertyChanged(nameof(CanSwitchMode));
     partial void OnActiveCleanChanged(CleanProgress? value) => OnPropertyChanged(nameof(CanSwitchMode));
 
+    private bool _refreshingRestrictions;
+
     internal void RefreshModeRestrictions()
     {
         var safe = Mode == CleanupMode.Safe;
@@ -44,20 +46,43 @@ public sealed partial class PurgeStore
             ? new PermanentIntent(CleanupOrigin.InteractiveCleanHome, CleanupMode.Safe, ModeRevision,
                 CreateScope(), PermanentPolicy.CategoryVersion, CurrentEdgeIdleState)
             : null;
-        foreach (var item in CacheItems)
+        bool cacheChanged = false, devChanged = false;
+        // Restrictions can clear selections synchronously. Publish only the final state.
+        _refreshingRestrictions = true;
+        try
         {
-            var reason = intent is null ? PermanentSkipReason.None
-                : PermanentCleanPlanner.ClassifyCacheEntry(item.Entry, item.Paths, item.CleanupTargets,
-                    item.Bytes, CurrentEdgeIdleState, intent);
-            if (item.PermanentRestriction != reason) item.PermanentRestriction = reason;
+            foreach (var item in CacheItems)
+            {
+                var reason = intent is null ? PermanentSkipReason.None
+                    : PermanentCleanPlanner.ClassifyCacheEntry(item.Entry, item.Paths, item.CleanupTargets,
+                        item.Bytes, CurrentEdgeIdleState, intent);
+                if (item.PermanentRestriction == reason) continue;
+                var wasSelectable = item.CanSelect;
+                item.PermanentRestriction = reason;
+                cacheChanged |= wasSelectable != item.CanSelect;
+            }
+            foreach (var item in DevItems)
+            {
+                var reason = intent is null ? PermanentSkipReason.None
+                    : PermanentCleanPlanner.ClassifyDevEntry(item.Id, item.Level,
+                        ToPermanentSection(item.Section), item.Paths, item.CleanupTargets, item.Bytes, intent);
+                if (item.PermanentRestriction == reason) continue;
+                var wasSelectable = item.CanSelect;
+                item.PermanentRestriction = reason;
+                devChanged |= wasSelectable != item.CanSelect;
+            }
         }
-        foreach (var item in DevItems)
+        finally
         {
-            var reason = intent is null ? PermanentSkipReason.None
-                : PermanentCleanPlanner.ClassifyDevEntry(item.Id, item.Level,
-                    ToPermanentSection(item.Section), item.Paths, item.CleanupTargets, item.Bytes, intent);
-            if (item.PermanentRestriction != reason) item.PermanentRestriction = reason;
+            _refreshingRestrictions = false;
         }
+        if (cacheChanged)
+        {
+            NotifySelection();
+            OnPropertyChanged(nameof(SafeCacheFilterCount));
+            OnPropertyChanged(nameof(SafeCacheFilterBytes));
+        }
+        if (devChanged) NotifyDevSelection();
     }
 
     internal void ApplyCacheModeRestriction(CacheItem item)

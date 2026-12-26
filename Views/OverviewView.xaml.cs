@@ -238,7 +238,7 @@ public sealed partial class OverviewView : UserControl
             }
             if (await DeletionConfirmDialog.ConfirmPermanentAsync(XamlRoot, session.Plan, guard.IsValid)
                 && guard.IsValid())
-                await Store.ExecuteSafePermanentAsync(session);
+                await Store.ExecuteSafePermanentAsync(session, () => DeletionConfirmDialog.ShowApprovalRejectedAsync(XamlRoot));
         }
         finally
         {
