@@ -32,8 +32,8 @@ public sealed partial class PurgeStore
     public int SelectedOneDriveLocalCount => OneDriveItems.Count(i => i.IsSelected && i.CanEvictLocalCopy);
     public long SelectedOneDriveLocalBytes => OneDriveItems.Where(i => i.IsSelected && i.CanEvictLocalCopy).Sum(i => i.Bytes);
 
-    public string OneDriveSubtitle => OneDriveItems.Count == 0
-        ? EmptyScanText(OneDrivePhase)
+    public string OneDriveSubtitle => !CanViewCleanCategory(CleanCategory.OneDrive) || OneDriveItems.Count == 0
+        ? CategoryStatusText(CleanCategory.OneDrive)
         : Loc.Format(
             $"{OneDriveItems.Count} fichiers · {ByteFormatter.Format(OneDriveLocalBytes)} sur ce PC · {ByteFormatter.Format(OneDriveCloudOnlyBytes)} en ligne",
             $"{OneDriveItems.Count} files · {ByteFormatter.Format(OneDriveLocalBytes)} on this PC · {ByteFormatter.Format(OneDriveCloudOnlyBytes)} online-only");

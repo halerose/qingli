@@ -25,6 +25,14 @@ public sealed partial class PurgeStore
 
     private void SyncCleanPhase(CleanCategory category, ScanPhase phase)
     {
+        if (phase == ScanPhase.Scanning)
+        {
+            // A new scan round immediately invalidates the completed snapshot
+            // for this drive so leaving and returning cannot revive old results.
+            _scopeCache.Remove(_scopeSession.Current.Key);
+            _cleanState.ClearCurrent(category);
+            return;
+        }
         if (phase == ScanPhase.Done)
             _cleanState.PublishCurrent(category, complete: true, cleanable: IsCleanableCategory(category));
         else

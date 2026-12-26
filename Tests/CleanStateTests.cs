@@ -87,5 +87,22 @@ internal static class CleanStateTests
         direct.SetActiveScope("ALL");
         direct.ClearCurrent(CleanCategory.DevTools);
         check("Clearing the current view hides a direct publication", !direct.Get(CleanCategory.DevTools).CanView);
+
+        var snapshots = new ScopeSnapshotCache<string>();
+        check("Completed scope snapshots restore only their own drive",
+            snapshots.TrySave(@"C:\", "complete", scanning: false)
+            && snapshots.TrySave("D:\\", "other", scanning: false)
+            && snapshots.TryGet(@"c:\", out var restoredC) && restoredC == "complete"
+            && snapshots.TryGet("D:\\", out var restoredD) && restoredD == "other");
+        check("Starting a rescan invalidates that drive's previous snapshot instead of keeping it",
+            !snapshots.TrySave(@"C:\", "partial", scanning: true)
+            && !snapshots.Contains(@"C:\") && !snapshots.TryGet(@"C:\", out _)
+            && snapshots.Contains("D:\\"));
+        check("Saving after the scan completes stores a fresh snapshot again",
+            snapshots.TrySave(@"C:\", "fresh", scanning: false)
+            && snapshots.TryGet(@"C:\", out var freshRestored) && freshRestored == "fresh"
+            && !snapshots.TrySave(@"C:\", "partial", scanning: true) && !snapshots.Contains(@"C:\"));
+        snapshots.Clear();
+        check("Clearing scope snapshots drops every drive", !snapshots.Contains(@"C:\") && !snapshots.Contains("D:\\"));
     }
 }

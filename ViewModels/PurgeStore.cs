@@ -162,9 +162,14 @@ public sealed partial class PurgeStore : ObservableObject
 
     public bool IsCacheFresh(TimeSpan? maxAge = null)
     {
+        if (IsScanning) return false;
         var age = maxAge ?? TimeSpan.FromHours(24);
         return LastScan.HasValue && (DateTime.Now - LastScan.Value) < age && HasActiveDrives && AllScanPhasesDone;
     }
+
+#if PURGE_UX_TEST
+    internal bool TestWouldAutoScan => !IsScanning && !IsCleaning && HasActiveDrives && !IsCacheFresh();
+#endif
 
     public async Task ScanEverythingAsync(bool force = true)
     {

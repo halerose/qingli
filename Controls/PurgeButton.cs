@@ -22,7 +22,7 @@ public sealed class PurgeButton : Button
         <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                          TargetType="Button">
-          <Border Background="{TemplateBinding Background}"
+          <Border x:Name="PillBorder" Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}"
                   BorderThickness="{TemplateBinding BorderThickness}"
                   CornerRadius="{TemplateBinding CornerRadius}"
@@ -46,6 +46,8 @@ public sealed class PurgeButton : Button
 
     private static ControlTemplate? _pillTemplate;
     private ProgressRing? _busySpinner;
+    private Border? _pillBorder;
+    private const double BackgroundTransitionMs = 140;
 
     public static readonly DependencyProperty RoleProperty = DependencyProperty.Register(
         nameof(Role), typeof(ButtonRole), typeof(PurgeButton),
@@ -88,7 +90,8 @@ public sealed class PurgeButton : Button
         FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         ApplySize();
         RegisterPropertyChangedCallback(IsPressedProperty, LiquidMotion.OnPress);
-        Loaded += (_, _) => Refresh();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
         ActualThemeChanged += (_, _) => Refresh();
         IsEnabledChanged += (_, _) => Refresh();
         PointerEntered += (_, _) => { _hover = true; Refresh(); };
@@ -97,11 +100,33 @@ public sealed class PurgeButton : Button
         AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => { _pressed = false; Refresh(); }), true);
     }
 
+    private void OnLoaded(object? sender, RoutedEventArgs e)
+    {
+        LiquidMotion.SettingsChanged -= OnThemeSettingsChanged;
+        LiquidMotion.SettingsChanged += OnThemeSettingsChanged;
+        Refresh();
+    }
+
+    private void OnUnloaded(object? sender, RoutedEventArgs e) =>
+        LiquidMotion.SettingsChanged -= OnThemeSettingsChanged;
+
+    private void OnThemeSettingsChanged()
+    {
+        if (DispatcherQueue is { HasThreadAccess: false } queue)
+        {
+            queue.TryEnqueue(() => { if (IsLoaded) Refresh(); });
+            return;
+        }
+        if (IsLoaded) Refresh();
+    }
+
     protected override void OnApplyTemplate()
     {
         base.OnApplyTemplate();
+        _pillBorder = GetTemplateChild("PillBorder") as Border;
         _busySpinner = GetTemplateChild("BusySpinner") as ProgressRing;
         UpdateBusyUi();
+        ApplyBackgroundTransition();
     }
 
     private void OnBusyChanged()
@@ -142,6 +167,7 @@ public sealed class PurgeButton : Button
 
     public void Refresh()
     {
+        ApplyBackgroundTransition();
         if (ThemeBrushes.IsHighContrast)
         {
             RefreshHighContrast();
@@ -180,6 +206,17 @@ public sealed class PurgeButton : Button
         BorderThickness = new Thickness(border is null ? 0 : 1);
         if (_busySpinner is not null) _busySpinner.Foreground = fg;
         PropagateForeground(Content as DependencyObject, fg);
+    }
+
+    private void ApplyBackgroundTransition()
+    {
+        if (_pillBorder is null) return;
+        if (ThemeBrushes.IsHighContrast)
+            // Paired system colors must switch in the same frame; a brush
+            // transition would briefly show identical text and background.
+            _pillBorder.BackgroundTransition = null;
+        else
+            _pillBorder.BackgroundTransition ??= new BrushTransition { Duration = TimeSpan.FromMilliseconds(BackgroundTransitionMs) };
     }
 
     private void RefreshHighContrast()

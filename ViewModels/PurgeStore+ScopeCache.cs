@@ -22,7 +22,7 @@ public sealed partial class PurgeStore
     private sealed record ScopeSnapshot(List<CacheItem> Caches, List<DevItem> Dev,
         List<LargeFileItem> Large, List<OneDriveFileItem> OneDrive, List<InstalledAppItem> Apps, List<OrphanLeftoverItem> Orphans,
         List<CliToolItem> Cli, List<EverythingElseFolder> Folders, ScanPhase[] Phases, DateTime? LastScan);
-    private readonly Dictionary<string, ScopeSnapshot> _scopeCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ScopeSnapshotCache<ScopeSnapshot> _scopeCache = new();
 
     public void SaveScanCache()
     {
@@ -94,12 +94,17 @@ public sealed partial class PurgeStore
 
     private void SaveScopeSnapshot()
     {
-        if (_scopeSession.Current.Generation == 0 || IsScanning) return;
+        var key = _scopeSession.Current.Key;
+        if (_scopeSession.Current.Generation == 0)
+        {
+            _scopeCache.Remove(key);
+            return;
+        }
         var phases = new[] { CachePhase, DevPhase, LargePhase, OneDrivePhase, UninstallPhase, OptimizationPhase, EverythingElsePhase };
         bool complete = phases.All(phase => phase == ScanPhase.Done);
-        _scopeCache[_scopeSession.Current.Key] = new(CacheItems.ToList(), DevItems.ToList(), LargeFileItems.ToList(),
+        _scopeCache.TrySave(key, new(CacheItems.ToList(), DevItems.ToList(), LargeFileItems.ToList(),
             OneDriveItems.ToList(), InstalledApps.ToList(), OrphanLeftovers.ToList(), CliTools.ToList(), EverythingElseFolders.ToList(),
-            phases, complete ? LastScan : null);
+            phases, complete ? LastScan : null), IsScanning);
     }
 
     private void RestoreScopeSnapshot(string key)
@@ -111,7 +116,7 @@ public sealed partial class PurgeStore
         LastScan = null;
         ScanLabel = "";
         SetScanNotice(ScanNotice.None);
-        if (HasActiveDrives && _scopeCache.TryGetValue(key, out var saved))
+        if (HasActiveDrives && _scopeCache.TryGet(key, out var saved))
         {
             static ScanPhase Done(ScanPhase phase) => phase == ScanPhase.Scanning ? ScanPhase.NotScanned : phase;
             CachePhase = Done(saved.Phases[0]); DevPhase = Done(saved.Phases[1]); LargePhase = Done(saved.Phases[2]);
@@ -132,7 +137,7 @@ public sealed partial class PurgeStore
     }
 
 #if PURGE_UX_TEST
-    internal bool TestHasScopeSnapshot(string key) => _scopeCache.ContainsKey(key);
+    internal bool TestHasScopeSnapshot(string key) => _scopeCache.Contains(key);
 #endif
 
     private void ClearSelections()
