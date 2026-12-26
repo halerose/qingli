@@ -37,6 +37,32 @@ public sealed class CleanProgress(int total)
         Observe();
     }
 
+    internal void BeginDeleting(int total, string title)
+    {
+        lock (_gate) _current = _current with
+        {
+            Stage = CleanStage.Deleting,
+            Total = total,
+            Processed = 0,
+            CacheTarget = 0,
+            Title = title,
+        };
+        Observe();
+        PhaseChanged?.Invoke();
+    }
+
+    internal void SetDeletingTitle(string title)
+    {
+        lock (_gate) _current = _current with { Stage = CleanStage.Deleting, Title = title };
+        Observe();
+    }
+
+    internal void AdvanceDeleting()
+    {
+        lock (_gate) _current = _current with { Processed = _current.Processed + 1 };
+        Observe();
+    }
+
     internal void BeginCacheTarget()
     {
         lock (_gate) _current = _current with { Stage = CleanStage.Cleaning, CacheTarget = _current.CacheTarget + 1 };

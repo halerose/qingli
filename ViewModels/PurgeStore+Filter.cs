@@ -57,8 +57,8 @@ public sealed partial class PurgeStore
     public long SafeCacheFilterBytes => CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.Safe)).Sum(item => item.Bytes);
     public long CheckFirstBytes => CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.CheckFirst)).Sum(item => item.Bytes);
     public long ManualCleanupBytes => CacheItems.Where(item => MatchesCacheFilter(item, SafetyFilter.ManualOnly)).Sum(item => item.Bytes);
-    public int SelectedCount => CacheItems.Count(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry));
-    public long SelectedBytes => CacheItems.Where(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry)).Sum(i => i.Bytes);
+    public int SelectedCount => CacheItems.Count(i => i.IsSelected && i.CanSelect);
+    public long SelectedBytes => CacheItems.Where(i => i.IsSelected && i.CanSelect).Sum(i => i.Bytes);
 
     public int SelectedDevCount => FilteredDevItems.Count(i => i.IsSelected);
     public long SelectedDevBytes => FilteredDevItems.Where(i => i.IsSelected).Sum(i => i.Bytes);
@@ -147,7 +147,12 @@ public sealed partial class PurgeStore
         : Loc.Format($"{count} sélectionné{(count > 1 ? "s" : "")} ({ByteFormatter.Format(bytes)})",
                 $"{count} selected ({ByteFormatter.Format(bytes)})");
 
-    public void SetFilter(SafetyFilter filter) { CurrentFilter = filter; ApplyFilter(); }
+    public void SetFilter(SafetyFilter filter)
+    {
+        if (Mode == CleanupMode.Safe && filter == SafetyFilter.CheckFirst) return;
+        CurrentFilter = filter;
+        ApplyFilter();
+    }
     public void SetSort(SortOrder sort) { CurrentSort = sort; ApplyFilter(); }
 
     private static bool MatchesCacheFilter(CacheItem item, SafetyFilter filter) => filter switch
@@ -159,6 +164,8 @@ public sealed partial class PurgeStore
 
     public void ApplyFilter()
     {
+        if (Mode == CleanupMode.Safe && CurrentFilter == SafetyFilter.CheckFirst)
+            CurrentFilter = SafetyFilter.Safe;
         var items = CacheItems.Where(item => MatchesCacheFilter(item, CurrentFilter));
         items = CurrentSort switch
         {
@@ -268,7 +275,7 @@ public sealed partial class PurgeStore
     public void SelectAll(bool select)
     {
         foreach (var item in FilteredCacheItems)
-            item.IsSelected = select && CacheLayerPolicy.CanBatchSelect(item.Entry);
+            item.IsSelected = select && item.CanSelect;
         UpdateSelectAllState();
         NotifySelection();
     }
@@ -319,6 +326,7 @@ public sealed partial class PurgeStore
         OnPropertyChanged(nameof(SafeCacheFilterBytes));
         OnPropertyChanged(nameof(CheckFirstBytes));
         OnPropertyChanged(nameof(ManualCleanupBytes));
+        OnPropertyChanged(nameof(HasAutomaticCleanupCandidates));
         OnPropertyChanged(nameof(CacheSubtitle));
         OnPropertyChanged(nameof(DevSubtitle));
         OnPropertyChanged(nameof(DevGlobalCacheCount));
@@ -338,7 +346,7 @@ public sealed partial class PurgeStore
 
     private void UpdateSelectAllState()
     {
-        var selectable = FilteredCacheItems.Where(i => CacheLayerPolicy.CanBatchSelect(i.Entry)).ToList();
+        var selectable = FilteredCacheItems.Where(i => i.CanSelect).ToList();
         if (selectable.Count == 0) IsAllSelected = false;
         else
         {

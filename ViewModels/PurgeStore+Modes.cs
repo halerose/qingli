@@ -14,22 +14,78 @@ public sealed partial class PurgeStore
 
     public CleanupMode Mode => _modeState.Mode;
     public long ModeRevision => _modeState.ModeRevision;
+    public bool CanSwitchMode => !(IsCleaning || IsScanning || _isRefreshingAfterClean || ActiveClean is not null);
     public event EventHandler? ModeSwitched;
 
     public bool TrySwitchMode(CleanupMode target)
     {
-        bool blocked = IsCleaning || IsScanning || _isRefreshingAfterClean || ActiveClean is not null;
+        bool blocked = !CanSwitchMode;
         if (!_modeState.TrySwitch(target, blocked, out bool changed)) return false;
         if (!changed) return true;
         ResetForModeSwitch();
         OnPropertyChanged(nameof(Mode));
         OnPropertyChanged(nameof(ModeRevision));
+        OnPropertyChanged(nameof(CanSwitchMode));
         ModeSwitched?.Invoke(this, EventArgs.Empty);
         return true;
     }
 
     internal ConfirmationSnapshot CaptureConfirmationSnapshot() =>
         ConfirmationSnapshot.Capture(ScopeRevision, CurrentScanContext, ModeRevision, Mode, PermanentPolicy.CategoryVersion);
+
+    partial void OnIsCleaningChanged(bool value) => OnPropertyChanged(nameof(CanSwitchMode));
+    partial void OnActiveCleanChanged(CleanProgress? value) => OnPropertyChanged(nameof(CanSwitchMode));
+
+    internal void RefreshModeRestrictions()
+    {
+        var safe = Mode == CleanupMode.Safe;
+        PermanentIntent? intent = safe
+            ? new PermanentIntent(CleanupOrigin.InteractiveCleanHome, CleanupMode.Safe, ModeRevision,
+                CreateScope(), PermanentPolicy.CategoryVersion, CurrentEdgeIdleState)
+            : null;
+        foreach (var item in CacheItems)
+        {
+            var reason = intent is null ? PermanentSkipReason.None
+                : PermanentCleanPlanner.ClassifyCacheEntry(item.Entry, item.Paths, CurrentEdgeIdleState, intent);
+            if (item.PermanentRestriction != reason) item.PermanentRestriction = reason;
+        }
+        foreach (var item in DevItems)
+        {
+            var reason = intent is null ? PermanentSkipReason.None
+                : PermanentCleanPlanner.ClassifyDevEntry(item.Id, item.Level,
+                    ToPermanentSection(item.Section), item.Paths, intent);
+            if (item.PermanentRestriction != reason) item.PermanentRestriction = reason;
+        }
+    }
+
+    internal void ApplyCacheModeRestriction(CacheItem item)
+    {
+        PermanentSkipReason reason;
+        if (Mode != CleanupMode.Safe)
+            reason = PermanentSkipReason.None;
+        else
+        {
+            var intent = new PermanentIntent(CleanupOrigin.InteractiveCleanHome, CleanupMode.Safe, ModeRevision,
+                CreateScope(), PermanentPolicy.CategoryVersion, CurrentEdgeIdleState);
+            reason = PermanentCleanPlanner.ClassifyCacheEntry(item.Entry, item.Paths, CurrentEdgeIdleState, intent);
+        }
+        if (item.PermanentRestriction != reason) item.PermanentRestriction = reason;
+    }
+
+    internal void ApplyDevModeRestriction(DevItem item)
+    {
+        PermanentSkipReason reason;
+        if (Mode != CleanupMode.Safe)
+            reason = PermanentSkipReason.None;
+        else
+        {
+            var intent = new PermanentIntent(CleanupOrigin.InteractiveCleanHome, CleanupMode.Safe, ModeRevision,
+                CreateScope(), PermanentPolicy.CategoryVersion, CurrentEdgeIdleState);
+            reason = PermanentCleanPlanner.ClassifyDevEntry(item.Id, item.Level,
+                ToPermanentSection(item.Section), item.Paths, intent);
+        }
+        if (item.PermanentRestriction != reason) item.PermanentRestriction = reason;
+    }
 
     private void ResetForModeSwitch()
     {

@@ -213,10 +213,34 @@ public static partial class FileDeleter
             }
             if (carefulRecycle)
             {
-                // Recycle-only entry points (tray, onboarding, scheduled) never fall
-                // back to a Shell move that could silently delete permanently. The
-                // adapter is fail-closed on disabled/full bins and verifies the item
-                // in the Recycle Bin; every refusal stays a recorded failure.
+#if PURGE_UX_TEST
+                // UX probes may simulate the Shell boundary to keep fixtures
+                // isolated; explicit adapter hooks always take precedence so
+                // fail-closed adapter checks stay exercised. Production always
+                // uses the fail-closed adapter.
+                if (!CarefulRecycleAdapter.HasTestHooks && TestMove is { } simulatedLegacy && TestMoveDetailed is null)
+                {
+                    var legacyError = simulatedLegacy(target.FullName);
+                    if (legacyError is null) { freed += size; moved.Add(target.FullName); return TargetResult.Moved; }
+                    failures.Add(new CleanFailure(target.FullName, legacyError));
+                    return TargetResult.Failed;
+                }
+                if (!CarefulRecycleAdapter.HasTestHooks && TestMoveDetailed is { } simulatedDetailed)
+                {
+                    var simulated = simulatedDetailed(target.FullName);
+                    if (simulated.Success) { freed += size; moved.Add(target.FullName); return TargetResult.Moved; }
+                    var simulatedKind = simulated.ErrorCode is 0x20 or 0x21 ? CleanFailureKind.Sharing
+                        : simulated.ErrorCode != 0 ? CleanFailureKind.MoveError : CleanFailureKind.PartialMove;
+                    failures.Add(new CleanFailure(target.FullName, RecycleBin.DescribeMove(simulated) ?? "", simulatedKind,
+                        simulated.ErrorCode != 0 ? simulated.ErrorCode : null,
+                        MayBePartial: target is DirectoryInfo || simulated.Aborted || (simulated.ErrorCode == 0 && simulated.SourceRemains)));
+                    return TargetResult.Failed;
+                }
+#endif
+                // Recycle-only entry points never fall back to a Shell move that
+                // could silently delete permanently. The adapter is fail-closed
+                // on disabled/full bins and verifies the item in the Recycle Bin;
+                // every refusal stays a recorded failure.
                 var carefulResult = CarefulRecycleAdapter.Recycle(target.FullName, recycleEntry, scope);
                 if (carefulResult.Success)
                 {

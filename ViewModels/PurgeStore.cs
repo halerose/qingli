@@ -114,16 +114,97 @@ public sealed partial class PurgeStore : ObservableObject
     public long TotalReclaimableBytes => CacheBytes + DevBytes + LargeFileBytes + LeftoverBytes;
     private EdgeActivity _estimatedEdgeActivity = EdgeActivity.Unknown;
     private CleanupEstimateResult? _safeEstimate;
+    private int _safeEstimateCacheCount, _safeEstimateDevCount;
+    private EdgeIdleState CurrentEdgeIdleState => _estimatedEdgeActivity switch
+    {
+        EdgeActivity.Idle => EdgeIdleState.Idle,
+        EdgeActivity.Running => EdgeIdleState.Running,
+        _ => EdgeIdleState.Unknown,
+    };
+
+    internal static PermanentSection ToPermanentSection(DevSectionKind section) => section switch
+    {
+        DevSectionKind.GlobalCache => PermanentSection.DevGlobalCache,
+        DevSectionKind.ProjectArtifact => PermanentSection.DevProjectArtifact,
+        DevSectionKind.AndroidAvd => PermanentSection.DevAndroidAvd,
+        _ => PermanentSection.DevOrphanWorktree,
+    };
+
+    private bool IsSafeCacheEstimateCandidate(CacheItem item) =>
+        PermanentCleanPlanner.IsCacheEntryCandidate(item.Entry, CurrentEdgeIdleState, out _);
+
+    private bool IsSafeDevEstimateCandidate(DevItem item) =>
+        item.IsInAutomaticCleanup
+        && PermanentCleanPlanner.IsDevEntryCandidate(item.Id, item.Level, ToPermanentSection(item.Section), out _);
+
+    private PermanentIntent SafeEstimateIntent() => new(
+        CleanupOrigin.InteractiveCleanHome, CleanupMode.Safe, ModeRevision, CreateScope(),
+        PermanentPolicy.CategoryVersion, CurrentEdgeIdleState);
+
     private CleanupEstimateResult SafeEstimate
     {
         get
         {
             if (_safeEstimate is { } cached) return cached;
-            var caches = CacheItems.Where(IsInAutomaticCleanupEstimate).ToArray();
-            var dev = DevItems.Where(item => item.IsInAutomaticCleanup).ToArray();
-            var result = caches.Any(item => item.CleanupTargets is null) || dev.Any(item => item.CleanupTargets is null)
-                ? default : CleanupEstimate.Calculate(caches.SelectMany(item => item.CleanupTargets!),
-                    dev.SelectMany(item => item.CleanupTargets!));
+            CleanupEstimateResult result;
+            if (Mode == CleanupMode.Safe)
+            {
+                var intent = SafeEstimateIntent();
+                var eligibleCaches = CacheItems.Where(IsSafeCacheEstimateCandidate).ToArray();
+                var eligibleDev = DevItems.Where(IsSafeDevEstimateCandidate).ToArray();
+                if (eligibleCaches.Any(item => item.CleanupTargets is null)
+                    || eligibleDev.Any(item => item.CleanupTargets is null))
+                {
+                    result = default;
+                    _safeEstimateCacheCount = 0;
+                    _safeEstimateDevCount = 0;
+                }
+                else
+                {
+                    var cacheTargets = new List<CleanupTargetSize>();
+                    int cacheCount = 0;
+                    foreach (var item in eligibleCaches)
+                    {
+                        bool counted = false;
+                        foreach (var target in item.CleanupTargets!)
+                        {
+                            if (!PermanentCleanPlanner.TryEvaluateCacheTarget(
+                                    item.Entry, target.Path, intent, out _, out _)) continue;
+                            cacheTargets.Add(target);
+                            counted = true;
+                        }
+                        if (counted) cacheCount++;
+                    }
+                    var devTargets = new List<CleanupTargetSize>();
+                    int devCount = 0;
+                    foreach (var item in eligibleDev)
+                    {
+                        var section = ToPermanentSection(item.Section);
+                        bool counted = false;
+                        foreach (var target in item.CleanupTargets!)
+                        {
+                            if (!PermanentCleanPlanner.TryEvaluateDevTarget(
+                                    item.Id, item.Level, section, target.Path, intent, out _, out _)) continue;
+                            devTargets.Add(target);
+                            counted = true;
+                        }
+                        if (counted) devCount++;
+                    }
+                    result = CleanupEstimate.Calculate(cacheTargets, devTargets);
+                    _safeEstimateCacheCount = cacheCount;
+                    _safeEstimateDevCount = devCount;
+                }
+            }
+            else
+            {
+                var caches = CacheItems.Where(IsInAutomaticCleanupEstimate).ToArray();
+                var dev = DevItems.Where(item => item.IsInAutomaticCleanup).ToArray();
+                result = caches.Any(item => item.CleanupTargets is null) || dev.Any(item => item.CleanupTargets is null)
+                    ? default : CleanupEstimate.Calculate(caches.SelectMany(item => item.CleanupTargets!),
+                        dev.SelectMany(item => item.CleanupTargets!));
+                _safeEstimateCacheCount = caches.Length;
+                _safeEstimateDevCount = dev.Length;
+            }
             _safeEstimate = result;
             return result;
         }
@@ -132,12 +213,18 @@ public sealed partial class PurgeStore : ObservableObject
     internal long SafeCacheBytes => CanViewCleanCategory(CleanCategory.AppCaches) ? SafeEstimate.CacheBytes : 0;
     internal long SafeDevBytes => CanViewCleanCategory(CleanCategory.DevTools) ? SafeEstimate.DevBytes : 0;
     public long SafeBytes => SafeCacheBytes + SafeDevBytes;
-    public int SafeCount =>
-        (CanViewCleanCategory(CleanCategory.AppCaches) ? CacheItems.Count(IsInAutomaticCleanupEstimate) : 0)
-        + (CanViewCleanCategory(CleanCategory.DevTools) ? DevItems.Count(i => i.IsInAutomaticCleanup) : 0);
+    internal int SafeCacheItemEstimateCount { get { _ = SafeEstimate; return _safeEstimateCacheCount; } }
+    internal int SafeDevItemEstimateCount { get { _ = SafeEstimate; return _safeEstimateDevCount; } }
+    public int SafeCount => Mode == CleanupMode.Safe
+        ? (CanViewCleanCategory(CleanCategory.AppCaches) ? SafeCacheItemEstimateCount : 0)
+          + (CanViewCleanCategory(CleanCategory.DevTools) ? SafeDevItemEstimateCount : 0)
+        : (CanViewCleanCategory(CleanCategory.AppCaches) ? CacheItems.Count(IsInAutomaticCleanupEstimate) : 0)
+          + (CanViewCleanCategory(CleanCategory.DevTools) ? DevItems.Count(i => i.IsInAutomaticCleanup) : 0);
     internal bool HasAutomaticCleanupCandidates => CanAutoCleanSafeItems
-        && (CacheItems.Any(i => AutomaticCleanupPolicy.Includes(i.Entry))
-            || DevItems.Any(i => i.IsInAutomaticCleanup));
+        && (Mode == CleanupMode.Safe
+            ? SafeCacheItemEstimateCount > 0 || SafeDevItemEstimateCount > 0
+            : CacheItems.Any(i => AutomaticCleanupPolicy.Includes(i.Entry))
+              || DevItems.Any(i => i.IsInAutomaticCleanup));
 
     private bool IsInAutomaticCleanupEstimate(CacheItem item) => AutomaticCleanupPolicy.Includes(item.Entry)
         && (!AutomaticCleanupPolicy.IsEdge(item.Entry) || _estimatedEdgeActivity == EdgeActivity.Idle);
@@ -146,11 +233,15 @@ public sealed partial class PurgeStore : ObservableObject
     {
         var edgeActivity = CacheItems.Any(i => AutomaticCleanupPolicy.IsEdge(i.Entry) && AutomaticCleanupPolicy.Includes(i.Entry))
             ? AutomaticCleanupPolicy.CheckEdgeActivity() : EdgeActivity.Idle;
-        if (_estimatedEdgeActivity == edgeActivity) return;
-        _estimatedEdgeActivity = edgeActivity;
-        _safeEstimate = null;
-        OnPropertyChanged(nameof(SafeBytes));
-        OnPropertyChanged(nameof(SafeCount));
+        if (_estimatedEdgeActivity != edgeActivity)
+        {
+            _estimatedEdgeActivity = edgeActivity;
+            _safeEstimate = null;
+            OnPropertyChanged(nameof(SafeBytes));
+            OnPropertyChanged(nameof(SafeCount));
+            OnPropertyChanged(nameof(HasAutomaticCleanupCandidates));
+        }
+        RefreshModeRestrictions();
     }
     public bool IsScanning => new[] { CachePhase, DevPhase, LargePhase, OneDrivePhase, UninstallPhase, OptimizationPhase, EverythingElsePhase }
         .Contains(ScanPhase.Scanning);
@@ -309,7 +400,7 @@ public sealed partial class PurgeStore : ObservableObject
     public Task ScanAppCachesAsync() => ScanAppCachesAsync(saveScanCache: true);
 
     private Task ScanAppCachesAsync(bool saveScanCache) => RunScanAsync(Loc.T("Caches d'apps", "App Caches"), CleanCategory.AppCaches, p => CachePhase = p,
-        (c, stamp) => { ClearForScan(c, stamp, CacheItems.Clear); return CacheScanner.ScanAsync(StreamLive(CacheItems, c, stamp, item => item.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(CacheItem.IsSelected)) NotifySelection(); }), c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), c.Token, c.Scope.Roots); },
+        (c, stamp) => { ClearForScan(c, stamp, CacheItems.Clear); return CacheScanner.ScanAsync(StreamLive(CacheItems, c, stamp, item => { item.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(CacheItem.IsSelected)) NotifySelection(); }; ApplyCacheModeRestriction(item); }), c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), c.Token, c.Scope.Roots); },
         items =>
         {
             Replace(CacheItems, items, item => item.PropertyChanged += (_, e) =>
@@ -321,7 +412,7 @@ public sealed partial class PurgeStore : ObservableObject
         (c, stamp) =>
         {
             ClearForScan(c, stamp, () => _filteredDev.ClearForScan(DevItems, _devSelection));
-            return DevScanner.ScanAsync(StreamLive(DevItems, c, stamp, item => _devSelection.Attach(item)),
+            return DevScanner.ScanAsync(StreamLive(DevItems, c, stamp, item => { _devSelection.Attach(item); ApplyDevModeRestriction(item); }),
                 c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), Settings.StaleProjectDays,
                 Settings.CustomProjectRoots.ToArray(), c.Scope.Roots, c.Token);
         },
@@ -330,6 +421,7 @@ public sealed partial class PurgeStore : ObservableObject
             var snapshot = items.ToArray();
             _devSelection.Synchronize(snapshot);
             Replace(DevItems, snapshot);
+            RefreshAutomaticCleanupEstimate();
         });
 
     public Task ScanLargeFilesAsync() => RunScanAsync(Loc.T("Fichiers volumineux", "Large Files"), CleanCategory.LargeFiles, p => LargePhase = p,
@@ -362,6 +454,7 @@ public sealed partial class PurgeStore : ObservableObject
     private void NotifyScanState()
     {
         OnPropertyChanged(nameof(IsScanning));
+        OnPropertyChanged(nameof(CanSwitchMode));
         OnPropertyChanged(nameof(LastScanText));
         OnPropertyChanged(nameof(ScopeStatus));
     }

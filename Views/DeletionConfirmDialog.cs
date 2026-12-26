@@ -253,6 +253,230 @@ public static class DeletionConfirmDialog
         return true;
     }
 
+    internal static async Task<bool> ConfirmPermanentAsync(
+        XamlRoot? xamlRoot, PermanentCleanPreparation? preparation, Func<bool>? stillValid = null)
+    {
+        if (xamlRoot is null || preparation is null || !preparation.HasTargets) return false;
+        var store = PurgeWin.ViewModels.PurgeStore.Shared;
+        var resources = Application.Current.Resources;
+        var expectedModeRevision = store.ModeRevision;
+        var expectedCategoryVersion = PermanentPolicy.CategoryVersion;
+        var expectedContext = store.CurrentScanContext;
+        var expectedScopeRevision = store.ScopeRevision;
+        if (store.Mode != CleanupMode.Safe || preparation.ModeRevision != expectedModeRevision
+            || preparation.CategoryVersion != expectedCategoryVersion)
+            return false;
+
+        var rootPanel = new StackPanel { Spacing = 12, MaxWidth = 520 };
+
+        var warningStack = new StackPanel { Spacing = 4 };
+        warningStack.Children.Add(new TextBlock
+        {
+            Text = Loc.T(
+                "⚠ Suppression définitive irréversible",
+                "⚠ Irreversible permanent deletion",
+                "⚠ 不可逆永久删除"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeBrushes.Get("StatusCheckText"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        warningStack.Children.Add(new TextBlock
+        {
+            Text = Loc.T(
+                "Ces caches seront supprimés définitivement, sans passer par la Corbeille Windows ; cette action est irréversible après confirmation.",
+                "These caches will be permanently deleted directly, bypassing the Windows Recycle Bin; they cannot be recovered after confirmation.",
+                "这些缓存将被直接永久删除，不会进入 Windows 回收站，确认后无法恢复"),
+            FontSize = 12,
+            Foreground = ThemeBrushes.Get("StatusCheckText"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        rootPanel.Children.Add(new Border
+        {
+            Name = "PermanentWarningStrip",
+            Background = ThemeBrushes.Get("StatusCheckFill"),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 8, 12, 8),
+            Child = warningStack,
+        });
+
+        rootPanel.Children.Add(new TextBlock
+        {
+            Text = Loc.T(
+                $"Éléments sur liste blanche à supprimer définitivement ({preparation.Targets.Count} · {ByteFormatter.Format(preparation.LogicalBytes)})",
+                $"Allowlisted items to permanently delete ({preparation.Targets.Count} · {ByteFormatter.Format(preparation.LogicalBytes)})",
+                $"将被永久删除的白名单项目（{preparation.Targets.Count} · {ByteFormatter.Format(preparation.LogicalBytes)}）"),
+            Style = (Style)resources["CalloutText"],
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        var listStack = new StackPanel { Spacing = 6 };
+        foreach (var target in preparation.Targets.OrderByDescending(target => target.LogicalBytes).Take(25))
+        {
+            var grid = new Grid { ColumnSpacing = 10 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var left = new StackPanel { Spacing = 2 };
+            left.Children.Add(new TextBlock
+            {
+                Text = target.DisplayTitle,
+                Style = (Style)resources["RowTitleText"],
+                TextWrapping = TextWrapping.Wrap,
+            });
+            left.Children.Add(new TextBlock
+            {
+                Text = target.TargetPath,
+                Style = (Style)resources["MetadataText"],
+                Foreground = ThemeBrushes.Get("TextTertiary"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+            var right = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            right.Children.Add(new TextBlock
+            {
+                Text = ByteFormatter.Format(target.LogicalBytes),
+                Style = (Style)resources["NumbersText"],
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Foreground = ThemeBrushes.Get("TextSecondary"),
+            });
+            right.Children.Add(new TextBlock
+            {
+                Text = Loc.T($"{target.FileCount} fichier(s)", $"{target.FileCount} file(s)", $"{target.FileCount} 个文件"),
+                Style = (Style)resources["MetadataText"],
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Foreground = ThemeBrushes.Get("TextTertiary"),
+            });
+            Grid.SetColumn(right, 1);
+            grid.Children.Add(left);
+            grid.Children.Add(right);
+            listStack.Children.Add(new Border
+            {
+                Style = (Style)resources["Card"],
+                Padding = new Thickness(12, 8, 12, 8),
+                Child = grid,
+            });
+        }
+        rootPanel.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 240,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = listStack,
+        });
+
+        if (preparation.Denied.Count > 0)
+        {
+            rootPanel.Children.Add(new TextBlock
+            {
+                Text = Loc.T(
+                    $"Écartés automatiquement ({preparation.Denied.Count})",
+                    $"Skipped by policy ({preparation.Denied.Count})",
+                    $"被策略自动跳过（{preparation.Denied.Count}）"),
+                Style = (Style)resources["CalloutText"],
+                TextWrapping = TextWrapping.Wrap,
+            });
+            var deniedStack = new StackPanel { Spacing = 4 };
+            foreach (var denied in preparation.Denied.Take(25))
+            {
+                var panel = new StackPanel { Spacing = 1 };
+                panel.Children.Add(new TextBlock
+                {
+                    Text = denied.Title,
+                    Style = (Style)resources["MetadataText"],
+                    TextWrapping = TextWrapping.Wrap,
+                });
+                if (!string.IsNullOrWhiteSpace(denied.Path))
+                    panel.Children.Add(new TextBlock
+                    {
+                        Text = denied.Path,
+                        Style = (Style)resources["MetadataText"],
+                        Foreground = ThemeBrushes.Get("TextTertiary"),
+                        TextWrapping = TextWrapping.Wrap,
+                    });
+                panel.Children.Add(new TextBlock
+                {
+                    Text = denied.ReasonText,
+                    Style = (Style)resources["MetadataText"],
+                    Foreground = ThemeBrushes.Get("StatusCheckText"),
+                    TextWrapping = TextWrapping.Wrap,
+                });
+                deniedStack.Children.Add(new Border
+                {
+                    Background = ThemeBrushes.Get("FillSecondary"),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(10, 6, 10, 6),
+                    Child = panel,
+                });
+            }
+            rootPanel.Children.Add(new ScrollViewer
+            {
+                MaxHeight = 150,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = deniedStack,
+            });
+        }
+
+        var dlg = new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            RequestedTheme = ThemeBrushes.IsDarkTheme() ? ElementTheme.Dark : ElementTheme.Light,
+            Title = Loc.T(
+                $"Supprimer définitivement {preparation.Targets.Count} élément(s) ({ByteFormatter.Format(preparation.LogicalBytes)}) ?",
+                $"Permanently delete {preparation.Targets.Count} item(s) ({ByteFormatter.Format(preparation.LogicalBytes)})?",
+                $"永久删除 {preparation.Targets.Count} 项缓存（{ByteFormatter.Format(preparation.LogicalBytes)}）？"),
+            Content = new ScrollViewer
+            {
+                Content = rootPanel,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = Math.Max(120, xamlRoot.Size.Height - 200),
+            },
+            PrimaryButtonText = Loc.T("Supprimer définitivement", "Permanently delete", "永久删除"),
+            CloseButtonText = Loc.T("Annuler", "Cancel", "取消"),
+            DefaultButton = ContentDialogButton.Close,
+            IsPrimaryButtonEnabled = preparation.HasTargets,
+        };
+        if (!new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
+            dlg.Style = (Style)resources["PurgeDialogStyle"];
+
+        bool modeInvalidated = false;
+        bool showing = false;
+        void OnModeSwitched(object? sender, EventArgs e)
+        {
+            modeInvalidated = true;
+            if (!showing) return;
+            try
+            {
+                if (dlg.DispatcherQueue is { } queue && !queue.HasThreadAccess) queue.TryEnqueue(dlg.Hide);
+                else dlg.Hide();
+            }
+            catch { }
+        }
+
+        bool StillValid() => !modeInvalidated
+            && store.Mode == CleanupMode.Safe
+            && store.ModeRevision == expectedModeRevision
+            && PermanentPolicy.CategoryVersion == expectedCategoryVersion
+            && store.ScopeRevision == expectedScopeRevision
+            && ReferenceEquals(store.CurrentScanContext, expectedContext)
+            && (stillValid is null || stillValid());
+
+        store.ModeSwitched += OnModeSwitched;
+        ContentDialogResult result;
+        try
+        {
+            showing = true;
+            result =
+#if PURGE_UX_TEST
+                TestShow is { } show ? await show(dlg) :
+#endif
+                await dlg.ShowAsync();
+        }
+        finally
+        {
+            showing = false;
+            store.ModeSwitched -= OnModeSwitched;
+        }
+        return result == ContentDialogResult.Primary && dlg.IsPrimaryButtonEnabled && StillValid();
+    }
+
     private static string CheckingTemporaryText() =>
         Loc.T("Vérification des fichiers temporaires…", "Checking temporary files…", "正在检查临时文件…");
     internal static Border CreateRunningAppsPanel(IReadOnlyList<RunningAppDetector.RunningAppInfo> apps,

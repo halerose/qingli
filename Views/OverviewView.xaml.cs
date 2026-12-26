@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using PurgeWin.Controls;
+using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
@@ -16,6 +17,7 @@ public sealed partial class OverviewView : UserControl
     private PurgeStore Store => PurgeStore.Shared;
     private readonly InsetClip _usedClip;
     private float _lastInset;
+    private bool _confirmingClean;
 
     public OverviewView()
     {
@@ -87,28 +89,31 @@ public sealed partial class OverviewView : UserControl
         bool canAutoClean = Store.CanAutoCleanSafeItems;
         bool showEstimate = Store.SafeEstimateAvailable && Store.HasActiveDrives && canView;
         string size = ByteFormatter.Format(safeBytes);
-        TxtEstimateLabel.Text = Loc.T("Nettoyage sûr estimé", "Estimated safe cleanup");
+        TxtEstimateLabel.Text = CleanupModeText.OverviewEstimateLabel(Store.Mode);
         TxtEstimate.Text = showEstimate ? size : "—";
         BtnCleanSafe.IsBusy = Store.IsCleaning;
-        BtnCleanSafe.IsEnabled = canAutoClean && Store.HasAutomaticCleanupCandidates && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
-        BtnCleanSafe.Role = ButtonRole.Safe;
+        BtnCleanSafe.IsEnabled = !_confirmingClean && canAutoClean && Store.HasAutomaticCleanupCandidates
+            && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
+        BtnCleanSafe.Role = Store.Mode == CleanupMode.Safe ? ButtonRole.Warning : ButtonRole.Safe;
         if (Store.IsCleaning)
         {
             BtnCleanSafe.Content = Loc.T("Nettoyage en cours", "Cleaning", "正在清理");
             CleaningBanner.Visibility = Store.ActiveClean is null ? Visibility.Visible : Visibility.Collapsed;
             TxtCleaningBannerTitle.Text = Loc.T("Nettoyage en cours...", "Cleaning in progress...");
             TxtCleaningBannerSub.Text = string.IsNullOrWhiteSpace(Store.CleaningLabel)
-                ? Loc.T("Suppression sécurisée vers la Corbeille...", "Safe removal to Recycle Bin...")
+                ? (Store.Mode == CleanupMode.Safe
+                    ? Loc.T("Suppression définitive en cours...", "Permanent deletion in progress...", "正在永久删除...")
+                    : Loc.T("Suppression sécurisée vers la Corbeille...", "Safe removal to Recycle Bin..."))
                 : Store.CleaningLabel;
         }
         else
         {
             CleaningBanner.Visibility = Visibility.Collapsed;
-            BtnCleanSafe.Content = Loc.T("Nettoyer les éléments sûrs", "Clean Safe Items");
+            BtnCleanSafe.Content = CleanupModeText.OverviewSafeAction(Store.Mode, showEstimate, size);
         }
-        AutomationProperties.SetName(BtnCleanSafe, showEstimate && !Store.IsCleaning
-            ? Loc.Format($"Nettoyer les éléments sûrs ({size})", $"Clean Safe Items ({size})")
-            : (string)BtnCleanSafe.Content);
+        AutomationProperties.SetName(BtnCleanSafe, Store.IsCleaning
+            ? CleanupModeText.OverviewSafeActionAutomation(Store.Mode, showEstimate, size, true)
+            : CleanupModeText.OverviewSafeActionAutomation(Store.Mode, showEstimate, size, false));
         AutomationProperties.SetHelpText(BtnCleanSafe, "");
     }
 
@@ -156,13 +161,17 @@ public sealed partial class OverviewView : UserControl
 
         TxtCachesSubtitle.Text = Store.CanViewCleanCategory(CleanCategory.AppCaches)
             ? (Store.CacheItems.Count == 0 || !Store.SafeEstimateAvailable
-                ? Store.CacheSubtitle : SafeEstimate(Store.CacheItems.Count, Store.SafeCacheBytes))
+                ? Store.CacheSubtitle : SafeEstimate(
+                    Store.Mode == CleanupMode.Safe ? Store.SafeCacheItemEstimateCount : Store.CacheItems.Count,
+                    Store.SafeCacheBytes))
             : Store.CategoryStatusText(CleanCategory.AppCaches);
         ShowAmount(TxtCachesSize, TxtCachesPercent, () => Store.CacheBytes, CleanCategory.AppCaches);
 
         TxtDevSubtitle.Text = Store.CanViewCleanCategory(CleanCategory.DevTools)
             ? (Store.DevItems.Count == 0 || !Store.SafeEstimateAvailable
-                ? Store.DevSubtitle : SafeEstimate(Store.DevItems.Count, Store.SafeDevBytes))
+                ? Store.DevSubtitle : SafeEstimate(
+                    Store.Mode == CleanupMode.Safe ? Store.SafeDevItemEstimateCount : Store.DevItems.Count,
+                    Store.SafeDevBytes))
             : Store.CategoryStatusText(CleanCategory.DevTools);
         ShowAmount(TxtDevSize, TxtDevPercent, () => Store.DevBytes, CleanCategory.DevTools);
 
@@ -204,8 +213,34 @@ public sealed partial class OverviewView : UserControl
     private async void BtnScanAll_Click(object sender, RoutedEventArgs e) =>
         await Store.ScanEverythingAsync();
 
-    private async void BtnCleanSafe_Click(object sender, RoutedEventArgs e) =>
-        await Store.CleanSafeItemsAsync();
+    private async void BtnCleanSafe_Click(object sender, RoutedEventArgs e)
+    {
+        if (Store.Mode != CleanupMode.Safe)
+        {
+            await Store.CleanSafeItemsAsync();
+            return;
+        }
+        if (_confirmingClean || Store.IsCleaning || Store.IsScanning) return;
+        _confirmingClean = true;
+        UpdateUI();
+        try
+        {
+            using var guard = new ConfirmationGuard(Store, () =>
+                Store.CanAutoCleanSafeItems && Store.HasAutomaticCleanupCandidates);
+            guard.Watch(Store.CacheItems, selections: true);
+            guard.Watch(Store.DevItems, selections: true);
+            var session = await Store.PrepareSafeHomeAsync();
+            if (session is null || !session.Plan.HasTargets || !guard.IsValid()) return;
+            if (await DeletionConfirmDialog.ConfirmPermanentAsync(XamlRoot, session.Plan, guard.IsValid)
+                && guard.IsValid())
+                await Store.ExecuteSafePermanentAsync(session);
+        }
+        finally
+        {
+            _confirmingClean = false;
+            UpdateUI();
+        }
+    }
 
     private void RowAppCaches_Click(object sender, RoutedEventArgs e) =>
         Store.SelectedTab = AppTab.AppCaches;

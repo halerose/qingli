@@ -173,14 +173,50 @@
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
         <RowDefinition Height="*"/>
       </Grid.RowDefinitions>
 
       <!-- Custom drag region in detail header: leaves caption button room on right -->
       <Border Grid.Row="0" x:Name="DetailTitleBarDrag" Background="Transparent" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
 
+      <!-- Session cleanup mode switch: Careful (default) / Safe (this session) -->
+      <Border x:Name="ModeBar" Grid.Row="1" Margin="24,8,24,0" Padding="10,8"
+              Background="{ThemeResource SurfaceCard}" BorderBrush="{ThemeResource BorderSubtle}"
+              BorderThickness="1" CornerRadius="{StaticResource RadiusMd}">
+        <StackPanel Spacing="6">
+          <Grid x:Name="ModeSwitchRow" HorizontalAlignment="Left">
+            <Grid x:Name="ModeSwitchWell" Padding="3" Background="{ThemeResource GlassWell}" CornerRadius="17">
+              <Grid.Resources>
+                <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
+              </Grid.Resources>
+              <c:LiquidSelection x:Name="ModeSelection"/>
+              <StackPanel Orientation="Horizontal" Spacing="2">
+                <Button x:Name="ModeCarefulBtn" Style="{StaticResource LiquidSegmentButton}"
+                        Foreground="{ThemeResource TextPrimary}" Click="ModeCarefulBtn_Click"/>
+                <Button x:Name="ModeSafeBtn" Style="{StaticResource LiquidSegmentButton}"
+                        Foreground="{ThemeResource TextPrimary}" Click="ModeSafeBtn_Click"/>
+              </StackPanel>
+            </Grid>
+          </Grid>
+          <Border x:Name="ModeHintStrip" CornerRadius="{StaticResource RadiusMd}"
+                  BorderBrush="{ThemeResource BorderSubtle}" BorderThickness="1" Padding="10,6">
+            <Grid ColumnSpacing="8">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <FontIcon x:Name="ModeHintIcon" Grid.Column="0" FontSize="12" VerticalAlignment="Center"
+                        AutomationProperties.AccessibilityView="Raw"/>
+              <TextBlock x:Name="TxtModeHint" Grid.Column="1" Style="{StaticResource CalloutText}"
+                         TextWrapping="Wrap" TextTrimming="None" VerticalAlignment="Center"/>
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Border>
+
       <!-- Update Notification Banner -->
-      <Border x:Name="UpdateBanner" Grid.Row="1" Visibility="Collapsed"
+      <Border x:Name="UpdateBanner" Grid.Row="2" Visibility="Collapsed"
               Background="{ThemeResource FillSecondary}"
               BorderBrush="{ThemeResource ActionPrimary}"
               BorderThickness="1" CornerRadius="{StaticResource RadiusMd}"
@@ -212,7 +248,7 @@
       </Border>
 
       <!-- Lightweight Clean subpage back bar -->
-      <Border x:Name="CleanSubpageBar" Grid.Row="2" Visibility="Collapsed"
+      <Border x:Name="CleanSubpageBar" Grid.Row="3" Visibility="Collapsed"
               Margin="24,8,24,0" Padding="6,3,12,3"
               Background="{ThemeResource SurfaceCard}" BorderBrush="{ThemeResource BorderSubtle}"
               BorderThickness="1" CornerRadius="10">
@@ -243,12 +279,12 @@
         </Grid>
       </Border>
 
-      <c:DriveScopeBar Grid.Row="3"/>
-      <Grid Grid.Row="4" x:Name="DetailHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
-      <c:CleanProgressFlyout Grid.Row="4" x:Name="CleanupProgress" Margin="24,0,24,20"
+      <c:DriveScopeBar Grid.Row="4"/>
+      <Grid Grid.Row="5" x:Name="DetailHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+      <c:CleanProgressFlyout Grid.Row="5" x:Name="CleanupProgress" Margin="24,0,24,20"
                              MaxWidth="520" HorizontalAlignment="Stretch" VerticalAlignment="Bottom"/>
-      <v:OnboardingOverlay Grid.RowSpan="5" x:Name="OnboardingControl" Visibility="Collapsed"/>
-      <v:CelebrationOverlay Grid.RowSpan="5" x:Name="CelebrationControl" Visibility="Collapsed"/>
+      <v:OnboardingOverlay Grid.RowSpan="6" x:Name="OnboardingControl" Visibility="Collapsed"/>
+      <v:CelebrationOverlay Grid.RowSpan="6" x:Name="CelebrationControl" Visibility="Collapsed"/>
     </Grid>
 
     <!-- Custom TitleBar Drag Region across top of window -->

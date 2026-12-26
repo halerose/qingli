@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Controls;
 using PurgeWin.Models;
+using PurgeWin.Services;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
@@ -27,6 +28,7 @@ public sealed partial class DevToolsView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
     private bool _isUpdatingSelectAll;
+    private bool _confirmingClean;
 
     public DevToolsView()
     {
@@ -93,7 +95,7 @@ public sealed partial class DevToolsView : UserControl
                 ? Loc.Format($"Nettoyer ({ByteFormatter.Format(Store.SelectedDevBytes)})", $"Clean ({ByteFormatter.Format(Store.SelectedDevBytes)})")
                 : Loc.T("Nettoyer la sélection", "Clean Selected");
         }
-        CleanSelectedBtn.IsEnabled = Store.SelectedDevCount > 0 && !Store.IsScanning && !Store.IsCleaning;
+        CleanSelectedBtn.IsEnabled = !_confirmingClean && Store.SelectedDevCount > 0 && !Store.IsScanning && !Store.IsCleaning;
 
         var globalTab = $"{Loc.T("Caches globaux", "Global Caches")} ({Store.DevGlobalCacheCount}) · {ByteFormatter.Format(Store.DevGlobalCacheBytes)}";
         var projectTab = $"{Loc.T("Artefacts de build", "Project build artifacts")} ({Store.DevProjectArtifactCount}) · {ByteFormatter.Format(Store.DevProjectArtifactBytes)}";
@@ -113,18 +115,21 @@ public sealed partial class DevToolsView : UserControl
             _ => null
         });
 
-        TabHintText.Text = Store.DevFilter switch
-        {
-            DevSectionFilter.ProjectArtifact => Loc.T(
-                "Regroupés par langage. Les caches de build sont régénérés au prochain build ; les dossiers de dépendances et les environnements virtuels Python (comme node_modules, .venv/venv) nécessitent une réinstallation des dépendances après nettoyage.",
-                "Grouped by language. Build caches regenerate on the next build; dependency folders and Python virtual environments (such as node_modules, .venv/venv) need their dependencies reinstalled after cleaning."),
-            DevSectionFilter.OnDemand or DevSectionFilter.AndroidAvd or DevSectionFilter.OrphanWorktree => Loc.T(
-                "À vérifier au cas par cas : émulateurs Android et espaces de travail IA. Les éléments protégés par Git restent verrouillés et ne peuvent pas être sélectionnés.",
-                "Check as needed: Android emulators and AI workspaces. Git-protected items stay locked and cannot be selected."),
-            _ => Loc.T(
-                "Regroupés par langage et outil. Les éléments marqués « Sûr à nettoyer » se reconstruisent automatiquement.",
-                "Grouped by language and tool. Items marked safe to clean rebuild automatically.")
-        };
+        TabHintText.Text = Store.Mode == CleanupMode.Safe
+            ? CleanupModeText.SafeModeDevToolsHint()
+            : Store.DevFilter switch
+            {
+                DevSectionFilter.ProjectArtifact => Loc.T(
+                    "Regroupés par langage. Les caches de build sont régénérés au prochain build ; les dossiers de dépendances et les environnements virtuels Python (comme node_modules, .venv/venv) nécessitent une réinstallation des dépendances après nettoyage.",
+                    "Grouped by language. Build caches regenerate on the next build; dependency folders and Python virtual environments (such as node_modules, .venv/venv) need their dependencies reinstalled after cleaning."),
+                DevSectionFilter.OnDemand or DevSectionFilter.AndroidAvd or DevSectionFilter.OrphanWorktree => Loc.T(
+                    "À vérifier au cas par cas : émulateurs Android et espaces de travail IA. Les éléments protégés par Git restent verrouillés et ne peuvent pas être sélectionnés.",
+                    "Check as needed: Android emulators and AI workspaces. Git-protected items stay locked and cannot be selected."),
+                _ => Loc.T(
+                    "Regroupés par langage et outil. Les éléments marqués « Sûr à nettoyer » se reconstruisent automatiquement.",
+                    "Grouped by language and tool. Items marked safe to clean rebuild automatically.")
+            };
+        AutomationProperties.SetName(TabHintText, TabHintText.Text);
 
         SelectAllCheck.Content = Loc.T("Tout sélectionner", "Select All");
         AutomationProperties.SetName(SelectAllCheck, Loc.T("Tout sélectionner", "Select All"));
@@ -152,13 +157,44 @@ public sealed partial class DevToolsView : UserControl
     private async void OnCleanSelectedClick(object sender, RoutedEventArgs e)
     {
         var selected = Store.SelectedDevItems.ToList();
-        if (selected.Count == 0) return;
+        if (_confirmingClean || selected.Count == 0) return;
+        if (Store.Mode == CleanupMode.Safe)
+        {
+            _confirmingClean = true;
+            SyncUi();
+            try
+            {
+                using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.SelectedDevItems));
+                guard.Watch(Store.FilteredDevItems, selections: true);
+                var session = await Store.PrepareSafePermanentAsync([], selected, CleanupOrigin.InteractiveDevTools);
+                if (session is null || !session.Plan.HasTargets || !guard.IsValid()) return;
+                if (await DeletionConfirmDialog.ConfirmPermanentAsync(XamlRoot, session.Plan, guard.IsValid)
+                    && guard.IsValid())
+                    await Store.ExecuteSafePermanentAsync(session);
+            }
+            finally
+            {
+                _confirmingClean = false;
+                SyncUi();
+            }
+            return;
+        }
         var candidates = selected.Select(i =>
             new DeletionConfirmDialog.Candidate(i.Title, i.Subtitle, i.Bytes, i.Level, i.Id)).ToList();
-        using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.SelectedDevItems));
-        guard.Watch(Store.FilteredDevItems, selections: true);
-        if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid) && guard.IsValid())
-            await Store.CleanSelectedDevAsync();
+        using var carefulGuard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.SelectedDevItems));
+        carefulGuard.Watch(Store.FilteredDevItems, selections: true);
+        _confirmingClean = true;
+        SyncUi();
+        try
+        {
+            if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, carefulGuard.IsValid) && carefulGuard.IsValid())
+                await Store.CleanSelectedDevAsync();
+        }
+        finally
+        {
+            _confirmingClean = false;
+            SyncUi();
+        }
     }
 
     private void TabGlobal_Click(object sender, RoutedEventArgs e) => SetDevFilter(DevSectionFilter.GlobalCache);

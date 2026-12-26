@@ -27,6 +27,7 @@ public sealed partial class MainWindow
     private void OnMotionSettingsChanged() => DispatcherQueue.TryEnqueue(() =>
     {
         if (RootGrid.IsLoaded) UpdateLogoCleaningState();
+        UpdateModeBar();
     });
 
     private void PulseLogo(bool active)

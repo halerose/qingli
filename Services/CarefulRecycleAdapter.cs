@@ -124,6 +124,8 @@ public static class CarefulRecycleAdapter
     internal static Func<string, RecycleVolumePolicyProbe?>? TestVolumePolicyProbe { get; set; }
     internal static Func<string, RecycleBinUsageProbe?>? TestRecycleBinUsageProbe { get; set; }
     internal static Func<string, CarefulRecycleResult>? TestRecycleOperation { get; set; }
+    internal static bool HasTestHooks =>
+        TestVolumePolicyProbe is not null || TestRecycleBinUsageProbe is not null || TestRecycleOperation is not null;
 #endif
 
     public static bool ValidatePreDeleteFlags(uint dwFlags) =>

@@ -28,11 +28,21 @@ public sealed partial class CacheItem : ObservableObject
     internal IReadOnlyList<CleanupTargetSize>? CleanupTargets { get; init; }
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
+    [ObservableProperty] public partial PermanentSkipReason PermanentRestriction { get; set; }
 
     partial void OnIsSelectedChanged(bool value)
     {
-        if (value && Entry is { ManualOnly: true })
+        if (value && (Entry is { ManualOnly: true } || PermanentRestriction != PermanentSkipReason.None))
             IsSelected = false;
+    }
+
+    partial void OnPermanentRestrictionChanged(PermanentSkipReason value)
+    {
+        if (value != PermanentSkipReason.None && IsSelected) IsSelected = false;
+        OnPropertyChanged(nameof(CanSelect));
+        OnPropertyChanged(nameof(PermanentHintText));
+        OnPropertyChanged(nameof(PermanentHintVisibility));
+        OnPropertyChanged(nameof(SelectLabel));
     }
 
     public string Id => Entry.Key;
@@ -41,7 +51,12 @@ public sealed partial class CacheItem : ObservableObject
     public SafetyLevel Level => Entry.Level;
     public bool IsSafe => Level == SafetyLevel.Safe;
     public bool IsManual => Entry.ManualOnly;
-    public bool CanSelect => CacheLayerPolicy.CanBatchSelect(Entry);
+    public bool CanShowCheckBox => CacheLayerPolicy.CanBatchSelect(Entry);
+    public bool CanSelect => CanShowCheckBox && PermanentRestriction == PermanentSkipReason.None;
+    public string PermanentHintText => PermanentRestriction == PermanentSkipReason.None
+        ? "" : PermanentCleanPlanner.Describe(PermanentRestriction);
+    public Visibility PermanentHintVisibility => PermanentRestriction == PermanentSkipReason.None
+        ? Visibility.Collapsed : Visibility.Visible;
     public bool IsSafeBadge => !Entry.ManualOnly && IsSafe;
     public bool IsCheckBadge => !Entry.ManualOnly && !IsSafe;
     public bool ShowStandardExplanation => !Entry.ManualOnly;
@@ -72,6 +87,10 @@ public sealed partial class CacheItem : ObservableObject
         OnPropertyChanged(nameof(RevealLabel));
         OnPropertyChanged(nameof(ExcludeLabel));
         OnPropertyChanged(nameof(SelectLabel));
+        OnPropertyChanged(nameof(CanSelect));
+        OnPropertyChanged(nameof(CanShowCheckBox));
+        OnPropertyChanged(nameof(PermanentHintText));
+        OnPropertyChanged(nameof(PermanentHintVisibility));
         OnPropertyChanged(nameof(SafetyText));
         OnPropertyChanged(nameof(SizeText));
     }

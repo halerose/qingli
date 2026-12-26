@@ -22,6 +22,8 @@
             <StackPanel Spacing="2" VerticalAlignment="Center">
                 <TextBlock x:Name="PageTitle" Text="Fichiers volumineux" Style="{StaticResource PageTitleText}" TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="SubtitleText" Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="TxtSafeModeNotice" Visibility="Collapsed" Style="{StaticResource MetadataText}"
+                           Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <c:PurgeButton x:Name="KeepOneBtn" Content="" Variant="Secondary" Click="OnKeepOneClick" Visibility="Collapsed"/>

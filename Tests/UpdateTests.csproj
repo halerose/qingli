@@ -49,6 +49,9 @@
     <Compile Include="..\Views\ConfirmationGuard.cs" Link="Views\ConfirmationGuard.cs" />
     <Compile Include="..\Services\DevCatalogRules.cs" Link="Services\DevCatalogRules.cs" />
     <Compile Include="..\Services\PermanentPolicy.cs" Link="Services\PermanentPolicy.cs" />
+    <Compile Include="..\Services\PermanentCleanPlanner.cs" Link="Services\PermanentCleanPlanner.cs" />
+    <Compile Include="..\Services\CleanupModeText.cs" Link="Services\CleanupModeText.cs" />
+    <Compile Include="..\Services\CleanResultCta.cs" Link="Services\CleanResultCta.cs" />
     <Compile Include="..\Services\NtfsTree.cs" Link="Services\NtfsTree.cs" />
     <Compile Include="..\Services\PermanentDeleter.cs" Link="Services\PermanentDeleter.cs" />
     <Compile Include="..\Services\CarefulRecycleAdapter.cs" Link="Services\CarefulRecycleAdapter.cs" />

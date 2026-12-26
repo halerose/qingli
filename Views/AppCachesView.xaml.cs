@@ -29,6 +29,8 @@ public sealed partial class AppCachesView : UserControl
         nameof(PurgeStore.SelectedBytes),
         nameof(PurgeStore.SelectedSummaryText),
         nameof(PurgeStore.IsAllSelected),
+        nameof(PurgeStore.Mode),
+        nameof(PurgeStore.ModeRevision),
     };
 
     private bool _isUpdatingSelectAll;
@@ -77,6 +79,7 @@ public sealed partial class AppCachesView : UserControl
         var filter = store.CurrentFilter;
         var isManual = filter == SafetyFilter.ManualOnly;
         var isCheckFirst = filter == SafetyFilter.CheckFirst;
+        var safeMode = store.Mode == CleanupMode.Safe;
 
         TxtPageTitle.Text = Loc.T("Caches d'applications", "App Caches");
         TxtSubtitle.Text = store.CacheSubtitle;
@@ -97,13 +100,21 @@ public sealed partial class AppCachesView : UserControl
             SafetyFilter.CheckFirst => TabCheckBtn,
             _ => TabManualBtn
         });
+        TabCheckBtn.IsEnabled = !safeMode;
+        ToolTipService.SetToolTip(TabCheckBtn, safeMode
+            ? Loc.T("Passez en mode prudent pour traiter les éléments « À vérifier »",
+                "Switch to Careful mode to handle Check first items",
+                "如需处理「清理前确认」项，请切换至谨慎模式")
+            : null);
 
         HintSafe.Visibility = filter == SafetyFilter.Safe ? Visibility.Visible : Visibility.Collapsed;
         HintCheck.Visibility = isCheckFirst ? Visibility.Visible : Visibility.Collapsed;
         HintManual.Visibility = isManual ? Visibility.Visible : Visibility.Collapsed;
-        TxtHintSafe.Text = Loc.T(
+        TxtHintSafe.Text = safeMode ? CleanupModeText.SafeModeAppCachesHint() : Loc.T(
             "Ces caches se reconstruisent automatiquement ; seul le premier lancement est un peu plus lent après le nettoyage.",
             "These caches rebuild automatically; only the first launch is slightly slower after cleaning.");
+        AutomationProperties.SetName(TxtHintSafe, TxtHintSafe.Text);
+        AutomationProperties.SetName(HintSafe, TxtHintSafe.Text);
         TxtHintCheck.Text = Loc.T(
             "Ces éléments demandent une confirmation : vérifiez pourquoi chacun est listé et la boîte de confirmation avant de nettoyer.",
             "These items need a check: review why each one is listed and the confirmation dialog before cleaning.");
@@ -154,22 +165,44 @@ public sealed partial class AppCachesView : UserControl
     private async void BtnCleanSelected_Click(object sender, RoutedEventArgs e)
     {
         var store = PurgeStore.Shared;
-        var selected = store.CacheItems.Where(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry)).ToList();
+        var selected = store.CacheItems.Where(i => i.IsSelected && i.CanSelect).ToList();
         if (_confirmingClean || selected.Count == 0) return;
+        if (store.Mode == CleanupMode.Safe)
+        {
+            _confirmingClean = true;
+            UpdateUI();
+            try
+            {
+                using var guard = new ConfirmationGuard(store, () => selected.SequenceEqual(
+                    store.CacheItems.Where(i => i.IsSelected && i.CanSelect)));
+                guard.Watch(store.CacheItems, selections: true);
+                var session = await store.PrepareSafePermanentAsync(selected, [], CleanupOrigin.InteractiveAppCaches);
+                if (session is null || !session.Plan.HasTargets || !guard.IsValid()) return;
+                if (await DeletionConfirmDialog.ConfirmPermanentAsync(XamlRoot, session.Plan, guard.IsValid)
+                    && guard.IsValid())
+                    await store.ExecuteSafePermanentAsync(session);
+            }
+            finally
+            {
+                _confirmingClean = false;
+                UpdateUI();
+            }
+            return;
+        }
         var context = store.CurrentScanContext;
         var temporary = selected.FirstOrDefault(item => item.Entry.Key == "user-temp");
         FileDeleter.TemporaryCleanupPlan? preview = null;
         var candidates = selected.Select(i =>
             new DeletionConfirmDialog.Candidate(i.Title, i.PathSummary, i.Bytes, i.Level, i.Entry.Key)).ToList();
-        using var guard = new ConfirmationGuard(store, () => selected.SequenceEqual(
-            store.CacheItems.Where(i => i.IsSelected && CacheLayerPolicy.CanBatchSelect(i.Entry))));
-        guard.Watch(store.CacheItems, selections: true);
+        using var carefulGuard = new ConfirmationGuard(store, () => selected.SequenceEqual(
+            store.CacheItems.Where(i => i.IsSelected && i.CanSelect)));
+        carefulGuard.Watch(store.CacheItems, selections: true);
         _confirmingClean = true;
         UpdateUI();
         try
         {
-            if (!await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid, temporary is null
-                ? null : async token => preview = await store.PreviewTemporaryAsync(temporary, context, token)) || !guard.IsValid())
+            if (!await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, carefulGuard.IsValid, temporary is null
+                ? null : async token => preview = await store.PreviewTemporaryAsync(temporary, context, token)) || !carefulGuard.IsValid())
                 return;
             if (preview is not null) await store.CleanSelectedAsync(preview, context);
             else if (temporary is null) await store.CleanSelectedAsync();
@@ -184,8 +217,11 @@ public sealed partial class AppCachesView : UserControl
     private void TabSafe_Click(object sender, RoutedEventArgs e) =>
         PurgeStore.Shared.SetFilter(SafetyFilter.Safe);
 
-    private void TabCheck_Click(object sender, RoutedEventArgs e) =>
+    private void TabCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (PurgeStore.Shared.Mode == CleanupMode.Safe) return;
         PurgeStore.Shared.SetFilter(SafetyFilter.CheckFirst);
+    }
 
     private void TabManual_Click(object sender, RoutedEventArgs e) =>
         PurgeStore.Shared.SetFilter(SafetyFilter.ManualOnly);

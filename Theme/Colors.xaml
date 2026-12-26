@@ -63,6 +63,10 @@
       <SolidColorBrush x:Key="ActionDestructive" Color="#D1312A"/>
       <SolidColorBrush x:Key="ActionDestructiveHover" Color="#BC2B25"/>
       <SolidColorBrush x:Key="ActionDestructivePressed" Color="#A92620"/>
+      <SolidColorBrush x:Key="ActionWarning" Color="#9A5B00"/>
+      <SolidColorBrush x:Key="ActionWarningHover" Color="#8A5100"/>
+      <SolidColorBrush x:Key="ActionWarningPressed" Color="#7A4700"/>
+      <SolidColorBrush x:Key="OnActionWarning" Color="#FFFFFF"/>
       <SolidColorBrush x:Key="StatusSafeText" Color="#1F7A35"/>
       <SolidColorBrush x:Key="StatusSafeFill" Color="#E6F4EA"/>
       <SolidColorBrush x:Key="StatusCheckText" Color="#8A5300"/>
@@ -159,6 +163,10 @@
       <SolidColorBrush x:Key="ActionDestructive" Color="#D9372D"/>
       <SolidColorBrush x:Key="ActionDestructiveHover" Color="#E2453B"/>
       <SolidColorBrush x:Key="ActionDestructivePressed" Color="#C4302A"/>
+      <SolidColorBrush x:Key="ActionWarning" Color="#F2B84B"/>
+      <SolidColorBrush x:Key="ActionWarningHover" Color="#F7C667"/>
+      <SolidColorBrush x:Key="ActionWarningPressed" Color="#DFA53A"/>
+      <SolidColorBrush x:Key="OnActionWarning" Color="#171615"/>
       <SolidColorBrush x:Key="StatusSafeText" Color="#5FD36B"/>
       <SolidColorBrush x:Key="StatusSafeFill" Color="#1B2E22"/>
       <SolidColorBrush x:Key="StatusCheckText" Color="#F2B84B"/>
@@ -256,6 +264,10 @@
       <SolidColorBrush x:Key="OnActionSafe" Color="{ThemeResource SystemColorHighlightTextColor}"/>
       <SolidColorBrush x:Key="ActionSafeDisabled" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="OnActionSafeDisabled" Color="{ThemeResource SystemColorGrayTextColor}"/>
+      <SolidColorBrush x:Key="ActionWarning" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ActionWarningHover" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ActionWarningPressed" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="OnActionWarning" Color="{ThemeResource SystemColorHighlightTextColor}"/>
       <SolidColorBrush x:Key="ActionInk" Color="{ThemeResource SystemColorHighlightColor}"/>
       <SolidColorBrush x:Key="ActionInkHover" Color="{ThemeResource SystemColorHighlightColor}"/>
       <SolidColorBrush x:Key="ActionInkPressed" Color="{ThemeResource SystemColorHighlightColor}"/>

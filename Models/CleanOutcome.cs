@@ -21,7 +21,8 @@ public sealed record CleanOutcome(
     long MovedEstimatedBytes = 0,
     IReadOnlyList<VolumeSpaceDelta>? Volumes = null,
     bool Cancelled = false,
-    int UnknownCount = 0);
+    int UnknownCount = 0,
+    bool MayBePartial = false);
 
 public sealed record CleanMove(string Path, string? SourceName = null, string? SourceKey = null, bool IsCache = false);
 
@@ -45,12 +46,12 @@ public sealed record VolumeSpaceDelta(
 }
 
 // Optional fields retain compatibility with older history and other cleanup callers.
-public enum CleanFailureKind { Other, Skipped, Inventory, Sharing, MoveError, PartialMove, Emptying, SharingSkipped, AppInUseSkipped, UnverifiedSkipped }
+public enum CleanFailureKind { Other, Skipped, Inventory, Sharing, MoveError, PartialMove, Emptying, SharingSkipped, AppInUseSkipped, UnverifiedSkipped, PermanentDeleteFailed, PermanentDeletePartial }
 
 public enum CleanRetentionReason
 {
     Other, RecentlyModified, InUse, ProtectedLocation, InspectionLimit, InspectionTimeout, Unverified,
-    ChangedAfterPreview, MoveFailed, RecycleBin
+    ChangedAfterPreview, MoveFailed, RecycleBin, PermanentDeleteFailed, PermanentDeleteUncertain
 }
 
 public sealed record CleanFailure(string Path, string Reason,

@@ -12,6 +12,8 @@ internal static class CleanResultText
             CleanFailureKind.Sharing or CleanFailureKind.SharingSkipped or CleanFailureKind.AppInUseSkipped => CleanRetentionReason.InUse,
             CleanFailureKind.Inventory or CleanFailureKind.UnverifiedSkipped => CleanRetentionReason.Unverified,
             CleanFailureKind.MoveError or CleanFailureKind.PartialMove => CleanRetentionReason.MoveFailed,
+            CleanFailureKind.PermanentDeleteFailed => CleanRetentionReason.PermanentDeleteFailed,
+            CleanFailureKind.PermanentDeletePartial => CleanRetentionReason.PermanentDeleteUncertain,
             CleanFailureKind.Emptying => CleanRetentionReason.RecycleBin,
             _ => CleanRetentionReason.Other,
         });
@@ -31,6 +33,10 @@ internal static class CleanResultText
         CleanRetentionReason.Unverified => Loc.T("Vérification incomplète", "Inspection incomplete", "检查未完成"),
         CleanRetentionReason.ChangedAfterPreview => Loc.T("Modifié après la vérification", "Changed after review", "检查后发生变化"),
         CleanRetentionReason.MoveFailed => Loc.T("Déplacement impossible", "Could not move", "未能移入回收站"),
+        CleanRetentionReason.PermanentDeleteFailed => Loc.T(
+            "Suppression définitive impossible", "Could not permanently delete", "未能永久删除"),
+        CleanRetentionReason.PermanentDeleteUncertain => Loc.T(
+            "Suppression définitive non confirmée", "Permanent deletion unconfirmed", "永久删除结果未确认"),
         CleanRetentionReason.RecycleBin => Loc.T("Corbeille", "Recycle Bin", "回收站"),
         _ => Loc.T("Autres éléments non nettoyés", "Other items not cleaned", "其他未清理项"),
     };
@@ -62,8 +68,10 @@ internal static class CleanResultText
         return failure.SourceName;
     }
 
-    internal static string Summary(IReadOnlyList<CleanFailure> failures, int skipped, int failed)
+    internal static string Summary(IReadOnlyList<CleanFailure> failures, int skipped, int failed,
+        CleanAction action = CleanAction.RecycleBin)
     {
+        bool permanent = action == CleanAction.PermanentDelete;
         var phrases = new List<string>();
         if (failures.Any(f => f.Kind is CleanFailureKind.Sharing or CleanFailureKind.SharingSkipped))
             phrases.Add(Loc.T("certains fichiers sont utilisés", "some files are in use", "有些文件正在使用"));
@@ -78,16 +86,28 @@ internal static class CleanResultText
                 "some items were skipped during safety checks", "有些项目未通过清理检查"));
         if (failures.Any(f => f.Kind == CleanFailureKind.Inventory))
             phrases.Add(Loc.T("certains dossiers n’ont pas pu être lus", "some folders could not be read", "有些文件夹无法读取"));
-        if (failures.Any(f => f.Kind is CleanFailureKind.MoveError or CleanFailureKind.PartialMove))
-            phrases.Add(Loc.T("certains éléments n’ont pas pu être entièrement déplacés vers la Corbeille",
-                "some items could not be fully moved to the Recycle Bin", "有些项目未能完整移入回收站"));
+        if (failures.Any(f => f.Kind is CleanFailureKind.MoveError or CleanFailureKind.PartialMove
+                or CleanFailureKind.PermanentDeleteFailed))
+            phrases.Add(permanent
+                ? Loc.T("certains éléments n’ont pas pu être supprimés définitivement",
+                    "some items could not be permanently deleted", "部分项目未能永久删除")
+                : Loc.T("certains éléments n’ont pas pu être entièrement déplacés vers la Corbeille",
+                    "some items could not be fully moved to the Recycle Bin", "有些项目未能完整移入回收站"));
         if (failures.Any(f => f.Kind == CleanFailureKind.Other)
-            || failed > 0 && !failures.Any(f => f.Kind is CleanFailureKind.Sharing or CleanFailureKind.MoveError or CleanFailureKind.PartialMove))
+            || failed > 0 && !failures.Any(f => f.Kind is CleanFailureKind.Sharing or CleanFailureKind.MoveError
+                or CleanFailureKind.PartialMove or CleanFailureKind.PermanentDeleteFailed
+                or CleanFailureKind.PermanentDeletePartial))
             phrases.Add(Loc.T("certains éléments n’ont pas pu être traités pour une raison inconnue",
                 "some items could not be processed for an unknown reason", "有些项目处理失败，原因不明"));
-        if (failures.Any(f => f.MayBePartial))
-            phrases.Add(Loc.T("une partie du contenu a peut-être été déplacée vers la Corbeille",
-                "some contents may have been moved to the Recycle Bin", "部分内容可能已移入回收站"));
+        if (failures.Any(f => f.MayBePartial || f.Kind == CleanFailureKind.PermanentDeletePartial))
+        {
+            if (permanent)
+                phrases.Add(Loc.T("une partie du contenu a peut-être été supprimée définitivement",
+                    "some contents may have been permanently deleted", "部分内容可能已被永久删除"));
+            else if (failures.Any(f => f.Kind != CleanFailureKind.PermanentDeletePartial))
+                phrases.Add(Loc.T("une partie du contenu a peut-être été déplacée vers la Corbeille",
+                    "some contents may have been moved to the Recycle Bin", "部分内容可能已移入回收站"));
+        }
 
         if (phrases.Count == 0) return "";
         string sentence = phrases.Count == 1 ? phrases[0]
@@ -111,12 +131,23 @@ internal static class CleanResultText
             CleanFailureKind.MoveError when failure.WindowsErrorCode is int code => Loc.T(
                 $"Échec de déplacement Windows (0x{code:X})", $"Windows move failed (0x{code:X})", $"Windows 移入失败（0x{code:X}）"),
             CleanFailureKind.PartialMove => Loc.T("Déplacement incomplet ou annulé", "Move incomplete or canceled", "移入未完成或已取消"),
+            CleanFailureKind.PermanentDeleteFailed when failure.WindowsErrorCode is int code => Loc.T(
+                $"Échec de suppression définitive (0x{code:X})",
+                $"Permanent delete failed (0x{code:X})", $"永久删除失败（0x{code:X}）"),
+            CleanFailureKind.PermanentDeletePartial => Loc.T(
+                "Suppression définitive incomplète ou non confirmée",
+                "Permanent deletion incomplete or unconfirmed", "永久删除未完成或结果未确认"),
             _ => failure.Reason
         };
         string? sourceName = Source(failure);
         var source = string.IsNullOrWhiteSpace(sourceName) ? "" : sourceName + " — ";
-        var partial = failure.MayBePartial ? " " + Loc.T("Le contenu a peut-être été déplacé en partie.",
-            "Some contents may have moved.", "其中内容可能已部分移入。") : "";
+        var partial = failure.MayBePartial
+            ? failure.Kind == CleanFailureKind.PermanentDeletePartial
+                ? " " + Loc.T("Le contenu a peut-être été supprimé définitivement.",
+                    "Some contents may have been permanently deleted.", "其中内容可能已被永久删除。")
+                : " " + Loc.T("Le contenu a peut-être été déplacé en partie.",
+                    "Some contents may have moved.", "其中内容可能已部分移入。")
+            : "";
         return $"{source}{failure.Path} — {reason}{partial}";
     }
 }

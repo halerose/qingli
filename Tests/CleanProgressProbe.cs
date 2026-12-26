@@ -199,11 +199,255 @@ public sealed partial class MainWindow
             Check(summary.ActualWidth <= 485 && Grid.GetRow(cleanup) == 1,
                 "At roughly 480 pixels the cards stack without the retired auto-empty warning");
             await SaveDiskMapImageAsync(RootGrid, Path.Combine(AppData.Folder, "overview-fr-480.png"));
+            await VerifyModeBarVisualsAsync(store, Check);
         }
         catch (Exception ex) { results.Add("FAIL " + ex); }
         File.WriteAllLines(Path.Combine(AppData.Folder, "overview-visual-probe.txt"), results);
         Environment.ExitCode = results.Any(r => r.StartsWith("FAIL")) ? 1 : 0;
         Close();
+    }
+
+    private async Task VerifyModeBarVisualsAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var originalTab = store.SelectedTab;
+        var originalMode = store.Mode;
+        var originalLanguage = Loc.CurrentLanguage;
+        var originalAppearance = store.Settings.Appearance;
+        var originalSize = AppWindow.Size;
+        bool MarkerCovers(Button button)
+        {
+            if (ModeSelection.FindName("Marker") is not Border { Visibility: Visibility.Visible, Opacity: > 0.95 } marker)
+                return false;
+            var bounds = marker.TransformToVisual(button).TransformBounds(new(0, 0, marker.ActualWidth, marker.ActualHeight));
+            return Math.Abs(bounds.X) < 1 && Math.Abs(bounds.Y) < 1
+                && Math.Abs(bounds.Width - button.ActualWidth) < 1 && Math.Abs(bounds.Height - button.ActualHeight) < 1;
+        }
+        static IReadOnlyList<Windows.UI.Color> BrushColors(Brush? brush) => brush switch
+        {
+            SolidColorBrush solid => [solid.Color],
+            LinearGradientBrush gradient => gradient.GradientStops.Select(stop => stop.Color).ToArray(),
+            _ => []
+        };
+        static double WorstContrast(Windows.UI.Color foreground, IReadOnlyList<Windows.UI.Color> backgrounds) =>
+            backgrounds.Count == 0 ? 0 : backgrounds.Min(background => Contrast(foreground, background));
+        try
+        {
+            Loc.SetLanguage("zh");
+            store.SelectedTab = AppTab.Overview;
+            if (store.Mode != CleanupMode.Careful && !store.TrySwitchMode(CleanupMode.Careful))
+                throw new InvalidOperationException("Fixture could not return to Careful mode.");
+            AppWindow.Resize(new(1040, 800));
+            Theme.ThemeBrushes.ApplyAppearance("light", this);
+            await Task.Delay(320);
+            check(ModeBar.Visibility == Visibility.Visible && ModeBar.ActualHeight > 0
+                && Equals(ModeCarefulBtn.Content, "谨慎模式（默认）")
+                && Equals(ModeSafeBtn.Content, "安全模式（本次会话）")
+                && AutomationProperties.GetName(ModeCarefulBtn) == "谨慎模式（默认）"
+                && AutomationProperties.GetName(ModeSafeBtn) == "安全模式（本次会话）"
+                && TxtModeHint.Text == "移入回收站（可尝试恢复），绝不静默永久删除"
+                && AutomationProperties.GetName(TxtModeHint) == TxtModeHint.Text
+                && AutomationProperties.GetName(ModeBar) == "清理模式"
+                && MarkerCovers(ModeCarefulBtn)
+                && ModeCarefulBtn.IsEnabled && ModeSafeBtn.IsEnabled
+                && ModeCarefulBtn.Opacity == 1 && ModeSafeBtn.Opacity == 1,
+                "Mode bar shows the default Careful segment with localized copy, accessible names and selection marker");
+            foreach (var theme in new[] { "light", "dark" })
+            {
+                bool dark = theme == "dark";
+                Theme.ThemeBrushes.ApplyAppearance(theme, this);
+                await Task.Delay(260);
+                var textPrimary = Theme.ThemeBrushes.Get("TextPrimary", dark).Color;
+                var surface = Theme.ThemeBrushes.Get("SurfaceBase", dark).Color;
+                var wellColors = BrushColors(ModeSwitchWell.Background)
+                    .Select(well => CompositeColor(well, surface)).ToArray();
+                var marker = ModeSelection.FindName("Marker") as Border;
+                var selectedColors = BrushColors(marker?.Background)
+                    .SelectMany(segment => wellColors.Select(well => CompositeColor(segment, well))).ToArray();
+                var foregrounds = new[] { ModeCarefulBtn, ModeSafeBtn }
+                    .Select(button => button.Foreground is SolidColorBrush solid ? solid.Color : default).ToArray();
+                bool statesOk = true;
+                string stateDetail = "";
+                foreach (var button in new[] { ModeCarefulBtn, ModeSafeBtn })
+                {
+                    foreach (var state in new[] { "Normal", "PointerOver", "Pressed" })
+                    {
+                        VisualStateManager.GoToState(button, state, false);
+                        button.UpdateLayout();
+                        var presenter = FindProbeDescendant<ContentPresenter>(button);
+                        if (presenter is null || presenter.Opacity < 0.999 || button.Opacity < 0.999
+                            || button.Foreground is not SolidColorBrush fg || fg.Color != textPrimary)
+                        {
+                            statesOk = false;
+                            stateDetail = $"{button.Name}:{state}";
+                            break;
+                        }
+                    }
+                    VisualStateManager.GoToState(button, "Normal", false);
+                    if (!statesOk) break;
+                }
+                check(statesOk && wellColors.Length > 0 && selectedColors.Length > 0
+                    && foregrounds.All(foreground => WorstContrast(foreground, wellColors) >= 4.5
+                        && WorstContrast(foreground, selectedColors) >= 4.5),
+                    $"{theme} mode segments keep TextPrimary full-opacity contrast over both glass surfaces"
+                    + (statesOk ? "" : $" ({stateDetail})"));
+                var neutralFill = Theme.ThemeBrushes.Get("FillSecondary", dark).Color;
+                var neutralText = Theme.ThemeBrushes.Get("TextSecondary", dark).Color;
+                check(ModeHintStrip.Background is SolidColorBrush hintBg && hintBg.Color == neutralFill
+                    && TxtModeHint.Foreground is SolidColorBrush hintFg && hintFg.Color == neutralText
+                    && Contrast(hintFg.Color, hintBg.Color) >= 4.5,
+                    $"{theme} Careful mode hint uses the neutral low-distraction pair with readable contrast");
+                check(store.TrySwitchMode(CleanupMode.Safe), "Fixture can switch to Safe mode for visual checks");
+                await Task.Delay(650);
+                var amberFill = Theme.ThemeBrushes.Get("StatusCheckFill", dark).Color;
+                var amberText = Theme.ThemeBrushes.Get("StatusCheckText", dark).Color;
+                var safeFill = Theme.ThemeBrushes.Get("StatusSafeFill", dark).Color;
+                var safeText = Theme.ThemeBrushes.Get("StatusSafeText", dark).Color;
+                bool safeHintOk = ModeHintStrip.Background is SolidColorBrush safeBg && safeBg.Color == amberFill
+                    && TxtModeHint.Foreground is SolidColorBrush safeFg && safeFg.Color == amberText
+                    && Contrast(safeFg.Color, safeBg.Color) >= 4.5
+                    && safeBg.Color != safeFill && safeFg.Color != safeText
+                    && TxtModeHint.Text == "仅对白名单安全缓存直接永久删除（确认后不可恢复），不进回收站"
+                    && MarkerCovers(ModeSafeBtn);
+                check(safeHintOk,
+                    $"{theme} Safe mode hint uses the restrained amber semantic pair, never green, with readable contrast"
+                    + (safeHintOk ? "" : $" [bg={(ModeHintStrip.Background as SolidColorBrush)?.Color};fg={(TxtModeHint.Foreground as SolidColorBrush)?.Color};amber={amberFill}/{amberText};marker={MarkerCovers(ModeSafeBtn)};text={TxtModeHint.Text}]"));
+                var overview = DetailHost.Children.OfType<OverviewView>().Single();
+                var safeButton = overview.FindName("BtnCleanSafe") as Controls.PurgeButton;
+                if (safeButton is not null)
+                {
+                    safeButton.TestSetState(false, false);
+                    var warningBg = Theme.ThemeBrushes.Get("ActionWarning", dark).Color;
+                    var warningFg = Theme.ThemeBrushes.Get("OnActionWarning", dark).Color;
+                    check(safeButton.Role == Controls.ButtonRole.Warning
+                        && safeButton.Background is SolidColorBrush actionBg && actionBg.Color == warningBg
+                        && safeButton.Foreground is SolidColorBrush actionFg && actionFg.Color == warningFg
+                        && Contrast(actionBg.Color, actionFg.Color) >= 4.5,
+                        $"{theme} Safe mode overview action uses the warning role instead of a green safe role");
+                    foreach (var (hover, pressed, token) in new[]
+                    {
+                        (true, false, "ActionWarningHover"), (true, true, "ActionWarningPressed")
+                    })
+                    {
+                        safeButton.TestSetState(hover, pressed);
+                        var expected = Theme.ThemeBrushes.Get(token, dark).Color;
+                        check(safeButton.Background is SolidColorBrush stateBg && stateBg.Color == expected
+                            && safeButton.Foreground is SolidColorBrush stateFg
+                            && Contrast(stateBg.Color, stateFg.Color) >= 4.5,
+                            $"{theme} Safe mode overview action keeps readable contrast in {token}");
+                    }
+                    safeButton.TestSetState(false, false);
+                }
+                check(store.TrySwitchMode(CleanupMode.Careful), "Fixture returns to Careful mode after visual checks");
+                await Task.Delay(650);
+            }
+
+            bool layoutPassed = true;
+            string layoutFailure = "";
+            foreach (int width in new[] { 1040, 860 })
+            {
+                AppWindow.Resize(new(width, 720));
+                await Task.Delay(280);
+                foreach (var language in new[] { "zh", "en", "fr" })
+                {
+                    Loc.SetLanguage(language);
+                    foreach (var mode in new[] { CleanupMode.Careful, CleanupMode.Safe })
+                    {
+                        if (store.Mode != mode && !store.TrySwitchMode(mode))
+                        {
+                            layoutPassed = false;
+                            layoutFailure = $"{width}/{language}/{mode}: switch";
+                            break;
+                        }
+                        await Task.Delay(140);
+                        var carefulRight = ModeCarefulBtn.TransformToVisual(ModeBar)
+                            .TransformPoint(new(ModeCarefulBtn.ActualWidth, 0)).X;
+                        var safeLeft = ModeSafeBtn.TransformToVisual(ModeBar).TransformPoint(new()).X;
+                        var safeRight = ModeSafeBtn.TransformToVisual(ModeBar)
+                            .TransformPoint(new(ModeSafeBtn.ActualWidth, 0)).X;
+                        var wellPos = ModeSwitchWell.TransformToVisual(ModeBar).TransformPoint(new());
+                        var hintPos = ModeHintStrip.TransformToVisual(ModeBar).TransformPoint(new());
+                        var hintRight = ModeHintStrip.TransformToVisual(ModeBar)
+                            .TransformPoint(new(ModeHintStrip.ActualWidth, 0)).X;
+                        var textRight = TxtModeHint.TransformToVisual(ModeHintStrip)
+                            .TransformPoint(new(TxtModeHint.ActualWidth, 0)).X;
+                        bool fits = ModeBar.Visibility == Visibility.Visible
+                            && ModeCarefulBtn.ActualWidth >= ModeCarefulBtn.DesiredSize.Width - 1
+                            && ModeSafeBtn.ActualWidth >= ModeSafeBtn.DesiredSize.Width - 1
+                            && carefulRight <= safeLeft + 1
+                            && safeRight <= ModeBar.ActualWidth - ModeBar.Padding.Right + 1
+                            && hintPos.Y >= wellPos.Y + ModeSwitchWell.ActualHeight - 1
+                            && hintRight <= ModeBar.ActualWidth - ModeBar.Padding.Right + 1
+                            && textRight <= ModeHintStrip.ActualWidth - ModeHintStrip.Padding.Right + 1
+                            && TxtModeHint.ActualWidth > 0 && TxtModeHint.ActualHeight > 0
+                            && ModeHintStrip.ActualHeight > 0;
+                        if (!fits)
+                        {
+                            layoutPassed = false;
+                            layoutFailure = $"{width}/{language}/{mode}";
+                            break;
+                        }
+                    }
+                    if (!layoutPassed) break;
+                }
+                if (!layoutPassed) break;
+            }
+            check(layoutPassed,
+                "Mode segments and wrapped hint fit at 1040px and 860px in zh/en/fr for both modes without clipping"
+                + (layoutPassed ? "" : $" ({layoutFailure})"));
+            Loc.SetLanguage("zh");
+
+            var palette = new Theme.ThemeBrushes.HighContrastPalette(
+                Window: Windows.UI.Color.FromArgb(255, 255, 255, 255),
+                WindowText: Windows.UI.Color.FromArgb(255, 0, 0, 0),
+                Highlight: Windows.UI.Color.FromArgb(255, 0, 0, 192),
+                HighlightText: Windows.UI.Color.FromArgb(255, 255, 255, 255),
+                GrayText: Windows.UI.Color.FromArgb(255, 96, 96, 96));
+            Theme.ThemeBrushes.TestHighContrastOverride = true;
+            Theme.ThemeBrushes.TestHighContrastPaletteOverride = palette;
+            Controls.LiquidMotion.TestNotifySettingsChanged();
+            if (store.Mode != CleanupMode.Safe && !store.TrySwitchMode(CleanupMode.Safe))
+                throw new InvalidOperationException("Fixture could not enter Safe mode for high-contrast checks.");
+            await Task.Delay(220);
+            ResourceDictionary? highContrastColors = null;
+            try
+            {
+                var colors = new ResourceDictionary { Source = new Uri("ms-appx:///Theme/Colors.xaml") };
+                if (colors.ThemeDictionaries.TryGetValue("HighContrast", out var hcRaw))
+                    highContrastColors = hcRaw as ResourceDictionary;
+            }
+            catch { }
+            bool highContrastTokens = highContrastColors is not null
+                && highContrastColors.ContainsKey("GlassWell") && highContrastColors.ContainsKey("GlassSegment")
+                && highContrastColors.ContainsKey("TextPrimary") && highContrastColors.ContainsKey("StatusCheckFill")
+                && highContrastColors.ContainsKey("StatusCheckText") && highContrastColors.ContainsKey("ActionWarning")
+                && highContrastColors.ContainsKey("OnActionWarning")
+                && highContrastColors["GlassWell"] is SolidColorBrush
+                && highContrastColors["GlassSegment"] is SolidColorBrush
+                && highContrastColors["TextPrimary"] is SolidColorBrush;
+            check(ModeCarefulBtn.Foreground is SolidColorBrush hcCareful && hcCareful.Color == palette.WindowText
+                && ModeSafeBtn.Foreground is SolidColorBrush hcSafe && hcSafe.Color == palette.WindowText
+                && ModeHintStrip.Background is SolidColorBrush hcHintBg && hcHintBg.Color == palette.Window
+                && TxtModeHint.Foreground is SolidColorBrush hcHintFg && hcHintFg.Color == palette.WindowText
+                && Contrast(palette.WindowText, palette.Window) >= 4.5
+                && Theme.ThemeBrushes.Get("TextPrimary").Color == palette.WindowText
+                && Theme.ThemeBrushes.Get("StatusCheckFill").Color == palette.Window
+                && Theme.ThemeBrushes.Get("StatusCheckText").Color == palette.WindowText
+                && highContrastTokens
+                && ModeCarefulBtn.Opacity == 1 && ModeSafeBtn.Opacity == 1,
+                "High-contrast mode bar follows paired system colors for segments and hint with readable contrast");
+        }
+        finally
+        {
+            Theme.ThemeBrushes.TestHighContrastOverride = null;
+            Theme.ThemeBrushes.TestHighContrastPaletteOverride = null;
+            Controls.LiquidMotion.TestNotifySettingsChanged();
+            if (store.Mode != originalMode && store.CanSwitchMode) store.TrySwitchMode(originalMode);
+            store.SelectedTab = originalTab;
+            AppWindow.Resize(originalSize);
+            Theme.ThemeBrushes.ApplyAppearance(originalAppearance, this);
+            Loc.SetLanguage(originalLanguage);
+            await Task.Delay(220);
+        }
     }
 
     private bool NavMarkerCovers(Button button)
@@ -577,6 +821,23 @@ public sealed partial class MainWindow
         return null;
     }
 
+    private static T? FindNamedProbeDescendant<T>(DependencyObject? parent, string name) where T : FrameworkElement
+    {
+        if (parent is null) return null;
+        if (parent is T match && match.Name == name) return match;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            if (FindNamedProbeDescendant<T>(VisualTreeHelper.GetChild(parent, i), name) is { } found) return found;
+        return null;
+    }
+
+    private static IEnumerable<T> ProbeDescendants<T>(DependencyObject? parent) where T : DependencyObject
+    {
+        if (parent is null) yield break;
+        if (parent is T match) yield return match;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            foreach (var child in ProbeDescendants<T>(VisualTreeHelper.GetChild(parent, i))) yield return child;
+    }
+
     private async Task VerifyNavigationChromeAsync(PurgeStore store, Grid sidebar, Action<bool, string> check)
     {
         var originalTab = store.SelectedTab;
@@ -865,6 +1126,8 @@ public sealed partial class MainWindow
             await VerifyResultLayoutAsync(store, Check);
             await VerifyHistoryFailureDetailsAsync(store, Check);
             await VerifyModeSwitchAsync(store, Check);
+            await VerifySafeModeUiAsync(store, Check);
+            await VerifyResultCtaAsync(store, Check);
             await VerifyRecycleOnlyEntryPointsAsync(store, Check);
             await VerifyUninstallVolumeAccountingAsync(store, Check);
             await VerifyPostCleanReentrancyAsync(store, Check);
@@ -3250,6 +3513,637 @@ public sealed partial class MainWindow
             store.LastCleanOutcome = priorOutcome;
             store.RefreshAllFilteredViews();
             store.RefreshAutomaticCleanupEstimate();
+        }
+    }
+
+    private async Task VerifySafeModeUiAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var originalCaches = store.CacheItems.ToArray();
+        var originalDev = store.DevItems.ToArray();
+        var originalPhases = new[] { store.CachePhase, store.DevPhase, store.LargePhase, store.OneDrivePhase,
+            store.UninstallPhase, store.OptimizationPhase, store.EverythingElsePhase };
+        var originalFilter = store.CurrentFilter;
+        var originalDevFilter = store.DevFilter;
+        var originalTab = store.SelectedTab;
+        var originalLanguage = Loc.CurrentLanguage;
+        var originalAppearance = store.Settings.Appearance;
+        var originalMode = store.Mode;
+        var originalSize = AppWindow.Size;
+        var originalEdge = AutomaticCleanupPolicy.TestEdgeActivity;
+        var originalTestEntries = CacheCatalog.TestEntries;
+        var originalOutcome = store.LastCleanOutcome;
+        var originalShowCelebration = store.ShowCelebration;
+        var originalHistory = store.History.Entries.ToList();
+        var originalLocalAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        var originalTestShow = DeletionConfirmDialog.TestShow;
+        string? sandboxRoot = null;
+        CleanProgress? observedRun = null;
+        var snapshots = new List<CleanProgressSnapshot>();
+        PropertyChangedEventHandler cleanObserver = (_, e) =>
+        {
+            if (e.PropertyName == nameof(PurgeStore.ActiveClean) && store.ActiveClean is { } run && !ReferenceEquals(run, observedRun))
+            {
+                observedRun = run;
+                run.Observer = state => snapshots.Add(state);
+            }
+        };
+        try
+        {
+            Loc.SetLanguage("zh");
+            Theme.ThemeBrushes.ApplyAppearance("light", this);
+            store.SelectedTab = AppTab.Overview;
+            if (store.Mode != CleanupMode.Careful && !store.TrySwitchMode(CleanupMode.Careful))
+                throw new InvalidOperationException("Fixture could not start in Careful mode.");
+            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase
+                = store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.NotScanned;
+            await Task.Delay(220);
+
+            // A. Mode bar switching, cleanup/scan lock and status wording.
+            var revisionBefore = store.ModeRevision;
+            check(ModeBar.Visibility == Visibility.Visible
+                && Equals(ModeCarefulBtn.Content, "谨慎模式（默认）")
+                && Equals(ModeSafeBtn.Content, "安全模式（本次会话）")
+                && TxtModeHint.Text == "移入回收站（可尝试恢复），绝不静默永久删除"
+                && ModeCarefulBtn.IsEnabled && ModeSafeBtn.IsEnabled,
+                "Mode bar starts in Careful mode with the default wording and enabled segments");
+            store.IsCleaning = true;
+            await Task.Delay(140);
+            check(!ModeCarefulBtn.IsEnabled && !ModeSafeBtn.IsEnabled && !store.CanSwitchMode
+                && !store.TrySwitchMode(CleanupMode.Safe) && store.Mode == CleanupMode.Careful,
+                "Mode switch is disabled and refused while cleaning or waiting for apps");
+            store.IsCleaning = false;
+            await Task.Delay(140);
+            store.CachePhase = ScanPhase.Scanning;
+            await Task.Delay(140);
+            check(!ModeCarefulBtn.IsEnabled && !ModeSafeBtn.IsEnabled && store.IsScanning
+                && !store.TrySwitchMode(CleanupMode.Safe) && store.Mode == CleanupMode.Careful,
+                "Mode switch is disabled and refused while a scan is running");
+            store.CachePhase = ScanPhase.NotScanned;
+            await Task.Delay(140);
+            var safePeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(ModeSafeBtn);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)safePeer.GetPattern(
+                Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+            await Task.Delay(260);
+            check(store.Mode == CleanupMode.Safe && store.ModeRevision == revisionBefore + 1
+                && TxtModeHint.Text == "仅对白名单安全缓存直接永久删除（确认后不可恢复），不进回收站"
+                && ModeHintStrip.Background is SolidColorBrush safeHintBg
+                && TxtModeHint.Foreground is SolidColorBrush safeHintFg
+                && safeHintBg.Color == PurgeWin.Theme.ThemeBrushes.Get("StatusCheckFill", false).Color
+                && safeHintFg.Color == PurgeWin.Theme.ThemeBrushes.Get("StatusCheckText", false).Color
+                && Contrast(safeHintFg.Color, safeHintBg.Color) >= 4.5,
+                "Mode bar enters Safe mode through TrySwitchMode and shows the amber non-green status hint");
+
+            // B. Safe-mode App Caches / Dev Tools allowlist gating.
+            var catalogPath = Path.Combine(AppContext.BaseDirectory, "Resources", "windows-cache-catalog.json");
+            var realCatalog = PermanentPolicy.ParseCatalog(File.ReadAllText(catalogPath));
+            CatalogEntry Real(string key) => realCatalog.Single(entry => entry.Key == key);
+            string local = Environment.GetEnvironmentVariable("LOCALAPPDATA")!;
+            string chromePath = Path.Combine(local, "Google", "Chrome", "User Data", "Probe", "Cache");
+            string edgePath = Path.Combine(local, "Microsoft", "Edge", "User Data", "Probe", "Cache");
+            string tempPath = Path.Combine(Path.GetTempPath(), "purge-safe-probe-temp");
+            string npmPath = Path.Combine(local, "npm-cache");
+            var chrome = new CacheItem
+            {
+                Entry = Real("chrome"), Paths = [chromePath], Bytes = 1_200_000_000, LastModified = DateTime.Now,
+                CleanupTargets = [new(chromePath, 1_200_000_000)]
+            };
+            var edge = new CacheItem
+            {
+                Entry = Real("edge"), Paths = [edgePath], Bytes = 800_000_000, LastModified = DateTime.Now,
+                CleanupTargets = [new(edgePath, 800_000_000)]
+            };
+            var temp = new CacheItem
+            {
+                Entry = Real("user-temp"), Paths = [tempPath], Bytes = 900_000_000, LastModified = DateTime.Now,
+                CleanupTargets = [new(tempPath, 900_000_000)]
+            };
+            var shader = new CacheItem
+            {
+                Entry = Real("directx-shader-cache"), Paths = [Path.Combine(local, "D3DSCache")],
+                Bytes = 700_000_000, LastModified = DateTime.Now
+            };
+            var spotify = new CacheItem
+            {
+                Entry = Real("spotify"), Paths = [Path.Combine(local, "Spotify", "Storage")],
+                Bytes = 500_000_000, LastModified = DateTime.Now
+            };
+            var npm = new DevItem
+            {
+                Id = "dev-npm", Title = "npm Cache", Subtitle = "", Explanation = "fixture",
+                Paths = [npmPath], Bytes = 400_000_000, LastModified = DateTime.Now,
+                Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache,
+                CleanupTargets = [new(npmPath, 400_000_000)]
+            };
+            var pnpm = new DevItem
+            {
+                Id = "dev-pnpm", Title = "pnpm Store", Subtitle = "", Explanation = "fixture",
+                Paths = [Path.Combine(local, "pnpm", "store")], Bytes = 300_000_000, LastModified = DateTime.Now,
+                Level = SafetyLevel.Medium, Section = DevSectionKind.GlobalCache
+            };
+            var project = new DevItem
+            {
+                Id = "node_modules", Title = "Node.js", Subtitle = "", Explanation = "fixture",
+                Paths = [Path.Combine(local, "project", "node_modules")], Bytes = 600_000_000,
+                LastModified = DateTime.Now, Level = SafetyLevel.Safe, Section = DevSectionKind.ProjectArtifact
+            };
+            var avd = new DevItem
+            {
+                Id = "avd-probe", Title = "Android AVD", Subtitle = "", Explanation = "fixture",
+                Paths = [Path.Combine(local, "Android", "avd")], Bytes = 200_000_000, LastModified = DateTime.Now,
+                Level = SafetyLevel.Safe, Section = DevSectionKind.AndroidAvd
+            };
+            store.CacheItems.Clear();
+            foreach (var item in new[] { chrome, edge, temp, shader, spotify }) store.CacheItems.Add(item);
+            store.DevItems.Clear();
+            foreach (var item in new[] { npm, pnpm, project, avd }) store.DevItems.Add(item);
+            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase
+                = store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.Done;
+            AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Running;
+            store.RefreshAllFilteredViews();
+            store.RefreshAutomaticCleanupEstimate();
+            await Task.Delay(240);
+            string expectedSafeSize = ByteFormatter.Format(1_600_000_000);
+            var overview = DetailHost.Children.OfType<OverviewView>().Single();
+            var safeEstimate = (TextBlock)overview.FindName("TxtEstimate");
+            var safeButton = (Controls.PurgeButton)overview.FindName("BtnCleanSafe");
+            check(store.SafeBytes == 1_600_000_000 && store.SafeCount == 2
+                && safeEstimate.Text == expectedSafeSize
+                && Equals(safeButton.Content, $"永久删除可放心项（{expectedSafeSize}）")
+                && safeButton.Role == Controls.ButtonRole.Warning && safeButton.IsEnabled,
+                "Safe mode overview estimate counts only allowlisted safe caches and labels the warning action"
+                + $" [bytes={store.SafeBytes};count={store.SafeCount};text={safeEstimate.Text};button={safeButton.Content};enabled={safeButton.IsEnabled}]");
+            Loc.SetLanguage("en");
+            await Task.Delay(180);
+            string expectedEnSize = ByteFormatter.Format(1_600_000_000);
+            check(Equals(safeButton.Content, $"Permanently delete ({expectedEnSize})")
+                && ((TextBlock)overview.FindName("TxtEstimateLabel")).Text == "Safe items to permanently delete",
+                "Safe mode overview action is localized in English");
+            Loc.SetLanguage("fr");
+            await Task.Delay(180);
+            string expectedFrSize = ByteFormatter.Format(1_600_000_000);
+            check(Equals(safeButton.Content, $"Supprimer définitivement ({expectedFrSize})")
+                && ((TextBlock)overview.FindName("TxtEstimateLabel")).Text == "Éléments sûrs à supprimer définitivement",
+                "Safe mode overview action is localized in French");
+            Loc.SetLanguage("zh");
+            await Task.Delay(180);
+
+            store.SelectedTab = AppTab.AppCaches;
+            await Task.Delay(260);
+            var cacheView = DetailHost.Children.OfType<AppCachesView>().Single();
+            var tabSafe = (Button)cacheView.FindName("TabSafeBtn");
+            var tabCheck = (Button)cacheView.FindName("TabCheckBtn");
+            var tabManual = (Button)cacheView.FindName("TabManualBtn");
+            var cacheHint = (TextBlock)cacheView.FindName("TxtHintSafe");
+            var cacheList = (ListView)cacheView.FindName("ItemsList");
+            check(!tabCheck.IsEnabled && tabSafe.IsEnabled && tabManual.IsEnabled
+                && store.CurrentFilter == SafetyFilter.Safe
+                && cacheHint.Text.Contains("切换至谨慎模式") && cacheHint.Text.Contains("白名单")
+                && AutomationProperties.GetName(cacheHint) == cacheHint.Text,
+                "Safe mode disables the Check first tab and explains switching to Careful mode");
+            store.SetFilter(SafetyFilter.CheckFirst);
+            await Task.Delay(100);
+            check(store.CurrentFilter == SafetyFilter.Safe,
+                "Safe mode refuses to open the Check first filter programmatically");
+            async Task<FrameworkElement?> RowAsync(ListView list, object item)
+            {
+                for (int i = 0; i < 20; i++)
+                {
+                    list.UpdateLayout();
+                    if (list.ContainerFromItem(item) is ListViewItem { ContentTemplateRoot: FrameworkElement root })
+                        return root;
+                    list.ScrollIntoView(item);
+                    await Task.Delay(50);
+                }
+                return null;
+            }
+            cacheList.UpdateLayout();
+            await Task.Delay(120);
+            var chromeRoot = await RowAsync(cacheList, chrome);
+            var tempRoot = await RowAsync(cacheList, temp);
+            var edgeRoot = await RowAsync(cacheList, edge);
+            var chromeCheck = FindProbeDescendant<CheckBox>(chromeRoot);
+            var tempCheck = FindProbeDescendant<CheckBox>(tempRoot);
+            var edgeCheck = FindProbeDescendant<CheckBox>(edgeRoot);
+            var tempHint = FindNamedProbeDescendant<TextBlock>(tempRoot, "TxtPermanentHint");
+            var edgeHint = FindNamedProbeDescendant<TextBlock>(edgeRoot, "TxtPermanentHint");
+            check(chromeCheck is { IsEnabled: true } && tempCheck is { IsEnabled: false } && edgeCheck is { IsEnabled: false },
+                "Safe mode disables checkboxes for non-allowlisted caches and running Edge"
+                + $" [chrome={chromeCheck?.IsEnabled};temp={tempCheck?.IsEnabled};edge={edgeCheck?.IsEnabled}]");
+            check(tempHint is { Visibility: Visibility.Visible } && tempHint.Text == "仅支持在谨慎模式下移入回收站"
+                && edgeHint is { Visibility: Visibility.Visible } && edgeHint.Text == "关闭 Edge 后可永久清理"
+                && tempHint.Foreground is SolidColorBrush hintFg && edgeHint.Foreground is SolidColorBrush edgeHintFg
+                && hintFg.Color == PurgeWin.Theme.ThemeBrushes.Get("StatusCheckText").Color
+                && edgeHintFg.Color == hintFg.Color,
+                "Safe mode rows show amber plain-language whitelist and Edge hints");
+            store.SelectAll(true);
+            await Task.Delay(100);
+            check(chrome.IsSelected && !temp.IsSelected && !edge.IsSelected && !spotify.IsSelected
+                && store.SelectedCount == 1,
+                "Select all in Safe mode only selects whitelisted eligible caches");
+
+            store.SelectedTab = AppTab.DevTools;
+            store.DevFilter = DevSectionFilter.GlobalCache;
+            store.ApplyDevFilter();
+            await Task.Delay(260);
+            var devView = DetailHost.Children.OfType<DevToolsView>().Single();
+            var devList = (ListView)devView.FindName("DevListView");
+            var devHint = (TextBlock)devView.FindName("TabHintText");
+            devList.UpdateLayout();
+            await Task.Delay(160);
+            var npmRoot = await RowAsync(devList, npm);
+            var pnpmRoot = await RowAsync(devList, pnpm);
+            var npmCheck = FindProbeDescendant<CheckBox>(npmRoot);
+            var pnpmCheck = FindProbeDescendant<CheckBox>(pnpmRoot);
+            var pnpmHint = FindNamedProbeDescendant<TextBlock>(pnpmRoot, "TxtPermanentHint");
+            check(npmCheck is { IsEnabled: true } && pnpmCheck is { IsEnabled: false }
+                && pnpmHint is { Visibility: Visibility.Visible } && pnpmHint.Text == "仅支持在谨慎模式下移入回收站"
+                && devHint.Text.Contains("安全模式") && devHint.Text.Contains("谨慎模式")
+                && npm.PermanentRestriction == PermanentSkipReason.None
+                && pnpm.PermanentRestriction == PermanentSkipReason.OnlyCarefulMode,
+                "Dev Tools Safe mode enables only allowlisted global caches and explains the pnpm restriction");
+            store.SelectAllDev(true);
+            await Task.Delay(120);
+            check(npm.IsSelected && !pnpm.IsSelected && store.SelectedDevCount == 1,
+                "Dev Tools select all in Safe mode only selects allowlisted global caches");
+            store.DevFilter = DevSectionFilter.ProjectArtifact;
+            store.ApplyDevFilter();
+            await Task.Delay(180);
+            devList.UpdateLayout();
+            await Task.Delay(80);
+            var projectRoot = await RowAsync(devList, project);
+            var projectCheck = FindProbeDescendant<CheckBox>(projectRoot);
+            var projectHint = FindNamedProbeDescendant<TextBlock>(projectRoot, "TxtPermanentHint");
+            store.SelectAllDev(true);
+            await Task.Delay(100);
+            check(projectCheck is { IsEnabled: false }
+                && projectHint is { Visibility: Visibility.Visible } && projectHint.Text == "仅支持在谨慎模式下移入回收站"
+                && !project.IsSelected && store.SelectedDevCount == 0,
+                "Dev Tools project artifacts stay disabled, excluded from select-all and explained in Safe mode");
+            store.DevFilter = DevSectionFilter.OnDemand;
+            store.ApplyDevFilter();
+            await Task.Delay(180);
+            devList.UpdateLayout();
+            await Task.Delay(80);
+            var avdRoot = await RowAsync(devList, avd);
+            var avdCheck = FindProbeDescendant<CheckBox>(avdRoot);
+            var avdHint = FindNamedProbeDescendant<TextBlock>(avdRoot, "TxtPermanentHint");
+            check(avdCheck is { IsEnabled: false }
+                && avdHint is { Visibility: Visibility.Visible } && avdHint.Text == "仅支持在谨慎模式下移入回收站"
+                && avd.PermanentRestriction == PermanentSkipReason.OnlyCarefulMode,
+                "Dev Tools AVD and on-demand items stay disabled and explained in Safe mode");
+            check(store.TrySwitchMode(CleanupMode.Careful),
+                "Fixture returns to Careful mode before the dialog checks");
+            await Task.Delay(180);
+            check(chrome.PermanentRestriction == PermanentSkipReason.None
+                && temp.PermanentRestriction == PermanentSkipReason.None
+                && pnpm.PermanentRestriction == PermanentSkipReason.None,
+                "Returning to Careful mode clears every Safe-mode row restriction");
+
+            // C. Irreversible confirmation: default cancel, mode-switch invalidation and real execution.
+            sandboxRoot = Path.Combine(Path.GetTempPath(), "PurgeSafeProbe-" + Guid.NewGuid().ToString("N"));
+            string sandboxLocal = Path.Combine(sandboxRoot, "Local");
+            string sandboxChrome = Path.Combine(sandboxLocal, "Google", "Chrome", "User Data", "Default", "Cache");
+            Directory.CreateDirectory(sandboxChrome);
+            string sandboxFile = Path.Combine(sandboxChrome, "cache.bin");
+            File.WriteAllBytes(sandboxFile, new byte[2048]);
+            Environment.SetEnvironmentVariable("LOCALAPPDATA", sandboxLocal);
+            store.CacheItems.Clear();
+            store.DevItems.Clear();
+            var sandboxChromeItem = new CacheItem
+            {
+                Entry = Real("chrome"), Paths = [sandboxChrome], Bytes = 2048, LastModified = DateTime.Now,
+                CleanupTargets = [new(sandboxChrome, 2048)]
+            };
+            var sandboxTempItem = new CacheItem
+            {
+                Entry = Real("user-temp"), Paths = [Path.Combine(sandboxRoot, "Temp")], Bytes = 123,
+                LastModified = DateTime.Now
+            };
+            store.CacheItems.Add(sandboxChromeItem);
+            store.CacheItems.Add(sandboxTempItem);
+            store.CachePhase = store.DevPhase = ScanPhase.Done;
+            store.RefreshAllFilteredViews();
+            store.RefreshAutomaticCleanupEstimate();
+            AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Idle;
+            store.TrySwitchMode(CleanupMode.Safe);
+            await Task.Delay(200);
+            var outcomeBeforeDialog = store.LastCleanOutcome;
+            var session = await store.PrepareSafePermanentAsync(
+                [sandboxChromeItem, sandboxTempItem], [], CleanupOrigin.InteractiveAppCaches);
+            check(session is { Plan.Targets.Count: 1 }
+                && session.Plan.Denied.Any(item => item.Title == sandboxTempItem.Title
+                    && item.Reason == PermanentSkipReason.OnlyCarefulMode),
+                "Safe-mode preparation includes only Chrome and records the skipped temporary-files item");
+            bool defaultCancelled = false, dialogDefaultsClose = false, dialogAmber = false, dialogLists = false;
+            if (session is not null)
+            {
+                DeletionConfirmDialog.TestShow = async dialog =>
+                {
+                    var showing = dialog.ShowAsync().AsTask();
+                    await Task.Delay(240);
+                    var warning = FindNamedProbeDescendant<Border>(dialog.Content as DependencyObject, "PermanentWarningStrip");
+                    var warningStack = warning?.Child as StackPanel;
+                    var warningTexts = warningStack?.Children.OfType<TextBlock>().ToList() ?? [];
+                    var warningBg = warning?.Background as SolidColorBrush;
+                    var warningFg = warningTexts.FirstOrDefault()?.Foreground as SolidColorBrush;
+                    dialogDefaultsClose = dialog.DefaultButton == ContentDialogButton.Close
+                        && Equals(dialog.CloseButtonText, "取消")
+                        && Equals(dialog.PrimaryButtonText, "永久删除")
+                        && (dialog.Title?.ToString()?.Contains("永久删除") ?? false);
+                    dialogAmber = warning is not null && warningBg is not null && warningFg is not null
+                        && Contrast(warningBg.Color, warningFg.Color) >= 4.5
+                        && warningBg.Color != PurgeWin.Theme.ThemeBrushes.Get("StatusSafeFill", false).Color
+                        && warningBg.Color != PurgeWin.Theme.ThemeBrushes.Get("StatusSafeFill", true).Color
+                        && warningFg.Color != PurgeWin.Theme.ThemeBrushes.Get("StatusSafeText", false).Color
+                        && warningFg.Color != PurgeWin.Theme.ThemeBrushes.Get("StatusSafeText", true).Color
+                        && warningTexts.Any(text => text.Text.Contains("直接永久删除")
+                            && text.Text.Contains("不会进入 Windows 回收站")
+                            && text.Text.Contains("确认后无法恢复"));
+                    var allText = string.Join("\n", ProbeDescendants<TextBlock>(dialog.Content as DependencyObject)
+                        .Select(text => text.Text));
+                    dialogLists = allText.Contains("Google Chrome")
+                        && allText.Contains(sandboxChromeItem.Title)
+                        && allText.Contains("将被永久删除的白名单项目")
+                        && allText.Contains(sandboxTempItem.Title)
+                        && allText.Contains("仅支持在谨慎模式下移入回收站");
+                    dialog.Hide();
+                    return await showing;
+                };
+                bool accepted = await DeletionConfirmDialog.ConfirmPermanentAsync(
+                    RootGrid.XamlRoot, session.Plan, () => true);
+                defaultCancelled = !accepted && File.Exists(sandboxFile)
+                    && ReferenceEquals(store.LastCleanOutcome, outcomeBeforeDialog);
+            }
+            check(defaultCancelled && dialogDefaultsClose && dialogAmber && dialogLists,
+                "Safe-mode confirmation defaults to Close, warns in amber never green, lists allowlisted and skipped items"
+                + $" [cancelled={defaultCancelled};close={dialogDefaultsClose};amber={dialogAmber};lists={dialogLists}]");
+
+            bool modeSwitchClosedDialog = false;
+            if (session is not null && store.Mode == CleanupMode.Safe)
+            {
+                DeletionConfirmDialog.TestShow = async dialog =>
+                {
+                    var showing = dialog.ShowAsync().AsTask();
+                    await Task.Delay(200);
+                    bool switched = store.TrySwitchMode(CleanupMode.Careful);
+                    var result = await showing.WaitAsync(TimeSpan.FromSeconds(4));
+                    modeSwitchClosedDialog = switched && result == ContentDialogResult.None;
+                    return result;
+                };
+                bool acceptedAfterSwitch = await DeletionConfirmDialog.ConfirmPermanentAsync(
+                    RootGrid.XamlRoot, session.Plan, () => true);
+                await Task.Delay(140);
+                check(!acceptedAfterSwitch && modeSwitchClosedDialog
+                    && store.Mode == CleanupMode.Careful && File.Exists(sandboxFile),
+                    "Switching mode during the Safe-mode confirmation closes the dialog and discards the unconsumed plan"
+                    + $" [accepted={acceptedAfterSwitch};closed={modeSwitchClosedDialog};mode={store.Mode};exists={File.Exists(sandboxFile)}]");
+            }
+            else check(false, "Switching mode during the Safe-mode confirmation closes the dialog and discards the unconsumed plan");
+
+            check(store.TrySwitchMode(CleanupMode.Safe), "Fixture re-enters Safe mode for the real confirmation");
+            await Task.Delay(140);
+            CacheCatalog.TestEntries = [];
+            store.PropertyChanged += cleanObserver;
+            using (var guard = new ConfirmationGuard(store, () => !store.IsScanning && !store.IsCleaning && store.HasActiveDrives))
+            {
+                guard.Watch(store.CacheItems, selections: true);
+                var verifySession = await store.PrepareSafePermanentAsync(
+                    [sandboxChromeItem], [], CleanupOrigin.InteractiveAppCaches);
+                bool clickedPrimary = false;
+                DeletionConfirmDialog.TestShow = async dialog =>
+                {
+                    var showing = dialog.ShowAsync().AsTask();
+                    await Task.Delay(220);
+                    var (invoked, _) = await InvokeDialogButtonAsync(dialog, "永久删除");
+                    clickedPrimary = invoked;
+                    return await showing;
+                };
+                bool confirmed = verifySession is not null
+                    && await DeletionConfirmDialog.ConfirmPermanentAsync(RootGrid.XamlRoot, verifySession.Plan, guard.IsValid)
+                    && guard.IsValid();
+                CleanOutcome? outcome = null;
+                if (confirmed && verifySession is not null)
+                    outcome = await store.ExecuteSafePermanentAsync(verifySession);
+                store.PropertyChanged -= cleanObserver;
+                check(clickedPrimary && confirmed
+                    && outcome is { Action: CleanAction.PermanentDelete, DeletedCount: 1, DeletedLogicalBytes: 2048,
+                        MovedCount: 0, Cancelled: false, MayBePartial: false }
+                    && outcome.Volumes is { Count: > 0 } && !File.Exists(sandboxFile),
+                    "Confirmed Safe mode deletion executes through the single-use permanent plan and reports deleted bytes and volumes"
+                    + $" [clicked={clickedPrimary};confirmed={confirmed};outcome={(outcome is null ? "null" : $"{outcome.Action}/{outcome.DeletedCount}/{outcome.DeletedLogicalBytes}/{outcome.Volumes?.Count}")};exists={File.Exists(sandboxFile)}]");
+                check(snapshots.Any(state => state.Stage == CleanStage.Deleting && state.Total == 1 && state.Processed == 1),
+                    "Safe mode permanent deletion reports the Deleting stage with leaf progress");
+                await Task.Delay(220);
+                var recoveryPanel = CelebrationControl.FindName("RecoveryPanel") as StackPanel;
+                var emptyButton = CelebrationControl.FindName("BtnEmptyRecycleBin") as Button;
+                var disposition = (TextBlock)CelebrationControl.FindName("TxtDisposition");
+                var volumeSpace = (TextBlock)CelebrationControl.FindName("TxtVolumeSpace");
+                check(store.ShowCelebration
+                    && recoveryPanel is { Visibility: Visibility.Collapsed }
+                    && emptyButton is { Visibility: Visibility.Collapsed }
+                    && disposition.Text.Contains("已永久删除 1 项") && disposition.Text.Contains("逻辑大小 2 KB")
+                    && volumeSpace.Text.Contains("目标盘可用空间实测变化"),
+                    "Safe mode permanent result shows deleted count/logical size and measured volume change without the Recycle Bin CTA");
+            }
+        }
+        catch (Exception ex) { check(false, "Safe mode UI probe threw: " + ex); }
+        finally
+        {
+            store.PropertyChanged -= cleanObserver;
+            DeletionConfirmDialog.TestShow = originalTestShow;
+            if (sandboxRoot is not null)
+            {
+                Environment.SetEnvironmentVariable("LOCALAPPDATA", originalLocalAppData);
+                try { if (Directory.Exists(sandboxRoot)) Directory.Delete(sandboxRoot, recursive: true); } catch { }
+            }
+            AutomaticCleanupPolicy.TestEdgeActivity = originalEdge;
+            CacheCatalog.TestEntries = originalTestEntries;
+            store.History.Entries.Clear();
+            store.History.Entries.AddRange(originalHistory);
+            AppData.Save("history.json", store.History);
+            store.LastCleanOutcome = originalOutcome;
+            store.ShowCelebration = originalShowCelebration;
+            if (store.IsCleaning) { store.IsCleaning = false; store.CleaningLabel = ""; }
+            if (store.ActiveClean is not null) store.ActiveClean = null;
+            if (store.Mode != originalMode)
+            {
+                try { store.TrySwitchMode(originalMode); } catch { }
+            }
+            store.CacheItems.Clear();
+            foreach (var item in originalCaches) store.CacheItems.Add(item);
+            store.DevItems.Clear();
+            foreach (var item in originalDev) store.DevItems.Add(item);
+            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase
+                = store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.NotScanned;
+            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
+            store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
+            store.EverythingElsePhase = originalPhases[6];
+            store.DevFilter = originalDevFilter;
+            store.SetFilter(originalFilter == SafetyFilter.CheckFirst ? SafetyFilter.Safe : originalFilter);
+            store.SelectedTab = originalTab;
+            AppWindow.Resize(originalSize);
+            Theme.ThemeBrushes.ApplyAppearance(originalAppearance, this);
+            Loc.SetLanguage(originalLanguage);
+            store.RefreshAllFilteredViews();
+            store.RefreshAutomaticCleanupEstimate();
+            await Task.Delay(200);
+        }
+    }
+
+    private async Task VerifyResultCtaAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var originalOutcome = store.LastCleanOutcome;
+        var originalShow = store.ShowCelebration;
+        var originalMode = store.Mode;
+        var originalLanguage = Loc.CurrentLanguage;
+        var originalHistory = store.History.Entries.ToList();
+        var priorEmpty = RecycleBin.TestEmptyAsync;
+        var priorProbe = RecycleBin.TestVolumeProbe;
+        var originalSize = AppWindow.Size;
+        var originalAppearance = store.Settings.Appearance;
+        ContentDialog? FindDialog(Func<ContentDialog, bool>? predicate = null) =>
+            VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)
+                .Select(popup => FindProbeDescendant<ContentDialog>(popup.Child))
+                .FirstOrDefault(dialog => dialog is not null && (predicate is null || predicate(dialog)));
+        async Task<ContentDialog?> WaitDialog(Func<ContentDialog, bool>? predicate = null)
+        {
+            for (int i = 0; i < 80; i++)
+            {
+                var found = FindDialog(predicate);
+                if (found is not null) return found;
+                await Task.Delay(50);
+            }
+            return null;
+        }
+        try
+        {
+            Loc.SetLanguage("zh");
+            if (store.Mode != CleanupMode.Careful && !store.TrySwitchMode(CleanupMode.Careful))
+                throw new InvalidOperationException("Fixture could not enter Careful mode for the CTA probe.");
+            AppWindow.Resize(new(1040, 720));
+            await Task.Delay(220);
+            var volumeA = new VolumeSpaceDelta(@"C:\", @"\\?\Volume{cta-a}\", 101, 1000, 1200);
+            var volumeY = new VolumeSpaceDelta(@"Y:\", @"\\?\Volume{cta-y}\", 202, 5000, 5200);
+            var unlocated = new VolumeSpaceDelta("Opera", "", 0, null, null);
+            var outcome = new CleanOutcome(200, 2, ["a", "b"], [], Action: CleanAction.RecycleBin,
+                MovedEstimatedBytes: 200, Volumes: [volumeA, volumeY, unlocated]);
+            var historyBefore = new HistoryEntry
+            {
+                Date = DateTime.Now, Trigger = "manual", ItemCount = 2, Action = CleanAction.RecycleBin,
+                MovedEstimatedBytes = 200, Volumes = [volumeA, volumeY]
+            };
+            store.History.Entries.Clear();
+            store.History.Entries.Add(historyBefore);
+            store.LastCleanOutcome = outcome;
+            store.ShowCelebration = true;
+            await Task.Delay(260);
+            var recoveryPanel = CelebrationControl.FindName("RecoveryPanel") as StackPanel;
+            var recoveryHint = CelebrationControl.FindName("TxtRecoveryHint") as TextBlock;
+            var emptyButton = CelebrationControl.FindName("BtnEmptyRecycleBin") as Button;
+            check(recoveryPanel is { Visibility: Visibility.Visible }
+                && recoveryHint is { Visibility: Visibility.Visible }
+                && recoveryHint.Text == "可尝试在 Windows 回收站恢复，清空或系统移除后可能无法恢复"
+                && emptyButton is { Visibility: Visibility.Visible }
+                && Equals(emptyButton.Content, "清空回收站释放空间")
+                && AutomationProperties.GetName(emptyButton) == "清空回收站释放空间",
+                "Careful result shows the honest recovery hint and the result-scoped Recycle Bin CTA");
+            store.ShowCelebration = false;
+            await Task.Delay(80);
+            store.LastCleanOutcome = new CleanOutcome(0, 0, [], [], Action: CleanAction.PermanentDelete,
+                DeletedCount: 1, DeletedLogicalBytes: 2048, Volumes: [volumeA]);
+            store.ShowCelebration = true;
+            await Task.Delay(180);
+            check(recoveryPanel is { Visibility: Visibility.Collapsed }
+                && emptyButton is { Visibility: Visibility.Collapsed },
+                "Permanent deletion result hides the recovery hint and the Recycle Bin CTA");
+            store.ShowCelebration = false;
+            await Task.Delay(80);
+            store.LastCleanOutcome = outcome;
+            store.ShowCelebration = true;
+            await Task.Delay(180);
+
+            bool swapProbe = false;
+            RecycleBin.TestVolumeProbe = root => swapProbe
+                ? new VolumeSpaceProbe(@"\\?\Volume{swapped}\", 999, 9000)
+                : root.StartsWith(@"C:", StringComparison.OrdinalIgnoreCase)
+                    ? new VolumeSpaceProbe(@"\\?\Volume{cta-a}\", 101, 1000)
+                    : new VolumeSpaceProbe(@"\\?\Volume{cta-y}\", 202, 5000);
+            int emptyCalls = 0;
+            var capturedRoots = new List<string>();
+            RecycleBin.TestEmptyAsync = roots =>
+            {
+                emptyCalls++;
+                capturedRoots.AddRange(roots);
+                return Task.FromResult(new TrashActionResult(roots.Count, []));
+            };
+
+            var buttonPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(emptyButton!);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)buttonPeer.GetPattern(
+                Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+            var confirmation = await WaitDialog(dialog => Equals(dialog.CloseButtonText, "取消"));
+            bool confirmationDefaultsCancel = confirmation is { DefaultButton: ContentDialogButton.Close }
+                && Equals(confirmation.Title, "清空回收站释放空间？")
+                && confirmation.Content is TextBlock { Text: var detail }
+                && detail.Contains(@"C:\") && detail.Contains(@"Y:\");
+            swapProbe = true;
+            var (swappedInvoked, _) = confirmation is not null
+                ? await InvokeDialogButtonAsync(confirmation, "永久清空") : (false, "no confirmation");
+            var resultDialog = await WaitDialog(dialog => Equals(dialog.CloseButtonText, "OK"));
+            bool swappedAborted = confirmationDefaultsCancel && swappedInvoked && emptyCalls == 0
+                && resultDialog?.Content is TextBlock { Text: var swappedText }
+                && swappedText.Contains("确认后发生变化");
+            check(swappedAborted,
+                "Result Recycle Bin CTA opens a default-canceled confirmation and aborts when the frozen volume identity changes"
+                + (swappedAborted ? "" : $" [cancel={confirmationDefaultsCancel};invoked={swappedInvoked};empty={emptyCalls};text={(resultDialog?.Content as TextBlock)?.Text ?? "null"}]"));
+            resultDialog?.Hide();
+            await Task.Delay(260);
+
+            swapProbe = false;
+            emptyCalls = 0;
+            capturedRoots.Clear();
+            buttonPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(emptyButton!);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)buttonPeer.GetPattern(
+                Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+            confirmation = await WaitDialog(dialog => Equals(dialog.CloseButtonText, "取消")
+                && !ReferenceEquals(dialog, resultDialog));
+            var (okInvoked, _) = confirmation is not null
+                ? await InvokeDialogButtonAsync(confirmation, "永久清空") : (false, "no confirmation");
+            resultDialog = await WaitDialog(dialog => Equals(dialog.CloseButtonText, "OK"));
+            bool rootsBound = capturedRoots.SequenceEqual([@"C:\", @"Y:\"])
+                && capturedRoots.SequenceEqual(CleanResultCta.ResultRoots(outcome))
+                && !capturedRoots.Contains("ALL");
+            bool successDialog = resultDialog?.Content is TextBlock { Text: var doneText }
+                && doneText.Contains("回收站已清空") && doneText.Contains("目标盘可用空间实测变化");
+            bool historyUntouched = store.History.Entries.Count == 1
+                && ReferenceEquals(store.History.Entries[0], historyBefore)
+                && historyBefore.ItemCount == 2 && historyBefore.MovedEstimatedBytes == 200
+                && historyBefore.Volumes.Count == 2
+                && ReferenceEquals(store.LastCleanOutcome, outcome)
+                && outcome.MovedCount == 2 && outcome.Volumes is { Count: 3 }
+                && outcome.MovedEstimatedBytes == 200;
+            check(okInvoked && rootsBound && successDialog && historyUntouched,
+                "Result Recycle Bin CTA empties only the result volume roots and leaves the prior result/history untouched"
+                + (okInvoked && rootsBound && successDialog && historyUntouched ? "" :
+                    $" [invoked={okInvoked};roots={string.Join(",", capturedRoots)};empty={emptyCalls};dialog={(resultDialog?.Content as TextBlock)?.Text ?? "null"};history={historyUntouched}]"));
+            resultDialog?.Hide();
+            await Task.Delay(220);
+        }
+        finally
+        {
+            FindDialog()?.Hide();
+            RecycleBin.TestEmptyAsync = priorEmpty;
+            RecycleBin.TestVolumeProbe = priorProbe;
+            store.ShowCelebration = originalShow;
+            store.LastCleanOutcome = originalOutcome;
+            store.History.Entries.Clear();
+            store.History.Entries.AddRange(originalHistory);
+            AppData.Save("history.json", store.History);
+            if (store.Mode != originalMode && store.CanSwitchMode) store.TrySwitchMode(originalMode);
+            AppWindow.Resize(originalSize);
+            Theme.ThemeBrushes.ApplyAppearance(originalAppearance, this);
+            Loc.SetLanguage(originalLanguage);
+            await Task.Delay(220);
         }
     }
 

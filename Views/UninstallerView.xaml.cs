@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using PurgeWin.Controls;
 using PurgeWin.Models;
+using PurgeWin.Services;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
@@ -108,6 +109,9 @@ public sealed partial class UninstallerView : UserControl
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(SyncUi); return; }
         PageTitle.Text = Loc.T("Désinstalleur", "Uninstaller");
         SubtitleText.Text = Store.UninstallSubtitle;
+        TxtSafeModeNotice.Text = Store.Mode == CleanupMode.Safe ? CleanupModeText.RecycleOnlyPageNotice() : "";
+        TxtSafeModeNotice.Visibility = Store.Mode == CleanupMode.Safe ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetName(TxtSafeModeNotice, TxtSafeModeNotice.Text);
 
         ScanBtn.IsBusy = Store.UninstallPhase == ScanPhase.Scanning;
         ScanBtn.Content = Store.UninstallPhase == ScanPhase.Scanning
