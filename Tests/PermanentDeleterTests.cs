@@ -10,6 +10,10 @@ internal static class PermanentDeleterTests
     public static void Run(Action<string, bool> check)
     {
         RunTest(check, "NTFS path validation", () => CheckPathValidation(check));
+        RunTest(check, "recycle query and registry policy", () => CheckRecycleQueries(check));
+        check("Win32 ERROR_DELETE_PENDING marks external deletion of files and directories",
+            PermanentDeleter.MapSetDispositionError(NtfsNative.ERROR_DELETE_PENDING) == PermanentLeafStatus.ExternalDeletePending &&
+            PermanentDeleter.MapSetDispositionErrorToDirectory(NtfsNative.ERROR_DELETE_PENDING) == PermanentDirectoryStatus.ExternalDeletePending);
         RunTest(check, "normal deletion", () => CheckNormalDeletion(check));
         RunTest(check, "junction and symlink replacement", () => CheckJunctionAndSymlinkReplacement(check));
         RunTest(check, "directory replacement", () => CheckDirectoryReplacement(check));
@@ -96,6 +100,36 @@ internal static class PermanentDeleterTests
         check("Application directory is rejected",
             !NtfsTree.ValidatePath(Path.Combine(AppContext.BaseDirectory, "x")).Success);
         check("Unavailable drive is rejected", !NtfsTree.ValidatePath(@"Z:\Cache").Success);
+    }
+
+    private static void CheckRecycleQueries(Action<string, bool> check)
+    {
+        static bool Layout<T>(int size, int bytes, int count) where T : struct =>
+            Marshal.SizeOf<T>() == size && Marshal.OffsetOf<T>("cbSize") == 0 &&
+            Marshal.OffsetOf<T>("i64Size") == bytes && Marshal.OffsetOf<T>("i64NumItems") == count;
+        check("x86 SHQUERYRBINFO is packed", Layout<RecycleBin.SHQUERYRBINFO32>(20, 4, 12));
+        check("x64 SHQUERYRBINFO is naturally aligned", Layout<RecycleBin.SHQUERYRBINFO64>(24, 8, 16));
+        var usage = RecycleBin.Query(Path.GetPathRoot(Environment.SystemDirectory), out var hr);
+        check($"Read-only SHQueryRecycleBinW ({IntPtr.Size * 8}-bit, HRESULT 0x{hr:X8})",
+            hr == 0 && usage is { Bytes: >= 0, Count: >= 0 });
+
+        foreach (var hive in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
+        {
+            bool Enabled(Microsoft.Win32.RegistryKey key, out int value)
+            {
+                value = key == hive ? 1 : 0;
+                return true;
+            }
+            bool Unreadable(Microsoft.Win32.RegistryKey key, out int value)
+            {
+                value = 0;
+                return key != hive;
+            }
+            check($"NoRecycleFiles enabled by {hive.Name}",
+                CarefulRecycleAdapter.TryReadNoRecycleFilesPolicy(out var bit, Enabled) && bit == 1);
+            check($"Unreadable {hive.Name} fails closed",
+                !CarefulRecycleAdapter.TryReadNoRecycleFilesPolicy(out _, Unreadable));
+        }
     }
 
     private static void CheckNormalDeletion(Action<string, bool> check)
@@ -808,6 +842,24 @@ internal static class PermanentDeleterTests
                 outcome.Leaves.Length == 1 && outcome.Leaves[0].RelativePath == "a.txt" &&
                 resultSegments is { Length: 1 } && resultSegments[0] == "a.txt");
         }
+
+        using (var sandbox = new Sandbox())
+        {
+            Directory.CreateDirectory(Path.Combine(sandbox.Target, "sub"));
+            var inventory = Inspect(sandbox.Target).Inventory!;
+            var (plan, state) = ApproveChrome(sandbox, inventory);
+            string[]? eventSegments = null;
+            var outcome = Execute(plan, inventory, state, ev =>
+            {
+                if (ev.Directory?.RelativePath != "sub") return;
+                eventSegments = ImmutableCollectionsMarshal.AsArray(ev.Directory.RelativeSegments);
+                eventSegments![0] = "tampered";
+            });
+            check("Directory progress cannot mutate accumulated directory segments",
+                eventSegments is ["tampered"] && FindDirectory(outcome, "sub") is { } result &&
+                result.RelativeSegments is ["sub"] &&
+                !ReferenceEquals(eventSegments, ImmutableCollectionsMarshal.AsArray(result.RelativeSegments)));
+        }
     }
 
     private static void CheckPostCommitVerificationFailure(Action<string, bool> check)
@@ -988,14 +1040,15 @@ internal static class PermanentDeleterTests
 
     private static void CheckSandboxCleanupReparseSafety(Action<string, bool> check)
     {
-        var externalSentinel = Path.Combine(Path.GetTempPath(), "PurgeNtfsSentinel-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(externalSentinel);
-        var sentinelFile = Path.Combine(externalSentinel, "outside-sentinel.txt");
-        File.WriteAllText(sentinelFile, "outside-sentinel");
-        var foreignDirectory = Path.Combine(Path.GetTempPath(), "PurgeNtfsForeign-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(foreignDirectory);
-        var foreignFile = Path.Combine(foreignDirectory, "keep.txt");
-        File.WriteAllText(foreignFile, "keep");
+        using var anchor = new Sandbox();
+        using var pinned = NtfsTree.Open(anchor.Root).Tree ?? throw new IOException("Cannot pin sandbox");
+        var temp = pinned.Chain[^2].Handle;
+        using var sentinel = new ExternalFixture(temp, "PurgeNtfsSentinel-", "outside-sentinel.txt", "outside-sentinel");
+        using var foreign = new ExternalFixture(temp, "PurgeNtfsForeign-", "keep.txt", "keep");
+        var externalSentinel = sentinel.DirectoryPath;
+        var sentinelFile = sentinel.FilePath;
+        var foreignDirectory = foreign.DirectoryPath;
+        var foreignFile = foreign.FilePath;
         var sandbox = new Sandbox();
         try
         {
@@ -1024,10 +1077,75 @@ internal static class PermanentDeleterTests
         finally
         {
             sandbox.Dispose();
-            try { File.Delete(sentinelFile); Directory.Delete(externalSentinel, false); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            try { File.Delete(foreignFile); Directory.Delete(foreignDirectory, false); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    // Create both objects relative to pinned parents. Keep the original directory
+    // handle and file identity so cleanup never adopts a replacement by name.
+    private sealed class ExternalFixture : IDisposable
+    {
+        private readonly SafeFileHandle _directory;
+        private readonly NtfsEntry _entry;
+        public string DirectoryPath { get; }
+        public string FilePath { get; }
+
+        public ExternalFixture(SafeFileHandle temp, string prefix, string name, string contents)
+        {
+            var folder = prefix + Guid.NewGuid().ToString("N");
+            DirectoryPath = Path.Combine(Path.GetTempPath(), folder);
+            FilePath = Path.Combine(DirectoryPath, name);
+            _directory = Create(temp, folder, true);
+            try
+            {
+                using var file = Create(_directory, name, false);
+                try
+                {
+                    var data = System.Text.Encoding.UTF8.GetBytes(contents);
+                    RandomAccess.Write(file, data, 0);
+                    if (!NtfsTree.TryQueryId(file, out var id, out _) || !NtfsTree.TryQueryBasic(file, out var basic, out _))
+                        throw new IOException("Cannot identify fixture file");
+                    _entry = new NtfsEntry(name, false, id, basic.CreationTimeUtcTicks,
+                        basic.LastWriteTimeUtcTicks, data.Length, basic.Attributes, 0);
+                }
+                catch
+                {
+                    NtfsTree.TrySetDeleteDisposition(file, out _);
+                    throw;
+                }
+            }
+            catch
+            {
+                NtfsTree.TrySetDeleteDisposition(_directory, out _);
+                _directory.Dispose();
+                throw;
+            }
+        }
+
+        private static SafeFileHandle Create(SafeFileHandle parent, string name, bool directory)
+        {
+            const uint FileCreate = 2, FileWriteData = 2;
+            var access = directory ? NtfsNative.DirectoryAccess | NtfsNative.DELETE
+                : NtfsNative.LeafAccess | NtfsNative.SYNCHRONIZE | FileWriteData;
+            var status = NtfsNative.CreateFileRelative(parent.DangerousGetHandle(), name, access,
+                NtfsNative.DirectoryShare, FileCreate,
+                NtfsNative.FILE_SYNCHRONOUS_IO_NONALERT | NtfsNative.FILE_OPEN_REPARSE_POINT |
+                (directory ? NtfsNative.FILE_DIRECTORY_FILE : NtfsNative.FILE_NON_DIRECTORY_FILE),
+                false, out var raw, out _);
+            if (status < 0) throw new IOException($"Cannot create fixture (NTSTATUS 0x{status:X8})");
+            return new SafeFileHandle(raw, ownsHandle: true);
+        }
+
+        public void Dispose()
+        {
+            using (_directory)
+            {
+                using (var file = OpenCleanupChild(_directory, _entry.Name, false).Handle)
+                {
+                    if (file is null || !VerifyCleanupEntry(file, _entry, false, false)) return;
+                    NtfsTree.TrySetDeleteDisposition(file, out _);
+                }
+                NtfsTree.TrySetDeleteDisposition(_directory, out _);
+            }
         }
     }
 
@@ -1038,6 +1156,15 @@ internal static class PermanentDeleterTests
         check("Sandbox target opens as a handle-pinned tree", open.Success && open.Tree is not null);
         if (!open.Success || open.Tree is null) return;
         var tree = open.Tree;
+        var sub = Directory.CreateDirectory(Path.Combine(sandbox.Target, "pinned-child")).FullName;
+        using (var child = OpenCleanupChild(tree.Target.Handle, "pinned-child", true).Handle)
+        {
+            var renameBlocked = false;
+            try { Directory.Move(sub, sub + "-renamed"); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { renameBlocked = true; }
+            check("Recursive cleanup handles prevent moving a child directory",
+                child is not null && renameBlocked && Directory.Exists(sub));
+        }
         var movedRoot = sandbox.Root + "-moved";
         var blocked = false;
         try
@@ -1286,6 +1413,18 @@ internal static class PermanentDeleterTests
         try
         {
 #if PURGE_CONSOLE_TEST
+            var reads = 0;
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096, reads++);
+            check("Policy change before execution aborts recycling",
+                CarefulRecycleAdapter.Recycle(smallPath, entry, scope).Error == CarefulRecycleError.RecycleBinDisabled &&
+                reads == 2 && operationCalls == 0);
+            reads = 0;
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 1);
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, reads++ * 1048576L, 0);
+            check("Capacity consumed before execution aborts recycling",
+                CarefulRecycleAdapter.Recycle(smallPath, entry, scope).Error == CarefulRecycleError.RecycleBinCapacityExceeded &&
+                reads == 2 && operationCalls == 0);
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
             CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 1, 4096);
 #endif
             var disabled = CarefulRecycleAdapter.Recycle(smallPath, entry, scope);
@@ -1512,8 +1651,6 @@ internal static class PermanentDeleterTests
 
     private const uint CleanupFileWriteAttributes = 0x0100;
     private const uint FILE_ATTRIBUTE_NORMAL = 0x0080;
-    private const uint CleanupShareAll =
-        NtfsNative.FILE_SHARE_READ | NtfsNative.FILE_SHARE_WRITE | NtfsNative.FILE_SHARE_DELETE;
 
     // Sandbox cleanup is restricted to a fixed sandbox root directly under the
     // temp directory. The temp directory is pinned through NtfsTree, then the
@@ -1567,7 +1704,7 @@ internal static class PermanentDeleterTests
             ? NtfsNative.FILE_DIRECTORY_FILE | NtfsNative.FILE_SYNCHRONOUS_IO_NONALERT
             : NtfsNative.FILE_NON_DIRECTORY_FILE);
         var status = NtfsNative.CreateFileRelative(
-            parentHandle.DangerousGetHandle(), name, access, CleanupShareAll,
+            parentHandle.DangerousGetHandle(), name, access, NtfsNative.FILE_SHARE_READ | NtfsNative.FILE_SHARE_WRITE,
             NtfsNative.FILE_OPEN, options, caseInsensitive: false, out var handle, out _);
         return status >= 0
             ? new NtfsOpenAttempt(status, new SafeFileHandle(handle, ownsHandle: true))

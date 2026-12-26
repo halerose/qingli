@@ -809,7 +809,7 @@ public static class PermanentDeleter
         _ => PermanentDirectoryStatus.Failed,
     };
 
-    private static PermanentLeafStatus MapSetDispositionError(int win32Error) => win32Error switch
+    internal static PermanentLeafStatus MapSetDispositionError(int win32Error) => win32Error switch
     {
         NtfsNative.ERROR_SHARING_VIOLATION or NtfsNative.ERROR_LOCK_VIOLATION =>
             PermanentLeafStatus.SharingSkipped,
@@ -818,7 +818,7 @@ public static class PermanentDeleter
         _ => PermanentLeafStatus.Failed,
     };
 
-    private static PermanentDirectoryStatus MapSetDispositionErrorToDirectory(int win32Error) => win32Error switch
+    internal static PermanentDirectoryStatus MapSetDispositionErrorToDirectory(int win32Error) => win32Error switch
     {
         NtfsNative.ERROR_SHARING_VIOLATION or NtfsNative.ERROR_LOCK_VIOLATION =>
             PermanentDirectoryStatus.SharingSkipped,
@@ -1170,7 +1170,8 @@ public static class PermanentDeleter
                     // Win32 user-mode boundary: FILE_SHARE_* does not block
                     // attribute-only handles (FILE_WRITE_ATTRIBUTES) from
                     // changing attributes or timestamps. The pinned ancestor
-                    // chain denies new links, and this same-handle recheck of
+                    // chain blocks ancestor renames. It cannot prevent new
+                    // hard links. This same-handle recheck of
                     // non-reparse, identity and minimum-age state sits
                     // immediately before SetFileInformationByHandle(
                     // FileDispositionInfo) to minimise the race window;

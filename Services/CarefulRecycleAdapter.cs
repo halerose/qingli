@@ -64,11 +64,10 @@ internal sealed record RecycleBinUsageProbe(bool Success, long UsedBytes, int HR
 /// Before COM is touched it verifies the target and every ancestor for
 /// reparse points/junctions on handles, resolves the canonical path, applies
 /// DeletionSafetyPolicy/PathScope authorization, and refuses non-fixed volumes
-/// or a disabled/undersized Recycle Bin so a shell fallback can never silently
-/// turn into an unrecoverable deletion. These user-mode pre-checks plus the
-/// PreDeleteItem and PostDeleteItem verification form layered defense against
-/// silent downgrade; real disabled/full Recycle Bin behavior still has to be
-/// exercised in a disposable VM, and every unverifiable step fails closed.
+/// or a disabled/undersized Recycle Bin. Policy and usage are snapshots.
+/// IFileOperation offers no quota reservation or transaction with registry
+/// policy. PostDeleteItem can detect missing evidence of recycling after
+/// the operation but cannot roll it back. Exercise disabled/full bins in a VM.
 public static class CarefulRecycleAdapter
 {
     internal const uint TSF_DELETE_RECYCLE_IF_POSSIBLE = 0x00000080;
@@ -173,15 +172,22 @@ public static class CarefulRecycleAdapter
             };
         }
 
-        var gateFailure = EvaluateRecycleBinGate(canonical, verification.VolumeGuidKey, verification.IsDirectory);
+        if (!TryMeasureTargetBytes(canonical, verification.IsDirectory, out var targetBytes, out var measureDetail))
+            return CarefulRecycleResult.Fail(
+                CarefulRecycleError.PathUnverifiable, E_FAIL,
+                $"target size could not be verified: {measureDetail}; {RecycleUnavailableDetail}");
+
+        CarefulRecycleResult? CheckPolicyAndUsage() =>
+            EvaluateRecycleBinGate(canonical, verification.VolumeGuidKey, targetBytes);
+        var gateFailure = CheckPolicyAndUsage();
         if (gateFailure is not null) return gateFailure;
 
         try
         {
 #if PURGE_CONSOLE_TEST
-            if (TestRecycleOperation is { } testOperation) return testOperation(canonical);
+            if (TestRecycleOperation is { } testOperation) return CheckPolicyAndUsage() ?? testOperation(canonical);
 #endif
-            return RunOnSta(() => RecycleOnSta(canonical, verification.AuthorizedTarget));
+            return RunOnSta(() => RecycleOnSta(canonical, verification.AuthorizedTarget, CheckPolicyAndUsage));
         }
         catch (Exception e)
         {
@@ -557,13 +563,8 @@ public static class CarefulRecycleAdapter
     }
 
     private static CarefulRecycleResult? EvaluateRecycleBinGate(
-        string canonicalPath, string volumeGuidKey, bool isDirectory)
+        string canonicalPath, string volumeGuidKey, long targetBytes)
     {
-        if (!TryMeasureTargetBytes(canonicalPath, isDirectory, out var targetBytes, out var measureDetail))
-            return CarefulRecycleResult.Fail(
-                CarefulRecycleError.PathUnverifiable, E_FAIL,
-                $"target size could not be verified: {measureDetail}; {RecycleUnavailableDetail}");
-
         RecycleVolumePolicyProbe? probe;
 #if PURGE_CONSOLE_TEST
         if (TestVolumePolicyProbe is { } testProbe) probe = testProbe(canonicalPath);
@@ -625,16 +626,9 @@ public static class CarefulRecycleAdapter
             return testResult.Success;
         }
 #endif
-        var info = new SHQUERYRBINFO { cbSize = (uint)Marshal.SizeOf<SHQUERYRBINFO>() };
-        var hr = SHQueryRecycleBinW(volumeRoot, ref info);
-        hresult = hr;
-        if (hr != 0 || info.i64Size < 0)
-        {
-            usedBytes = 0;
-            return false;
-        }
-        usedBytes = info.i64Size;
-        return true;
+        var usage = RecycleBin.Query(volumeRoot, out hresult);
+        usedBytes = usage?.Bytes ?? 0;
+        return usage.HasValue && usedBytes >= 0;
     }
 
     private static RecycleVolumePolicyProbe? ReadVolumePolicyProbe(string canonicalPath, string volumeGuidKey)
@@ -652,11 +646,14 @@ public static class CarefulRecycleAdapter
             driveType, policy.Value.NukeOnDelete, policy.Value.MaxCapacityMb, noRecycleFiles);
     }
 
-    private static bool TryReadNoRecycleFilesPolicy(out int noRecycleFiles)
+    internal delegate bool ReadHivePolicy(RegistryKey hive, out int value);
+
+    internal static bool TryReadNoRecycleFilesPolicy(out int noRecycleFiles, ReadHivePolicy? read = null)
     {
+        read ??= TryReadNoRecycleFilesFromHive;
         noRecycleFiles = 0;
-        if (!TryReadNoRecycleFilesFromHive(Registry.CurrentUser, out var userValue) ||
-            !TryReadNoRecycleFilesFromHive(Registry.LocalMachine, out var machineValue))
+        if (!read(Registry.CurrentUser, out var userValue) ||
+            !read(Registry.LocalMachine, out var machineValue))
             return false;
         noRecycleFiles = userValue != 0 ? userValue : machineValue;
         return true;
@@ -813,7 +810,8 @@ public static class CarefulRecycleAdapter
     }
 
     private static CarefulRecycleResult RecycleOnSta(
-        string normalizedPath, AuthorizedRecycleTarget authorizedTarget)
+        string normalizedPath, AuthorizedRecycleTarget authorizedTarget,
+        Func<CarefulRecycleResult?> checkPolicyAndUsage)
     {
         var initHr = CoInitializeEx(IntPtr.Zero, COINIT_APARTMENTTHREADED);
         var initialized = initHr >= 0;
@@ -854,6 +852,10 @@ public static class CarefulRecycleAdapter
                 if (hr < 0)
                     return CarefulRecycleResult.Fail(CarefulRecycleError.OperationFailed, hr, "DeleteItem failed");
 
+                // DeleteItem only queued the request. Refresh the snapshots after
+                // COM setup without walking the target tree a second time.
+                var gateFailure = checkPolicyAndUsage();
+                if (gateFailure is not null) return gateFailure;
                 var performHr = operation.PerformOperations();
                 var abortedHr = operation.GetAnyOperationsAborted(out var aborted);
 
@@ -1055,6 +1057,10 @@ public static class CarefulRecycleAdapter
             var displayPath = psiItem == IntPtr.Zero ? null : TryGetShellItemPath(psiItem, SIGDN_FILESYSPATH);
             var authorizedTarget = _authorizedTarget;
             var detail = "";
+            // DeleteItem takes an IShellItem, so the Shell cannot use our verified
+            // handle. Denying delete sharing through the move would block the Shell.
+            // Keep identity verification last. Ancestors stay pinned, but the
+            // target can still be replaced after this callback.
             var verified = authorizedTarget is not null &&
                 ValidatePreDeleteTargetPath(displayPath, authorizedTarget, out detail);
             if (!verified)
@@ -1221,14 +1227,6 @@ public static class CarefulRecycleAdapter
         public ulong FileIdHigh;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SHQUERYRBINFO
-    {
-        public uint cbSize;
-        public long i64Size;
-        public long i64NumItems;
-    }
-
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFileW(
         string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes,
@@ -1243,9 +1241,6 @@ public static class CarefulRecycleAdapter
     private static extern bool GetFileInformationByHandleExId(
         SafeFileHandle hFile, int fileInformationClass, out FileIdInfoRaw lpFileInformation,
         uint dwBufferSize);
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
-    private static extern int SHQueryRecycleBinW(string pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetFinalPathNameByHandleW(

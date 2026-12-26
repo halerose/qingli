@@ -48,7 +48,7 @@ public static partial class RecycleBin
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct SHQUERYRBINFO64
+    internal struct SHQUERYRBINFO64
     {
         public int cbSize;
         public long i64Size;
@@ -56,7 +56,7 @@ public static partial class RecycleBin
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
-    private struct SHQUERYRBINFO32
+    internal struct SHQUERYRBINFO32
     {
         public int cbSize;
         public long i64Size;
@@ -119,15 +119,19 @@ public static partial class RecycleBin
     /// Bytes already in the Recycle Bin across all drives (sidebar summary).
     public static long Size(string? rootPath = null) => Query(rootPath)?.Bytes ?? 0;
 
-    internal static (long Bytes, long Count)? Query(string? rootPath)
+    internal static (long Bytes, long Count)? Query(string? rootPath) => Query(rootPath, out _);
+
+    internal static (long Bytes, long Count)? Query(string? rootPath, out int hresult)
     {
         if (IntPtr.Size == 8)
         {
             var info = new SHQUERYRBINFO64 { cbSize = Marshal.SizeOf<SHQUERYRBINFO64>() };
-            return SHQueryRecycleBin64(rootPath, ref info) == 0 ? (info.i64Size, info.i64NumItems) : null;
+            hresult = SHQueryRecycleBin64(rootPath, ref info);
+            return hresult == 0 ? (info.i64Size, info.i64NumItems) : null;
         }
         var small = new SHQUERYRBINFO32 { cbSize = Marshal.SizeOf<SHQUERYRBINFO32>() };
-        return SHQueryRecycleBin32(rootPath, ref small) == 0 ? (small.i64Size, small.i64NumItems) : null;
+        hresult = SHQueryRecycleBin32(rootPath, ref small);
+        return hresult == 0 ? (small.i64Size, small.i64NumItems) : null;
     }
 
     public static long Count(string rootPath) => CountKnown(rootPath) ?? 0;
