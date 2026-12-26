@@ -32,5 +32,10 @@ public sealed class ScopeSnapshotCache<T>
 
     public bool Contains(string key) => _snapshots.ContainsKey(key);
 
+    public void ForEach(Action<T> action)
+    {
+        foreach (var snapshot in _snapshots.Values) action(snapshot);
+    }
+
     public void Clear() => _snapshots.Clear();
 }

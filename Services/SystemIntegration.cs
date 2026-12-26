@@ -86,18 +86,27 @@ public static class SystemIntegration
             .SelectMany(i => i.Paths.Select(path => (i.Title, path))).ToList();
         if (safeItems.Count == 0 && devPaths.Count == 0) return;
 
-        var plan = await FileDeleter.PlanAsync(safeItems, devPaths, scope, automatic: true);
-        var outcome = await FileDeleter.ExecutePlanAsync(plan, scope, new CleanProgress(0));
-        if (settings.EmptyRecycleBinAfterCleaning && outcome.MovedCount > 0)
+        var plan = await FileDeleter.PlanAsync(safeItems, devPaths, scope, automatic: true, carefulRecycle: true);
+        VolumeSpaceSession? volumeSession = null;
+        try { volumeSession = VolumeSpaceSampler.Begin(plan.Targets.Select(t => t.Path)); }
+        catch { }
+        CleanOutcome outcome;
+        IReadOnlyList<VolumeSpaceDelta> volumes = [];
+        try
         {
-            var empty = await RecycleBin.EmptyAsync(roots);
-            outcome = outcome with
-            {
-                RecycleBinEmptied = empty.Failures.Count == 0,
-                RecycleBinEmptyRequested = true,
-                Failures = outcome.Failures.Concat(empty.Failures.Select(f => new CleanFailure(Loc.T("Corbeille", "Recycle Bin"), f, CleanFailureKind.Emptying))).ToList(),
-            };
+            outcome = await FileDeleter.ExecutePlanAsync(plan, scope, new CleanProgress(0));
         }
+        finally
+        {
+            try { volumes = volumeSession?.Complete() ?? []; }
+            catch { volumes = []; }
+        }
+        outcome = outcome with
+        {
+            Action = CleanAction.RecycleBin,
+            MovedEstimatedBytes = outcome.FreedBytes,
+            Volumes = volumes,
+        };
         if (outcome.MovedCount > 0 || outcome.Failures.Count > 0 || outcome.SkippedCount > 0)
         {
             history.Entries.Insert(0, new HistoryEntry
@@ -112,8 +121,13 @@ public static class SystemIntegration
                 RecycleBinEmptyRequested = outcome.RecycleBinEmptyRequested,
                 Moved = outcome.MovedPaths.ToList(),
                 Skipped = outcome.Failures.Select(CleanResultText.Detail).ToList(),
-                Failures = outcome.Failures.ToList(),
+                Failures = outcome.Failures.ToList(), MayBePartial = outcome.Failures.Any(f => f.MayBePartial),
                 Moves = outcome.Moves?.ToList() ?? [],
+                Action = outcome.Action,
+                MovedEstimatedBytes = outcome.MovedEstimatedBytes,
+                Volumes = volumes.ToList(),
+                Cancelled = outcome.Cancelled,
+                UnknownCount = outcome.UnknownCount,
             });
             AppData.Save("history.json", history);
         }

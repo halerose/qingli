@@ -138,12 +138,11 @@ public sealed partial class CleanProgressFlyout : UserControl
             CleanStage.CheckingTemporary => Loc.T("Vérification des fichiers temporaires…", "Checking temporary files…", "正在检查临时文件…"),
             CleanStage.Measuring => Loc.Format($"Calcul de la taille de {title}", $"Measuring {title}"),
             CleanStage.Recycling => Loc.Format($"Envoi à la Corbeille : {title}", $"Moving to Recycle Bin: {title}"),
+            CleanStage.Deleting => Loc.T($"Suppression définitive : {title}", $"Permanently deleting: {title}", $"正在永久删除：{title}"),
             CleanStage.Cleaning when state.Total == 0 => Loc.T("Aucune cible à traiter", "No targets to process", "没有需要处理的目标"),
             CleanStage.Cleaning => Loc.Format($"Nettoyage de {title}", $"Cleaning {title}"),
             CleanStage.WaitingForApps => Loc.T("Attente de la fermeture des applications", "Waiting for apps to close", "正在等待应用关闭"),
             CleanStage.EmptyingBin => Loc.T("Vidage de la Corbeille", "Emptying Recycle Bin", "正在清空回收站"),
-            CleanStage.Refreshing when state.BinResult == BinEmptyResult.Emptied => Loc.T("Corbeille vidée · Actualisation des résultats", "Recycle Bin emptied · Refreshing results", "回收站已清空 · 正在刷新结果"),
-            CleanStage.Refreshing when state.BinResult == BinEmptyResult.Incomplete => Loc.T("Corbeille non entièrement vidée · Actualisation des résultats", "Recycle Bin not fully emptied · Refreshing results", "回收站未能完全清空 · 正在刷新结果"),
             CleanStage.Refreshing => Loc.T("Actualisation des résultats", "Refreshing results", "正在刷新结果"),
             _ => Loc.T("Inventaire des cibles à nettoyer", "Inventorying cleanup targets", "正在盘点清理目标")
         };

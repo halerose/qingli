@@ -50,6 +50,7 @@ internal static class NativeGuest
                         Files(dir, 3, 8 * 1024 * 1024);
                         paths.AddRange(Directory.GetFiles(dir).Select(p => ("Large", p)));
                     }
+                    var stamps = RecycleBin.CaptureVolumeStamps([drive]);
                     if (RecycleBin.CountKnown(drive) != 0) throw new InvalidOperationException("Guest bin changed before trial.");
                     var scope = new PathScope([data]);
                     var sw = Stopwatch.StartNew();
@@ -84,7 +85,7 @@ internal static class NativeGuest
                     for (int i = 0; i < 20; i++) _ = RecycleBin.CountKnown(drive);
                     double singleQuery = queryWatch.Elapsed.TotalMilliseconds;
                     long beforeEmpty = sw.ElapsedTicks;
-                    var empty = await RecycleBin.EmptyAsync([drive]);
+                    var empty = await RecycleBin.EmptyAsync([drive], stamps);
                     long emptied = sw.ElapsedTicks;
                     if (empty.Failures.Count != 0 || empty.Requested != 1 || RecycleBin.CountKnown(drive) != 0)
                         throw new InvalidOperationException("Guest empty failed or was incomplete.");

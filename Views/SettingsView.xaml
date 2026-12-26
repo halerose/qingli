@@ -98,14 +98,6 @@
         </Border>
       </StackPanel>
 
-      <Border Style="{StaticResource Card}" Padding="16,14">
-        <StackPanel Spacing="6">
-          <CheckBox x:Name="ChkAutoEmptyTrash" Content="Vider la Corbeille après nettoyage" Checked="OnAutoEmptyChanged" Unchecked="OnAutoEmptyChanged"/>
-          <TextBlock x:Name="TxtAutoEmptyHint" Style="{StaticResource CalloutText}" TextWrapping="Wrap"
-                     Foreground="{ThemeResource StatusDangerText}"/>
-        </StackPanel>
-      </Border>
-
       <!-- Section: Automatisation & Projets -->
       <StackPanel Spacing="8">
         <TextBlock x:Name="TxtSecAutomation" Text="Automatisation &amp; Projets" Style="{StaticResource SectionTitleText}"/>
@@ -199,19 +191,25 @@
 
       <!-- Section: Historique de nettoyage -->
       <StackPanel Spacing="8">
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
-          </Grid.ColumnDefinitions>
+        <Grid RowSpacing="2">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
           <TextBlock x:Name="TxtSecHistory" Text="Historique des nettoyages" Style="{StaticResource SectionTitleText}"/>
-          <TextBlock Grid.Column="1" x:Name="TxtLifetimeTotal" Style="{StaticResource MetadataText}" FontWeight="SemiBold"/>
+          <TextBlock Grid.Row="1" x:Name="TxtLifetimeTotal" Style="{StaticResource MetadataText}" FontWeight="SemiBold"
+                     TextWrapping="Wrap" TextTrimming="None"/>
         </Grid>
         <Border Style="{StaticResource Card}" Padding="16,14">
           <StackPanel Spacing="8">
             <TextBlock x:Name="TxtHistoryEmpty" Text="Aucun nettoyage effectué pour le moment."
                        Style="{StaticResource CalloutText}" Visibility="Collapsed"/>
             <ListView x:Name="HistoryList" SelectionMode="None" MaxHeight="200">
+              <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem">
+                  <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                </Style>
+              </ListView.ItemContainerStyle>
               <ListView.ItemTemplate>
                 <DataTemplate x:DataType="s:HistoryEntry">
                   <Grid Padding="0,6">
@@ -221,12 +219,16 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" Spacing="2">
                       <TextBlock Text="{x:Bind DateText}" Style="{StaticResource RowTitleText}"/>
-                      <TextBlock Text="{x:Bind SummaryText}" Style="{StaticResource CalloutText}"/>
+                      <TextBlock Text="{x:Bind SummaryText}" Style="{StaticResource CalloutText}"
+                                 TextWrapping="Wrap" TextTrimming="None"/>
+                      <TextBlock Text="{x:Bind VolumeSummaryText}" Style="{StaticResource MetadataText}"
+                                 TextWrapping="Wrap" TextTrimming="None"/>
                       <c:PurgeButton x:Name="HistoryFailureButton" Content="{x:Bind FailureDetailsLabel}"
                                      Visibility="{x:Bind FailureDetailsVisibility}" Role="Secondary" Size="Compact"
                                      Click="OnHistoryFailureClick" HorizontalAlignment="Left"/>
                     </StackPanel>
-                    <TextBlock Grid.Column="1" Text="{x:Bind FreedText}" Style="{StaticResource NumbersText}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="{x:Bind FreedText}" Style="{StaticResource NumbersText}"
+                               VerticalAlignment="Center" Margin="8,0,0,0"/>
                   </Grid>
                 </DataTemplate>
               </ListView.ItemTemplate>

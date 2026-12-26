@@ -15,8 +15,10 @@
           <TextBlock x:Name="TxtSubtitle" Style="{StaticResource CalloutText}"
                      Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
           <TextBlock x:Name="TxtItemCount" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
+          <TextBlock x:Name="TxtDisposition" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
+          <TextBlock x:Name="TxtVolumeSpace" Style="{StaticResource MetadataText}"
+                     Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap" Visibility="Collapsed"/>
           <TextBlock x:Name="TxtRetained" Style="{StaticResource CalloutText}" TextWrapping="Wrap" Visibility="Collapsed"/>
-          <TextBlock x:Name="TxtStatus" Style="{StaticResource CalloutText}" TextWrapping="Wrap" Visibility="Collapsed"/>
           <TextBlock x:Name="TxtFailureSummary" Style="{StaticResource CalloutText}"
                      Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap" Visibility="Collapsed"/>
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,4,0,0">

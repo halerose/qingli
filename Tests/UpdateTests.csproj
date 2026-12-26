@@ -40,6 +40,13 @@
     <Compile Include="..\Models\DevSelection.cs" Link="Models\DevSelection.cs" />
     <Compile Include="..\Models\DevGroups.cs" Link="Models\DevGroups.cs" />
     <Compile Include="..\Models\CleanupMode.cs" Link="Models\CleanupMode.cs" />
+    <Compile Include="..\Models\CleanOutcome.cs" Link="Models\CleanOutcome.cs" />
+    <Compile Include="..\Services\CleanupModeState.cs" Link="Services\CleanupModeState.cs" />
+    <Compile Include="..\Services\CleanupEntryPointPolicy.cs" Link="Services\CleanupEntryPointPolicy.cs" />
+    <Compile Include="..\Services\VolumeSpaceSampler.cs" Link="Services\VolumeSpaceSampler.cs" />
+    <Compile Include="..\Services\CleanAccounting.cs" Link="Services\CleanAccounting.cs" />
+    <Compile Include="..\Services\SettingsModels.cs" Link="Services\SettingsModels.cs" />
+    <Compile Include="..\Views\ConfirmationGuard.cs" Link="Views\ConfirmationGuard.cs" />
     <Compile Include="..\Services\DevCatalogRules.cs" Link="Services\DevCatalogRules.cs" />
     <Compile Include="..\Services\PermanentPolicy.cs" Link="Services\PermanentPolicy.cs" />
     <Compile Include="..\Services\NtfsTree.cs" Link="Services\NtfsTree.cs" />

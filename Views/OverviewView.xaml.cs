@@ -86,18 +86,12 @@ public sealed partial class OverviewView : UserControl
         bool canView = Store.CanViewCleanEstimate;
         bool canAutoClean = Store.CanAutoCleanSafeItems;
         bool showEstimate = Store.SafeEstimateAvailable && Store.HasActiveDrives && canView;
-        bool emptyBin = Store.AutoEmptyRecycleBin;
         string size = ByteFormatter.Format(safeBytes);
-        TxtEstimateLabel.Text = emptyBin
-            ? Loc.T("Nettoyage estimé", "Estimated cleanup")
-            : Loc.T("Nettoyage sûr estimé", "Estimated safe cleanup");
+        TxtEstimateLabel.Text = Loc.T("Nettoyage sûr estimé", "Estimated safe cleanup");
         TxtEstimate.Text = showEstimate ? size : "—";
-        TxtEmptyWarning.Visibility = emptyBin ? Visibility.Visible : Visibility.Collapsed;
-        TxtEmptyWarning.Text = Loc.T("L'estimation exclut les éléments déjà dans la Corbeille des disques sélectionnés, qui seront aussi supprimés définitivement.",
-            "The estimate excludes existing Recycle Bin items on the selected drives, which will also be permanently deleted.");
         BtnCleanSafe.IsBusy = Store.IsCleaning;
         BtnCleanSafe.IsEnabled = canAutoClean && Store.HasAutomaticCleanupCandidates && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
-        BtnCleanSafe.Role = emptyBin && BtnCleanSafe.IsEnabled ? ButtonRole.Destructive : ButtonRole.Safe;
+        BtnCleanSafe.Role = ButtonRole.Safe;
         if (Store.IsCleaning)
         {
             BtnCleanSafe.Content = Loc.T("Nettoyage en cours", "Cleaning", "正在清理");
@@ -110,18 +104,12 @@ public sealed partial class OverviewView : UserControl
         else
         {
             CleaningBanner.Visibility = Visibility.Collapsed;
-            BtnCleanSafe.Content = emptyBin
-                ? Loc.T("Nettoyer + vider la Corbeille", "Clean + empty Recycle Bin")
-                : Loc.T("Nettoyer les éléments sûrs", "Clean Safe Items");
+            BtnCleanSafe.Content = Loc.T("Nettoyer les éléments sûrs", "Clean Safe Items");
         }
-        // Screen readers still announce the amount together with the action.
-        AutomationProperties.SetName(BtnCleanSafe, (emptyBin, showEstimate && !Store.IsCleaning) switch
-        {
-            (true, true) => Loc.Format($"Nettoyer + vider la Corbeille ({size})", $"Clean + empty Recycle Bin ({size})"),
-            (false, true) => Loc.Format($"Nettoyer les éléments sûrs ({size})", $"Clean Safe Items ({size})"),
-            _ => (string)BtnCleanSafe.Content
-        });
-        AutomationProperties.SetHelpText(BtnCleanSafe, emptyBin ? TxtEmptyWarning.Text : "");
+        AutomationProperties.SetName(BtnCleanSafe, showEstimate && !Store.IsCleaning
+            ? Loc.Format($"Nettoyer les éléments sûrs ({size})", $"Clean Safe Items ({size})")
+            : (string)BtnCleanSafe.Content);
+        AutomationProperties.SetHelpText(BtnCleanSafe, "");
     }
 
     private void UpdateCapacity()

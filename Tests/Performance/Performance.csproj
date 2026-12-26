@@ -9,7 +9,7 @@
   <ItemGroup>
     <Compile Include="..\..\Services\AutomaticCleanupPolicy.cs;..\..\Services\FileDeleter+Temporary.cs;..\..\Models\CleanOutcome.cs" />
     <Compile Include="..\..\Services\CleanupEstimate.cs" />
-    <Compile Include="..\..\Services\FileDeleter.cs;..\..\Services\FolderSizing.cs;..\..\Services\PathScope.cs;..\..\Services\PathExpander.cs;..\..\Services\DeletionSafetyPolicy.cs;..\..\Services\CleanProgress.cs;..\..\Services\CleanTargetIdentity.cs;..\..\Services\DuplicateFileVerifier.cs;..\..\Services\GitWorktreeInspector.cs;..\..\Services\RecycleBin*.cs;..\..\Services\CacheScanner.cs;..\..\Models\Safety.cs;..\..\Utilities\Loc.cs" />
+    <Compile Include="..\..\Services\FileDeleter.cs;..\..\Services\FolderSizing.cs;..\..\Services\PathScope.cs;..\..\Services\PathExpander.cs;..\..\Services\DeletionSafetyPolicy.cs;..\..\Services\CleanProgress.cs;..\..\Services\CleanTargetIdentity.cs;..\..\Services\DuplicateFileVerifier.cs;..\..\Services\GitWorktreeInspector.cs;..\..\Services\RecycleBin*.cs;..\..\Services\CacheScanner.cs;..\..\Services\VolumeSpaceSampler.cs;..\..\Services\CarefulRecycleAdapter.cs;..\..\Models\Safety.cs;..\..\Utilities\Loc.cs" />
     <EmbeddedResource Include="..\..\Utilities\Strings.zh-Hans.json" WithCulture="false" LogicalName="PurgeWin.Utilities.Strings.zh-Hans.json" />
   </ItemGroup>
 </Project>

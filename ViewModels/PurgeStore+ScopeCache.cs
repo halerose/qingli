@@ -161,5 +161,46 @@ public sealed partial class PurgeStore
         }
         foreach (var item in OrphanLeftovers) item.IsSelected = false;
         foreach (var item in CliTools) item.IsSelected = false;
+        IsAllSelected = false;
+        IsAllDevSelected = false;
+        IsAllOneDriveSelected = false;
     }
+
+    private void ClearScopeSnapshotSelections()
+    {
+        _scopeCache.ForEach(snapshot =>
+        {
+            foreach (var item in snapshot.Caches) item.IsSelected = false;
+            foreach (var item in snapshot.Dev) item.IsSelected = false;
+            foreach (var item in snapshot.Large) item.IsSelected = false;
+            foreach (var item in snapshot.OneDrive) item.IsSelected = false;
+            foreach (var item in snapshot.Apps)
+            {
+                item.IsSelected = false;
+                foreach (var leftover in item.Leftovers) leftover.IsSelected = false;
+            }
+            foreach (var item in snapshot.Orphans) item.IsSelected = false;
+            foreach (var item in snapshot.Cli) item.IsSelected = false;
+        });
+    }
+
+#if PURGE_UX_TEST
+    internal void TestCaptureCurrentScopeSnapshot() => SaveScopeSnapshot();
+
+    internal bool TestAnyScopeSnapshotHasSelection()
+    {
+        bool any = false;
+        _scopeCache.ForEach(snapshot =>
+        {
+            any |= snapshot.Caches.Any(item => item.IsSelected)
+                || snapshot.Dev.Any(item => item.IsSelected)
+                || snapshot.Large.Any(item => item.IsSelected)
+                || snapshot.OneDrive.Any(item => item.IsSelected)
+                || snapshot.Apps.Any(item => item.IsSelected || item.Leftovers.Any(leftover => leftover.IsSelected))
+                || snapshot.Orphans.Any(item => item.IsSelected)
+                || snapshot.Cli.Any(item => item.IsSelected);
+        });
+        return any;
+    }
+#endif
 }

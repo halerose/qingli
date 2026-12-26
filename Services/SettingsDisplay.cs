@@ -1,0 +1,41 @@
+using System.Text.Json.Serialization;
+using Microsoft.UI.Xaml;
+using PurgeWin.Models;
+using PurgeWin.Utilities;
+
+namespace PurgeWin.Services;
+
+public sealed partial class HistoryEntry
+{
+    [JsonIgnore]
+    public Visibility FailureDetailsVisibility => Failures.Count > 0 || Skipped.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    [JsonIgnore]
+    public string FailureDetailsLabel => HasPartialUncertainty ? Loc.T("Voir les détails", "View details", "查看详情")
+        : Loc.T("Voir les éléments non nettoyés", "View items not cleaned", "查看未清理项");
+
+    [JsonIgnore]
+    public string FailureDetailsText => string.Join("\n", Failures.Count > 0 ? Failures.Select(CleanResultText.Detail) : Skipped);
+
+    [JsonIgnore]
+    public string DateText => Date.ToString(Loc.CurrentLanguage switch
+    {
+        "zh" => "yyyy年M月d日 HH:mm",
+        "en" => "MMM d, yyyy HH:mm",
+        _ => "dd/MM/yyyy HH:mm"
+    }, Loc.FormattingCulture);
+
+    [JsonIgnore]
+    public long LogicalBytes => CleanAccounting.HistoryLogicalBytes(this);
+
+    [JsonIgnore]
+    public string FreedText => Action == CleanAction.PermanentDelete
+        ? ByteFormatter.Format(DeletedLogicalBytes)
+        : "≈ " + ByteFormatter.Format(LogicalBytes);
+
+    [JsonIgnore]
+    public string VolumeSummaryText => CleanAccounting.VolumeSpaceSummary(Volumes);
+
+    [JsonIgnore]
+    public string SummaryText => CleanAccounting.HistorySummaryText(this);
+}

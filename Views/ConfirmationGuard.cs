@@ -1,26 +1,23 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
-using PurgeWin.ViewModels;
 using PurgeWin.Services;
 
 namespace PurgeWin.Views;
 
-/// Invalidates a confirmation as soon as its scope, collection, or selection changes.
-internal sealed class ConfirmationGuard : IDisposable
+/// Invalidates a confirmation as soon as its scope, mode, category version, collection, or selection changes.
+internal sealed partial class ConfirmationGuard : IDisposable
 {
-    private readonly PurgeStore _store;
-    private readonly long _revision;
-    private readonly ScanContext _context;
+    private readonly Func<ConfirmationSnapshot> _current;
+    private readonly ConfirmationSnapshot _expected;
     private readonly Func<bool> _matches;
     private readonly List<INotifyCollectionChanged> _collections = [];
     private readonly List<INotifyPropertyChanged> _items = [];
     private bool _changed;
 
-    internal ConfirmationGuard(PurgeStore store, Func<bool> matches)
+    internal ConfirmationGuard(Func<ConfirmationSnapshot> current, Func<bool> matches)
     {
-        _store = store;
-        _revision = store.ScopeRevision;
-        _context = store.CurrentScanContext;
+        _current = current;
+        _expected = current();
         _matches = matches;
     }
 
@@ -44,8 +41,12 @@ internal sealed class ConfirmationGuard : IDisposable
     {
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == "IsSelected") _changed = true;
     }
-    internal bool IsValid() => !_changed && _store.ScopeRevision == _revision &&
-        ReferenceEquals(_store.CurrentScanContext, _context) && !_context.Token.IsCancellationRequested && _matches();
+    internal bool IsValid()
+    {
+        var current = _current();
+        return !_changed && _expected.Matches(current)
+            && !current.Context.Token.IsCancellationRequested && _matches();
+    }
     public void Dispose()
     {
         foreach (var collection in _collections) collection.CollectionChanged -= CollectionChanged;

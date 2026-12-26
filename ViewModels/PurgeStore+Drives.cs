@@ -107,8 +107,9 @@ public sealed partial class PurgeStore
             try
             {
                 if (!drive.IsReady || drive.DriveType is not (DriveType.Fixed or DriveType.Removable)) continue;
+                long freeBytes = drive.AvailableFreeSpace;
                 items.Add(new() { Key = drive.RootDirectory.FullName, Name = drive.Name,
-                    VolumeLabel = drive.VolumeLabel, TotalBytes = drive.TotalSize, FreeBytes = drive.AvailableFreeSpace,
+                    VolumeLabel = drive.VolumeLabel, TotalBytes = drive.TotalSize, FreeBytes = freeBytes,
                     IsAllDrives = false, IsActive = drive.Name.Equals(Settings.SelectedDrive, StringComparison.OrdinalIgnoreCase) });
             }
             catch (IOException) { }

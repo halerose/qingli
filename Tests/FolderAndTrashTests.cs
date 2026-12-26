@@ -147,12 +147,17 @@ internal static class FolderAndTrashTests
         bulk.ReplaceAll(Enumerable.Range(0, 1000));
         check("Large result sets produce one UI reset", events == 1 && bulk.Count == 1000);
         List<string> emptyRequests = [];
-        var emptied = RecycleBin.EmptyCore([@"E:\", @"E:\", @"C:\forbidden", ""], _ => 100, path => { emptyRequests.Add(path); return 0; });
+        var stamp = new RecycleBinVolumeStamp(@"E:\", "fixture", 1, "");
+        check("Missing, duplicate, extra and unrelated confirmations fail before querying any bin",
+            new IReadOnlyList<RecycleBinVolumeStamp>[] { null!, [], [stamp, stamp], [stamp with { RootPath = @"D:\" }] }
+                .All(stamps => RecycleBin.EmptyCore([@"E:\"], _ => throw new Exception(), _ => throw new Exception(), stamps).Failures.Count == 1)
+            && RecycleBin.EmptyCore([@"E:\", @"D:\"], _ => throw new Exception(), _ => throw new Exception(), [stamp, stamp]).Failures.Count == 1);
+        var emptied = RecycleBin.EmptyCore([@"E:\"], _ => 100, path => { emptyRequests.Add(path); return 0; }, [stamp], _ => stamp);
         check("Emptying targets only requested drive roots", emptied.Requested == 1 && emptyRequests.SequenceEqual([@"E:\"]));
-        check("No roots can never empty all disks", RecycleBin.EmptyCore([], _ => 100, _ => throw new Exception()).Requested == 0);
-        check("Empty bins are skipped", RecycleBin.EmptyCore([@"E:\"], _ => 0, _ => throw new Exception()).Requested == 0);
-        check("An unreadable bin count is reported rather than assumed empty", RecycleBin.EmptyCore([@"E:\"], _ => null, _ => throw new Exception()).Failures.Count == 1);
-        check("Native empty failures are reported", RecycleBin.EmptyCore([@"E:\"], _ => 100, _ => unchecked((int)0x80070005)).Failures.Count == 1);
+        check("No roots can never empty all disks", RecycleBin.EmptyCore([], _ => 100, _ => throw new Exception(), [stamp], _ => stamp).Requested == 0);
+        check("Empty bins are skipped", RecycleBin.EmptyCore([@"E:\"], _ => 0, _ => throw new Exception(), [stamp], _ => stamp).Requested == 0);
+        check("An unreadable bin count is reported rather than assumed empty", RecycleBin.EmptyCore([@"E:\"], _ => null, _ => throw new Exception(), [stamp], _ => stamp).Failures.Count == 1);
+        check("Native empty failures are reported", RecycleBin.EmptyCore([@"E:\"], _ => 100, _ => unchecked((int)0x80070005), [stamp], _ => stamp).Failures.Count == 1);
         var queryRoots = new List<string>();
         var summary = RecycleBin.Summarize([@"C:\", @"D:\", @"E:\"], root =>
         {

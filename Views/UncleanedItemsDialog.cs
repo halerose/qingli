@@ -45,7 +45,8 @@ internal static class UncleanedItemsDialog
         {
             XamlRoot = root,
             RequestedTheme = ThemeBrushes.IsDarkTheme() ? ElementTheme.Dark : ElementTheme.Light,
-            Title = Loc.T("Éléments non nettoyés", "Items not cleaned", "未清理项"),
+            Title = failures.Any(f => f.MayBePartial) ? Loc.T("Détails", "Details", "详情")
+                : Loc.T("Éléments non nettoyés", "Items not cleaned", "未清理项"),
             Content = new ScrollViewer
             {
                 MaxHeight = Math.Max(120, Math.Min(360, root.Size.Height - 200)),

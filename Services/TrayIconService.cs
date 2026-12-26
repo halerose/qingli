@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
+using PurgeWin.Models;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
 
@@ -44,16 +45,19 @@ public sealed class TrayIconService : IDisposable
     private readonly IntPtr _hWnd;
     private readonly AppWindow _appWindow;
     private readonly Action<AppTab>? _navigate;
+    private readonly Func<Task>? _emptyRecycleBin;
     private readonly SubclassProc _subclassProc;
     private IntPtr _hIcon = IntPtr.Zero;
     private bool _installed, _disposed;
     public bool IsExiting { get; private set; }
 
-    public TrayIconService(IntPtr hWnd, AppWindow appWindow, Action<AppTab>? navigate = null)
+    public TrayIconService(IntPtr hWnd, AppWindow appWindow, Action<AppTab>? navigate = null,
+        Func<Task>? emptyRecycleBin = null)
     {
         _hWnd = hWnd;
         _appWindow = appWindow;
         _navigate = navigate;
+        _emptyRecycleBin = emptyRecycleBin;
         _subclassProc = WndProc;
         Install();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Dispose();
@@ -113,6 +117,9 @@ public sealed class TrayIconService : IDisposable
         var hMenu = CreatePopupMenu();
         if (hMenu == IntPtr.Zero) return;
         var s = PurgeStore.Shared;
+        // Refresh drive and Recycle Bin information before showing the menu so
+        // the status line and any later confirmation use current volumes.
+        s.RefreshDisk();
         s.RefreshAutomaticCleanupEstimate();
         var statusLine = Loc.Format(
             $"Espace libre : {ByteFormatter.Format(s.DiskFree)} · Corbeille : {ByteFormatter.Format(s.TrashBytes)}",
@@ -125,6 +132,11 @@ public sealed class TrayIconService : IDisposable
         {
             AppendMenu(hMenu, MF_STRING, (UIntPtr)CMD_QUICK_CLEAN,
                 Loc.Format($"Nettoyage rapide sûr ({ByteFormatter.Format(s.SafeBytes)})", $"Quick Safe Clean ({ByteFormatter.Format(s.SafeBytes)})"));
+        }
+        else
+        {
+            AppendMenu(hMenu, MF_STRING, (UIntPtr)CMD_QUICK_CLEAN,
+                Loc.T("Nettoyage rapide sûr", "Quick Safe Clean", "快速安全清理"));
         }
         AppendMenu(hMenu, MF_SEPARATOR, UIntPtr.Zero, string.Empty);
         AppendMenu(hMenu, MF_STRING, (UIntPtr)CMD_CACHES, Loc.T("Caches d'applications", "App Caches"));
@@ -167,10 +179,24 @@ public sealed class TrayIconService : IDisposable
         {
             int cmdId = (int)(wParam.ToInt64() & 0xFFFF);
             if (cmdId == CMD_OPEN) { ShowWindow(); return IntPtr.Zero; }
-            if (cmdId == CMD_SCAN) { ShowWindow(); _ = PurgeStore.Shared.ScanEverythingAsync(force: true); return IntPtr.Zero; }
-            if (cmdId == CMD_QUICK_CLEAN) { ShowWindow(); _ = PurgeStore.Shared.CleanSafeItemsAsync(); return IntPtr.Zero; }
+            if (cmdId == CMD_SCAN)
+            {
+                ShowWindow();
+                Observe(() => PurgeStore.Shared.ScanEverythingAsync(force: true), "Tray scan");
+                return IntPtr.Zero;
+            }
+            if (cmdId == CMD_QUICK_CLEAN)
+            {
+                ShowWindow();
+                var store = PurgeStore.Shared;
+                if (store.CanAutoCleanSafeItems && store.HasAutomaticCleanupCandidates)
+                    Observe(() => store.CleanSafeToRecycleBinAsync(CleanupOrigin.TrayQuickClean), "Tray quick clean");
+                else
+                    Observe(() => store.ScanEverythingAsync(force: false), "Tray scan");
+                return IntPtr.Zero;
+            }
             if (cmdId == CMD_CACHES) { _navigate?.Invoke(AppTab.AppCaches); return IntPtr.Zero; }
-            if (cmdId == CMD_TRASH) { ShowWindow(); _ = PurgeStore.Shared.ActOnTrashAsync(restore: false); return IntPtr.Zero; }
+            if (cmdId == CMD_TRASH) { ShowWindow(); RunEmptyRecycleBin(); return IntPtr.Zero; }
             if (cmdId == CMD_UNINSTALLER) { _navigate?.Invoke(AppTab.Uninstaller); return IntPtr.Zero; }
             if (cmdId == CMD_LARGE) { _navigate?.Invoke(AppTab.LargeFiles); return IntPtr.Zero; }
             if (cmdId == CMD_ONEDRIVE) { _navigate?.Invoke(AppTab.OneDrive); return IntPtr.Zero; }
@@ -180,6 +206,29 @@ public sealed class TrayIconService : IDisposable
             if (cmdId == CMD_EXIT) { ExitApplication(); return IntPtr.Zero; }
         }
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+    }
+
+    private async void RunEmptyRecycleBin()
+    {
+        try
+        {
+            if (_emptyRecycleBin is not null) await _emptyRecycleBin();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            App.LogCrash("Tray Empty Recycle Bin", ex);
+        }
+    }
+
+    // Fire-and-forget tray work still observes its task: a transient UI failure
+    // is logged instead of escaping as an unobserved task exception.
+    private static async void Observe(Func<Task> operation, string label)
+    {
+        try { await operation(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            App.LogCrash(label, ex);
+        }
     }
 
     public void Dispose()

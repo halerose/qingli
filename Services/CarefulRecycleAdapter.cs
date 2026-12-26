@@ -52,7 +52,7 @@ internal readonly record struct RecycleFileIdentity(ulong VolumeSerialNumber, ul
 internal sealed record AuthorizedRecycleTarget(
     string CanonicalPath, RecycleFileIdentity Identity, bool IsDirectory);
 
-#if PURGE_CONSOLE_TEST
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
 internal sealed record RecycleBinUsageProbe(bool Success, long UsedBytes, int HResult);
 #endif
 
@@ -120,7 +120,7 @@ public static class CarefulRecycleAdapter
 
     private static readonly Guid FileOperationClsid = new("3AD05575-8857-4850-9277-11B85BDB8E09");
 
-#if PURGE_CONSOLE_TEST
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
     internal static Func<string, RecycleVolumePolicyProbe?>? TestVolumePolicyProbe { get; set; }
     internal static Func<string, RecycleBinUsageProbe?>? TestRecycleBinUsageProbe { get; set; }
     internal static Func<string, CarefulRecycleResult>? TestRecycleOperation { get; set; }
@@ -184,7 +184,7 @@ public static class CarefulRecycleAdapter
 
         try
         {
-#if PURGE_CONSOLE_TEST
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
             if (TestRecycleOperation is { } testOperation) return CheckPolicyAndUsage() ?? testOperation(canonical);
 #endif
             return RunOnSta(() => RecycleOnSta(canonical, verification.AuthorizedTarget, CheckPolicyAndUsage));
@@ -479,7 +479,7 @@ public static class CarefulRecycleAdapter
         return true;
     }
 
-#if PURGE_CONSOLE_TEST
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
     internal static AuthorizedRecycleTarget? CreateAuthorizedTargetForTest(
         string path, out CarefulRecycleResult? failure)
     {
@@ -566,7 +566,7 @@ public static class CarefulRecycleAdapter
         string canonicalPath, string volumeGuidKey, long targetBytes)
     {
         RecycleVolumePolicyProbe? probe;
-#if PURGE_CONSOLE_TEST
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
         if (TestVolumePolicyProbe is { } testProbe) probe = testProbe(canonicalPath);
         else
 #endif
@@ -611,7 +611,7 @@ public static class CarefulRecycleAdapter
 
     private static bool TryQueryRecycleBinUsedBytes(string volumeRoot, out long usedBytes, out int hresult)
     {
-#if PURGE_CONSOLE_TEST
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
         if (TestRecycleBinUsageProbe is { } probe)
         {
             var testResult = probe(volumeRoot);

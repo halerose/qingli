@@ -36,7 +36,7 @@ The screenshots use sample data.
 
 **Purge** is a fast, open-source, native **WinUI 3** disk space analyzer, system cache cleaner, and developer artifact cleaner for **Windows 11 and Windows 10**. It inspects all your local and removable drives (`C:`, `D:`, `E:`, or all drives combined), summarizes reclaimable space across app caches, developer tools, large files, OneDrive, installed apps and leftovers, and startup and maintenance items, and provides a separate interactive squarified **Disk Map** for browsing folder sizes across the selected drives.
 
-Every item displays a plain-language explanation of what it is and what happens after you clean it. **Cleaned files are sent to the Windows Recycle Bin by default.** Moving files to the Recycle Bin does not immediately free disk space. Optional permanent emptying requires explicit activation and also removes older Recycle Bin contents within the selected disk scope.
+Every item displays a plain-language explanation of what it is and what happens after you clean it. **Cleaned files are sent to the Windows Recycle Bin by default.** Moving files to the Recycle Bin does not immediately free disk space. Emptying the Recycle Bin is always a separate manual action; tray quick clean, onboarding quick clean and scheduled clean move items to the Recycle Bin only. Results and history report estimated logical size separately from the measured free-space change on target drives (affected by concurrent writes, compression and delayed release).
 
 ---
 
@@ -48,12 +48,12 @@ Every item displays a plain-language explanation of what it is and what happens 
 
 | Principle | How Purge Enforces It |
 | :--- | :--- |
-| **Recycle Bin by Default** | Uses the Windows Recycle Bin by default. When **Empty Recycle Bin after cleaning** is enabled, a cleanup that moves files permanently empties the bin for the selected disks. |
+| **Recycle Bin by Default** | Uses the Windows Recycle Bin by default. The former **Empty Recycle Bin after cleaning** setting is retired; emptying the Recycle Bin is always a separate manual action. Tray quick clean, onboarding quick clean and scheduled clean never permanently delete or empty the Recycle Bin. |
 | **Strict Allowlist Policy** | One-click safe cleaning only takes catalog entries marked `Safe` (never manual-only GPU/DirectX caches) plus Safe global developer caches. Review other supported cleanup targets before confirming. The cache catalog targets cache paths, and Purge blocks known credential vaults and SSH/GPG key folders. |
 | **Multi-Drive Scanning & Scope** | Scan all fixed and removable volumes (**All drives**) at once or switch to an individual drive (`C:`, `D:`, `E:`) in **Overview** or with the disk selector on scan pages such as **Disk Map**. The selected scope applies to scan results, cleanup, and Purge's Recycle Bin actions. |
 | **Developer-First Intelligence** | Finds global package caches (`npm`, `pnpm`, `Yarn`, `Bun`, `NuGet`, `Cargo`, `pip`, `uv`, `Gradle`, `Go`, `Composer`, `Playwright`, `JetBrains`, `VS Code`, `Cursor`) and project build artifacts (`node_modules`, `target`, `.next`, `.nuxt`, `.svelte-kit`, `.astro`, `.turbo`, `.venv`, `.gradle`, `.pytest_cache`), plus Android AVDs and AI worktree folders for review. Registered, modified, or unverifiable Git worktrees are protected. |
 | **App Uninstaller with Icons** | Native icon extraction from the Windows Registry, install folder, and Start Menu shortcuts, with a catalog of fallback brand icons. Choose a grid or list view, search installed apps, or sort by **Size (largest first)**, **Size (smallest first)**, or **Name (A to Z)**. A review sheet precedes single or batch uninstall. |
-| **Background System Tray** | Closing the window keeps Purge running in the Windows notification area (`Shell_NotifyIconW`) with quick access to scans, safe cleanup, Recycle Bin actions, and the main pages. Choose **Quit Purge** from the tray menu to exit. |
+| **Background System Tray** | Closing the window keeps Purge running in the Windows notification area (`Shell_NotifyIconW`) with quick access to scans, safe cleanup, Recycle Bin actions, and the main pages. Quick Safe Clean only moves items to the Recycle Bin; when no current scan result is available, it opens the main window and waits for a scan. Choose **Quit Purge** from the tray menu to exit. |
 | **Cloud & Reparse-Point Safe** | Never traverses NTFS junctions/symlinks during sizing and detects OneDrive cloud-only files (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`) with one-click local cache eviction (`attrib +U -P`). |
 | **Privacy & Language** | Cleanup runs locally with no telemetry. Update checks and downloads use GitHub. Choose **English / Français / 简体中文** in Settings, plus **System / Light / Dark** themes. |
 
@@ -90,13 +90,13 @@ Every item displays a plain-language explanation of what it is and what happens 
 
 - **Appearance & Language** — System, Light, or Dark theme; English, Français, or 简体中文. The sidebar also has quick theme and language toggle buttons. The sidebar, drive selector, tabs and switches use liquid glass. Selection changes, button presses and menu animations follow the Windows animation setting.
 - **Automation & Projects** — Launch at Windows Startup, Scheduled Safe Cleaning (Off, Weekly, Monthly, or Quarterly; runs `--scheduled-clean` through the `PurgeSafeCleanup` scheduled task), Project Build Artifact Age (*All projects*, *> 30 days*, *> 90 days*, *> 180 days*), Check for updates on startup, and Custom Project Folders scanned by Dev Tools.
-- **Recycle Bin** — **Empty Recycle Bin after cleaning** is off by default and can also be toggled from the Recycle Bin menu and cleanup confirmation dialogs. When enabled, each manual or scheduled cleanup that moved items permanently empties the entire Recycle Bin for the selected drives, including older items.
-- **Cleaning History** — Keeps the latest 100 cleanups with recorded processed-size estimates and lets you reopen details for items that were left in place, skipped, or failed (up to 50 entries per detail list, such as moved, skipped, and failed items).
+- **Recycle Bin** — Cleaning moves items to the Recycle Bin. The **Manage Recycle Bin** menu lets you open it in Windows, restore items, or manually empty the selected scope after confirmation. The former **Empty Recycle Bin after cleaning** option has been retired; the retired key in older settings files is ignored after upgrading while all other settings remain unchanged, and it never triggers automatic emptying or permanent deletion.
+- **Cleaning History** — Keeps the latest 100 cleanups with estimated logical size and measured target-drive free-space change (when available), and lets you reopen details for items that were left in place, skipped, or failed (up to 50 entries per detail list, such as moved, skipped, and failed items).
 - **Excluded Folders & Maintenance** — Manage excluded paths. **Uninstall Purge...** removes Purge’s startup entry and scheduled task and moves its local app data to the Recycle Bin. To remove the installed application, use Windows’ app uninstall feature.
 
 ### Cleanup review and results
 
-When you select personal temporary files (`%TEMP%`) for manual cleanup, the confirmation dialog checks files individually. It shows the scanned size, the estimated count and size of files to move to the Recycle Bin, and what is expected to stay. The progress panel shows the current stage and the number of targets processed. The result dialog reports moved, skipped, and failed items separately; **View items not cleaned** groups retained items by reason, and history keeps the latest 100 cleanups.
+When you select personal temporary files (`%TEMP%`) for manual cleanup, the confirmation dialog checks files individually. It shows the scanned size, the estimated count and size of files to move to the Recycle Bin, and what is expected to stay. The progress panel shows the current stage and the number of targets processed. The result dialog reports moved, skipped, and failed items separately, along with the estimated logical size and the measured free-space change on target drives (affected by concurrent writes, compression and delayed release); **View items not cleaned** groups retained items by reason, and history keeps the latest 100 cleanups.
 
 ---
 
@@ -138,7 +138,7 @@ dotnet run --project PurgeWin.csproj -p:Platform=x64
 | Flag | Description |
 | :--- | :--- |
 | *(none)* | Launches the full WinUI 3 desktop interface. |
-| `--scheduled-clean` | Background mode registered by Windows Task Scheduler (`PurgeSafeCleanup`). Respects the selected drives and exclusions. Eligible targets may include personal temporary files (`%TEMP%`) and global developer caches. Files go to the Recycle Bin by default. If automatic emptying is enabled and items were moved, it permanently empties the Recycle Bin in the selected scope, including older items. |
+| `--scheduled-clean` | Background mode registered by Windows Task Scheduler (`PurgeSafeCleanup`). Respects the selected drives and exclusions. Eligible targets may include personal temporary files (`%TEMP%`) and global developer caches. Files always go to the Recycle Bin only; the Recycle Bin is never emptied automatically. |
 | `--selftest` | Runs an automated smoke pass over the App Caches, Dev Tools, Uninstaller, and Disk Map scanners, visits every page, toggles light and dark themes, switches between English and French, then closes with exit code `0`. |
 
 ---
