@@ -99,34 +99,32 @@ public static class OneDriveScanner
         return results.OrderByDescending(i => i.Bytes).ToList();
     }
 
-    private static void WalkRoot(
+    internal static void WalkRoot(
         string currentDir, string oneDriveRoot, ISet<string> excluded, PathScope scope,
-        int depth, int maxDepth, ISet<string> seen, List<OneDriveFileItem> results, CancellationToken token)
+        int depth, int maxDepth, ISet<string> seen, List<OneDriveFileItem> results, CancellationToken token,
+        ITreeSource? source = null)
     {
         token.ThrowIfCancellationRequested();
         if (depth > maxDepth) return;
 
-        var entries = FileSystemTreeSource.Instance.Entries(currentDir, new EnumerationOptions
+        var entries = (source ?? FileSystemTreeSource.Instance).Entries(currentDir, new EnumerationOptions
         {
-            IgnoreInaccessible = true,
+            IgnoreInaccessible = false,
             AttributesToSkip = FileAttributes.System,
         }, token);
 
-        foreach (var entry in entries)
+        foreach (var entry in entries.Committed(MinimumBytes, excluded, SkippedDirs, token))
         {
             token.ThrowIfCancellationRequested();
             try
             {
-                if (excluded.Contains(entry.FullName) || PathExpander.IsReparseLink(entry)) continue;
-
                 if (entry is DirectoryInfo subDir)
                 {
-                    if (subDir.Name.StartsWith('.') || SkippedDirs.Contains(subDir.Name)) continue;
-                    WalkRoot(subDir.FullName, oneDriveRoot, excluded, scope, depth + 1, maxDepth, seen, results, token);
+                    WalkRoot(subDir.FullName, oneDriveRoot, excluded, scope, depth + 1, maxDepth, seen, results, token, source);
                 }
                 else if (entry is FileInfo file)
                 {
-                    if (file.Length < MinimumBytes || !scope.CanDelete(file.FullName) || !seen.Add(file.FullName))
+                    if (!scope.CanDelete(file.FullName) || !seen.Add(file.FullName))
                         continue;
 
                     var relDir = Path.GetRelativePath(oneDriveRoot, Path.GetDirectoryName(file.FullName) ?? oneDriveRoot);

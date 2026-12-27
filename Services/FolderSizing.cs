@@ -4,17 +4,20 @@ namespace PurgeWin.Services;
 /// skipping reparse points so a junction can never inflate or redirect a size.
 public static class FolderSizing
 {
-    private static readonly EnumerationOptions FlatOptions = new()
+    private static readonly EnumerationOptions StrictOptions = new()
     {
-        IgnoreInaccessible = true,
-        ReturnSpecialDirectories = false,
+        IgnoreInaccessible = false,
+        AttributesToSkip = FileAttributes.None,
     };
 
     public static (long Bytes, DateTime LastModified) Measure(string path, CancellationToken token = default) =>
         Measure(path, token, null);
 
-    internal static (long Bytes, DateTime LastModified) Measure(string path, CancellationToken token, Action? incomplete)
+    internal static (long Bytes, DateTime LastModified) Measure(string path, CancellationToken token, Action? incomplete,
+        Func<DirectoryInfo, IEnumerable<FileSystemInfo>>? open = null)
     {
+        token.ThrowIfCancellationRequested();
+        bool failed = false;
         long total = 0;
         var newest = DateTime.MinValue;
         try
@@ -24,12 +27,13 @@ public static class FolderSizing
             newest = root.LastWriteTime;
             var stack = new Stack<DirectoryInfo>();
             stack.Push(root);
-            while (stack.Count > 0)
+            while (!failed && stack.Count > 0)
             {
                 token.ThrowIfCancellationRequested();
                 var current = stack.Pop();
-                foreach (var entry in PathExpander.Stream(() => current.EnumerateFileSystemInfos("*",
-                             incomplete is null ? FlatOptions : StrictOptions), token, _ => incomplete?.Invoke()))
+                foreach (var entry in PathExpander.Stream(() => open is null
+                             ? current.EnumerateFileSystemInfos("*", StrictOptions) : open(current),
+                             token, _ => failed = true))
                 {
                     token.ThrowIfCancellationRequested();
                     try
@@ -43,16 +47,17 @@ public static class FolderSizing
                         else if (entry is DirectoryInfo sub) stack.Push(sub);
                     }
                     catch (OperationCanceledException) { throw; }
-                    catch { incomplete?.Invoke(); }
+                    catch { failed = true; break; }
                 }
             }
         }
         catch (OperationCanceledException) { throw; }
-        catch { incomplete?.Invoke(); }
-        return (total, newest);
+        catch { failed = true; }
+        token.ThrowIfCancellationRequested();
+        if (!failed) return (total, newest);
+        incomplete?.Invoke();
+        return (0, DateTime.MinValue);
     }
-
-    private static readonly EnumerationOptions StrictOptions = new() { IgnoreInaccessible = false };
 
     public static long MeasureEntry(FileSystemInfo info, CancellationToken token = default)
     {

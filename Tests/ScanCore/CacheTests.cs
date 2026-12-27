@@ -35,6 +35,7 @@ internal static partial class Program
             }, default));
             Check(partition.GetFiles("*.tmp").Length == 0);
             await Expect<ArgumentException>(store.SaveAsync(snapshot with { Complete = false }, reads));
+            await Expect<ArgumentException>(store.SaveAsync(snapshot with { Items = null! }, reads));
             await Expect<OperationCanceledException>(store.SaveAsync(snapshot, reads, new(true)));
             foreach (var miss in new[] { key with { VolumeId = "2" }, key with { RootsFingerprint = "2" },
                          key with { ExclusionsFingerprint = "2" }, key with { Category = "2" }, key with { Version = 2 } })

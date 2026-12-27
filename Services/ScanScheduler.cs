@@ -2,9 +2,10 @@ namespace PurgeWin.Services;
 
 internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
 {
-    private sealed record Work(DriveMedia Drive, long Generation, Action<DirectoryStart> Scan,
+    private sealed record Work(long Sequence, DriveMedia Drive, long Generation, Action<DirectoryStart> Scan,
         CancellationToken Token)
     {
+        public bool Started { get; set; }
         public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -18,7 +19,7 @@ internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
     private readonly Action? beforeStart;
     private string? current, requested;
     private TaskCompletionSource? switching;
-    private long generation;
+    private long generation, sequence;
     private bool paused, eco, closed;
     private Task retirement = Task.CompletedTask;
     private Task? shutdown;
@@ -81,7 +82,9 @@ internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
 
     private void FinishSwitch()
     {
-        if (switching is null || running.Count(w => !OnVolume(w, requested)) > 1) return;
+        // Reservations must all return to the original FIFO before the new priority takes effect.
+        if (switching is null || running.Exists(w => !w.Started)
+            || running.Count(w => !OnVolume(w, requested)) > 1) return;
         current = requested;
         switching.TrySetResult();
         switching = null;
@@ -124,7 +127,7 @@ internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
             token.ThrowIfCancellationRequested();
             if (generation != this.generation) throw new OperationCanceledException();
             linked = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token);
-            work = new(drive, generation, scan, linked.Token);
+            work = new(++sequence, drive, generation, scan, linked.Token);
             pending.Add(work);
             Monitor.PulseAll(gate);
         }
@@ -168,7 +171,7 @@ internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
     {
         if (paused || switching is not null) return null;
         var next = pending.Find(w => Foreground(w) && HasCapacity(w));
-        if (next is null && running.TrueForAll(Foreground))
+        if (next is null && running.TrueForAll(w => w.Started && Foreground(w)))
         {
             var first = pending.Find(w => !Foreground(w));
             if (first is not null && HasCapacity(first)) next = first;
@@ -212,12 +215,15 @@ internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
                     if (paused || switching is not null)
                     {
                         running.Remove(work);
-                        pending.Insert(0, work);
+                        int index = pending.FindIndex(w => w.Sequence > work.Sequence);
+                        pending.Insert(index < 0 ? pending.Count : index, work);
                         FinishSwitch();
                         Monitor.PulseAll(gate);
                         continue;
                     }
 
+                    work.Started = true;
+                    Monitor.PulseAll(gate);
                     var start = new DirectoryStart(gate, work.Token);
                     Exception? failure = null;
                     try { work.Scan(start); }

@@ -4,6 +4,44 @@ using System.Collections.Concurrent;
 
 internal static partial class Program
 {
+    private static async Task VerifyReservationOrder()
+    {
+        using var firstReserved = new ManualResetEventSlim();
+        using var secondReserved = new ManualResetEventSlim();
+        using var firstRelease = new ManualResetEventSlim();
+        using var secondRelease = new ManualResetEventSlim();
+        int reservations = 0;
+        await using var scheduler = new ScanScheduler(() =>
+        {
+            int index = Interlocked.Increment(ref reservations);
+            if (index > 2) return;
+            (index == 1 ? firstReserved : secondReserved).Set();
+            (index == 1 ? firstRelease : secondRelease).Wait(TimeSpan.FromSeconds(5));
+        });
+        var order = new ConcurrentQueue<string>();
+        var a = new DriveMedia("0", "A", DriveMedium.Ssd);
+        var b = new DriveMedia("1", "B", DriveMedium.Ssd);
+        long gen = scheduler.BeginGeneration();
+        await scheduler.SetCurrentVolume("A");
+        Task Queue(DriveMedia drive, string label) => scheduler.ScanDirectoryAsync(drive, gen, start =>
+        {
+            order.Enqueue(label);
+            start.Enter();
+        });
+        var a1 = Queue(a, "A1");
+        Check(firstReserved.Wait(TimeSpan.FromSeconds(3)));
+        var a2 = Queue(a, "A2");
+        Check(secondReserved.Wait(TimeSpan.FromSeconds(3)));
+        var change = scheduler.SetCurrentVolume("B");
+        var b1 = Queue(b, "B");
+        firstRelease.Set();
+        Check(SpinWait.SpinUntil(() => scheduler.PendingCount == 2, TimeSpan.FromSeconds(2)));
+        Check(!change.IsCompleted && order.IsEmpty);
+        secondRelease.Set();
+        await Task.WhenAll(change, a1, a2, b1);
+        Check(order.SequenceEqual(["B", "A1", "A2"]));
+    }
+
     private static async Task VerifyEntryGate()
     {
         var disk = new DriveMedia("0", "A", DriveMedium.Ssd);
@@ -140,6 +178,7 @@ internal static partial class Program
 
     private static async Task SchedulerTests()
     {
+        await VerifyReservationOrder();
         await VerifyEntryGate();
         await VerifySwitchAndPolicy();
         await VerifyUnknownDisk();

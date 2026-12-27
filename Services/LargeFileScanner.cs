@@ -85,33 +85,31 @@ public static class LargeFileScanner
         }
     }
 
-    private static void WalkFolder(
+    internal static void WalkFolder(
         string folder, string rootLabelFr, string rootLabelEn, string? oneDriveRoot, ISet<string> excluded,
-        int depth, int maxDepth, ISet<string> seenFiles, Action<LargeFileItem> emit, CancellationToken token)
+        int depth, int maxDepth, ISet<string> seenFiles, Action<LargeFileItem> emit, CancellationToken token,
+        ITreeSource? source = null)
     {
         token.ThrowIfCancellationRequested();
         if (depth > maxDepth) return;
-        var entries = FileSystemTreeSource.Instance.Entries(folder, new EnumerationOptions
+        var entries = (source ?? FileSystemTreeSource.Instance).Entries(folder, new EnumerationOptions
         {
-            IgnoreInaccessible = true,
+            IgnoreInaccessible = false,
             AttributesToSkip = FileAttributes.System,
         }, token);
 
-        foreach (var entry in entries)
+        foreach (var entry in entries.Committed(MinimumBytes, excluded, SkippedDirs, token))
         {
             token.ThrowIfCancellationRequested();
             try
             {
-                if (excluded.Contains(entry.FullName) || PathExpander.IsReparseLink(entry)) continue;
-
                 if (entry is DirectoryInfo subDir)
                 {
-                    if (subDir.Name.StartsWith('.') || SkippedDirs.Contains(subDir.Name)) continue;
-                    WalkFolder(subDir.FullName, rootLabelFr, rootLabelEn, oneDriveRoot, excluded, depth + 1, maxDepth, seenFiles, emit, token);
+                    WalkFolder(subDir.FullName, rootLabelFr, rootLabelEn, oneDriveRoot, excluded, depth + 1, maxDepth, seenFiles, emit, token, source);
                 }
                 else if (entry is FileInfo file)
                 {
-                    if (file.Length < MinimumBytes || !seenFiles.Add(file.FullName)) continue;
+                    if (!seenFiles.Add(file.FullName)) continue;
                     var ext = file.Extension;
                     var category = OneDriveScanner.CategorizeExtension(ext);
                     var (specialLabelFr, specialLabelEn, specialExplainFr, specialExplainEn) = InspectSpecialFile(ext, file.FullName, file.LastWriteTime);

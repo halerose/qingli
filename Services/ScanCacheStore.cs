@@ -28,6 +28,7 @@ internal sealed class ScanCacheStore(string directory)
         token.ThrowIfCancellationRequested();
         if (reads.Count == 0 || reads.Any(read => !read.Complete))
             throw new ArgumentException("Every source must have completed.", nameof(reads));
+        ArgumentNullException.ThrowIfNull(snapshot.Items);
         snapshot = snapshot with { Items = (ScanPreviewItem[])snapshot.Items.Clone() };
         if (!Valid(snapshot)) throw new ArgumentException("Expected a complete UTC snapshot.", nameof(snapshot));
         var partition = Partition(snapshot.Key);

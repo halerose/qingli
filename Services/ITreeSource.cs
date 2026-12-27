@@ -25,6 +25,30 @@ internal sealed class TreeRead<T>(Func<IEnumerable<T>> open, CancellationToken t
     System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
+internal static class TreeCandidates
+{
+    // Keep only candidates, never publish descendants or mutate deduplication state before EOF.
+    internal static IEnumerable<FileSystemInfo> Committed(this TreeRead<FileSystemInfo> read,
+        long minimumBytes, ISet<string> excluded, ISet<string> skippedDirs, CancellationToken token)
+    {
+        var candidates = new List<FileSystemInfo>();
+        foreach (var entry in read)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                if (excluded.Contains(entry.FullName) || PathExpander.IsReparseLink(entry)) continue;
+                if (entry is DirectoryInfo dir && !dir.Name.StartsWith('.') && !skippedDirs.Contains(dir.Name)
+                    || entry is FileInfo file && file.Length >= minimumBytes)
+                    candidates.Add(entry);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return read.Complete ? candidates : [];
+    }
+}
+
 internal interface ITreeSource
 {
     TreeRead<FileSystemInfo> Entries(string directory, EnumerationOptions options, CancellationToken token);

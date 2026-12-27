@@ -15,6 +15,7 @@ internal static class DriveMediaDetector
 {
     private const uint IoctlStorageGetDeviceNumber = 0x002D1080;
     private const uint IoctlStorageQueryProperty = 0x002D1400;
+    internal const uint StorageDeviceProperty = 0;
     private const uint StorageDeviceSeekPenaltyProperty = 7;
     private const uint PropertyStandardQuery = 0;
 
@@ -32,6 +33,16 @@ internal static class DriveMediaDetector
         internal uint Version;
         internal uint Size;
         internal byte IncursSeekPenalty;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct StorageDeviceDescriptor
+    {
+        internal uint Version, Size;
+        internal byte DeviceType, DeviceTypeModifier, RemovableMedia, CommandQueueing;
+        internal uint VendorIdOffset, ProductIdOffset, ProductRevisionOffset, SerialNumberOffset;
+        internal uint BusType, RawPropertiesLength;
+        internal byte RawDeviceProperties;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -73,11 +84,28 @@ internal static class DriveMediaDetector
         if (handle.IsInvalid || !GetDeviceNumber(handle, IoctlStorageGetDeviceNumber, 0, 0, out var device, 12, out var size, 0)
             || size != 12 || device.Type != 7 || device.Number == uint.MaxValue) return fallback;
 
-        fallback = fallback with { PhysicalId = $"disk:{device.Number}" };
-        var query = new StoragePropertyQuery { PropertyId = StorageDeviceSeekPenaltyProperty, QueryType = PropertyStandardQuery };
+        // The descriptor has a variable-length tail. Never trust a partial descriptor.
+        var buffer = new byte[4096];
+        var query = new StoragePropertyQuery { PropertyId = StorageDeviceProperty, QueryType = PropertyStandardQuery };
+        if (!QueryDevice(handle, IoctlStorageQueryProperty, in query, 12, buffer, (uint)buffer.Length,
+                out uint descriptorBytes, 0) || descriptorBytes > buffer.Length) return fallback;
+        var descriptor = MemoryMarshal.Read<StorageDeviceDescriptor>(buffer);
+        query.PropertyId = StorageDeviceSeekPenaltyProperty;
         if (!QueryStorage(handle, IoctlStorageQueryProperty, in query, 12, out var result, 12, out var returned, 0))
             return fallback;
-        return fallback with { Medium = Classify(result, returned) };
+        return Resolve(volume, device.Number, descriptor, descriptorBytes, result, returned);
+    }
+
+    internal static DriveMedia Resolve(string volume, uint number, StorageDeviceDescriptor device, uint deviceBytes,
+        SeekPenaltyDescriptor seek, uint seekBytes)
+    {
+        // Only recognized physical transports get independent lanes. Virtual (14),
+        // file-backed (15), Spaces (16), unknown and future buses may alias a host.
+        if (device.Version < 40 || device.Size < device.Version || device.Size > deviceBytes
+            || device.BusType is not (>= 1 and <= 13 or >= 17 and <= 19)
+            || seekBytes != 12 || seek.Version != 12 || seek.Size != 12 || seek.IncursSeekPenalty > 1)
+            return new("unknown", volume, DriveMedium.Hdd);
+        return new($"disk:{number}", volume, Classify(seek, seekBytes));
     }
 
     internal static DriveMedium Classify(SeekPenaltyDescriptor descriptor, uint returned) =>
@@ -97,6 +125,10 @@ internal static class DriveMediaDetector
     [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl")]
     private static extern bool GetDeviceNumber(SafeFileHandle handle, uint code, nint input, uint inputSize,
         out DeviceNumber output, uint outputSize, out uint returned, nint overlapped);
+
+    [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl")]
+    private static extern bool QueryDevice(SafeFileHandle handle, uint code, in StoragePropertyQuery input,
+        uint inputSize, [Out] byte[] output, uint outputSize, out uint returned, nint overlapped);
 
     [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl")]
     private static extern bool QueryStorage(SafeFileHandle handle, uint code, in StoragePropertyQuery input,

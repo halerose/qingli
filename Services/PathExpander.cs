@@ -33,7 +33,11 @@ public static class PathExpander
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool FindClose(IntPtr hFindFile);
 
-    public static IEnumerable<string> Expand(string template)
+    public static IEnumerable<string> Expand(string template) =>
+        Expand(template, (root, pattern) => Directory.EnumerateDirectories(root, pattern,
+            new EnumerationOptions { IgnoreInaccessible = false }));
+
+    internal static IEnumerable<string> Expand(string template, Func<string, string, IEnumerable<string>> open)
     {
         var expanded = Environment.ExpandEnvironmentVariables(template);
         if (expanded.Contains('%')) yield break; // unknown variable: never guess
@@ -41,17 +45,21 @@ public static class PathExpander
         if (parts.Length < 2) yield break;
         IEnumerable<string> roots = [parts[0] + "\\"];
         foreach (var part in parts.Skip(1))
-            roots = roots.SelectMany(root => ExpandPart(root, part));
+            roots = roots.SelectMany(root => ExpandPart(root, part, open));
         foreach (var root in roots) yield return Path.GetFullPath(root);
     }
 
-    private static IEnumerable<string> ExpandPart(string root, string part)
+    private static IEnumerable<string> ExpandPart(string root, string part, Func<string, string, IEnumerable<string>> open)
     {
         if (part.Contains('*'))
         {
-            foreach (var dir in Stream(() => Directory.EnumerateDirectories(root, part,
-                         new EnumerationOptions { IgnoreInaccessible = true })))
-                if (!IsReparsePoint(dir)) yield return dir;
+            // A wildcard match becomes a cleanup root. Commit a sibling set only after EOF.
+            var matches = new List<string>();
+            bool failed = false;
+            foreach (var dir in Stream(() => open(root, part), onError: _ => failed = true))
+                if (!IsReparsePoint(dir)) matches.Add(dir);
+            if (!failed)
+                foreach (var match in matches) yield return match;
         }
         else
         {
