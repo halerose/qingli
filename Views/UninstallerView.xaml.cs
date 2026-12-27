@@ -20,11 +20,13 @@ public sealed partial class UninstallerView : UserControl
     private bool _syncingSort;
     private bool _sortQueued;
     private AppSortOption? _pendingSort;
+    private bool _comboRefreshPending;
     private readonly HashSet<Border> _hoveredCardBorders = [];
 
     public UninstallerView()
     {
         InitializeComponent();
+        ComboBoxText.WatchClosed(SortCombo, OnSortDropDownClosed);
         AppsGridView.ItemsSource = Store.FilteredInstalledApps;
         AppsListView.ItemsSource = Store.FilteredInstalledApps;
         LeftoversListView.ItemsSource = Store.FilteredOrphanLeftovers;
@@ -161,7 +163,6 @@ public sealed partial class UninstallerView : UserControl
         SearchBox.PlaceholderText = searchLabel;
         AutomationProperties.SetName(SearchBox, searchLabel);
         AutomationProperties.SetName(SelectAllCheck, SelectAllCheck.Content?.ToString() ?? "");
-        ComboBoxText.SetAutomationName(SortCombo, Loc.T("Trier par :", "Sort by:"));
         AutomationProperties.SetName(ScanBtn, ScanBtn.Content?.ToString() ?? "");
         AutomationProperties.SetName(CleanSelectedBtn, CleanSelectedBtn.Content?.ToString() ?? "");
         AutomationProperties.SetName(TabAppsBtn, TabAppsBtn.Content?.ToString() ?? "");
@@ -169,20 +170,28 @@ public sealed partial class UninstallerView : UserControl
         AutomationProperties.SetName(TabCliBtn, TabCliBtn.Content?.ToString() ?? "");
 
         SelectionSummary.Text = Store.SelectedUninstallSummaryText;
-        ComboBoxText.Set(SortLargestItem, Loc.T("Taille (décroissante)", "Size (largest first)"));
-        ComboBoxText.Set(SortSmallestItem, Loc.T("Taille (croissante)", "Size (smallest first)"));
-        ComboBoxText.Set(SortNameAZItem, Loc.T("Nom (A à Z)", "Name (A to Z)"));
-        int sortIndex = Store.UninstallSortOption switch
+        if (SortCombo.IsDropDownOpen)
         {
-            AppSortOption.Smallest => 1,
-            AppSortOption.NameAZ => 2,
-            _ => 0
-        };
-        if (!_sortQueued && SortCombo.SelectedIndex != sortIndex)
+            _comboRefreshPending = true;
+        }
+        else
         {
-            _syncingSort = true;
-            try { SortCombo.SelectedIndex = sortIndex; }
-            finally { _syncingSort = false; }
+            ComboBoxText.SetAutomationName(SortCombo, Loc.T("Trier par :", "Sort by:"));
+            ComboBoxText.Set(SortCombo, SortLargestItem, Loc.T("Taille (décroissante)", "Size (largest first)"));
+            ComboBoxText.Set(SortCombo, SortSmallestItem, Loc.T("Taille (croissante)", "Size (smallest first)"));
+            ComboBoxText.Set(SortCombo, SortNameAZItem, Loc.T("Nom (A à Z)", "Name (A to Z)"));
+            int sortIndex = Store.UninstallSortOption switch
+            {
+                AppSortOption.Smallest => 1,
+                AppSortOption.NameAZ => 2,
+                _ => 0
+            };
+            if (!_sortQueued && SortCombo.SelectedIndex != sortIndex)
+            {
+                _syncingSort = true;
+                try { SortCombo.SelectedIndex = sortIndex; }
+                finally { _syncingSort = false; }
+            }
         }
         string gridViewLabel = Loc.T("Affichage en grille", "Grid view");
         string listViewLabel = Loc.T("Affichage en liste", "List view");
@@ -277,7 +286,7 @@ public sealed partial class UninstallerView : UserControl
     {
         if (_syncingSort || SortCombo?.SelectedItem is not ComboBoxItem item
             || !Enum.TryParse<AppSortOption>(item.Tag?.ToString(), out var sort)) return;
-        if (Store.UninstallSortOption == sort) return;
+        if (!_sortQueued && Store.UninstallSortOption == sort) return;
         _pendingSort = sort;
         if (_sortQueued) return;
         _sortQueued = true;
@@ -295,6 +304,14 @@ public sealed partial class UninstallerView : UserControl
         _pendingSort = null;
         Store.UninstallSortOption = sort;
         Store.ApplyUninstallFilter();
+    }
+
+    private void OnSortDropDownClosed()
+    {
+        if (!_comboRefreshPending) return;
+        _comboRefreshPending = false;
+        if (DispatcherQueue is { } queue && queue.TryEnqueue(SyncUi)) return;
+        SyncUi();
     }
 
     private void OnAppGridItemClick(object sender, ItemClickEventArgs e)

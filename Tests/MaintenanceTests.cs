@@ -1,9 +1,199 @@
+using System.Diagnostics;
 using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.Utilities;
 
 internal static class MaintenanceTests
 {
+    internal static async Task RunUpdateCleanupSafetyAsync(Action<string, bool> check)
+    {
+        var originalPolicy = CarefulRecycleAdapter.TestVolumePolicyProbe;
+        var originalUsage = CarefulRecycleAdapter.TestRecycleBinUsageProbe;
+        var originalOperation = CarefulRecycleAdapter.TestRecycleOperation;
+        string root = Path.Combine(Path.GetTempPath(), "PurgeUpdateSafety-" + Guid.NewGuid().ToString("N"));
+        string junction = Path.Combine(root, "updates-junction");
+        Directory.CreateDirectory(root);
+        try
+        {
+            CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096);
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
+
+            string updates = Directory.CreateDirectory(Path.Combine(root, "updates")).FullName;
+            string validPartial = Path.Combine(updates, "Purge-1.0.5-win-x64-Setup.exe.partial-" + new string('a', 32));
+            string notes = Path.Combine(updates, "notes.partial-backup.txt");
+            string invalidPartial = Path.Combine(updates, "Purge-1.0.5-win-x64-Setup.exe.partial-short");
+            string staleInstaller = Path.Combine(updates, "Purge-1.0.2-win-x64-Setup.exe");
+            string newerInstaller = Path.Combine(updates, "Purge-1.0.5-win-x64-Setup.exe");
+            File.WriteAllBytes(validPartial, new byte[11]);
+            File.WriteAllBytes(notes, new byte[13]);
+            File.WriteAllBytes(invalidPartial, new byte[17]);
+            File.WriteAllBytes(staleInstaller, new byte[19]);
+            File.WriteAllBytes(newerInstaller, new byte[23]);
+            var operations = new List<string>();
+            CarefulRecycleAdapter.TestRecycleOperation = path =>
+            {
+                operations.Add(Path.GetFileName(path));
+                if (File.Exists(path)) File.Delete(path);
+                return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+            };
+            var listed = UpdateService.FindStaleInstallerFiles(updates, "1.0.3").Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            long freed = UpdateService.PurgeStaleInstallers(updates, "1.0.3");
+            check("Unrelated *.partial-* files and malformed partial names are never selected or recycled",
+                listed.SetEquals(new[] { Path.GetFileName(validPartial), Path.GetFileName(staleInstaller) })
+                && freed == 30 && operations.Count == 2
+                && new HashSet<string>(operations, StringComparer.OrdinalIgnoreCase).SetEquals(
+                    new[] { Path.GetFileName(validPartial), Path.GetFileName(staleInstaller) })
+                && File.Exists(notes) && File.Exists(invalidPartial) && File.Exists(newerInstaller)
+                && !File.Exists(validPartial) && !File.Exists(staleInstaller));
+
+            string target = Directory.CreateDirectory(Path.Combine(root, "junction-target")).FullName;
+            string targetPartial = Path.Combine(target, "Purge-1.0.5-win-x64-Setup.exe.partial-" + new string('b', 32));
+            string targetStale = Path.Combine(target, "Purge-1.0.2-win-x64-Setup.exe");
+            File.WriteAllBytes(targetPartial, new byte[29]);
+            File.WriteAllBytes(targetStale, new byte[31]);
+            bool junctionCreated = CreateJunction(junction, target);
+            check("Junction fixture was created for the update cleanup boundary check", junctionCreated);
+            if (junctionCreated)
+            {
+                int junctionOperations = 0;
+                CarefulRecycleAdapter.TestRecycleOperation = _ =>
+                {
+                    junctionOperations++;
+                    return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+                };
+                var junctionListed = UpdateService.FindStaleInstallerFiles(junction, "1.0.3");
+                var junctionResult = UpdateService.RecycleStaleInstallers(junction, "1.0.3");
+                check("A junction Updates folder refuses cleanup and never touches target files",
+                    junctionListed.Count == 0 && junctionResult.FreedBytes == 0 && junctionResult.RecycledCount == 0
+                    && junctionResult.Failures.Contains(CarefulRecycleError.ReparsePoint)
+                    && junctionOperations == 0 && File.Exists(targetPartial) && File.Exists(targetStale));
+                RemoveJunction(junction);
+            }
+
+            string leaseUpdates = Directory.CreateDirectory(Path.Combine(root, "lease-updates")).FullName;
+            string leasePartial = Path.Combine(leaseUpdates, "Purge-1.0.5-win-x64-Setup.exe.partial-" + new string('c', 32));
+            File.WriteAllBytes(leasePartial, new byte[9]);
+            string ready = Path.Combine(root, "lease-ready.txt");
+            string release = Path.Combine(root, "lease-release.txt");
+            Process? child = null;
+            try
+            {
+                var start = new ProcessStartInfo(Environment.ProcessPath!)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+                start.ArgumentList.Add("--hold-partial-lease");
+                start.ArgumentList.Add(leasePartial);
+                start.ArgumentList.Add(ready);
+                start.ArgumentList.Add(release);
+                child = Process.Start(start);
+                bool leaseReady = child is not null && await WaitForFileAsync(ready, TimeSpan.FromSeconds(10));
+                int leaseOperations = 0;
+                CarefulRecycleAdapter.TestRecycleOperation = _ =>
+                {
+                    leaseOperations++;
+                    return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+                };
+                var leaseListed = UpdateService.FindStaleInstallerFiles(leaseUpdates, "1.0.3");
+                var leaseResult = UpdateService.RecycleStaleInstallers(leaseUpdates, "1.0.3");
+                check("An active cross-process partial lease protects the exact .partial-<32hex> file from cleanup",
+                    leaseReady && leaseListed.Count == 0 && leaseResult.FreedBytes == 0 && leaseResult.RecycledCount == 0
+                    && leaseOperations == 0 && File.Exists(leasePartial));
+                File.WriteAllText(release, "release");
+                if (child is not null) await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                CarefulRecycleAdapter.TestRecycleOperation = path =>
+                {
+                    leaseOperations++;
+                    if (File.Exists(path)) File.Delete(path);
+                    return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+                };
+                leaseOperations = 0;
+                long leaseFreed = UpdateService.PurgeStaleInstallers(leaseUpdates, "1.0.3");
+                check("After the cross-process lease is released the exact partial file is recycled",
+                    leaseFreed == 9 && leaseOperations == 1 && !File.Exists(leasePartial));
+            }
+            finally
+            {
+                if (child is not null && !child.HasExited)
+                {
+                    try { child.Kill(); } catch { }
+                }
+                child?.Dispose();
+            }
+        }
+        catch (Exception ex)
+        {
+            check("Update cleanup safety fixture should not throw: " + ex.Message, false);
+        }
+        finally
+        {
+            RemoveJunction(junction);
+            CarefulRecycleAdapter.TestVolumePolicyProbe = originalPolicy;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = originalUsage;
+            CarefulRecycleAdapter.TestRecycleOperation = originalOperation;
+            try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    private static async Task<bool> WaitForFileAsync(string path, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (File.Exists(path)) return true;
+            await Task.Delay(25);
+        }
+        return File.Exists(path);
+    }
+
+    private static bool CreateJunction(string link, string target)
+    {
+        try
+        {
+            var start = new ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            start.ArgumentList.Add("/c");
+            start.ArgumentList.Add("mklink");
+            start.ArgumentList.Add("/J");
+            start.ArgumentList.Add(link);
+            start.ArgumentList.Add(target);
+            using var process = Process.Start(start);
+            if (process is null) return false;
+            process.WaitForExit(5000);
+            return process.ExitCode == 0 && Directory.Exists(link);
+        }
+        catch { return false; }
+    }
+
+    private static void RemoveJunction(string link)
+    {
+        try
+        {
+            if (!Directory.Exists(link)) return;
+            var start = new ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            start.ArgumentList.Add("/c");
+            start.ArgumentList.Add("rmdir");
+            start.ArgumentList.Add(link);
+            using var process = Process.Start(start);
+            process?.WaitForExit(5000);
+        }
+        catch { }
+    }
+
     internal static async Task RunActiveDownloadConcurrencyAsync(Action<string, bool> check)
     {
         var originalPolicy = CarefulRecycleAdapter.TestVolumePolicyProbe;
@@ -38,7 +228,7 @@ internal static class MaintenanceTests
                 && File.Exists(finalPath) && File.ReadAllBytes(finalPath).SequenceEqual(fixture.Payload)
                 && !Directory.GetFiles(fixture.Folder, "*.partial-*").Any());
 
-            var leftoverPartial = Path.Combine(fixture.Folder, "Purge-1.0.5-win-x64-Setup.exe.partial-leftover");
+            var leftoverPartial = Path.Combine(fixture.Folder, "Purge-1.0.5-win-x64-Setup.exe.partial-" + Guid.NewGuid().ToString("N"));
             File.WriteAllBytes(leftoverPartial, new byte[7]);
             long freedLeftover = UpdateService.PurgeStaleInstallers(fixture.Folder, "1.0.3");
             check("After the download ends a non-active partial file is still purged",
@@ -270,7 +460,7 @@ internal static class MaintenanceTests
 
         string updates = Directory.CreateDirectory(Path.Combine(baseDir, "Updates")).FullName;
         string stale = Path.Combine(updates, "Purge-1.0.2-win-x64-Setup.exe");
-        string partial = Path.Combine(updates, "Purge-1.0.5-win-x64-Setup.exe.partial-abc");
+        string partial = Path.Combine(updates, "Purge-1.0.5-win-x64-Setup.exe.partial-" + new string('a', 32));
         string newer = Path.Combine(updates, "Purge-1.0.5-win-x64-Setup.exe");
         File.WriteAllBytes(stale, new byte[10]);
         File.WriteAllBytes(partial, new byte[5]);

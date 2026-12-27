@@ -18,10 +18,14 @@ public sealed partial class LargeFilesView : UserControl
     private bool _syncQueued;
     private bool _syncingFilters;
     private bool _filterQueued;
+    private bool _sizeComboRefreshPending;
+    private bool _ageComboRefreshPending;
 
     public LargeFilesView()
     {
         InitializeComponent();
+        ComboBoxText.WatchClosed(SizeCombo, OnSizeComboDropDownClosed);
+        ComboBoxText.WatchClosed(AgeCombo, OnAgeComboDropDownClosed);
         FilesListView.ItemsSource = Store.FilteredLargeFiles;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -126,10 +130,17 @@ public sealed partial class LargeFilesView : UserControl
         SearchBox.PlaceholderText = Loc.T("Rechercher un fichier...", "Search files...");
         AutomationProperties.SetName(SearchBox, Loc.T("Rechercher un fichier...", "Search files..."));
         SelectionSummary.Text = Store.SelectedLargeSummaryText;
-        ComboBoxText.Set(AgeAllItem, Loc.T("Sans limite d'ancienneté", "Any age"));
-        ComboBoxText.Set(Age30Item, Loc.T("> 30 jours", "> 30 days"));
-        ComboBoxText.Set(Age90Item, Loc.T("> 90 jours", "> 90 days"));
-        ComboBoxText.Set(Age365Item, Loc.T("> 1 an", "> 1 year"));
+        bool sizeOpen = SizeCombo.IsDropDownOpen;
+        bool ageOpen = AgeCombo.IsDropDownOpen;
+        if (sizeOpen) _sizeComboRefreshPending = true;
+        if (ageOpen) _ageComboRefreshPending = true;
+        if (!ageOpen)
+        {
+            ComboBoxText.Set(AgeCombo, AgeAllItem, Loc.T("Sans limite d'ancienneté", "Any age"));
+            ComboBoxText.Set(AgeCombo, Age30Item, Loc.T("> 30 jours", "> 30 days"));
+            ComboBoxText.Set(AgeCombo, Age90Item, Loc.T("> 90 jours", "> 90 days"));
+            ComboBoxText.Set(AgeCombo, Age365Item, Loc.T("> 1 an", "> 1 year"));
+        }
         int sizeIndex = Store.LargeMinBytes switch
         {
             5L * 1024 * 1024 => 0,
@@ -139,15 +150,15 @@ public sealed partial class LargeFilesView : UserControl
             _ => -1
         };
         int ageIndex = Store.LargeMinAgeDays switch { 0 => 0, 30 => 1, 90 => 2, 365 => 3, _ => -1 };
-        if (!_filterQueued
-            && (sizeIndex >= 0 && SizeCombo.SelectedIndex != sizeIndex
-                || ageIndex >= 0 && AgeCombo.SelectedIndex != ageIndex))
+        bool sizeNeeds = !sizeOpen && sizeIndex >= 0 && SizeCombo.SelectedIndex != sizeIndex;
+        bool ageNeeds = !ageOpen && ageIndex >= 0 && AgeCombo.SelectedIndex != ageIndex;
+        if (!_filterQueued && (sizeNeeds || ageNeeds))
         {
             _syncingFilters = true;
             try
             {
-                if (sizeIndex >= 0 && SizeCombo.SelectedIndex != sizeIndex) SizeCombo.SelectedIndex = sizeIndex;
-                if (ageIndex >= 0 && AgeCombo.SelectedIndex != ageIndex) AgeCombo.SelectedIndex = ageIndex;
+                if (sizeNeeds && SizeCombo.SelectedIndex != sizeIndex) SizeCombo.SelectedIndex = sizeIndex;
+                if (ageNeeds && AgeCombo.SelectedIndex != ageIndex) AgeCombo.SelectedIndex = ageIndex;
             }
             finally { _syncingFilters = false; }
         }
@@ -201,6 +212,22 @@ public sealed partial class LargeFilesView : UserControl
     {
         if (AgeCombo is null || _syncingFilters) return;
         QueueLargeFilter();
+    }
+
+    private void OnSizeComboDropDownClosed()
+    {
+        if (!_sizeComboRefreshPending) return;
+        _sizeComboRefreshPending = false;
+        if (DispatcherQueue is { } queue && queue.TryEnqueue(SyncUi)) return;
+        SyncUi();
+    }
+
+    private void OnAgeComboDropDownClosed()
+    {
+        if (!_ageComboRefreshPending) return;
+        _ageComboRefreshPending = false;
+        if (DispatcherQueue is { } queue && queue.TryEnqueue(SyncUi)) return;
+        SyncUi();
     }
 
     private void QueueLargeFilter()

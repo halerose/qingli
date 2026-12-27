@@ -34,6 +34,7 @@ public sealed partial class MainWindow
         var originalOneDriveSort = store.OneDriveSort;
         var originalUninstallSort = store.UninstallSortOption;
         var originalStaleDays = store.Settings.StaleProjectDays;
+        var originalScheduledFrequency = store.Settings.ScheduledFrequency;
         try
         {
             await Task.Delay(300);
@@ -122,6 +123,85 @@ public sealed partial class MainWindow
             {
                 var peer = FrameworkElementAutomationPeer.CreatePeerForElement(button);
                 ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
+            }
+            static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+            {
+                int count = VisualTreeHelper.GetChildrenCount(root);
+                for (int i = 0; i < count; i++)
+                {
+                    var child = VisualTreeHelper.GetChild(root, i);
+                    yield return child;
+                    foreach (var nested in Descendants(child)) yield return nested;
+                }
+            }
+            static string? RenderedTextFor(DependencyObject root, object item)
+            {
+                if (root is TextBlock rootBlock && ReferenceEquals(rootBlock.DataContext, item) && !string.IsNullOrEmpty(rootBlock.Text))
+                    return rootBlock.Text;
+                foreach (var descendant in Descendants(root))
+                    if (descendant is TextBlock block && ReferenceEquals(block.DataContext, item) && !string.IsNullOrEmpty(block.Text))
+                        return block.Text;
+                return null;
+            }
+            static string? OptionText(ComboBox combo, int index)
+            {
+                if (combo.ContainerFromIndex(index) is not FrameworkElement container) return null;
+                return RenderedTextFor(container, combo.Items[index]) ?? FindDescendant<TextBlock>(container)?.Text;
+            }
+            async Task<bool> OpenDropDownAsync(ComboBox combo)
+            {
+                if (combo.IsDropDownOpen) combo.IsDropDownOpen = false;
+                combo.IsDropDownOpen = true;
+                return await WaitForAsync(() => combo.IsDropDownOpen && combo.Items.Count > 0
+                    && combo.ContainerFromIndex(0) is FrameworkElement { IsLoaded: true, ActualHeight: > 0 }, 120);
+            }
+            async Task CloseDropDownAsync(ComboBox combo)
+            {
+                if (combo.IsDropDownOpen) combo.IsDropDownOpen = false;
+                await WaitForAsync(() => !combo.IsDropDownOpen, 80);
+                await Task.Delay(80);
+            }
+            static string[] InlineComboTexts(ComboBox combo) =>
+                combo.Items.OfType<ComboBoxItem>().Select(item => item.Content?.ToString() ?? "").ToArray();
+            async Task VerifyOpenLanguageRefreshAsync(ComboBox combo, string label, string[] expectedEnglish,
+                Func<bool>? unchangedState = null)
+            {
+                if (Loc.CurrentLanguage != "fr")
+                {
+                    Loc.SetLanguage("fr");
+                    await Task.Delay(180);
+                }
+                var before = InlineComboTexts(combo);
+                var selectedBefore = combo.SelectedIndex;
+                if (!await OpenDropDownAsync(combo))
+                {
+                    Check(false, $"{label} opens for the open-dropdown language probe");
+                    return;
+                }
+                int languageNotifications = 0;
+                void OnLanguageChanged() => languageNotifications++;
+                Loc.LanguageChanged += OnLanguageChanged;
+                try
+                {
+                    Loc.SetLanguage("en");
+                    bool responsive = await RespondsAsync();
+                    await Task.Delay(80);
+                    var whileOpen = InlineComboTexts(combo);
+                    bool untouched = combo.IsDropDownOpen && whileOpen.SequenceEqual(before)
+                        && combo.SelectedIndex == selectedBefore && (unchangedState?.Invoke() ?? true);
+                    await CloseDropDownAsync(combo);
+                    bool refreshed = await WaitForAsync(() => InlineComboTexts(combo).SequenceEqual(expectedEnglish)
+                        && combo.SelectedIndex == selectedBefore, 100);
+                    await Task.Delay(60);
+                    Check(responsive && untouched && refreshed && languageNotifications == 1
+                        && (unchangedState?.Invoke() ?? true) && await RespondsAsync(),
+                        $"{label} stays untouched while open during a language change and refreshes after closing");
+                }
+                finally
+                {
+                    Loc.LanguageChanged -= OnLanguageChanged;
+                    if (combo.IsDropDownOpen) combo.IsDropDownOpen = false;
+                }
             }
             static double ContrastRatio(Windows.UI.Color first, Windows.UI.Color second)
             {
@@ -344,6 +424,8 @@ public sealed partial class MainWindow
                 ?? throw new InvalidOperationException("Settings language ComboBox was not found.");
             var staleCombo = settingsView.FindName("CmbStale") as ComboBox
                 ?? throw new InvalidOperationException("Settings project-age ComboBox was not found.");
+            var scheduleCombo = settingsView.FindName("CmbSchedule") as ComboBox
+                ?? throw new InvalidOperationException("Settings scheduled-frequency ComboBox was not found.");
             bool languageChosen = await ChooseAsync(languageCombo, 1);
             bool languageApplied = await WaitForAsync(() => Loc.CurrentLanguage == "en", 80);
             bool languageRestored = await ChooseAsync(languageCombo, 2);
@@ -360,6 +442,356 @@ public sealed partial class MainWindow
             }
             Check(staleOk && await RespondsAsync(),
                 "Settings project-age ComboBox opens, selects and collapses without freezing");
+
+            string FrequencyAt(int index) => index switch { 1 => "weekly", 2 => "monthly", 3 => "quarterly", _ => "off" };
+            int FrequencyIndex(string frequency) => frequency switch { "weekly" => 1, "monthly" => 2, "quarterly" => 3, _ => 0 };
+            int DaysAt(int index) => index switch { 1 => 30, 2 => 90, 3 => 180, _ => 0 };
+            int DaysIndex(int days) => days switch { 30 => 1, 90 => 2, 180 => 3, _ => 0 };
+
+            // Same-tick A -> B -> A regression coverage (sort, drive, language, schedule, project age).
+            store.SelectedTab = AppTab.AppCaches;
+            await Task.Delay(280);
+            var scopeBar = ((Grid)VisualTreeHelper.GetParent(DetailHost)).Children.OfType<Controls.DriveScopeBar>().Single();
+            var drivePicker = scopeBar.FindName("DrivePicker") as ComboBox
+                ?? throw new InvalidOperationException("Drive scope bar ComboBox was not found.");
+            store.SetSort(SortOrder.Largest);
+            await WaitForAsync(() => sortCombo.SelectedIndex == 0, 80);
+            int sortNotifications = 0;
+            void CountSort(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName == nameof(PurgeStore.CurrentSort)) sortNotifications++;
+            }
+            store.PropertyChanged += CountSort;
+            try
+            {
+                sortCombo.SelectedIndex = 1;
+                sortCombo.SelectedIndex = 0;
+                await Task.Delay(140);
+                Check(store.CurrentSort == SortOrder.Largest && sortCombo.SelectedIndex == 0 && sortNotifications == 0,
+                    "Same-tick A -> B -> A sort selection settles on A without applying B");
+            }
+            finally { store.PropertyChanged -= CountSort; }
+
+            var driveItemsNow = (drivePicker.ItemsSource as IEnumerable<DriveVolumeItem> ?? store.Drives).ToArray();
+            var driveKeyA = store.Settings.SelectedDrive;
+            int driveIndexA = Array.FindIndex(driveItemsNow, d => string.Equals(d.Key, driveKeyA, StringComparison.OrdinalIgnoreCase));
+            int driveIndexB = Enumerable.Range(0, driveItemsNow.Length).FirstOrDefault(i => i != driveIndexA);
+            var driveScopeRevision = store.ScopeRevision;
+            var driveCatalogVersion = store.DriveCatalogVersion;
+            if (driveIndexA >= 0 && driveItemsNow.Length > 1)
+            {
+                drivePicker.SelectedIndex = driveIndexB;
+                drivePicker.SelectedIndex = driveIndexA;
+            }
+            await Task.Delay(160);
+            Check(driveIndexA >= 0 && driveItemsNow.Length > 1
+                && string.Equals(store.Settings.SelectedDrive, driveKeyA, StringComparison.OrdinalIgnoreCase)
+                && drivePicker.SelectedItem is DriveVolumeItem driveSelected
+                && string.Equals(driveSelected.Key, driveKeyA, StringComparison.OrdinalIgnoreCase)
+                && store.ScopeRevision == driveScopeRevision && store.DriveCatalogVersion == driveCatalogVersion,
+                "Same-tick A -> B -> A drive selection settles on A without changing scope or catalog");
+
+            store.SelectedTab = AppTab.DevTools;
+            await Task.Delay(280);
+            store.DevSort = SortOrder.Largest;
+            await WaitForAsync(() => devSort.SelectedIndex == 0, 80);
+            int devSortNotifications = 0;
+            void CountDevSort(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName == nameof(PurgeStore.DevSort)) devSortNotifications++;
+            }
+            store.PropertyChanged += CountDevSort;
+            try
+            {
+                devSort.SelectedIndex = 1;
+                devSort.SelectedIndex = 0;
+                await Task.Delay(140);
+                Check(store.DevSort == SortOrder.Largest && devSort.SelectedIndex == 0 && devSortNotifications == 0,
+                    "Same-tick A -> B -> A Dev Tools sort selection settles on A");
+            }
+            finally { store.PropertyChanged -= CountDevSort; }
+
+            store.SelectedTab = AppTab.OneDrive;
+            await Task.Delay(280);
+            store.OneDriveSort = SortOrder.Largest;
+            await WaitForAsync(() => oneDriveSort.SelectedIndex == 0, 80);
+            int oneDriveSortNotifications = 0;
+            void CountOneDriveSort(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName == nameof(PurgeStore.OneDriveSort)) oneDriveSortNotifications++;
+            }
+            store.PropertyChanged += CountOneDriveSort;
+            try
+            {
+                oneDriveSort.SelectedIndex = 1;
+                oneDriveSort.SelectedIndex = 0;
+                await Task.Delay(140);
+                Check(store.OneDriveSort == SortOrder.Largest && oneDriveSort.SelectedIndex == 0 && oneDriveSortNotifications == 0,
+                    "Same-tick A -> B -> A OneDrive sort selection settles on A");
+            }
+            finally { store.PropertyChanged -= CountOneDriveSort; }
+
+            store.SelectedTab = AppTab.Uninstaller;
+            await Task.Delay(280);
+            store.UninstallSortOption = AppSortOption.Largest;
+            await WaitForAsync(() => uninstallerSort.SelectedIndex == 0, 80);
+            int uninstallerSortNotifications = 0;
+            void CountUninstallerSort(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName == nameof(PurgeStore.UninstallSortOption)) uninstallerSortNotifications++;
+            }
+            store.PropertyChanged += CountUninstallerSort;
+            try
+            {
+                uninstallerSort.SelectedIndex = 2;
+                uninstallerSort.SelectedIndex = 0;
+                await Task.Delay(140);
+                Check(store.UninstallSortOption == AppSortOption.Largest && uninstallerSort.SelectedIndex == 0
+                    && uninstallerSortNotifications == 0,
+                    "Same-tick A -> B -> A Uninstaller sort selection settles on A");
+            }
+            finally { store.PropertyChanged -= CountUninstallerSort; }
+
+            store.SelectedTab = AppTab.Settings;
+            await Task.Delay(280);
+            store.SetLanguage("zh");
+            await Task.Delay(160);
+            int languageNotifications = 0;
+            void CountLanguage() => languageNotifications++;
+            Loc.LanguageChanged += CountLanguage;
+            try
+            {
+                int languageAIndex = languageCombo.SelectedIndex;
+                int languageBIndex = Enumerable.Range(0, languageCombo.Items.Count).First(i => i != languageAIndex);
+                languageCombo.SelectedIndex = languageBIndex;
+                languageCombo.SelectedIndex = languageAIndex;
+                await Task.Delay(140);
+                Check(Loc.CurrentLanguage == "zh" && Equals(languageCombo.SelectedValue, "zh")
+                    && store.Settings.Language == "zh" && languageNotifications == 0,
+                    "Same-tick A -> B -> A language selection settles on A without a language callback");
+            }
+            finally { Loc.LanguageChanged -= CountLanguage; }
+
+            var scheduleCalls = new List<string>();
+            var originalScheduleProbe = SystemIntegration.TestApplyScheduledCleaningProbe;
+            SystemIntegration.TestApplyScheduledCleaningProbe = frequency =>
+            {
+                scheduleCalls.Add(frequency);
+                return true;
+            };
+            try
+            {
+                int scheduleAIndex = scheduleCombo.SelectedIndex;
+                int scheduleBIndex = (scheduleAIndex + 1) % scheduleCombo.Items.Count;
+                scheduleCombo.SelectedIndex = scheduleBIndex;
+                scheduleCombo.SelectedIndex = scheduleAIndex;
+                await Task.Delay(160);
+                Check(scheduleCombo.SelectedIndex == scheduleAIndex
+                    && store.Settings.ScheduledFrequency == FrequencyAt(scheduleAIndex)
+                    && scheduleCalls.Count == 0,
+                    "Same-tick A -> B -> A schedule frequency settles on A without applying B");
+            }
+            catch
+            {
+                scheduleCombo.SelectedIndex = FrequencyIndex(store.Settings.ScheduledFrequency);
+                throw;
+            }
+
+            int staleAIndex = staleCombo.SelectedIndex;
+            int staleBIndex = (staleAIndex + 1) % staleCombo.Items.Count;
+            int staleDaysA = store.Settings.StaleProjectDays;
+            staleCombo.SelectedIndex = staleBIndex;
+            staleCombo.SelectedIndex = staleAIndex;
+            await Task.Delay(140);
+            Check(staleCombo.SelectedIndex == staleAIndex && store.Settings.StaleProjectDays == staleDaysA
+                && store.Settings.StaleProjectDays == DaysAt(staleAIndex),
+                "Same-tick A -> B -> A project-age selection settles on A");
+            SystemIntegration.TestApplyScheduledCleaningProbe = originalScheduleProbe;
+
+            // DriveScopeBar language switch must rebuild the rendered selection display and all options.
+            store.SelectedTab = AppTab.AppCaches;
+            await Task.Delay(300);
+            store.SetLanguage("zh");
+            await Task.Delay(180);
+            bool driveLanguageOk = true;
+            var scopeRevisionBeforeLanguage = store.ScopeRevision;
+            foreach (var language in new[] { "en", "fr", "zh" })
+            {
+                store.SetLanguage(language);
+                await Task.Delay(220);
+                var items = (drivePicker.ItemsSource as IEnumerable<DriveVolumeItem> ?? store.Drives).ToArray();
+                var selectedDrive = drivePicker.SelectedItem as DriveVolumeItem;
+                var expectedSelected = selectedDrive?.PickerTitle;
+                var displayed = selectedDrive is null ? null : RenderedTextFor(drivePicker, selectedDrive);
+                bool opened = await OpenDropDownAsync(drivePicker);
+                var optionTexts = opened
+                    ? Enumerable.Range(0, drivePicker.Items.Count).Select(i => OptionText(drivePicker, i)).ToArray()
+                    : [];
+                var expectedOptions = items.Select(d => d.PickerTitle).ToArray();
+                if (opened) await CloseDropDownAsync(drivePicker);
+                bool matched = opened && selectedDrive is not null && displayed == expectedSelected
+                    && optionTexts.Length == expectedOptions.Length && optionTexts.SequenceEqual(expectedOptions);
+                driveLanguageOk &= matched;
+                Check(matched, $"{language} DriveScopeBar selected display and option text match the target language");
+            }
+            Check(driveLanguageOk && store.ScopeRevision == scopeRevisionBeforeLanguage && await RespondsAsync(),
+                "DriveScopeBar language switches stay responsive without triggering a drive callback");
+
+            // Open dropdowns must not be rewritten while expanded; refresh after closing with no spurious callbacks.
+            store.SetLanguage("zh");
+            await Task.Delay(160);
+            {
+                var before = InlineComboTexts(sortCombo);
+                var indexBefore = sortCombo.SelectedIndex;
+                int sortChangeCallbacks = 0;
+                void OnSortChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+                {
+                    if (e.PropertyName == nameof(PurgeStore.CurrentSort)) sortChangeCallbacks++;
+                }
+                store.PropertyChanged += OnSortChanged;
+                try
+                {
+                    bool opened = await OpenDropDownAsync(sortCombo);
+                    store.RefreshDrives();
+                    store.RefreshDrives();
+                    bool responsive = await RespondsAsync();
+                    await Task.Delay(80);
+                    bool untouched = sortCombo.IsDropDownOpen && InlineComboTexts(sortCombo).SequenceEqual(before)
+                        && sortCombo.SelectedIndex == indexBefore;
+                    await CloseDropDownAsync(sortCombo);
+                    bool settled = await WaitForAsync(() => InlineComboTexts(sortCombo).SequenceEqual(before)
+                        && sortCombo.SelectedIndex == indexBefore && store.CurrentSort == SortOrder.Largest, 100);
+                    Check(opened && responsive && untouched && settled && sortChangeCallbacks == 0
+                        && await RespondsAsync(),
+                        "App Caches sort dropdown is not rewritten while drives refresh during an open dropdown");
+                }
+                finally
+                {
+                    store.PropertyChanged -= OnSortChanged;
+                    if (sortCombo.IsDropDownOpen) sortCombo.IsDropDownOpen = false;
+                }
+            }
+
+            await VerifyOpenLanguageRefreshAsync(sortCombo, "App Caches sort dropdown",
+                ["Largest", "Name", "Date Modified"],
+                () => store.CurrentSort == SortOrder.Largest && sortCombo.SelectedIndex == 0);
+
+            {
+                store.SetLanguage("zh");
+                await Task.Delay(180);
+                if (await OpenDropDownAsync(drivePicker))
+                {
+                    try
+                    {
+                        var selectedBefore = drivePicker.SelectedItem as DriveVolumeItem;
+                        var optionsBefore = Enumerable.Range(0, drivePicker.Items.Count).Select(i => OptionText(drivePicker, i)).ToArray();
+                        var revisionBefore = store.ScopeRevision;
+                        var catalogBefore = store.DriveCatalogVersion;
+                        bool sameSelection = selectedBefore is not null
+                            && string.Equals(store.Settings.SelectedDrive, selectedBefore.Key, StringComparison.OrdinalIgnoreCase);
+                        store.RefreshDrives();
+                        store.SetLanguage("en");
+                        bool responsive = await RespondsAsync();
+                        await Task.Delay(100);
+                        bool stillOpen = drivePicker.IsDropDownOpen;
+                        var optionsDuring = Enumerable.Range(0, drivePicker.Items.Count).Select(i => OptionText(drivePicker, i)).ToArray();
+                        bool untouchedWhileOpen = ReferenceEquals(drivePicker.SelectedItem, selectedBefore)
+                            && optionsDuring.SequenceEqual(optionsBefore);
+                        var revisionDuring = store.ScopeRevision;
+                        await CloseDropDownAsync(drivePicker);
+                        bool refreshed = await WaitForAsync(() =>
+                        {
+                            var current = drivePicker.SelectedItem as DriveVolumeItem;
+                            return current is not null && RenderedTextFor(drivePicker, current) == current.PickerTitle;
+                        }, 120);
+                        Check(stillOpen && responsive && untouchedWhileOpen && refreshed
+                            && sameSelection && revisionDuring == revisionBefore && store.ScopeRevision == revisionBefore
+                            && store.DriveCatalogVersion == catalogBefore + 2 && await RespondsAsync(),
+                            "DriveScopeBar open dropdown is untouched by drive refresh and language change then refreshes on close");
+                    }
+                    finally
+                    {
+                        if (drivePicker.IsDropDownOpen) drivePicker.IsDropDownOpen = false;
+                    }
+                }
+                else
+                {
+                    Check(false, "DriveScopeBar dropdown opens for the open-refresh probe");
+                }
+            }
+
+            store.SelectedTab = AppTab.DevTools;
+            await Task.Delay(280);
+            await VerifyOpenLanguageRefreshAsync(devSort, "Dev Tools sort dropdown",
+                ["Largest", "Name", "Date Modified"],
+                () => store.DevSort == SortOrder.Largest && devSort.SelectedIndex == 0);
+
+            store.SelectedTab = AppTab.LargeFiles;
+            await Task.Delay(280);
+            await VerifyOpenLanguageRefreshAsync(ageCombo, "Large Files age dropdown",
+                ["Any age", "> 30 days", "> 90 days", "> 1 year"],
+                () => store.LargeMinAgeDays == 0 && ageCombo.SelectedIndex == 0);
+
+            store.SelectedTab = AppTab.OneDrive;
+            await Task.Delay(280);
+            await VerifyOpenLanguageRefreshAsync(oneDriveSort, "OneDrive sort dropdown",
+                ["Size (largest)", "Date Modified", "Name (A–Z)"],
+                () => store.OneDriveSort == SortOrder.Largest && oneDriveSort.SelectedIndex == 0);
+
+            store.SelectedTab = AppTab.Uninstaller;
+            await Task.Delay(280);
+            await VerifyOpenLanguageRefreshAsync(uninstallerSort, "Uninstaller sort dropdown",
+                ["Size (largest first)", "Size (smallest first)", "Name (A to Z)"],
+                () => store.UninstallSortOption == AppSortOption.Largest && uninstallerSort.SelectedIndex == 0);
+
+            store.SelectedTab = AppTab.Settings;
+            await Task.Delay(280);
+            var staleDaysBefore = store.Settings.StaleProjectDays;
+            await VerifyOpenLanguageRefreshAsync(staleCombo, "Settings project-age dropdown",
+                ["All projects", "> 30 days", "> 90 days", "> 180 days"],
+                () => store.Settings.StaleProjectDays == staleDaysBefore && staleCombo.SelectedIndex == DaysIndex(staleDaysBefore));
+
+            scheduleCalls.Clear();
+            var scheduleFrequencyBefore = store.Settings.ScheduledFrequency;
+            await VerifyOpenLanguageRefreshAsync(scheduleCombo, "Settings scheduled-frequency dropdown",
+                ["Off", "Weekly", "Monthly", "Quarterly"],
+                () => store.Settings.ScheduledFrequency == scheduleFrequencyBefore && scheduleCalls.Count == 0
+                    && scheduleCombo.SelectedIndex == FrequencyIndex(scheduleFrequencyBefore));
+
+            {
+                Loc.SetLanguage("zh");
+                await Task.Delay(180);
+                if (await OpenDropDownAsync(languageCombo))
+                {
+                    int languageEvents = 0;
+                    void OnLanguageEvent() => languageEvents++;
+                    Loc.LanguageChanged += OnLanguageEvent;
+                    try
+                    {
+                        Loc.SetLanguage("en");
+                        bool responsive = await RespondsAsync();
+                        await Task.Delay(80);
+                        bool stillOldWhileOpen = Equals(languageCombo.SelectedValue, "zh") && languageCombo.IsDropDownOpen;
+                        await CloseDropDownAsync(languageCombo);
+                        bool updatedAfterClose = await WaitForAsync(() => Equals(languageCombo.SelectedValue, "en"), 100);
+                        Check(responsive && stillOldWhileOpen && updatedAfterClose && languageEvents == 1
+                            && await RespondsAsync(),
+                            "Settings language ComboBox open during an external language change updates after closing");
+                    }
+                    finally
+                    {
+                        Loc.LanguageChanged -= OnLanguageEvent;
+                        if (languageCombo.IsDropDownOpen) languageCombo.IsDropDownOpen = false;
+                    }
+                }
+                else
+                {
+                    Check(false, "Settings language ComboBox opens for the open-language probe");
+                }
+                Loc.SetLanguage("zh");
+                await Task.Delay(140);
+            }
+            SystemIntegration.TestApplyScheduledCleaningProbe = originalScheduleProbe;
         }
         catch (Exception ex)
         {
@@ -379,6 +811,8 @@ public sealed partial class MainWindow
             store.OneDriveSort = originalOneDriveSort;
             store.UninstallSortOption = originalUninstallSort;
             store.Settings.StaleProjectDays = originalStaleDays;
+            store.Settings.ScheduledFrequency = originalScheduledFrequency;
+            SystemIntegration.TestApplyScheduledCleaningProbe = null;
             store.SetLanguage(originalLanguage);
             ThemeBrushes.ApplyAppearance(originalAppearance, this);
             AppWindow.Resize(originalSize);

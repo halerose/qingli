@@ -39,10 +39,12 @@ public sealed partial class AppCachesView : UserControl
     private bool _syncingSort;
     private bool _sortQueued;
     private SortOrder? _pendingSort;
+    private bool _comboRefreshPending;
 
     public AppCachesView()
     {
         InitializeComponent();
+        ComboBoxText.WatchClosed(CmbSort, OnSortDropDownClosed);
         ItemsList.ItemsSource = PurgeStore.Shared.FilteredCacheItems;
         ActualThemeChanged += (_, _) => { if (IsLoaded) UpdateUI(); };
         Loaded += OnLoaded;
@@ -159,21 +161,28 @@ public sealed partial class AppCachesView : UserControl
         ChkSelectAll.Content = Loc.T("Tout sélectionner", "Select All");
         TxtSelectionSummary.Text = store.SelectedSummaryText;
         TxtSelectionSummary.Visibility = isManual ? Visibility.Collapsed : Visibility.Visible;
-        ComboBoxText.Set(SortLargestItem, Loc.T("Plus volumineux", "Largest"));
-        ComboBoxText.Set(SortNameItem, Loc.T("Nom", "Name"));
-        ComboBoxText.Set(SortDateItem, Loc.T("Date de modification", "Date Modified"));
-        ComboBoxText.SetAutomationName(CmbSort, Loc.T("Trier par :", "Sort by:"));
-        int sortIndex = store.CurrentSort switch
+        if (CmbSort.IsDropDownOpen)
         {
-            SortOrder.Name => 1,
-            SortOrder.DateModified => 2,
-            _ => 0
-        };
-        if (!_sortQueued && CmbSort.SelectedIndex != sortIndex)
+            _comboRefreshPending = true;
+        }
+        else
         {
-            _syncingSort = true;
-            try { CmbSort.SelectedIndex = sortIndex; }
-            finally { _syncingSort = false; }
+            ComboBoxText.Set(CmbSort, SortLargestItem, Loc.T("Plus volumineux", "Largest"));
+            ComboBoxText.Set(CmbSort, SortNameItem, Loc.T("Nom", "Name"));
+            ComboBoxText.Set(CmbSort, SortDateItem, Loc.T("Date de modification", "Date Modified"));
+            ComboBoxText.SetAutomationName(CmbSort, Loc.T("Trier par :", "Sort by:"));
+            int sortIndex = store.CurrentSort switch
+            {
+                SortOrder.Name => 1,
+                SortOrder.DateModified => 2,
+                _ => 0
+            };
+            if (!_sortQueued && CmbSort.SelectedIndex != sortIndex)
+            {
+                _syncingSort = true;
+                try { CmbSort.SelectedIndex = sortIndex; }
+                finally { _syncingSort = false; }
+            }
         }
 
         _isUpdatingSelectAll = true;
@@ -268,7 +277,7 @@ public sealed partial class AppCachesView : UserControl
             2 => SortOrder.DateModified,
             _ => SortOrder.Largest
         };
-        if (PurgeStore.Shared.CurrentSort == sort) return;
+        if (!_sortQueued && PurgeStore.Shared.CurrentSort == sort) return;
         _pendingSort = sort;
         if (_sortQueued) return;
         _sortQueued = true;
@@ -285,6 +294,14 @@ public sealed partial class AppCachesView : UserControl
         if (_pendingSort is not { } sort) return;
         _pendingSort = null;
         PurgeStore.Shared.SetSort(sort);
+    }
+
+    private void OnSortDropDownClosed()
+    {
+        if (!_comboRefreshPending) return;
+        _comboRefreshPending = false;
+        if (DispatcherQueue is { } queue && queue.TryEnqueue(UpdateUI)) return;
+        UpdateUI();
     }
 
     private void OnRevealClick(object sender, RoutedEventArgs e)

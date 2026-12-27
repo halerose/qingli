@@ -33,8 +33,23 @@ public sealed partial class SettingsView
     {
         if (_loading || CmbStale is null) return;
         int days = CmbStale.SelectedIndex switch { 1 => 30, 2 => 90, 3 => 180, _ => 0 };
-        if (DispatcherQueue is not { } queue || !queue.TryEnqueue(() => ApplyStaleProjectDays(days)))
-            ApplyStaleProjectDays(days);
+        if (!_staleQueued && PurgeStore.Shared.Settings.StaleProjectDays == days) return;
+        _pendingStaleDays = days;
+        if (_staleQueued) return;
+        _staleQueued = true;
+        if (DispatcherQueue is not { } queue || !queue.TryEnqueue(ApplyPendingStaleDays))
+        {
+            _staleQueued = false;
+            ApplyPendingStaleDays();
+        }
+    }
+
+    private void ApplyPendingStaleDays()
+    {
+        _staleQueued = false;
+        if (_pendingStaleDays is not { } days) return;
+        _pendingStaleDays = null;
+        ApplyStaleProjectDays(days);
     }
 
     private void ApplyStaleProjectDays(int days)

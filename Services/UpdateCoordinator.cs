@@ -23,7 +23,6 @@ internal sealed class UpdateCoordinator(UpdateGitHub github, string folder, stri
         try
         {
             if (State.Stage is UpdateStage.Installing or UpdateStage.Ready) return;
-            _downloader.CleanupOrphanPartials();
             Set(new(UpdateStage.Checking));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var json = await github.GetLatestReleaseAsync(timeout.Token);
@@ -53,7 +52,6 @@ internal sealed class UpdateCoordinator(UpdateGitHub github, string folder, stri
         try
         {
             if (info?.Asset == null || State.Stage is UpdateStage.Ready or UpdateStage.Installing) return;
-            _downloader.CleanupOrphanPartials();
             using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(30));
             _downloadCts = cancel;
             Set(new(UpdateStage.Downloading, info, TotalBytes: info.Asset.Size));

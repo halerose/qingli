@@ -2,6 +2,18 @@ using System.Net;
 using PurgeWin.Services;
 using PurgeWin.Utilities;
 
+if (args.Contains("--hold-partial-lease"))
+{
+    int leaseIndex = Array.IndexOf(args, "--hold-partial-lease");
+    string leasePath = args[leaseIndex + 1], readyPath = args[leaseIndex + 2], releasePath = args[leaseIndex + 3];
+    using var lease = ActiveUpdateDownload.Track(leasePath);
+    await File.WriteAllTextAsync(readyPath, Environment.ProcessId.ToString());
+    var leaseDeadline = DateTime.UtcNow.AddSeconds(20);
+    while (!File.Exists(releasePath) && DateTime.UtcNow < leaseDeadline)
+        await Task.Delay(25);
+    return 0;
+}
+
 if (args.Contains("--window-fixture"))
 {
     RunningAppTests.RunFixture(args);
@@ -285,21 +297,24 @@ try
         && sameVersion.State.Info == null && !sameVersion.State.HasUpdate);
 
     Directory.CreateDirectory(staleCheckFixture.Folder);
-    string stalePartial = Path.Combine(staleCheckFixture.Folder, "Purge-1.0.4-win-x64-Setup.exe.partial-crash");
+    string stalePartial = Path.Combine(staleCheckFixture.Folder, "Purge-1.0.4-win-x64-Setup.exe.partial-" + Guid.NewGuid().ToString("N"));
+    string unrelatedPartial = Path.Combine(staleCheckFixture.Folder, "notes.partial-backup.txt");
     string corruptInstaller = Path.Combine(staleCheckFixture.Folder, "Purge-1.0.4-win-x64-Setup.exe");
     File.WriteAllBytes(stalePartial, new byte[32]);
+    File.WriteAllBytes(unrelatedPartial, new byte[12]);
     File.WriteAllBytes(corruptInstaller, new byte[64]);
     staleCheckFixture.Version = "1.0.4";
     var cleanup = staleCheckFixture.Create();
     await cleanup.CheckAsync();
-    Check("A check clears orphaned partial fragments and ignores a corrupt installer",
+    Check("A check ignores a corrupt installer and leaves orphan fragments for the safe cleanup path",
         cleanup.State.Stage == UpdateStage.Available && cleanup.State.Info is not null
-        && cleanup.State.InstallerPath == null && !File.Exists(stalePartial));
+        && cleanup.State.InstallerPath == null && File.Exists(stalePartial) && File.Exists(unrelatedPartial));
     await cleanup.DownloadAsync();
-    Check("Retrying after orphaned fragments downloads and verifies a fresh installer",
+    Check("Retrying after orphaned fragments downloads and verifies a fresh installer without touching unrelated files",
         cleanup.State.Stage == UpdateStage.Ready && File.Exists(corruptInstaller)
         && File.ReadAllBytes(corruptInstaller).SequenceEqual(staleCheckFixture.Payload)
-        && !Directory.GetFiles(staleCheckFixture.Folder, "*.partial-*").Any());
+        && File.Exists(stalePartial) && File.Exists(unrelatedPartial)
+        && Directory.GetFiles(staleCheckFixture.Folder).Count(file => UpdateFilePolicy.IsPartialUpdateFile(Path.GetFileName(file))) == 1);
 }
 finally { staleCheckFixture.Cleanup(); }
 
@@ -316,6 +331,7 @@ PermanentDeleterTests.Run(Check);
 SafeModeTests.Run(Check);
 MaintenanceTests.Run(Check);
 await MaintenanceTests.RunActiveDownloadConcurrencyAsync(Check);
+await MaintenanceTests.RunUpdateCleanupSafetyAsync(Check);
 LocalizationTests.Run(Check);
 OptimizationAndUninstallTests.Run(Check);
 DevLargeFilesTests.Run(Check);
@@ -364,20 +380,31 @@ var staleUsageProbe = CarefulRecycleAdapter.TestRecycleBinUsageProbe;
 var staleOperationProbe = CarefulRecycleAdapter.TestRecycleOperation;
 try
 {
+    string exactPartialName = "Purge-1.0.5-win-x64-Setup.exe.partial-" + new string('d', 32);
     File.WriteAllBytes(Path.Combine(tmpUpd, "Purge-1.0.2-win-x64-Setup.exe"), [1, 2, 3]);
     File.WriteAllBytes(Path.Combine(tmpUpd, "Purge-1.0.5-win-x64-Setup.exe"), [1, 2, 3, 4]);
-    File.WriteAllBytes(Path.Combine(tmpUpd, "Purge-1.0.5-win-x64-Setup.exe.partial-abc"), [9]);
+    File.WriteAllBytes(Path.Combine(tmpUpd, exactPartialName), [9]);
+    File.WriteAllBytes(Path.Combine(tmpUpd, "Purge-1.0.5-win-x64-Setup.exe.partial-abc"), [8]);
+    File.WriteAllBytes(Path.Combine(tmpUpd, "notes.partial-backup.txt"), [7, 6]);
+    var recycledNames = new List<string>();
     CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096);
     CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new RecycleBinUsageProbe(true, 0, 0);
     CarefulRecycleAdapter.TestRecycleOperation = path =>
     {
+        recycledNames.Add(Path.GetFileName(path));
         File.Delete(path);
         return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
     };
+    var listedStale = UpdateService.FindStaleInstallerFiles(tmpUpd, "1.0.3").Select(Path.GetFileName).ToArray();
     var freedStale = UpdateService.PurgeStaleInstallers(tmpUpd, "1.0.3");
-    Check("Stale installed updates and partial files are recycled through the adapter while newer ready updates stay",
-        freedStale == 4 && !File.Exists(Path.Combine(tmpUpd, "Purge-1.0.2-win-x64-Setup.exe"))
-        && !File.Exists(Path.Combine(tmpUpd, "Purge-1.0.5-win-x64-Setup.exe.partial-abc"))
+    Check("Stale installers and exact .partial-<32hex> fragments are recycled while unrelated and malformed files stay",
+        freedStale == 4 && listedStale.Length == 2 && listedStale.Contains(exactPartialName)
+        && listedStale.Contains("Purge-1.0.2-win-x64-Setup.exe")
+        && recycledNames.Count == 2 && recycledNames.Contains(exactPartialName)
+        && !File.Exists(Path.Combine(tmpUpd, "Purge-1.0.2-win-x64-Setup.exe"))
+        && !File.Exists(Path.Combine(tmpUpd, exactPartialName))
+        && File.Exists(Path.Combine(tmpUpd, "Purge-1.0.5-win-x64-Setup.exe.partial-abc"))
+        && File.Exists(Path.Combine(tmpUpd, "notes.partial-backup.txt"))
         && File.Exists(Path.Combine(tmpUpd, "Purge-1.0.5-win-x64-Setup.exe")));
 }
 finally
