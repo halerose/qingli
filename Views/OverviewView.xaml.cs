@@ -18,6 +18,7 @@ public sealed partial class OverviewView : UserControl
     private readonly InsetClip _usedClip;
     private float _lastInset;
     private bool _confirmingClean;
+    private bool _scanRefreshQueued;
 
     public OverviewView()
     {
@@ -38,6 +39,19 @@ public sealed partial class OverviewView : UserControl
         Store.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(PurgeStore.ScopeTitle) or nameof(PurgeStore.IsAllDrives) or nameof(PurgeStore.DriveCatalogVersion) or nameof(PurgeStore.IsCleaning)) RebuildDriveButtons();
+            // One volume publication raises totals and selection notifications
+            // for many rows. Render the latest state once per dispatcher turn.
+            if (Store.IsScanning && e.PropertyName is not (nameof(PurgeStore.IsScanning)
+                or nameof(PurgeStore.IsCleaning) or nameof(PurgeStore.ActiveClean)))
+            {
+                if (_scanRefreshQueued) return;
+                _scanRefreshQueued = DispatcherQueue.TryEnqueue(() =>
+                {
+                    _scanRefreshQueued = false;
+                    UpdateUI();
+                });
+                if (_scanRefreshQueued) return;
+            }
             UpdateUI();
         };
         Store.Drives.CollectionChanged += (_, _) => RebuildDriveButtons();
