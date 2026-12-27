@@ -20,7 +20,7 @@ public static class UninstallCommand
         if (input[0] == '"')
         {
             var end = input.IndexOf('"', 1);
-            if (end < 2 || (end + 1 < input.Length && !char.IsWhiteSpace(input[end + 1])))
+            if (end < 2 || (end + 1 < input.Length && !char.IsWhiteSpace(input[end + 1]) && input[end + 1] != '/'))
                 throw new ArgumentException("Invalid uninstall command.", nameof(command));
             file = input[1..end];
             args = input[(end + 1)..].TrimStart();
@@ -29,21 +29,9 @@ public static class UninstallCommand
         {
             // Some registry entries contain unquoted paths with spaces.
             // Prefer the first executable suffix at a token boundary.
-            var end = -1;
-            foreach (var suffix in new[] { ".exe", ".cmd", ".bat" })
-            {
-                var pos = input.IndexOf(suffix, StringComparison.OrdinalIgnoreCase);
-                if (pos >= 0 && (pos + suffix.Length == input.Length || char.IsWhiteSpace(input[pos + suffix.Length])))
-                {
-                    end = pos + suffix.Length;
-                    break;
-                }
-            }
-            if (end < 0)
-            {
-                end = input.IndexOf(' ');
-                if (end < 0) end = input.Length;
-            }
+            var suffix = Regex.Match(input, @"\.(exe|com|cmd|bat)(?=\s|$)", IgnoreCase);
+            int end = suffix.Success ? suffix.Index + suffix.Length : input.IndexOfAny([' ', '\t']);
+            if (end < 0) end = input.Length;
             file = input[..end];
             args = input[end..].TrimStart();
         }
@@ -57,7 +45,8 @@ public static class UninstallCommand
     public static ProcessStartInfo CreateUnattendedStartInfo(
         string? uninstallString, string? quietUninstallString = null, bool preferUnattended = true, bool isMsi = false)
     {
-        if (preferUnattended && !string.IsNullOrWhiteSpace(quietUninstallString))
+        if ((preferUnattended || string.IsNullOrWhiteSpace(uninstallString)) &&
+            !string.IsNullOrWhiteSpace(quietUninstallString))
         {
             try
             {
@@ -65,7 +54,7 @@ public static class UninstallCommand
                 var name = Path.GetFileName(quiet.FileName);
                 if (quiet.FileName.IndexOfAny(Path.GetInvalidPathChars()) < 0 &&
                     name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
-                    (Regex.IsMatch(name, @"^.+\.(exe|cmd|bat)\z", IgnoreCase) || GetKind(quiet) == UninstallKind.Msi) &&
+                    (Regex.IsMatch(name, @"^.+\.(exe|com|cmd|bat)\z", IgnoreCase) || GetKind(quiet) == UninstallKind.Msi) &&
                     !quiet.Arguments.Contains('\0') && Tokens(quiet.Arguments) is not null)
                     return quiet;
             }
@@ -98,8 +87,17 @@ public static class UninstallCommand
                 if (Has("--uninstall") && !Has("--silent")) Add("-s");
                 break;
             case UninstallKind.Nsis:
-                // NSIS switches are case-sensitive. /SILENT is not /S.
-                if (!tokens.Contains("/S")) psi.Arguments = $"{psi.Arguments} /S".TrimStart();
+                // NSIS reads raw switches. Everything after _?= belongs to the final path.
+                foreach (Match token in TokenPattern.Matches(psi.Arguments))
+                {
+                    if (token.Value == "/S") return psi;
+                    if (token.Value.StartsWith("_?=", StringComparison.Ordinal))
+                    {
+                        psi.Arguments = psi.Arguments.Insert(token.Index, "/S ");
+                        return psi;
+                    }
+                }
+                psi.Arguments = $"{psi.Arguments} /S".TrimStart();
                 break;
         }
         return psi;

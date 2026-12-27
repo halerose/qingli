@@ -22,6 +22,20 @@ internal static class OptimizationAndUninstallTests
         check("NSIS matches only independent uppercase /S",
             Flags("Uninstall.exe /SILENT") == "/SILENT /S" && Flags("uninst32.exe /S") == "/S" &&
             Flags("uninst.exe /s") == "/s /S" && Flags("Uninstall.exe \"path /S here\"") == "\"path /S here\" /S");
+        check("NSIS requires a raw switch before the final unquoted directory",
+            Flags("\"C:\\App\\Uninstall.exe\"/S") == "/S" &&
+            Flags(@"Uninstall.exe _?=C:\App") == @"/S _?=C:\App" &&
+            Flags(@"Uninstall.exe /NCRC _?=C:\Program Files\App") == @"/NCRC /S _?=C:\Program Files\App" &&
+            Flags(@"Uninstall.exe /S _?=C:\App") == @"/S _?=C:\App" &&
+            Flags("Uninstall.exe \"/S\"") == "\"/S\" /S" &&
+            Flags("Uninstall.exe \"/S\" _?=C:\\App") == "\"/S\" /S _?=C:\\App");
+        var quietCom = UninstallCommand.CreateUnattendedStartInfo("fallback.exe", @"C:\Tools\quiet.com /S");
+        check("Quiet COM programs take priority without rewriting",
+            quietCom.FileName == @"C:\Tools\quiet.com" && quietCom.Arguments == "/S" &&
+            Flags("fallback.exe", @"C:\Program Files\quiet.com /remove app.exe") == "/remove app.exe");
+        var onlyQuiet = UninstallCommand.CreateUnattendedStartInfo("  ", @"C:\Tools\uninst.exe /custom", false);
+        check("Interactive mode can use the only valid registration unchanged",
+            onlyQuiet.FileName == @"C:\Tools\uninst.exe" && onlyQuiet.Arguments == "/custom");
         check("MSI switches are not duplicated", Flags("msiexec /I{abc} /passive /norestart") == "/X{abc} /passive /norestart");
         check("Only MSI receives installer exit meanings",
             UninstallCommand.ClassifyExit(UninstallKind.Msi, 1602) == UninstallExit.Cancelled &&
