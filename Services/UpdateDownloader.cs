@@ -27,27 +27,61 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
     public async Task<bool> IsVerifiedAsync(string path, UpdateInfo info, CancellationToken token)
     {
         var asset = info.Asset;
-        if (asset is null) return false;
+        if (asset is null || !TryGetExpectedCacheFile(path, info, out var fileName)) return false;
+        return await VerifyExistingFileAsync(fileName, asset.Size, asset.Sha256, token);
+    }
+
+    /// <summary>
+    /// Fast existence gate for a cached installer: true only for the expected
+    /// regular, non-reparse cache file. It avoids a manifest request on a cache
+    /// miss and is never sufficient on its own to enter Ready.
+    /// </summary>
+    private bool HasCachedInstaller(string path, UpdateInfo info)
+    {
+        if (!TryGetExpectedCacheFile(path, info, out var fileName)) return false;
+        try
+        {
+            if (!UpdateFilePolicy.TryValidateUpdatesFolder(folder, out var root, out _)) return false;
+            using var directory = UpdateDirectory.OpenIfExists(root);
+            if (directory is null) return false;
+            using var handle = directory.OpenExistingFile(fileName);
+            return UpdateFilePolicy.TryCaptureFileIdentity(handle, out _);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or UpdateException)
+        {
+            return false;
+        }
+    }
+
+    private bool TryGetExpectedCacheFile(string path, UpdateInfo info, out string fileName)
+    {
+        fileName = "";
+        if (info.Asset is null) return false;
         string expected;
         try { expected = GetPath(info); }
         catch (UpdateException) { return false; }
         if (!Path.IsPathFullyQualified(path)
             || !string.Equals(Path.GetFullPath(path), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase))
             return false;
-        return await VerifyExistingFileAsync(Path.GetFileName(expected), asset.Size, asset.Sha256, token);
+        fileName = Path.GetFileName(expected);
+        return true;
     }
 
     /// <summary>
-    /// Verifies a cached installer before entering the Ready stage. A cache hit
-    /// must still confirm the bounded SHA256SUMS.txt fetched by the asset ID
-    /// from the same API response and cross-check its digest.
+    /// Verifies a cached installer before entering the Ready stage. A cache
+    /// miss skips the manifest request; for a present cache entry the bounded
+    /// SHA256SUMS.txt fetched by the asset ID from the same API response is
+    /// confirmed and cross-checked with the asset digest first, and only after
+    /// that network wait finishes is the local cache file verified again under
+    /// a pinned directory handle (reparse point, length and SHA-256), so no
+    /// asynchronous request sits between that final check and Ready.
     /// </summary>
     public async Task<bool> IsVerifiedForReadyAsync(string path, UpdateInfo info, CancellationToken token)
     {
-        if (!await IsVerifiedAsync(path, info, token)) return false;
         var asset = info.Asset ?? throw new UpdateException(UpdateError.Integrity);
+        if (!HasCachedInstaller(path, info)) return false;
         await VerifyChecksumManifestAsync(asset, info.Channel, token);
-        return true;
+        return await IsVerifiedAsync(path, info, token);
     }
 
     private async Task<bool> VerifyExistingFileAsync(string fileName, long expectedSize,

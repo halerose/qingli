@@ -10,6 +10,7 @@ internal static class BetaUpdateTests
         RunParserTests(check);
         RunFilePolicyTests(check);
         await RunCoordinatorTestsAsync(check);
+        await RunReadyVerificationInterleavingTestsAsync(check);
         await RunTempFileSwapTestsAsync(check);
     }
 
@@ -426,6 +427,134 @@ internal static class BetaUpdateTests
             check("Cancelled beta download can be retried", updater.State.Stage == UpdateStage.Ready);
         }
         finally { cancelFixture.Cleanup(); }
+    }
+
+    private static async Task RunReadyVerificationInterleavingTestsAsync(Action<string, bool> check)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "PurgeReadyInterleave-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(root);
+            byte[] payload = Enumerable.Range(0, 131072).Select(i => (byte)(i % 251)).ToArray();
+            string targetPayload = Path.Combine(root, "payload-target.exe");
+            File.WriteAllBytes(targetPayload, payload);
+
+            async Task<bool> AttemptAsync(string label, Func<string, bool>? replaceCache)
+            {
+                string folder = Path.Combine(root, "updates-" + label);
+                var fixture = new UpdateScenarios(folder)
+                {
+                    Version = "2.1.2",
+                    BetaVersion = "2.2.0-beta.12+aaaaaaa"
+                };
+                string? mutatedPath = null;
+                try
+                {
+                    var seed = fixture.Create(current: "2.2.0", informationalVersion: "2.2.0-beta.11+bbbbbbb");
+                    await seed.CheckAsync();
+                    await seed.DownloadAsync();
+                    if (seed.State.Stage != UpdateStage.Ready || seed.State.InstallerPath is null) return false;
+                    string cachePath = seed.State.InstallerPath;
+                    if (!File.Exists(cachePath) || !File.ReadAllBytes(cachePath).SequenceEqual(payload)) return false;
+
+                    var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    fixture.SumsGate = gate;
+                    fixture.SumsStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var cached = fixture.Create(current: "2.2.0", informationalVersion: "2.2.0-beta.11+bbbbbbb");
+                    var checking = cached.CheckAsync();
+                    await fixture.SumsStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                    bool mutated;
+                    if (replaceCache is null)
+                    {
+                        File.Delete(cachePath);
+                        mutated = !File.Exists(cachePath);
+                    }
+                    else
+                    {
+                        File.Delete(cachePath);
+                        mutatedPath = cachePath;
+                        mutated = replaceCache(cachePath);
+                    }
+
+                    gate.TrySetResult();
+                    await checking;
+
+                    bool neverReady = cached.State.Stage == UpdateStage.Available
+                        && cached.State.Info is not null
+                        && cached.State.Error is null
+                        && cached.State.InstallerPath is null;
+                    bool targetIntact = File.Exists(targetPayload)
+                        && File.ReadAllBytes(targetPayload).SequenceEqual(payload);
+                    bool recovered = true;
+                    if (replaceCache is null)
+                    {
+                        await cached.DownloadAsync();
+                        recovered = cached.State.Stage == UpdateStage.Ready
+                            && cached.State.InstallerPath == cachePath
+                            && File.Exists(cachePath)
+                            && File.ReadAllBytes(cachePath).SequenceEqual(payload);
+                    }
+                    return mutated && neverReady && targetIntact && recovered;
+                }
+                finally
+                {
+                    fixture.SumsGate?.TrySetResult();
+                    if (mutatedPath is not null)
+                    {
+                        try
+                        {
+                            if (File.Exists(mutatedPath)) File.Delete(mutatedPath);
+                            else if (Directory.Exists(mutatedPath)) RemoveJunction(mutatedPath);
+                        }
+                        catch { }
+                    }
+                    fixture.Cleanup();
+                }
+            }
+
+            check("Deleting the cached package while SHA256SUMS is in flight returns to Available and redownloads safely",
+                await AttemptAsync("delete", null));
+
+            string junctionTarget = Directory.CreateDirectory(Path.Combine(root, "junction-target")).FullName;
+            string probeLink = Path.Combine(root, "symlink-probe.exe");
+            bool symlinkSupported = TryCreateFileSymlink(probeLink, targetPayload);
+            if (symlinkSupported)
+            {
+                try { File.Delete(probeLink); } catch { }
+                check("Replacing the cached package with a symlink while SHA256SUMS is in flight never enters Ready",
+                    await AttemptAsync("symlink", path =>
+                    {
+                        File.Delete(path);
+                        return TryCreateFileSymlink(path, targetPayload);
+                    }));
+            }
+            else
+            {
+                Console.WriteLine(
+                    "NOTE: symlink creation is unavailable in this environment; junction and hardlink swap coverage is used instead.");
+                check("Replacing the cached package with a junction while SHA256SUMS is in flight never enters Ready",
+                    await AttemptAsync("junction", path =>
+                    {
+                        File.Delete(path);
+                        return TryCreateJunction(path, junctionTarget);
+                    }));
+                check("Replacing the cached package with a hardlink while SHA256SUMS is in flight never enters Ready",
+                    await AttemptAsync("hardlink", path =>
+                    {
+                        File.Delete(path);
+                        return TryCreateHardlink(path, targetPayload);
+                    }));
+            }
+        }
+        catch (Exception ex)
+        {
+            check("Ready cache verification interleaving fixture should not throw: " + ex.Message, false);
+        }
+        finally
+        {
+            try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch { }
+        }
     }
 
     private static async Task RunTempFileSwapTestsAsync(Action<string, bool> check)

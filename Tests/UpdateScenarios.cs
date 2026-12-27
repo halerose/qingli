@@ -69,6 +69,8 @@ internal sealed class UpdateScenarios
     public bool BetaAssetRequestVerified;
     public bool SumsRequestVerified;
     public int SumsRequests;
+    public TaskCompletionSource? SumsGate;
+    public TaskCompletionSource SumsStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public string Release(string architecture = "x64", string? digest = null, long id = StableAssetId) => JsonSerializer.Serialize(new
     {
@@ -204,6 +206,11 @@ internal sealed class UpdateScenarios
                             == $"https://api.github.com/repos/halerose/qingli/releases/assets/{BetaSumsId}"
                             && assetHeaders;
                         if (BetaSumsGone) return new(HttpStatusCode.NotFound);
+                        if (SumsGate is { } gate)
+                        {
+                            SumsStarted.TrySetResult();
+                            await gate.Task.WaitAsync(token);
+                        }
                         byte[] sums = BuildSumsBytes();
                         HttpContent content = SumsOmitContentLength
                             ? new StreamContent(new MemoryStream(sums))
