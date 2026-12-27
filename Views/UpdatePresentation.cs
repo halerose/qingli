@@ -9,10 +9,12 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
     public static UpdatePresentation From(UpdateState state)
     {
         string version = state.Info?.LatestVersion ?? "";
+        bool switchToStable = state.Info?.Channel == UpdateChannel.Stable && UpdateService.IsBetaBuild;
+        string switchToStableAction = Loc.T("Passer à la version stable", "Switch to stable");
         if (state.Error == UpdateError.Install)
             return new(Loc.T("Installation non démarrée", "Installation did not start"),
                 Loc.T("Réessayez lorsque vous êtes prêt. Purge reste ouvert.", "Try again when you are ready. Purge stays open."),
-                Loc.T("Redémarrer pour mettre à jour", "Restart to update"));
+                switchToStable ? switchToStableAction : Loc.T("Redémarrer pour mettre à jour", "Restart to update"));
         return state.Stage switch
         {
             UpdateStage.Checking => new(Loc.T("Recherche de mises à jour", "Checking for updates"),
@@ -24,7 +26,7 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
                 Loc.T("Aucune version stable n’a encore été publiée.", "No stable release has been published yet.", "目前还没有正式发布。"), ""),
             UpdateStage.Available => new(Loc.Format($"Mise à jour {version} disponible", $"Update {version} available"),
                 Loc.T("Téléchargez la mise à jour ici. Vous choisirez quand redémarrer.", "Download the update here. Choose when to restart."),
-                Loc.T("Télécharger", "Download")),
+                switchToStable ? switchToStableAction : Loc.T("Télécharger", "Download")),
             UpdateStage.Downloading => new(Loc.Format($"Téléchargement de Purge {version}", $"Downloading Purge {version}"),
                 $"{state.Percent:0} % · {ByteFormatter.Format(state.DownloadedBytes)} / {ByteFormatter.Format(state.TotalBytes)}",
                 Loc.T("Téléchargement…", "Downloading…")),
@@ -35,7 +37,7 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
                 PurgeStore.Shared.IsCleaning
                     ? Loc.T("Attendez la fin du nettoyage pour redémarrer.", "Wait for cleaning to finish before restarting.")
                     : Loc.T("Le téléchargement est vérifié. Vos réglages seront conservés.", "The download is verified. Your settings will be kept."),
-                Loc.T("Redémarrer pour mettre à jour", "Restart to update")),
+                switchToStable ? switchToStableAction : Loc.T("Redémarrer pour mettre à jour", "Restart to update")),
             UpdateStage.Installing => new(Loc.T("Redémarrage pour la mise à jour", "Restarting to update"),
                 Loc.T("Purge va se fermer puis se rouvrir après l'installation.", "Purge will close and reopen after installation."),
                 Loc.T("Redémarrage…", "Restarting…")),
@@ -80,6 +82,9 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
         UpdateError.Integrity => Loc.T("Le fichier n'a pas pu être vérifié. Téléchargez-le à nouveau.", "The file could not be verified. Download it again."),
         UpdateError.NoInstaller => Loc.T("Cette version n'a pas encore d'installateur compatible. Réessayez plus tard.", "This version has no compatible installer yet. Try again later."),
         UpdateError.Download => Loc.T("Téléchargement impossible. Vérifiez la connexion et l'espace disque, puis réessayez.", "Download failed. Check your connection and free disk space, then retry."),
+        UpdateError.ReleaseChanged => Loc.T("La version de test a changé. Vérifiez à nouveau les mises à jour.",
+            "The update release changed. Check for updates again.",
+            "更新版本已变化，请重新检查。"),
         _ => Loc.T("Vérification impossible. Vérifiez votre connexion puis réessayez.", "Could not check for updates. Check your connection and try again.")
     };
 
@@ -88,6 +93,9 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
         UpdateError.NoInstaller => Loc.T("Cette version n'a pas encore d'installateur compatible. Réessayez plus tard.",
             "This version has no compatible installer yet. Try again later.",
             "此版本还没有兼容的安装程序，请稍后再试。"),
+        UpdateError.ReleaseChanged => Loc.T("La version de test a changé. Vérifiez à nouveau les mises à jour.",
+            "The update release changed. Check for updates again.",
+            "更新版本已变化，请重新检查。"),
         UpdateError.Release or UpdateError.Integrity => Loc.T("Les informations de la dernière version sont inutilisables. Réessayez plus tard.",
             "The latest release information could not be read. Try again later.",
             "无法读取最新版本信息，请稍后重试。"),

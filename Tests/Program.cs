@@ -196,31 +196,35 @@ try
     Check("Rate limiting reports a check failure", updater.State.Stage == UpdateStage.CheckFailed
         && updater.State.Error == UpdateError.Network && !updater.State.HasUpdate && publicFixture.LatestRequestVerified);
     publicFixture.LatestStatus = HttpStatusCode.NotFound;
-    publicFixture.ReleaseListStatus = HttpStatusCode.NotFound;
     await updater.CheckAsync();
-    Check("An inaccessible repository is distinguished from an empty release list",
-        updater.State.Stage == UpdateStage.CheckFailed
-        && updater.State.Error == UpdateError.Network && publicFixture.ReleaseListRequestVerified);
-    publicFixture.ReleaseListStatus = HttpStatusCode.OK;
-    await updater.CheckAsync();
-    Check("An accessible repository can have no official release", updater.State.Stage == UpdateStage.NoRelease);
+    Check("Stable 404 from /releases/latest becomes no release without querying mixed lists or Beta",
+        updater.State.Stage == UpdateStage.NoRelease && updater.State.Info == null
+        && publicFixture.LatestRequestVerified && !publicFixture.MixedListRequested && !publicFixture.BetaRequested);
     publicFixture.LatestStatus = HttpStatusCode.OK;
     await updater.CheckAsync();
+    Check("Stable builds never request the Beta tag endpoint or a mixed release list",
+        updater.State.Stage == UpdateStage.Available
+        && !publicFixture.MixedListRequested && !publicFixture.BetaRequested);
     publicFixture.AssetRedirect = new Uri("https://untrusted.example/download");
     await updater.DownloadAsync();
     Check("Untrusted asset redirect is rejected before following it",
         updater.State.Stage == UpdateStage.Error && updater.State.Error == UpdateError.Integrity
         && publicFixture.Downloads == 0);
     publicFixture.AssetRedirect = new Uri("https://release-assets.githubusercontent.com/download");
-    foreach (var status in new[] { HttpStatusCode.Forbidden, HttpStatusCode.NotFound })
-    {
-        publicFixture.CdnStatus = status;
-        await updater.DownloadAsync();
-        Check($"CDN response {status} leaves the update available to retry",
-            updater.State.Stage == UpdateStage.Error && updater.State.Error == UpdateError.Download
-            && updater.State.HasUpdate && updater.State.InstallerPath == null);
-    }
+    publicFixture.CdnStatus = HttpStatusCode.Forbidden;
+    await updater.DownloadAsync();
+    Check("CDN response Forbidden leaves the update available to retry",
+        updater.State.Stage == UpdateStage.Error && updater.State.Error == UpdateError.Download
+        && updater.State.HasUpdate && updater.State.InstallerPath == null);
+    publicFixture.CdnStatus = HttpStatusCode.NotFound;
+    await updater.DownloadAsync();
+    Check("Rolling replacement 404 prompts a fresh check and clears the stale info",
+        updater.State.Stage == UpdateStage.CheckFailed && updater.State.Error == UpdateError.ReleaseChanged
+        && updater.State.Info == null && !updater.State.HasUpdate);
     publicFixture.CdnStatus = HttpStatusCode.OK;
+    await updater.CheckAsync();
+    Check("A fresh check after asset invalidation offers the release again",
+        updater.State.Stage == UpdateStage.Available && updater.State.Info is not null);
     await updater.DownloadAsync();
     Check("Public download follows GitHub's signed asset URL without authentication",
         updater.State.Stage == UpdateStage.Ready && publicFixture.AssetRequestVerified && publicFixture.RedirectRequestVerified);
@@ -335,8 +339,10 @@ await MaintenanceTests.RunUpdateCleanupSafetyAsync(Check);
 LocalizationTests.Run(Check);
 OptimizationAndUninstallTests.Run(Check);
 DevLargeFilesTests.Run(Check);
+UpdateVersionTests.Run(Check);
 DuplicateCheckTests.Run(Check);
 ReleaseChannelTests.Run(Check);
+await BetaUpdateTests.RunAsync(Check);
 LiquidEasingTests.Run(Check);
 CleanupEstimateTests.Run(Check);
 LiquidSwitchTests.Run(Check);

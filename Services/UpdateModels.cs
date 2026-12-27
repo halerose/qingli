@@ -1,11 +1,12 @@
 namespace PurgeWin.Services;
 
 public enum UpdateStage { Idle, Checking, UpToDate, Available, Downloading, Verifying, Ready, Installing, Error, NoRelease, CheckFailed }
-public enum UpdateError { Network, Release, NoInstaller, Integrity, Download, Install }
+public enum UpdateError { Network, Release, NoInstaller, Integrity, Download, Install, ReleaseChanged }
 
-public sealed record UpdateAsset(string Name, long Id, long Size, string Sha256);
+public sealed record UpdateAsset(string Name, long Id, long Size, string Sha256,
+    long ChecksumAssetId = 0, long ChecksumSize = 0, string? ChecksumSha256 = null);
 public sealed record UpdateInfo(string LatestVersion, string ReleaseTitle, string ReleaseNotes,
-    string ReleaseUrl, UpdateAsset? Asset);
+    string ReleaseUrl, UpdateAsset? Asset, UpdateChannel Channel = UpdateChannel.Stable);
 
 public sealed record UpdateState(UpdateStage Stage = UpdateStage.Idle, UpdateInfo? Info = null,
     long DownloadedBytes = 0, long TotalBytes = 0, string? InstallerPath = null,

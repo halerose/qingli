@@ -15,6 +15,8 @@ internal sealed class UpdateDirectory : IDisposable
 
     internal static UpdateDirectory OpenOrCreate(string root) => Walk(root, create: true)!;
 
+    internal static UpdateDirectory? OpenIfExists(string root) => Walk(root, create: false);
+
     internal static bool IsSafeOrMissing(string root)
     {
         try
@@ -90,6 +92,38 @@ internal sealed class UpdateDirectory : IDisposable
             shareAccess: 0, FileCreate, options, caseInsensitive: true, out var raw, out _);
         if (status < 0) throw new IOException($"Creating update file failed (NTSTATUS 0x{status:X8}).");
         return new SafeFileHandle(raw, ownsHandle: true);
+    }
+
+    /// <summary>
+    /// Opens an existing leaf relative to the pinned directory without ever
+    /// following a reparse point. The exclusive handle blocks replacement
+    /// until the caller finishes verification and any handle-based rename.
+    /// </summary>
+    internal SafeFileHandle OpenExistingFile(string name, bool forRename = false)
+    {
+        if (!NtfsTree.IsSingleSegment(name)) throw new UpdateException(UpdateError.Integrity);
+        uint access = NtfsNative.FILE_READ_DATA | NtfsNative.FILE_READ_ATTRIBUTES | NtfsNative.SYNCHRONIZE |
+            (forRename ? NtfsNative.DELETE : 0u);
+        const uint options = NtfsNative.FILE_OPEN_REPARSE_POINT | NtfsNative.FILE_NON_DIRECTORY_FILE |
+            NtfsNative.FILE_SYNCHRONOUS_IO_NONALERT;
+        int status = NtfsNative.CreateFileRelative(_chain[^1].DangerousGetHandle(), name, access,
+            shareAccess: 0, NtfsNative.FILE_OPEN, options, caseInsensitive: true, out var raw, out _);
+        if (status < 0) throw new UpdateException(UpdateError.Integrity);
+        return new SafeFileHandle(raw, ownsHandle: true);
+    }
+
+    /// <summary>
+    /// Renames the exact verified file handle into this pinned directory.
+    /// The target path comes from the pinned directory handle itself, so no
+    /// drive-letter or ancestor path race can redirect the rename.
+    /// </summary>
+    internal void RenameFile(SafeFileHandle handle, string newName)
+    {
+        if (!NtfsTree.IsSingleSegment(newName)) throw new UpdateException(UpdateError.Integrity);
+        string directory = NtfsTree.GetFinalVolumeGuid(_chain[^1]) ?? throw new UpdateException(UpdateError.Integrity);
+        string target = directory.TrimEnd('\\') + "\\" + newName;
+        if (!NtfsTree.TryRenameFile(handle, target, replaceIfExists: true, out _))
+            throw new UpdateException(UpdateError.Integrity);
     }
 
     public void Dispose()

@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using PurgeWin.Models;
+using PurgeWin.Utilities;
 
 namespace PurgeWin.Services;
 
@@ -11,16 +12,28 @@ public static class UpdateService
 {
     public static string CurrentVersion { get; } =
         GetCurrentVersion();
+    public static string CurrentInformationalVersion { get; } =
+        GetCurrentInformationalVersion();
+    public static bool IsBetaBuild { get; } =
+        ReleaseChannel.IsBetaChannel(CurrentInformationalVersion, CurrentVersion);
+    public static string CurrentFullVersion { get; } =
+        IsBetaBuild ? CurrentInformationalVersion : CurrentVersion;
+    public static string CurrentArchitecture { get; } =
+        RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
 
     private static readonly UpdateGitHub GitHub = new(CreateHttpClient());
     internal static UpdateCoordinator Shared { get; } = CreateCoordinator();
 
     public static int CompareVersions(string left, string right) => UpdateRelease.CompareVersions(left, right);
 
-    private static string GetCurrentVersion()
+    private static string GetCurrentVersion() =>
+        UpdateVersion.FormatAssemblyVersion(Assembly.GetExecutingAssembly().GetName().Version);
+
+    private static string GetCurrentInformationalVersion()
     {
-        var version = Assembly.GetExecutingAssembly().GetName().Version;
-        return version?.ToString(version.Revision > 0 ? 4 : 3) ?? "0.0.0";
+        var informational = typeof(UpdateService).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        return string.IsNullOrWhiteSpace(informational) ? CurrentVersion : informational;
     }
 
     private static UpdateCoordinator CreateCoordinator()
@@ -29,13 +42,12 @@ public static class UpdateService
         return UpdatePreview.Create();
 #else
         var folder = Path.Combine(AppData.Folder, "Updates");
-        PurgeStaleInstallers(folder, CurrentVersion);
-        return new(GitHub, folder, CurrentVersion,
-            RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
+        PurgeStaleInstallers(folder, CurrentFullVersion);
+        return new(GitHub, folder, CurrentVersion, CurrentArchitecture
 #if !PURGE_CONSOLE_TEST
             , isCurrentStable: () => Program.StartupStable
 #endif
-            );
+            , informationalVersion: CurrentInformationalVersion);
 #endif
     }
 
@@ -44,6 +56,7 @@ public static class UpdateService
         var files = new List<string>();
         try
         {
+            currentVersion = ResolveCleanupVersion(currentVersion);
             if (!UpdateFilePolicy.TryValidateUpdatesFolder(updatesFolder, out var root, out _)) return files;
             if (!Directory.Exists(root)) return files;
             foreach (var file in Directory.EnumerateFiles(root))
@@ -53,8 +66,10 @@ public static class UpdateService
                 var name = Path.GetFileName(file);
                 if (ActiveUpdateDownload.IsLeaseFile(name)) continue;
                 bool stalePartial = UpdateFilePolicy.IsPartialUpdateFile(name);
-                bool installedSetup = UpdateFilePolicy.TryGetSetupInstallerVersion(name, out var setupVersion)
-                    && IsStaleSetupVersion(setupVersion, currentVersion);
+                bool staleBetaSetup = UpdateFilePolicy.IsBetaSetupInstaller(name, out _);
+                bool installedSetup = staleBetaSetup
+                    || (UpdateFilePolicy.TryGetSetupInstallerVersion(name, out var setupVersion)
+                        && IsStaleSetupVersion(setupVersion, currentVersion));
                 if (!stalePartial && !installedSetup) continue;
                 if (ActiveUpdateDownload.IsActive(file)) continue;
                 files.Add(file);
@@ -63,6 +78,10 @@ public static class UpdateService
         catch { }
         return files;
     }
+
+    private static string ResolveCleanupVersion(string currentVersion) =>
+        IsBetaBuild && string.Equals(currentVersion, CurrentVersion, StringComparison.OrdinalIgnoreCase)
+            ? CurrentFullVersion : currentVersion;
 
     /// <summary>
     /// Recycles stale already-applied installers and orphaned update temp
@@ -118,7 +137,7 @@ public static class UpdateService
 
     private static bool IsStaleSetupVersion(string setupVersion, string currentVersion)
     {
-        try { return CompareVersions(setupVersion, currentVersion) <= 0; }
+        try { return UpdateVersion.Parse(setupVersion).CompareTo(UpdateVersion.Parse(currentVersion)) <= 0; }
         catch { return false; }
     }
 
