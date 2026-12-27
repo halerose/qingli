@@ -93,6 +93,7 @@ public static class CarefulRecycleAdapter
     private const int RPC_E_CHANGED_MODE = unchecked((int)0x80010106);
     private const int HRESULT_FILE_NOT_FOUND = unchecked((int)0x80070002);
 
+    private const uint GENERIC_READ = 0x80000000;
     private const uint FILE_READ_ATTRIBUTES = 0x00000080;
     private const uint FILE_TRAVERSE = 0x00000020;
     private const uint SYNCHRONIZE = 0x00100000;
@@ -151,8 +152,37 @@ public static class CarefulRecycleAdapter
             return CarefulRecycleResult.Fail(
                 CarefulRecycleError.ProtectedLocation, E_ACCESSDENIED, "protected location cannot be recycled");
 
+        // Freeze identity without denying delete sharing to an earlier operation.
+        // No open handle crosses the queue boundary.
+        try
+        {
+            AuthorizedRecycleTarget expected;
+            string expectedVolume;
+            using (var snapshot = VerifyTargetPath(normalized, pinAncestors: false))
+            {
+                if (snapshot.Failure is not null) return snapshot.Failure;
+                expected = snapshot.AuthorizedTarget;
+                expectedVolume = snapshot.VolumeGuidKey;
+            }
+            var result = RunOnSta(() => RecycleVerified(normalized, expected, expectedVolume, catalogEntry, scope));
+            measuredBytes = result.MeasuredBytes;
+            return result;
+        }
+        catch (Exception e)
+        {
+            return CarefulRecycleResult.Fail(CarefulRecycleError.ComFailure, e.HResult, e.Message);
+        }
+    }
+
+    private static CarefulRecycleResult RecycleVerified(string normalized, AuthorizedRecycleTarget expected,
+        string expectedVolume, CatalogEntry? catalogEntry, PathScope? scope)
+    {
         using var verification = VerifyTargetPath(normalized);
         if (verification.Failure is not null) return verification.Failure;
+        if (verification.AuthorizedTarget != expected ||
+            !string.Equals(verification.VolumeGuidKey, expectedVolume, StringComparison.OrdinalIgnoreCase))
+            return CarefulRecycleResult.Fail(CarefulRecycleError.PreDeleteTargetMismatch, E_ACCESSDENIED,
+                "Target or volume changed while waiting for the recycle operation.");
         CarefulRecycleResult Verified(CarefulRecycleResult result) => result with
         {
             MeasuredBytes = 0,
@@ -188,7 +218,14 @@ public static class CarefulRecycleAdapter
             });
         }
 
-        if (!TryMeasureTargetBytes(canonical, verification.IsDirectory, out var targetBytes, out var measureDetail))
+        // A file must stay the same length until the Shell takes it. Refuse an
+        // existing writer, but allow the Shell to rename the verified file.
+        using var file = verification.IsDirectory ? null : CreateFileW(canonical, GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_DELETE, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+        if (file is not null && (file.IsInvalid || !TryQueryFileId(file, out var id, out _) || id != expected.Identity))
+            return Verified(CarefulRecycleResult.Fail(CarefulRecycleError.PathUnverifiable, E_ACCESSDENIED,
+                "Cannot stabilize file size for recycling."));
+        if (!TryMeasureTargetBytes(canonical, file, out var targetBytes, out var measureDetail))
             return Verified(CarefulRecycleResult.Fail(
                 CarefulRecycleError.PathUnverifiable, E_FAIL,
                 $"target size could not be verified: {measureDetail}; {RecycleUnavailableDetail}"));
@@ -200,21 +237,19 @@ public static class CarefulRecycleAdapter
 
         try
         {
-            var result = Verified(RunOnSta(() =>
-            {
+            CarefulRecycleResult result;
 #if PURGE_CONSOLE_TEST || PURGE_UX_TEST
-                if (TestRecycleOperation is { } testOperation)
-                {
-                    if (CheckPolicyAndUsage() is { } failure) return failure;
-                    if (!ValidatePreDeleteTargetPath(canonical, verification.AuthorizedTarget, out var detail))
-                        return CarefulRecycleResult.Fail(CarefulRecycleError.PreDeleteTargetMismatch, E_ACCESSDENIED, detail);
-                    return testOperation(canonical);
-                }
+            if (TestRecycleOperation is { } testOperation)
+            {
+                if (CheckPolicyAndUsage() is { } failure) return Verified(failure);
+                if (!ValidatePreDeleteTargetPath(canonical, verification.AuthorizedTarget, out var detail))
+                    return Verified(CarefulRecycleResult.Fail(CarefulRecycleError.PreDeleteTargetMismatch, E_ACCESSDENIED, detail));
+                result = testOperation(canonical);
+            }
+            else
 #endif
-                return RecycleOnSta(canonical, verification.AuthorizedTarget, CheckPolicyAndUsage);
-            }));
-            measuredBytes = result.Success ? targetBytes : 0;
-            return result with { MeasuredBytes = measuredBytes };
+                result = RecycleOnSta(canonical, verification.AuthorizedTarget, CheckPolicyAndUsage);
+            return Verified(result) with { MeasuredBytes = result.Success ? targetBytes : 0 };
         }
         catch (Exception e)
         {
@@ -239,7 +274,7 @@ public static class CarefulRecycleAdapter
         }
     }
 
-    private static PathVerification VerifyTargetPath(string normalized)
+    private static PathVerification VerifyTargetPath(string normalized, bool pinAncestors = true)
     {
         var pinned = new List<SafeFileHandle>();
         PathVerification Reject(CarefulRecycleResult failure)
@@ -251,7 +286,7 @@ public static class CarefulRecycleAdapter
 
         try
         {
-            var ancestorFailure = VerifyAndPinAncestors(normalized, pinned);
+            var ancestorFailure = pinAncestors ? VerifyAndPinAncestors(normalized, pinned) : VerifyNoReparseAncestors(normalized);
             if (ancestorFailure is not null) return Reject(ancestorFailure);
 
             using var handle = CreateFileW(
@@ -766,7 +801,7 @@ public static class CarefulRecycleAdapter
         }
     }
 
-    private static bool TryMeasureTargetBytes(string canonicalPath, bool isDirectory, out long bytes, out string detail)
+    private static bool TryMeasureTargetBytes(string canonicalPath, SafeFileHandle? file, out long bytes, out string detail)
     {
         bytes = 0;
         detail = "";
@@ -775,9 +810,9 @@ public static class CarefulRecycleAdapter
 #if PURGE_CONSOLE_TEST || PURGE_UX_TEST
             TestMeasurementStarted?.Invoke(canonicalPath);
 #endif
-            if (!isDirectory)
+            if (file is not null)
             {
-                bytes = new FileInfo(canonicalPath).Length;
+                bytes = RandomAccess.GetLength(file);
                 return true;
             }
             var pending = new Stack<string>();
@@ -975,7 +1010,20 @@ public static class CarefulRecycleAdapter
         }
     }
 
+#if PURGE_CONSOLE_TEST
+    internal static StaQueue Worker { get; set; } = new();
+#else
     private static readonly StaQueue Worker = new();
+#endif
+    static CarefulRecycleAdapter()
+    {
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => Shutdown(TimeSpan.FromSeconds(5));
+    }
+
+    /// Stops accepting new operations. A timeout leaves the worker draining,
+    /// and callers may wait again without replaying accepted operations.
+    public static bool Shutdown(TimeSpan timeout) => Worker.Shutdown(timeout);
+
     private static T RunOnSta<T>(Func<T> action) => Worker.Enqueue(action).GetAwaiter().GetResult();
 
     // Idle retirement and enqueue share one lock so an accepted operation always has a worker.
@@ -985,6 +1033,9 @@ public static class CarefulRecycleAdapter
         private Thread? thread;
         private bool stopping;
 
+#if PURGE_CONSOLE_TEST
+        internal int PendingCount { get { lock (pending) return pending.Count; } }
+#endif
         internal bool IsRunning { get { lock (pending) return thread != null; } }
         internal bool IsStopping { get { lock (pending) return stopping; } }
 
@@ -1033,7 +1084,9 @@ public static class CarefulRecycleAdapter
             }
         }
 
-        public void Dispose()
+        public void Dispose() => Shutdown(Timeout.InfiniteTimeSpan);
+
+        internal bool Shutdown(TimeSpan timeout)
         {
             Thread? worker;
             lock (pending)
@@ -1042,7 +1095,7 @@ public static class CarefulRecycleAdapter
                 worker = thread;
                 Monitor.Pulse(pending);
             }
-            if (worker != Thread.CurrentThread) worker?.Join();
+            return worker is null || (worker != Thread.CurrentThread && worker.Join(timeout));
         }
     }
 

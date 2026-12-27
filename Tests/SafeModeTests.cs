@@ -5,8 +5,96 @@ using PurgeWin.Utilities;
 
 internal static class SafeModeTests
 {
+    private static void CheckQueuedTargets(Action<string, bool> check, string root, PathScope scope)
+    {
+        var originalOperation = CarefulRecycleAdapter.TestRecycleOperation!;
+        var originalPolicy = CarefulRecycleAdapter.TestVolumePolicyProbe;
+        var queue = CarefulRecycleAdapter.Worker;
+        using var gate = new ManualResetEventSlim();
+        using var started = new ManualResetEventSlim();
+        var blocker = queue.Enqueue(() => { started.Set(); return gate.Wait(15000); });
+        var growing = Path.Combine(root, "growing.bin");
+        var folder = Directory.CreateDirectory(Path.Combine(root, "queued")).FullName;
+        var entry = new CatalogEntry { Key = "queue", Tag = "safe", Mode = "contents", MinAgeHours = 0, Paths = [root, folder] };
+        var child = Path.Combine(folder, "child");
+        var replaced = Path.Combine(root, "replaced");
+        File.WriteAllText(child, "child");
+        File.WriteAllText(replaced, "original");
+        using (var stream = File.Create(growing)) stream.SetLength(1L << 20);
+        var calls = new List<string>();
+        CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new(3, 0, 8);
+        CarefulRecycleAdapter.TestRecycleOperation = path =>
+        {
+            calls.Add(path);
+            if (path == folder) Directory.Move(folder, folder + ".moved");
+            return originalOperation(path);
+        };
+        var tasks = new List<Task<CarefulRecycleResult>>();
+        Task<CarefulRecycleResult> Submit(string path)
+        {
+            var task = Task.Factory.StartNew(() => CarefulRecycleAdapter.Recycle(path, entry, scope),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            tasks.Add(task);
+            if (!SpinWait.SpinUntil(() => queue.PendingCount == tasks.Count, 3000))
+                throw new TimeoutException("Recycle request did not enter the blocked queue.");
+            return task;
+        }
+        try
+        {
+            check("The STA is occupied before targets queue", started.Wait(3000));
+            var growth = Submit(growing);
+            var parent = Submit(folder);
+            var nested = Submit(child);
+            var swap = Submit(replaced);
+            using (var stream = File.OpenWrite(growing)) stream.SetLength(32L << 20);
+            File.WriteAllBytes(child, new byte[256]);
+            File.Move(replaced, replaced + ".saved");
+            File.WriteAllText(replaced, "replacement");
+            gate.Set();
+            check("Queued operations drain without deadlock", Task.WaitAll(tasks.ToArray(), 10000) && blocker.Result);
+            check("Queued growth from 1 to 32 MiB exceeds the 8 MiB gate without credit or deletion",
+                growth.Result is { Error: CarefulRecycleError.RecycleBinCapacityExceeded, MeasuredBytes: 0 } &&
+                !calls.Contains(growing) && new FileInfo(growing).Length == 32L << 20);
+            check("A queued child cannot pin the earlier parent and cannot run after its move",
+                parent.Result is { Success: true, MeasuredBytes: 256 } && nested.Result.Error == CarefulRecycleError.NotFound &&
+                calls.SequenceEqual([folder]) && File.Exists(Path.Combine(folder + ".moved", "child")));
+            using (var writer = File.OpenWrite(growing))
+                check("An active writer prevents trusting the measured file length",
+                    CarefulRecycleAdapter.Recycle(growing, entry, scope).Error == CarefulRecycleError.PathUnverifiable &&
+                    !calls.Contains(growing));
+            check("Queued path replacement cannot inherit authorization",
+                swap.Result.Error == CarefulRecycleError.PreDeleteTargetMismatch && !calls.Contains(replaced));
+        }
+        finally
+        {
+            gate.Set();
+            Task.WaitAll(tasks.ToArray(), 10000);
+            CarefulRecycleAdapter.TestRecycleOperation = originalOperation;
+            CarefulRecycleAdapter.TestVolumePolicyProbe = originalPolicy;
+        }
+    }
+
     private static void CheckStaQueue(Action<string, bool> check)
     {
+        var production = CarefulRecycleAdapter.Worker;
+        using var stopGate = new ManualResetEventSlim();
+        using var active = new ManualResetEventSlim();
+        var running = production.Enqueue(() => { active.Set(); return stopGate.Wait(5000); });
+        var pending = production.Enqueue(() => 42);
+        try
+        {
+            bool entered = active.Wait(3000);
+            bool timedOut = !CarefulRecycleAdapter.Shutdown(TimeSpan.Zero);
+            bool rejected = false;
+            try { _ = production.Enqueue(() => 0); } catch (ObjectDisposedException) { rejected = true; }
+            check("Shutdown of the static STA is bounded and rejects new work", entered && timedOut && rejected && !pending.IsCompleted);
+        }
+        finally { stopGate.Set(); }
+        check("Shutdown of the static STA drains accepted work and is idempotent",
+            CarefulRecycleAdapter.Shutdown(TimeSpan.FromSeconds(5)) &&
+            CarefulRecycleAdapter.Shutdown(TimeSpan.Zero) && running.Result && pending.Result == 42);
+        CarefulRecycleAdapter.Worker = new();
+
         using var queue = new CarefulRecycleAdapter.StaQueue(100);
         using var gate = new ManualResetEventSlim();
         int runs = 0;
@@ -540,6 +628,7 @@ internal static class SafeModeTests
                 Key = "fixture-volume", Tag = "safe", Mode = "contents", MinAgeHours = 0, Paths = [fixtureDir],
             };
             var adapterScope = new PathScope([fixtureDir]);
+            CheckQueuedTargets(check, fixtureDir, adapterScope);
             var folder = Directory.CreateDirectory(Path.Combine(fixtureDir, "nested")).FullName;
             File.WriteAllBytes(Path.Combine(folder, "a"), new byte[17]);
             File.WriteAllBytes(Path.Combine(folder, "b"), new byte[26]);
