@@ -5723,6 +5723,7 @@ public sealed partial class MainWindow
             store.TestDevDeepScan = (_, _) => Task.FromResult(new List<DevItem> { DeepItem() });
             await store.TestStartScanBatchAsync(CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
             var carefulGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var carefulEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var carefulCancelled = false;
             int carefulDeepCalls = 0;
             store.TestDevDeepScan = async (_, token) =>
@@ -5730,12 +5731,13 @@ public sealed partial class MainWindow
                 if (Interlocked.Increment(ref carefulDeepCalls) == 1)
                 {
                     using var registration = token.Register(() => { carefulCancelled = true; carefulGate.TrySetCanceled(); });
+                    carefulEntered.TrySetResult(true);
                     await carefulGate.Task;
                 }
                 return [DeepItem()];
             };
             var carefulScan = store.TestStartScanBatchAsync(CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
-            for (int i = 0; i < 80 && !(store.CanAutoCleanSafeItems && store.DevDeepPhase == ScanPhase.Scanning); i++) await Task.Delay(25);
+            await carefulEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             check(store.CanRequestHomeClean && store.IsScanning && store.DevDeepPhase == ScanPhase.Scanning,
                 "Home cleanup is requestable while the deep scan is still pending");
             var moved = new List<string>();
@@ -5750,8 +5752,8 @@ public sealed partial class MainWindow
             check(carefulCancelled && carefulOutcome is { MovedCount: 2 } && moved.Count == 2
                 && !Directory.Exists(chromeDir) && !Directory.Exists(npmDir),
                 "Careful home cleanup stops the pending deep scan, cleans the fast slots, and completes");
-            for (int i = 0; i < 160 && store.IsScanning; i++) await Task.Delay(25);
-            check(store.DevDeepPhase == ScanPhase.Done && store.DevItems.Any(i => i.Section == DevSectionKind.ProjectArtifact),
+            await store.TestHomeResumption.WaitAsync(TimeSpan.FromSeconds(10));
+            check(carefulDeepCalls == 2 && store.DevDeepPhase == ScanPhase.Done && store.DevItems.Any(i => i.Section == DevSectionKind.ProjectArtifact),
                 "The interrupted deep scan resumes automatically after Careful home cleanup");
 
             // 6. Deep scan pending: Safe mode home cleanup stops the batch, cleans, and resumes the deep scan.
@@ -5765,6 +5767,7 @@ public sealed partial class MainWindow
             store.TestDevDeepScan = (_, _) => Task.FromResult(new List<DevItem> { DeepItem() });
             await store.TestStartScanBatchAsync(CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
             var safeGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var safeEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var safeCancelled = false;
             int safeDeepCalls = 0;
             store.TestDevDeepScan = async (_, token) =>
@@ -5772,12 +5775,13 @@ public sealed partial class MainWindow
                 if (Interlocked.Increment(ref safeDeepCalls) == 1)
                 {
                     using var registration = token.Register(() => { safeCancelled = true; safeGate.TrySetCanceled(); });
+                    safeEntered.TrySetResult(true);
                     await safeGate.Task;
                 }
                 return [DeepItem()];
             };
             var safeScan = store.TestStartScanBatchAsync(CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
-            for (int i = 0; i < 80 && !(store.CanAutoCleanSafeItems && store.DevDeepPhase == ScanPhase.Scanning); i++) await Task.Delay(25);
+            await safeEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             check(store.CanRequestHomeClean && store.IsScanning && store.DevDeepPhase == ScanPhase.Scanning,
                 "Safe mode home cleanup is requestable while the deep scan is still pending");
             using (var lease = await store.AcquireHomeCleanAsync())
@@ -5806,8 +5810,8 @@ public sealed partial class MainWindow
                     "Safe home cleanup permanently deletes the whitelisted fast-slot targets");
             }
             await safeScan;
-            for (int i = 0; i < 160 && store.IsScanning; i++) await Task.Delay(25);
-            check(store.DevDeepPhase == ScanPhase.Done && store.DevItems.Any(i => i.Section == DevSectionKind.ProjectArtifact),
+            await store.TestHomeResumption.WaitAsync(TimeSpan.FromSeconds(10));
+            check(safeDeepCalls == 2 && store.DevDeepPhase == ScanPhase.Done && store.DevItems.Any(i => i.Section == DevSectionKind.ProjectArtifact),
                 "The interrupted deep scan resumes automatically after Safe home cleanup");
 
             // 7. Drive switch restore keeps named slots and never leaks a half-finished aggregate.

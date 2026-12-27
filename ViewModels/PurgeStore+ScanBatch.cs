@@ -144,6 +144,7 @@ public sealed partial class PurgeStore
         get { lock (_operationGate) return _pendingScan is not null; }
     }
     internal bool TestHasScanBatch => _scanBatch is not null;
+    internal Task TestHomeResumption { get; private set; } = Task.CompletedTask;
     internal Task TestStartScanBatchAsync(params CleanCategory[] categories)
     {
         EnsureScanContext();
@@ -189,7 +190,10 @@ public sealed partial class PurgeStore
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             _store.EndHomeCleanRequest();
-            _ = _store.ResumeInterruptedScanAsync(Context, Interrupted, VolumeKeys);
+            var resume = _store.ResumeInterruptedScanAsync(Context, Interrupted, VolumeKeys);
+#if PURGE_UX_TEST
+            _store.TestHomeResumption = resume;
+#endif
         }
     }
 
@@ -1177,16 +1181,20 @@ public sealed partial class PurgeStore
     }
 
     private async Task ResumeInterruptedScanAsync(ScanContext context, IReadOnlyList<CleanCategory> interrupted,
-        IReadOnlyList<string>? volumeKeys = null)
+        IReadOnlyList<string> volumeKeys)
     {
         if (interrupted.Count == 0) return;
         if (!_scopeSession.IsCurrent(context)) return;
         if (IsCleaning || !HasActiveDrives) return;
         if (Volatile.Read(ref _homeCleanRequest) != 0) return;
-        var pending = interrupted.Where(category => GetSlotPhase(category) != ScanPhase.Done).ToList();
-        if (pending.Count == 0) return;
-        await StartScanBatchAsync(context, pending, allowDuringHomeRequest: false, saveScanCache: true,
-            volumeFilter: volumeKeys);
+        // The aggregate phase may still be Scanning on a different disk. Resume
+        // only the missing slots and share the same path as post-write refresh.
+        await Task.WhenAll(volumeKeys.Select(key =>
+        {
+            var pending = interrupted.Where(category =>
+                GetVolumePhase(key, category) is ScanPhase.NotScanned or ScanPhase.Failed).ToArray();
+            return ScheduleLocalRescanAfterWrite([key], pending, allowDuringHomeRequest: false, saveScanCache: true);
+        }));
     }
 
     // ---- Per-volume result publication ----
