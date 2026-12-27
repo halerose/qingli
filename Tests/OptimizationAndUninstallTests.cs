@@ -8,6 +8,28 @@ internal static class OptimizationAndUninstallTests
 {
     public static void Run(Action<string, bool> check)
     {
+        static string Flags(string exe, string? quiet = null) =>
+            UninstallCommand.CreateUnattendedStartInfo(exe, quiet, isMsi: true).Arguments;
+        check("Interactive commands ignore quiet registrations",
+            UninstallCommand.CreateUnattendedStartInfo("Uninstall.exe /ask", "quiet.exe /q", false).Arguments == "/ask");
+        check("Valid quiet commands remain unchanged and invalid registrations fall back before launch",
+            Flags("Uninstall.exe", "unins01.exe /custom") == "/custom" &&
+            new[] { "", " ", "\"bad.exe", "\"\" /x", "not a command", "bad.exe \"oops" }
+                .All(q => Flags("Uninstall.exe", q) == "/S"));
+        check("Inno uses only numbered names and independent flags",
+            Flags("UNINS123.EXE /SILENT /NORESTART /SUPPRESSMSGBOXES") == "/SILENT /NORESTART /SUPPRESSMSGBOXES" &&
+            Flags("unins.exe") == "" && Flags("unins2x.exe") == "" && Flags("wrapper.exe /I{abc}") == "/I{abc}");
+        check("NSIS matches only independent uppercase /S",
+            Flags("Uninstall.exe /SILENT") == "/SILENT /S" && Flags("uninst32.exe /S") == "/S" &&
+            Flags("uninst.exe /s") == "/s /S" && Flags("Uninstall.exe \"path /S here\"") == "\"path /S here\" /S");
+        check("MSI switches are not duplicated", Flags("msiexec /I{abc} /passive /norestart") == "/X{abc} /passive /norestart");
+        check("Only MSI receives installer exit meanings",
+            UninstallCommand.ClassifyExit(UninstallKind.Msi, 1602) == UninstallExit.Cancelled &&
+            UninstallCommand.ClassifyExit(UninstallKind.Msi, 1618) == UninstallExit.Busy &&
+            new[] { 1641, 3010 }.All(c => UninstallCommand.ClassifyExit(UninstallKind.Msi, c) == UninstallExit.RebootPendingVerification) &&
+            new[] { 1602, 1618, 1641, 3010 }.All(c => UninstallCommand.ClassifyExit(UninstallKind.Unknown, c) == UninstallExit.Failed) &&
+            UninstallCommand.ClassifyExit(UninstallKind.Unknown, 0) == UninstallExit.VerifyRegistration &&
+            UninstallCommand.ClassifyExit(UninstallKind.Msi, null) == UninstallExit.Unknown);
         static UninstallPlanApp PlanApp(
             string key,
             string? installLocation,

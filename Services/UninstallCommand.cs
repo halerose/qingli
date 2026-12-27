@@ -1,6 +1,10 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 
 namespace PurgeWin.Services;
+
+public enum UninstallKind { Unknown, Msi, Inno, Nsis, Squirrel }
+public enum UninstallExit { Unknown, VerifyRegistration, Cancelled, Busy, RebootPendingVerification, Failed }
 
 /// <summary>Starts an application's registered uninstall command directly,
 /// without introducing an extra cmd.exe /c shell interpretation.</summary>
@@ -16,7 +20,8 @@ public static class UninstallCommand
         if (input[0] == '"')
         {
             var end = input.IndexOf('"', 1);
-            if (end < 2) throw new ArgumentException("Invalid uninstall command.", nameof(command));
+            if (end < 2 || (end + 1 < input.Length && !char.IsWhiteSpace(input[end + 1])))
+                throw new ArgumentException("Invalid uninstall command.", nameof(command));
             file = input[1..end];
             args = input[(end + 1)..].TrimStart();
         }
@@ -53,57 +58,86 @@ public static class UninstallCommand
         string? uninstallString, string? quietUninstallString = null, bool preferUnattended = true, bool isMsi = false)
     {
         if (preferUnattended && !string.IsNullOrWhiteSpace(quietUninstallString))
-            return CreateStartInfo(quietUninstallString);
-
-        var raw = !string.IsNullOrWhiteSpace(uninstallString) ? uninstallString : quietUninstallString;
-        var psi = CreateStartInfo(raw ?? "");
-        if (!preferUnattended) return psi;
-
-        var exeName = Path.GetFileName(psi.FileName);
-        var args = psi.Arguments ?? "";
-
-        // 1. MSI packages (msiexec.exe): convert /I to /X and add /passive /norestart
-        if (isMsi || exeName.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase)
-                  || exeName.Equals("msiexec", StringComparison.OrdinalIgnoreCase))
         {
-            args = System.Text.RegularExpressions.Regex.Replace(args, @"(^|\s)/[iI](\s|\{)", "$1/X$2");
-            if (!args.Contains("/q", StringComparison.OrdinalIgnoreCase)
-                && !args.Contains("/passive", StringComparison.OrdinalIgnoreCase))
-                args = $"{args} /passive /norestart".Trim();
-            psi.Arguments = args;
-            return psi;
+            try
+            {
+                var quiet = CreateStartInfo(quietUninstallString);
+                var name = Path.GetFileName(quiet.FileName);
+                if (quiet.FileName.IndexOfAny(Path.GetInvalidPathChars()) < 0 &&
+                    name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
+                    (Regex.IsMatch(name, @"^.+\.(exe|cmd|bat)\z", IgnoreCase) || GetKind(quiet) == UninstallKind.Msi) &&
+                    !quiet.Arguments.Contains('\0') && Tokens(quiet.Arguments) is not null)
+                    return quiet;
+            }
+            catch (ArgumentException) { } // Invalid registration. No process has been started.
         }
 
-        // 2. Inno Setup uninstallers (unins000.exe, unins001.exe, etc.)
-        if (exeName.StartsWith("unins", StringComparison.OrdinalIgnoreCase)
-            && exeName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        var psi = CreateStartInfo(uninstallString ?? "");
+        if (!preferUnattended || Tokens(psi.Arguments) is not { } tokens) return psi;
+        bool Has(string flag) => tokens.Contains(flag, StringComparer.OrdinalIgnoreCase);
+        void Add(string flag)
         {
-            if (!args.Contains("/SILENT", StringComparison.OrdinalIgnoreCase)
-                && !args.Contains("/VERYSILENT", StringComparison.OrdinalIgnoreCase))
-                psi.Arguments = $"{args} /VERYSILENT /SUPPRESSMSGBOXES /NORESTART".Trim();
-            return psi;
+            if (!Has(flag)) psi.Arguments = $"{psi.Arguments} {flag}".TrimStart();
         }
 
-        // 3. Squirrel / Electron Update.exe --uninstall
-        if (exeName.Equals("Update.exe", StringComparison.OrdinalIgnoreCase)
-            && args.Contains("--uninstall", StringComparison.OrdinalIgnoreCase))
+        // Registry metadata can also describe a wrapper with its own command syntax.
+        switch (GetKind(psi))
         {
-            if (!args.Contains("-s", StringComparison.OrdinalIgnoreCase)
-                && !args.Contains("--silent", StringComparison.OrdinalIgnoreCase))
-                psi.Arguments = $"{args} -s".Trim();
-            return psi;
+            case UninstallKind.Msi:
+                psi.Arguments = TokenPattern.Replace(psi.Arguments, m =>
+                    Regex.IsMatch(m.Value, @"^/i(\{|$)", IgnoreCase) ? "/X" + m.Value[2..] : m.Value);
+                if (!tokens.Any(t => Regex.IsMatch(t, @"^/q(uiet|[nbrf][!+-]*)?$", IgnoreCase))) Add("/passive");
+                if (!Has("/forcerestart") && !Has("/promptrestart")) Add("/norestart");
+                break;
+            case UninstallKind.Inno:
+                if (!Has("/SILENT")) Add("/VERYSILENT");
+                Add("/SUPPRESSMSGBOXES");
+                Add("/NORESTART");
+                break;
+            case UninstallKind.Squirrel:
+                if (Has("--uninstall") && !Has("--silent")) Add("-s");
+                break;
+            case UninstallKind.Nsis:
+                // NSIS switches are case-sensitive. /SILENT is not /S.
+                if (!tokens.Contains("/S")) psi.Arguments = $"{psi.Arguments} /S".TrimStart();
+                break;
         }
-
-        // 4. NSIS / Electron-builder Uninstall*.exe when no silent flag is present
-        if ((exeName.StartsWith("Uninstall", StringComparison.OrdinalIgnoreCase)
-             || exeName.StartsWith("uninst", StringComparison.OrdinalIgnoreCase))
-            && !args.Contains("/S", StringComparison.Ordinal)
-            && !args.Contains("/silent", StringComparison.OrdinalIgnoreCase)
-            && !args.Contains("/quiet", StringComparison.OrdinalIgnoreCase))
-        {
-            psi.Arguments = $"{args} /S".Trim();
-        }
-
         return psi;
     }
+
+    private const RegexOptions IgnoreCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    private static readonly Regex TokenPattern = new(@"(?:[^\s""\\]|\\.|\\$|""(?:[^""\\]|\\.)*"")+",
+        RegexOptions.NonBacktracking);
+
+    private static string[]? Tokens(string args)
+    {
+        var tokens = new List<string>();
+        int end = 0;
+        foreach (Match match in TokenPattern.Matches(args))
+        {
+            if (!args.AsSpan(end, match.Index - end).IsWhiteSpace()) return null;
+            tokens.Add(match.Value.Trim('"'));
+            end = match.Index + match.Length;
+        }
+        return args.AsSpan(end).IsWhiteSpace() ? tokens.ToArray() : null;
+    }
+
+    public static UninstallKind GetKind(ProcessStartInfo command)
+    {
+        var name = Path.GetFileName(command.FileName);
+        if (Regex.IsMatch(name, @"^msiexec(\.exe)?\z", IgnoreCase)) return UninstallKind.Msi;
+        if (Regex.IsMatch(name, @"^unins[0-9]+\.exe\z", IgnoreCase)) return UninstallKind.Inno;
+        if (Regex.IsMatch(name, @"^uninst.*\.exe\z", IgnoreCase)) return UninstallKind.Nsis;
+        return name.Equals("Update.exe", StringComparison.OrdinalIgnoreCase) ? UninstallKind.Squirrel : UninstallKind.Unknown;
+    }
+
+    public static UninstallExit ClassifyExit(UninstallKind kind, int? code) => (kind, code) switch
+    {
+        (_, null) => UninstallExit.Unknown,
+        (_, 0) => UninstallExit.VerifyRegistration,
+        (UninstallKind.Msi, 1602) => UninstallExit.Cancelled,
+        (UninstallKind.Msi, 1618) => UninstallExit.Busy,
+        (UninstallKind.Msi, 1641 or 3010) => UninstallExit.RebootPendingVerification,
+        _ => UninstallExit.Failed,
+    };
 }

@@ -217,6 +217,80 @@ internal static class ModeAndOutcomeTests
             && VolumeSpaceSampler.CanLocateTargetVolume(@"C:\Apps\Opera", _ => @"C:\"));
     }
 
+    private sealed class BinProgress : IProgress<TrashVolumeResult>
+    {
+        public List<TrashVolumeResult> Results { get; } = [];
+        public void Report(TrashVolumeResult result) => Results.Add(result);
+    }
+
+    private static void CheckVolumeEvidence(Action<string, bool> check, RecycleBinVolumeStamp first, RecycleBinVolumeStamp second)
+    {
+        int calls = 0, reads = 0;
+        var progress = new BinProgress();
+        VolumeSpaceProbe Probe(string root)
+        {
+            var stamp = root == first.RootPath ? first : second;
+            return new(stamp.VolumeGuid, stamp.SerialNumber, calls == 0 ? 300 : 100);
+        }
+        RecycleBin.BinRead Read(string root) => new(calls == 0 ? (16, 1) : (0, 0), 0);
+        TrashVolumeResult Run(int code, Func<string, RecycleBin.BinRead>? read = null)
+        {
+            calls = reads = 0;
+            return RecycleBin.EmptyVolumes([first.RootPath], read ?? Read, _ => { calls++; return code; },
+                [first], Probe, progress).Volumes.Single();
+        }
+
+        var done = Run(0);
+        check("Only S_OK with same-volume empty evidence counts and negative deltas survive",
+            done.Status == TrashVolumeStatus.Emptied && done.SpaceDelta.Delta == -200 && calls == 1 &&
+            done.Before?.Count == 1 && done.After?.Count == 0 && progress.Results.Single() == done);
+        check("Pre-empty and unknown bins never issue a call",
+            Run(0, _ => new((0, 0), 0)).Status == TrashVolumeStatus.AlreadyEmpty && calls == 0 &&
+            Run(0, _ => throw new IOException()).Status == TrashVolumeStatus.Unverified && calls == 0);
+        check("Remaining and unknown results cannot claim success",
+            Run(0, _ => new((4, 2), 0)).Status == TrashVolumeStatus.Remaining && calls == 1 &&
+            Run(0, r => calls == 0 ? Read(r) : new(null, -1)).Status == TrashVolumeStatus.Unverified && calls == 1);
+        const int busy = unchecked((int)0x800700AA), sharing = unchecked((int)0x80070020);
+        check("Only busy reads retry, twice at most",
+            Run(0, r => ++reads <= 2 ? new(null, busy) : Read(r)).Status == TrashVolumeStatus.Emptied &&
+            reads == 4 && calls == 1 &&
+            Run(0, _ => { reads++; return new(null, sharing); }).Status == TrashVolumeStatus.Unverified && reads == 3 && calls == 0);
+        foreach (int code in new[] { unchecked((int)0x8000FFFF), unchecked((int)0x80070002) })
+            check("Benign errors with verified zero mean currently empty",
+                Run(code).Status == TrashVolumeStatus.CurrentlyEmpty && calls == 1);
+        foreach (string language in new[] { "zh", "fr", "en" })
+        {
+            Loc.SetLanguage(language);
+            check("No raw HRESULT in " + language, new[] { busy, sharing, -1, unchecked((int)0x80070005) }
+                .All(code => Run(code) is { Called: true } item && item.HResult == code &&
+                    !item.Message.Contains("0x") && item.Status != TrashVolumeStatus.Emptied && calls == 1));
+        }
+        Loc.SetLanguage("zh");
+        calls = 0;
+        string[] roots = [first.RootPath, second.RootPath];
+        var alias = first with { RootPath = second.RootPath };
+        var once = RecycleBin.EmptyVolumes(roots, Read, _ => { calls++; return 0; }, [first, alias],
+            _ => Probe(first.RootPath));
+        check("Two letters with one volume empty only once", once.Requested == 1 && calls == 1);
+        calls = 0;
+        using var cancel = new CancellationTokenSource();
+        var cancelled = RecycleBin.EmptyVolumes(roots, Read, _ => { calls++; cancel.Cancel(); return 0; },
+            [first, second], Probe, cancellationToken: cancel.Token);
+        check("Cancellation still collects current evidence and skips next volume",
+            cancelled.Cancelled && cancelled.Requested == 1 && cancelled.Volumes.Single().After?.Count == 0 && calls == 1);
+        calls = 0;
+        var changed = RecycleBin.EmptyVolumes(roots, r => { reads++; return Read(r); },
+            _ => { calls++; reads = 0; return 0; }, [first, second],
+            r => calls != 0 && reads != 0 ? Probe(r) with { SerialNumber = 0 } : Probe(r));
+        check("Swap during readback stops later volumes and discards wrong evidence",
+            changed.Requested == 0 && calls == 1 && changed.Volumes.Single() is
+                { Status: TrashVolumeStatus.VolumeChanged, After: null, SpaceDelta.Delta: null });
+        calls = 0;
+        var exception = RecycleBin.EmptyVolumes([first.RootPath], Read, _ => { calls++; throw new IOException(); }, [first], Probe);
+        check("An exception never causes replay", calls == 1 && exception.Requested == 0 &&
+            exception.Volumes.Single() is { Called: true, Status: TrashVolumeStatus.Failed });
+    }
+
     private static void CheckRecycleBinEmptyStampRecheck(Action<string, bool> check)
     {
         var stampA = new RecycleBinVolumeStamp(@"E:\", @"\\?\Volume{a}\", 111, "Alpha");
@@ -224,7 +298,7 @@ internal static class ModeAndOutcomeTests
         RecycleBinVolumeStamp? current = stampA;
         RecycleBinVolumeStamp? Capture(string root) => current;
         var empties = new List<string>();
-        long? Size(string root) => 100;
+        long? Size(string root) => empties.Contains(root) ? 0 : 100;
         int Empty(string root) { empties.Add(root); return 0; }
 
         var second = stampB with { RootPath = @"D:\" };
@@ -232,13 +306,15 @@ internal static class ModeAndOutcomeTests
         {
             bool queried = false;
             var interrupted = RecycleBin.EmptyCore([@"E:\", @"D:\"],
-                root => { queried = root == @"D:\" && empties.Count == 1; return 1; }, Empty, [stampA, second],
+                root => { queried = root == @"D:\" && empties.Count == 1; return Size(root); }, Empty, [stampA, second],
                 root => root == @"E:\" ? stampA : queried ? replacement : second);
             check("A drive swapped or removed during the second query stops after the first empty",
                 queried && interrupted.Requested == 1 && interrupted.Failures.Single().Contains(@"D:\")
                 && empties.SequenceEqual([@"E:\"]));
             empties.Clear();
         }
+
+        CheckVolumeEvidence(check, stampA, second);
 
         var matched = RecycleBin.EmptyCore([@"E:\"], Size, Empty, [stampA], Capture);
         check("Emptying proceeds only when the frozen volume GUID and serial still match",
@@ -248,7 +324,8 @@ internal static class ModeAndOutcomeTests
         current = stampB;
         var swapped = RecycleBin.EmptyCore([@"E:\"], Size, Empty, [stampA], Capture);
         check("A reused drive letter with another volume identity aborts the empty",
-            swapped.Requested == 0 && swapped.Failures.Count == 1 && empties.Count == 0);
+            swapped.Requested == 0 && swapped.Failures.Count == 1 && empties.Count == 0 &&
+            swapped.Volumes.Single() is { Called: false, Status: TrashVolumeStatus.VolumeChanged });
 
         empties.Clear();
         current = null;
