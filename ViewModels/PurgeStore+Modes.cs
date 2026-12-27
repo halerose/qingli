@@ -14,7 +14,8 @@ public sealed partial class PurgeStore
 
     public CleanupMode Mode => _modeState.Mode;
     public long ModeRevision => _modeState.ModeRevision;
-    public bool CanSwitchMode => !(IsCleaning || IsScanning || _isRefreshingAfterClean || ActiveClean is not null);
+    public bool CanSwitchMode => !(IsCleaning || IsScanning || _isRefreshingAfterClean || ActiveClean is not null
+        || Volatile.Read(ref _homeCleanRequest) != 0);
     public event EventHandler? ModeSwitched;
 
     public bool TrySwitchMode(CleanupMode target)

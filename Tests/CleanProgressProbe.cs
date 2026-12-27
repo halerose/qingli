@@ -166,7 +166,13 @@ public sealed partial class MainWindow
                 store.InstalledApps.Add(new() { Key = $"fixture-{i}", DisplayName = "Fixture", Publisher = "", DisplayVersion = "",
                     AppBytes = 50_500_000_000, Leftovers = [] });
             }
-            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase = store.UninstallPhase = store.OptimizationPhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.Optimization, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, ScanPhase.Done);
             store.RefreshAllFilteredViews();
             AppWindow.Resize(new(1040, 800));
             await Task.Delay(250);
@@ -1194,6 +1200,7 @@ public sealed partial class MainWindow
             await VerifyUninstallVolumeAccountingAsync(store, Check);
             await VerifyPostCleanReentrancyAsync(store, Check);
             await VerifyThrowingListenerRecoveryAsync(store, Check);
+            await VerifyFastScanLayerAsync(store, Check);
 
             var folder = Directory.CreateTempSubdirectory("Purge-clean-progress-");
             var paths = Enumerable.Range(0, 300).Select(i => Path.Combine(folder.FullName, i + ".txt")).ToArray();
@@ -1471,8 +1478,8 @@ public sealed partial class MainWindow
         var devPhase = store.DevPhase;
         try
         {
-            store.CachePhase = ScanPhase.Done;
-            store.DevPhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
             store.CacheItems.Add(safeCache);
             store.CacheItems.Add(shader);
             store.RefreshAllFilteredViews();
@@ -1525,8 +1532,8 @@ public sealed partial class MainWindow
             Loc.SetLanguage("zh");
             check(estimate.Text == "0 KB" && !button.IsEnabled && AutomationProperties.GetName(button) == "清理安全项目（0 KB）",
                 "Completed scan shows a zero estimate without enabling cleanup");
-            store.CachePhase = ScanPhase.NotScanned;
-            store.DevPhase = ScanPhase.NotScanned;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
             check(estimate.Text == "—" && !button.IsEnabled && AutomationProperties.GetName(button) == "清理安全项目",
                 "Estimate is unavailable before scanning");
             var incomplete = new CacheItem { Entry = new() { Tag = "safe" }, Paths = [], Bytes = 100, LastModified = DateTime.Now };
@@ -1542,10 +1549,10 @@ public sealed partial class MainWindow
             store.DevItems.Remove(safeDev);
             store.DevItems.Remove(project);
             store.DevItems.Remove(overlappingDev);
-            store.CachePhase = ScanPhase.NotScanned;
-            store.DevPhase = ScanPhase.NotScanned;
-            store.CachePhase = cachePhase;
-            store.DevPhase = devPhase;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, cachePhase);
+            store.TestSetSlotPhase(CleanCategory.DevTools, devPhase);
             Loc.SetLanguage("zh");
         }
     }
@@ -1621,15 +1628,15 @@ public sealed partial class MainWindow
             check(blocked is null && moves == 0 && !store.IsCleaning,
                 "Home one-click cleanup refuses an incomplete scan state");
 
-            store.CachePhase = ScanPhase.Done;
-            store.DevPhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
             await Task.Delay(120);
             check(store.CanViewCleanEstimate && store.CanAutoCleanSafeItems
                 && store.HasAutomaticCleanupCandidates && store.SafeBytes == 1_500_000 && store.SafeCount == 2
                 && estimate.Text == ByteFormatter.Format(1_500_000) && button.IsEnabled,
                 "Qualified completed scan restores the home estimate and enables cleanup");
 
-            store.CachePhase = ScanPhase.Scanning;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Scanning);
             store.CacheItems.Add(new CacheItem
             {
                 Entry = new() { Key = "fixture-partial", Tag = "safe" }, Paths = [],
@@ -1652,8 +1659,8 @@ public sealed partial class MainWindow
             check(interrupted is null && moves == 0,
                 "Interrupted scan cannot trigger home one-click cleanup");
 
-            store.CachePhase = ScanPhase.Done;
-            store.DevPhase = ScanPhase.Scanning;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Scanning);
             check(!store.CanAutoCleanSafeItems && !store.CanViewCleanEstimate
                 && !store.HasAutomaticCleanupCandidates && estimate.Text == "—" && !button.IsEnabled,
                 "A partially qualified scan does not enable home one-click cleanup");
@@ -1682,8 +1689,8 @@ public sealed partial class MainWindow
                 AppBytes = 6_000_000, Leftovers = []
             });
             store.RefreshAllFilteredViews();
-            store.CachePhase = ScanPhase.Scanning;
-            store.DevPhase = ScanPhase.Scanning;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Scanning);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Scanning);
             store.LargePhase = ScanPhase.Scanning;
             store.OneDrivePhase = ScanPhase.Scanning;
             store.UninstallPhase = ScanPhase.Scanning;
@@ -1712,11 +1719,11 @@ public sealed partial class MainWindow
             foreach (var item in originalOrphans) store.OrphanLeftovers.Add(item);
             store.CliTools.Clear();
             foreach (var item in originalCli) store.CliTools.Add(item);
-            store.CachePhase = ScanPhase.NotScanned; store.DevPhase = ScanPhase.NotScanned;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned); store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
             store.LargePhase = ScanPhase.NotScanned; store.OneDrivePhase = ScanPhase.NotScanned;
             store.UninstallPhase = ScanPhase.NotScanned; store.OptimizationPhase = ScanPhase.NotScanned;
             store.EverythingElsePhase = ScanPhase.NotScanned;
-            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalPhases[0]); store.TestSetSlotPhase(CleanCategory.DevTools, originalPhases[1]);
             store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
             store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
             store.EverythingElsePhase = originalPhases[6];
@@ -1746,15 +1753,20 @@ public sealed partial class MainWindow
             store.InvalidateAnalysis();
             await Task.Delay(120);
 
-            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase =
-                store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.Optimization, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, ScanPhase.Done);
             store.LastScan = DateTime.Now;
             store.CacheItems.Add(new CacheItem
             {
                 Entry = new() { Key = "fixture-partial", Tag = "safe" }, Paths = [], Bytes = 7_000_000,
                 LastModified = DateTime.Now, CleanupTargets = [new(@"C:\fixture-partial", 7_000_000)]
             });
-            store.CachePhase = ScanPhase.Scanning;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Scanning);
             store.SetDrive(drive);
             store.SetDrive(alternate);
             await Task.Delay(120);
@@ -1768,8 +1780,13 @@ public sealed partial class MainWindow
 
             store.CacheItems.Clear();
             store.DevItems.Clear();
-            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase =
-                store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.Optimization, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, ScanPhase.Done);
             store.LastScan = DateTime.Now;
             store.CacheItems.Add(new CacheItem
             {
@@ -1792,7 +1809,7 @@ public sealed partial class MainWindow
             // starts and the drive is switched away and back mid-scan.
             check(store.TestHasScopeSnapshot(alternate) && store.IsCacheFresh(),
                 "The completed snapshot is available before the rescan starts");
-            store.CachePhase = ScanPhase.Scanning;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Scanning);
             check(!store.TestHasScopeSnapshot(alternate) && !store.IsCacheFresh(),
                 "Starting a rescan invalidates the completed scope snapshot immediately");
             store.SetDrive(drive);
@@ -1814,11 +1831,11 @@ public sealed partial class MainWindow
             foreach (var item in originalCache) store.CacheItems.Add(item);
             store.DevItems.Clear();
             foreach (var item in originalDev) store.DevItems.Add(item);
-            store.CachePhase = ScanPhase.NotScanned; store.DevPhase = ScanPhase.NotScanned;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned); store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
             store.LargePhase = ScanPhase.NotScanned; store.OneDrivePhase = ScanPhase.NotScanned;
             store.UninstallPhase = ScanPhase.NotScanned; store.OptimizationPhase = ScanPhase.NotScanned;
             store.EverythingElsePhase = ScanPhase.NotScanned;
-            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalPhases[0]); store.TestSetSlotPhase(CleanCategory.DevTools, originalPhases[1]);
             store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
             store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
             store.EverythingElsePhase = originalPhases[6];
@@ -1873,7 +1890,7 @@ public sealed partial class MainWindow
             check(Controls.LiquidMotion.TestHasAnimationNotifications && Controls.LiquidMotion.TestHasContrastNotifications,
                 "Windows animation and desktop high-contrast notifications are subscribed");
             Controls.LiquidMotion.TestEnabledOverride = true;
-            store.CachePhase = ScanPhase.Scanning;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Scanning);
             store.SelectedTab = AppTab.AppCaches;
             UpdateLogoCleaningState();
             await Task.Delay(150);
@@ -1910,7 +1927,7 @@ public sealed partial class MainWindow
         finally
         {
             Controls.LiquidMotion.TestEnabledOverride = null;
-            store.CachePhase = oldPhase;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, oldPhase);
             store.SelectedTab = oldTab;
             Controls.LiquidMotion.TestNotifySettingsChanged();
             UpdateLogoCleaningState();
@@ -2369,6 +2386,8 @@ public sealed partial class MainWindow
         {
             store.CacheItems.Add(cache); store.DevItems.Add(dev);
             store.LargeFileItems.Add(large); store.OneDriveItems.Add(cloud);
+            store.TestPublishCleanSlot(CleanCategory.DevGlobalCaches);
+            store.TestPublishCleanSlot(CleanCategory.DevDeep);
             store.RefreshAllFilteredViews();
             DeletionConfirmDialog.TestFindRunning = keys =>
             {
@@ -2453,8 +2472,8 @@ public sealed partial class MainWindow
             foreach (var entry in entries)
                 store.CacheItems.Add(new CacheItem { Entry = entry, Paths = entry.Paths, Bytes = 80_000, LastModified = DateTime.Now,
                     CleanupTargets = [new(entry.Paths[0], 80_000)] });
-            store.CachePhase = ScanPhase.Done;
-            store.DevPhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
             AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Running;
             store.RefreshAutomaticCleanupEstimate();
             check(store.SafeBytes == 80_000 && store.SafeCount == 1,
@@ -2548,10 +2567,10 @@ public sealed partial class MainWindow
             foreach (var item in originalCaches) store.CacheItems.Add(item);
             store.DevItems.Clear();
             foreach (var item in originalDev) store.DevItems.Add(item);
-            store.CachePhase = ScanPhase.NotScanned;
-            store.DevPhase = ScanPhase.NotScanned;
-            store.CachePhase = originalCachePhase;
-            store.DevPhase = originalDevPhase;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalCachePhase);
+            store.TestSetSlotPhase(CleanCategory.DevTools, originalDevPhase);
             RecycleBin.TestEmptyAsync = null;
             store.RefreshAutomaticCleanupEstimate();
             AppData.Save("settings.json", originalSettings);
@@ -3461,11 +3480,11 @@ public sealed partial class MainWindow
             check(!store.TrySwitchMode(CleanupMode.Safe) && store.Mode == CleanupMode.Careful,
                 "Mode switch is refused while a cleanup progress handle remains active");
             store.ActiveClean = null;
-            store.CachePhase = ScanPhase.Scanning;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Scanning);
             check(!store.TrySwitchMode(CleanupMode.Safe) && store.Mode == CleanupMode.Careful,
                 "Mode switch is refused while a scan is running");
-            store.CachePhase = ScanPhase.NotScanned;
-            store.DevPhase = ScanPhase.NotScanned;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
             store.LargePhase = ScanPhase.NotScanned;
             store.OneDrivePhase = ScanPhase.NotScanned;
             store.UninstallPhase = ScanPhase.NotScanned;
@@ -3479,8 +3498,8 @@ public sealed partial class MainWindow
             store.InstalledApps.Add(app);
             store.OrphanLeftovers.Add(orphan);
             store.CliTools.Add(cli);
-            store.CachePhase = ScanPhase.Done;
-            store.DevPhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
             _ = store.SafeBytes;
             store.SetFilter(SafetyFilter.ManualOnly);
             store.SetSort(SortOrder.Name);
@@ -3564,11 +3583,11 @@ public sealed partial class MainWindow
             foreach (var item in originalOrphans) store.OrphanLeftovers.Add(item);
             store.CliTools.Clear();
             foreach (var item in originalCli) store.CliTools.Add(item);
-            store.CachePhase = ScanPhase.NotScanned; store.DevPhase = ScanPhase.NotScanned;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned); store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
             store.LargePhase = ScanPhase.NotScanned; store.OneDrivePhase = ScanPhase.NotScanned;
             store.UninstallPhase = ScanPhase.NotScanned; store.OptimizationPhase = ScanPhase.NotScanned;
             store.EverythingElsePhase = ScanPhase.NotScanned;
-            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalPhases[0]); store.TestSetSlotPhase(CleanCategory.DevTools, originalPhases[1]);
             store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
             store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
             store.EverythingElsePhase = originalPhases[6];
@@ -3617,8 +3636,13 @@ public sealed partial class MainWindow
             store.SelectedTab = AppTab.Overview;
             if (store.Mode != CleanupMode.Careful && !store.TrySwitchMode(CleanupMode.Careful))
                 throw new InvalidOperationException("Fixture could not start in Careful mode.");
-            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase
-                = store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.NotScanned;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Optimization, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, ScanPhase.NotScanned);
             await Task.Delay(220);
 
             // A. Mode bar switching, cleanup/scan lock and status wording.
@@ -3636,12 +3660,12 @@ public sealed partial class MainWindow
                 "Mode switch is disabled and refused while cleaning or waiting for apps");
             store.IsCleaning = false;
             await Task.Delay(140);
-            store.CachePhase = ScanPhase.Scanning;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Scanning);
             await Task.Delay(140);
             check(!ModeCarefulBtn.IsEnabled && !ModeSafeBtn.IsEnabled && store.IsScanning
                 && !store.TrySwitchMode(CleanupMode.Safe) && store.Mode == CleanupMode.Careful,
                 "Mode switch is disabled and refused while a scan is running");
-            store.CachePhase = ScanPhase.NotScanned;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
             await Task.Delay(140);
             var safePeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(ModeSafeBtn);
             ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)safePeer.GetPattern(
@@ -3719,8 +3743,13 @@ public sealed partial class MainWindow
             foreach (var item in new[] { chrome, edge, temp, shader, spotify }) store.CacheItems.Add(item);
             store.DevItems.Clear();
             foreach (var item in new[] { npm, pnpm, project, avd }) store.DevItems.Add(item);
-            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase
-                = store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.Optimization, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, ScanPhase.Done);
             AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Running;
             store.RefreshAllFilteredViews();
             store.RefreshAutomaticCleanupEstimate();
@@ -3884,7 +3913,8 @@ public sealed partial class MainWindow
             };
             store.CacheItems.Add(sandboxChromeItem);
             store.CacheItems.Add(sandboxTempItem);
-            store.CachePhase = store.DevPhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
             store.RefreshAllFilteredViews();
             store.RefreshAutomaticCleanupEstimate();
             AutomaticCleanupPolicy.TestEdgeActivity = () => EdgeActivity.Idle;
@@ -4063,7 +4093,8 @@ public sealed partial class MainWindow
             store.CacheItems.Clear();
             store.CacheItems.Add(missingItem);
             missingItem.IsSelected = true;
-            store.CachePhase = store.DevPhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
             store.RefreshAutomaticCleanupEstimate();
             store.RefreshAllFilteredViews();
             store.NotifySelection();
@@ -4121,9 +4152,14 @@ public sealed partial class MainWindow
             foreach (var item in originalCaches) store.CacheItems.Add(item);
             store.DevItems.Clear();
             foreach (var item in originalDev) store.DevItems.Add(item);
-            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase
-                = store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.NotScanned;
-            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Optimization, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalPhases[0]); store.TestSetSlotPhase(CleanCategory.DevTools, originalPhases[1]);
             store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
             store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
             store.EverythingElsePhase = originalPhases[6];
@@ -4410,7 +4446,8 @@ public sealed partial class MainWindow
             foreach (var item in new[] { chrome, slack, temp }) store.CacheItems.Add(item);
             store.DevItems.Clear();
             foreach (var item in new[] { npm, nuget, pnpm }) store.DevItems.Add(item);
-            store.CachePhase = store.DevPhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
             store.RefreshAutomaticCleanupEstimate();
             store.RefreshAllFilteredViews();
             store.SelectedTab = AppTab.AppCaches;
@@ -4517,9 +4554,14 @@ public sealed partial class MainWindow
             foreach (var item in originalCaches) store.CacheItems.Add(item);
             store.DevItems.Clear();
             foreach (var item in originalDev) store.DevItems.Add(item);
-            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase
-                = store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.NotScanned;
-            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Optimization, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalPhases[0]); store.TestSetSlotPhase(CleanCategory.DevTools, originalPhases[1]);
             store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
             store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
             store.EverythingElsePhase = originalPhases[6];
@@ -4600,8 +4642,13 @@ public sealed partial class MainWindow
             store.CacheItems.Add(zeroSlack);
             store.DevItems.Clear();
             store.DevItems.Add(zeroNuget);
-            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase
-                = store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.Optimization, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, ScanPhase.Done);
             store.SetFilter(SafetyFilter.Safe);
             store.DevFilter = DevSectionFilter.GlobalCache;
             store.RefreshAllFilteredViews();
@@ -4730,9 +4777,14 @@ public sealed partial class MainWindow
             foreach (var item in originalCaches) store.CacheItems.Add(item);
             store.DevItems.Clear();
             foreach (var item in originalDev) store.DevItems.Add(item);
-            store.CachePhase = store.DevPhase = store.LargePhase = store.OneDrivePhase
-                = store.UninstallPhase = store.OptimizationPhase = store.EverythingElsePhase = ScanPhase.NotScanned;
-            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Optimization, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalPhases[0]); store.TestSetSlotPhase(CleanCategory.DevTools, originalPhases[1]);
             store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
             store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
             store.EverythingElsePhase = originalPhases[6];
@@ -4855,11 +4907,11 @@ public sealed partial class MainWindow
             }
             store.CacheItems.Clear();
             foreach (var item in originalCaches) store.CacheItems.Add(item);
-            store.CachePhase = ScanPhase.NotScanned; store.DevPhase = ScanPhase.NotScanned;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned); store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
             store.LargePhase = ScanPhase.NotScanned; store.OneDrivePhase = ScanPhase.NotScanned;
             store.UninstallPhase = ScanPhase.NotScanned; store.OptimizationPhase = ScanPhase.NotScanned;
             store.EverythingElsePhase = ScanPhase.NotScanned;
-            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalPhases[0]); store.TestSetSlotPhase(CleanCategory.DevTools, originalPhases[1]);
             store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
             store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
             store.EverythingElsePhase = originalPhases[6];
@@ -5153,10 +5205,10 @@ public sealed partial class MainWindow
                         Paths = [devFolder], Bytes = 1024, LastModified = DateTime.Now, Level = SafetyLevel.Safe,
                         Section = DevSectionKind.GlobalCache,
                     });
-                    store.CachePhase = ScanPhase.NotScanned;
-                    store.DevPhase = ScanPhase.NotScanned;
-                    store.CachePhase = ScanPhase.Done;
-                    store.DevPhase = ScanPhase.Done;
+                    store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+                    store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
+                    store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+                    store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
                     store.RefreshAutomaticCleanupEstimate();
                     var moved = new List<string>();
                     CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new RecycleVolumePolicyProbe(3, 0, 4096);
@@ -5190,10 +5242,10 @@ public sealed partial class MainWindow
             store.DevItems.Clear();
             var homeItem = new CacheItem { Entry = homeEntry, Paths = [homeFolder], Bytes = 512, LastModified = DateTime.Now, IsSelected = true };
             store.CacheItems.Add(homeItem);
-            store.CachePhase = ScanPhase.NotScanned;
-            store.DevPhase = ScanPhase.NotScanned;
-            store.CachePhase = ScanPhase.Done;
-            store.DevPhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
             var homeMoved = 0;
             FileDeleter.TestMoveDetailed = _ => { homeMoved++; return new RecycleBin.MoveResult(0, false, false); };
             check(await store.CleanSafeToRecycleBinAsync(CleanupOrigin.InteractiveCleanHome) is null
@@ -5211,8 +5263,8 @@ public sealed partial class MainWindow
             store.CacheItems.Clear();
             store.DevItems.Clear();
             store.CacheItems.Add(new CacheItem { Entry = refusalEntry, Paths = [refusalFolder], Bytes = 80_000, LastModified = DateTime.Now });
-            store.CachePhase = ScanPhase.Done;
-            store.DevPhase = ScanPhase.Done;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Done);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.Done);
             store.RefreshAutomaticCleanupEstimate();
             int operations = 0;
             CarefulRecycleAdapter.TestRecycleOperation = _ =>
@@ -5269,10 +5321,10 @@ public sealed partial class MainWindow
             foreach (var item in originalCaches) store.CacheItems.Add(item);
             store.DevItems.Clear();
             foreach (var item in originalDev) store.DevItems.Add(item);
-            store.CachePhase = ScanPhase.NotScanned;
-            store.DevPhase = ScanPhase.NotScanned;
-            store.CachePhase = originalCachePhase;
-            store.DevPhase = originalDevPhase;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalCachePhase);
+            store.TestSetSlotPhase(CleanCategory.DevTools, originalDevPhase);
             store.RefreshAllFilteredViews();
             store.RefreshAutomaticCleanupEstimate();
             root.Delete(true);
@@ -5383,11 +5435,11 @@ public sealed partial class MainWindow
             foreach (var item in originalLeftovers) store.OrphanLeftovers.Add(item);
             store.CliTools.Clear();
             foreach (var item in originalCli) store.CliTools.Add(item);
-            store.CachePhase = ScanPhase.NotScanned; store.DevPhase = ScanPhase.NotScanned;
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned); store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
             store.LargePhase = ScanPhase.NotScanned; store.OneDrivePhase = ScanPhase.NotScanned;
             store.UninstallPhase = ScanPhase.NotScanned; store.OptimizationPhase = ScanPhase.NotScanned;
             store.EverythingElsePhase = ScanPhase.NotScanned;
-            store.CachePhase = originalPhases[0]; store.DevPhase = originalPhases[1];
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalPhases[0]); store.TestSetSlotPhase(CleanCategory.DevTools, originalPhases[1]);
             store.LargePhase = originalPhases[2]; store.OneDrivePhase = originalPhases[3];
             store.UninstallPhase = originalPhases[4]; store.OptimizationPhase = originalPhases[5];
             store.EverythingElsePhase = originalPhases[6];
@@ -5460,6 +5512,354 @@ public sealed partial class MainWindow
             store.TestRefreshingAfterClean = false;
             if (store.Mode != originalMode) store.TrySwitchMode(originalMode);
             if (Directory.Exists(root.FullName)) root.Delete(true);
+        }
+    }
+
+    private async Task VerifyFastScanLayerAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var originalCaches = store.CacheItems.ToArray();
+        var originalDev = store.DevItems.ToArray();
+        var originalPhases = new[] { store.CachePhase, store.DevGlobalPhase, store.DevDeepPhase, store.LargePhase,
+            store.OneDrivePhase, store.UninstallPhase, store.OptimizationPhase, store.EverythingElsePhase };
+        var originalLastScan = store.LastScan;
+        var originalMode = store.Mode;
+        var originalOutcome = store.LastCleanOutcome;
+        var originalShow = store.ShowCelebration;
+        var originalHistory = store.History.Entries.ToList();
+        var originalAppCachesScan = store.TestAppCachesScan;
+        var originalDevGlobalScan = store.TestDevGlobalScan;
+        var originalDevDeepScan = store.TestDevDeepScan;
+        var originalSkip = store.TestSkipScopeScan;
+        var originalEntries = CacheCatalog.TestEntries;
+        var originalMove = FileDeleter.TestMoveDetailed;
+        var originalSettings = AppData.Load<AppSettings>("settings.json");
+        var originalLocalAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        var originalAppData = Environment.GetEnvironmentVariable("APPDATA");
+        var originalUserProfile = Environment.GetEnvironmentVariable("USERPROFILE");
+        var originalDrive = store.Settings.SelectedDrive;
+        var originalExcluded = store.Settings.ExcludedPaths.ToArray();
+        var originalFilter = store.DevFilter;
+        string? sandboxRoot = null;
+        try
+        {
+            Loc.SetLanguage("zh");
+            store.TestSkipScopeScan = true;
+            sandboxRoot = Path.Combine(Path.GetTempPath(), "PurgeFastScan-" + Guid.NewGuid().ToString("N"));
+            string sandboxLocal = Path.Combine(sandboxRoot, "Local");
+            string sandboxRoaming = Path.Combine(sandboxRoot, "Roaming");
+            string sandboxHome = Path.Combine(sandboxRoot, "Home");
+            Directory.CreateDirectory(sandboxLocal);
+            Directory.CreateDirectory(sandboxRoaming);
+            Directory.CreateDirectory(sandboxHome);
+            Environment.SetEnvironmentVariable("LOCALAPPDATA", sandboxLocal);
+            Environment.SetEnvironmentVariable("APPDATA", sandboxRoaming);
+            Environment.SetEnvironmentVariable("USERPROFILE", sandboxHome);
+            store.Settings.SelectedDrive = DriveVolumeItem.AllDrivesKey;
+            store.Settings.ExcludedPaths.Clear();
+            store.RefreshDisk();
+            if (store.Mode != CleanupMode.Careful && !store.TrySwitchMode(CleanupMode.Careful))
+                throw new InvalidOperationException("Fixture could not enter Careful mode.");
+            await Task.Delay(120);
+
+            CacheCatalog.TestEntries = null;
+            var chromeEntry = CacheCatalog.Entries.Single(entry => entry.Key == "chrome");
+            string chromeDir = Directory.CreateDirectory(Path.Combine(sandboxLocal, "Google", "Chrome", "User Data", "Default", "Cache")).FullName;
+            string chromeFile = Path.Combine(chromeDir, "cache.bin");
+            File.WriteAllBytes(chromeFile, new byte[2048]);
+            string npmDir = Directory.CreateDirectory(Path.Combine(sandboxLocal, "npm-cache")).FullName;
+            string npmFile = Path.Combine(npmDir, "pkg.tgz");
+            File.WriteAllBytes(npmFile, new byte[1024]);
+            string deepDir = Directory.CreateDirectory(Path.Combine(sandboxRoot, "deep-artifact")).FullName;
+            File.WriteAllBytes(Path.Combine(deepDir, "artifact.bin"), new byte[4096]);
+
+            CacheItem ChromeItem() => new()
+            {
+                Entry = chromeEntry, Paths = [chromeDir], Bytes = 2048, LastModified = DateTime.Now,
+                CleanupTargets = [new(chromeDir, 2048)]
+            };
+            DevItem NpmItem() => new()
+            {
+                Id = "dev-npm", Title = "npm Cache", Subtitle = "", Explanation = "fixture",
+                Paths = [npmDir], Bytes = 1024, LastModified = DateTime.Now, Level = SafetyLevel.Safe,
+                Section = DevSectionKind.GlobalCache, CleanupTargets = [new(npmDir, 1024)]
+            };
+            DevItem DeepItem() => new()
+            {
+                Id = "proj:deep", Title = "Deep project", Subtitle = "", Explanation = "fixture",
+                Paths = [deepDir], Bytes = 4096, LastModified = DateTime.Now, Level = SafetyLevel.Safe,
+                Section = DevSectionKind.ProjectArtifact
+            };
+
+            // 1. Out-of-order fast slot completion.
+            var appGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var devGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestAppCachesScan = async (_, _) => { await appGate.Task; return Directory.Exists(chromeDir) ? [ChromeItem()] : []; };
+            store.TestDevGlobalScan = async (_, _) => { await devGate.Task; return Directory.Exists(npmDir) ? [NpmItem()] : []; };
+            store.TestDevDeepScan = (_, _) => Task.FromResult(new List<DevItem> { DeepItem() });
+            var scanTask = store.TestStartScanBatchAsync(CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
+            await Task.Delay(80);
+            check(store.IsScanning && store.CachePhase == ScanPhase.Scanning && store.DevGlobalPhase == ScanPhase.Scanning,
+                "Fast slots start concurrently in one scan batch");
+            appGate.SetResult(true);
+            for (int i = 0; i < 80 && store.CachePhase != ScanPhase.Done; i++) await Task.Delay(25);
+            check(store.CachePhase == ScanPhase.Done && store.CanViewCleanCategory(CleanCategory.AppCaches)
+                && store.DevGlobalPhase == ScanPhase.Scanning && !store.CanViewCleanCategory(CleanCategory.DevGlobalCaches)
+                && !store.CanViewCleanEstimate && !store.CanAutoCleanSafeItems,
+                "App Caches completes independently while Dev global caches are still scanning");
+            devGate.SetResult(true);
+            for (int i = 0; i < 80 && store.DevGlobalPhase != ScanPhase.Done; i++) await Task.Delay(25);
+            check(store.DevGlobalPhase == ScanPhase.Done && store.CanViewCleanCategory(CleanCategory.DevGlobalCaches)
+                && store.CanViewCleanEstimate && store.CanAutoCleanSafeItems && store.CanRequestHomeClean,
+                "Both fast slots complete out of order and enable the home estimate and cleanup");
+            await scanTask;
+            check(store.DevDeepPhase == ScanPhase.Done && store.CanViewCleanCategory(CleanCategory.DevTools)
+                && store.DevItems.Any(i => i.Section == DevSectionKind.ProjectArtifact),
+                "Deep scan merges into DevItems after the fast slots complete");
+
+            // 2. Failure and cancellation never fake Done.
+            store.TestDevDeepScan = (_, _) => Task.FromException<List<DevItem>>(new InvalidOperationException("fixture deep failure"));
+            await store.TestStartScanBatchAsync(CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
+            check(store.DevGlobalPhase == ScanPhase.Done && store.DevDeepPhase == ScanPhase.Failed
+                && !store.CanViewCleanCategory(CleanCategory.DevDeep) && !store.CanViewCleanCategory(CleanCategory.DevTools)
+                && store.CanViewCleanCategory(CleanCategory.DevGlobalCaches),
+                "A failed deep scan never fakes a completed DevTools aggregate");
+            var cancelGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestDevDeepScan = async (_, token) =>
+            {
+                using var registration = token.Register(() => cancelGate.TrySetCanceled());
+                await cancelGate.Task;
+                return [DeepItem()];
+            };
+            var cancelTask = store.TestStartScanBatchAsync(CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
+            for (int i = 0; i < 80 && store.DevDeepPhase != ScanPhase.Scanning; i++) await Task.Delay(25);
+            store.CancelScan();
+            await cancelTask;
+            check(store.DevDeepPhase == ScanPhase.NotScanned && !store.CanViewCleanCategory(CleanCategory.DevDeep)
+                && !store.CanViewCleanCategory(CleanCategory.DevTools),
+                "A cancelled deep scan never fakes a completed DevTools aggregate");
+
+            // 3. A late completion from a stopped batch cannot publish.
+            var lateGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestDevDeepScan = async (_, _) => { await lateGate.Task; return [DeepItem()]; };
+            var lateTask = store.TestStartScanBatchAsync(CleanCategory.DevDeep);
+            for (int i = 0; i < 80 && store.DevDeepPhase != ScanPhase.Scanning; i++) await Task.Delay(25);
+            store.CancelScan();
+            lateGate.SetResult(true);
+            await lateTask;
+            check(store.DevDeepPhase == ScanPhase.NotScanned && !store.CanViewCleanCategory(CleanCategory.DevDeep),
+                "A late completion from a stopped scan batch cannot publish");
+
+            // 4. Unfinished tab select-all and manual cleanup are disabled.
+            store.TestDevDeepScan = (_, _) => Task.FromResult(new List<DevItem> { DeepItem() });
+            await store.TestStartScanBatchAsync(CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
+            var deepGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestDevDeepScan = async (_, token) =>
+            {
+                using var registration = token.Register(() => deepGate.TrySetCanceled());
+                await deepGate.Task;
+                return [DeepItem()];
+            };
+            var deepScanTask = store.TestStartScanBatchAsync(CleanCategory.DevDeep);
+            for (int i = 0; i < 80 && store.DevDeepPhase != ScanPhase.Scanning; i++) await Task.Delay(25);
+            store.DevFilter = DevSectionFilter.ProjectArtifact;
+            store.ApplyDevFilter();
+            store.SelectAllDev(true);
+            check(!store.IsDevFilterComplete && store.DevGlobalPhase == ScanPhase.Done
+                && store.CanViewCleanCategory(CleanCategory.DevGlobalCaches)
+                && !store.CanViewCleanCategory(CleanCategory.DevDeep)
+                && store.SelectedDevCount == 0 && store.SelectedDevItems.Count == 0,
+                "An unfinished deep tab disables select-all and manual cleanup at the store layer");
+            store.DevFilter = DevSectionFilter.GlobalCache;
+            store.ApplyDevFilter();
+            store.SelectAllDev(true);
+            check(store.IsDevFilterComplete && store.SelectedDevCount == 1 && store.SelectedDevItems.Count == 1,
+                "A completed global cache tab still allows select-all while the deep slot is scanning");
+            store.SelectAllDev(false);
+            deepGate.TrySetResult(true);
+            await deepScanTask;
+
+            // 5. Deep scan pending: Careful home cleanup stops the batch, cleans, and resumes the deep scan.
+            store.TestDevDeepScan = (_, _) => Task.FromResult(new List<DevItem> { DeepItem() });
+            await store.TestStartScanBatchAsync(CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
+            var carefulGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var carefulCancelled = false;
+            int carefulDeepCalls = 0;
+            store.TestDevDeepScan = async (_, token) =>
+            {
+                if (Interlocked.Increment(ref carefulDeepCalls) == 1)
+                {
+                    using var registration = token.Register(() => { carefulCancelled = true; carefulGate.TrySetCanceled(); });
+                    await carefulGate.Task;
+                }
+                return [DeepItem()];
+            };
+            var carefulScan = store.TestStartScanBatchAsync(CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
+            for (int i = 0; i < 80 && !(store.CanAutoCleanSafeItems && store.DevDeepPhase == ScanPhase.Scanning); i++) await Task.Delay(25);
+            check(store.CanRequestHomeClean && store.IsScanning && store.DevDeepPhase == ScanPhase.Scanning,
+                "Home cleanup is requestable while the deep scan is still pending");
+            var moved = new List<string>();
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                moved.Add(path);
+                if (Directory.Exists(path)) Directory.Delete(path, true); else File.Delete(path);
+                return new(0, false, false);
+            };
+            var carefulOutcome = await store.CleanSafeItemsAsync();
+            await carefulScan;
+            check(carefulCancelled && carefulOutcome is { MovedCount: 2 } && moved.Count == 2
+                && !Directory.Exists(chromeDir) && !Directory.Exists(npmDir),
+                "Careful home cleanup stops the pending deep scan, cleans the fast slots, and completes");
+            for (int i = 0; i < 160 && store.IsScanning; i++) await Task.Delay(25);
+            check(store.DevDeepPhase == ScanPhase.Done && store.DevItems.Any(i => i.Section == DevSectionKind.ProjectArtifact),
+                "The interrupted deep scan resumes automatically after Careful home cleanup");
+
+            // 6. Deep scan pending: Safe mode home cleanup stops the batch, cleans, and resumes the deep scan.
+            Directory.CreateDirectory(chromeDir);
+            File.WriteAllBytes(chromeFile, new byte[2048]);
+            Directory.CreateDirectory(npmDir);
+            File.WriteAllBytes(npmFile, new byte[1024]);
+            if (store.Mode != CleanupMode.Safe && !store.TrySwitchMode(CleanupMode.Safe))
+                throw new InvalidOperationException("Fixture could not enter Safe mode.");
+            await Task.Delay(120);
+            store.TestDevDeepScan = (_, _) => Task.FromResult(new List<DevItem> { DeepItem() });
+            await store.TestStartScanBatchAsync(CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
+            var safeGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var safeCancelled = false;
+            int safeDeepCalls = 0;
+            store.TestDevDeepScan = async (_, token) =>
+            {
+                if (Interlocked.Increment(ref safeDeepCalls) == 1)
+                {
+                    using var registration = token.Register(() => { safeCancelled = true; safeGate.TrySetCanceled(); });
+                    await safeGate.Task;
+                }
+                return [DeepItem()];
+            };
+            var safeScan = store.TestStartScanBatchAsync(CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
+            for (int i = 0; i < 80 && !(store.CanAutoCleanSafeItems && store.DevDeepPhase == ScanPhase.Scanning); i++) await Task.Delay(25);
+            check(store.CanRequestHomeClean && store.IsScanning && store.DevDeepPhase == ScanPhase.Scanning,
+                "Safe mode home cleanup is requestable while the deep scan is still pending");
+            using (var lease = await store.AcquireHomeCleanAsync())
+            {
+                check(lease is not null && safeCancelled && !store.IsScanning && store.DevDeepPhase == ScanPhase.NotScanned,
+                    "Acquiring the Safe home cleanup stops the pending deep scan without cancelling the scan context");
+                using var guard = new ConfirmationGuard(store, () =>
+                    store.CanAutoCleanSafeItems && store.HasAutomaticCleanupCandidates);
+                guard.Watch(store.CacheItems, selections: true);
+                guard.Watch(store.DevItems, selections: true);
+                var session = lease is null ? null : await store.PrepareSafeHomeAsync(lease);
+                check(session is { Plan.HasTargets: true } && guard.IsValid(),
+                    "Safe home cleanup builds a whitelisted plan after stopping the deep scan");
+                var probeItem = new CacheItem { Entry = new() { Key = "fixture-probe", Tag = "safe" }, Paths = [], Bytes = 1, LastModified = DateTime.Now };
+                store.CacheItems.Add(probeItem);
+                bool invalidated = !guard.IsValid();
+                store.CacheItems.Remove(probeItem);
+                check(invalidated, "Changing the target collection invalidates the home confirmation guard");
+                using var freshGuard = new ConfirmationGuard(store, () =>
+                    store.CanAutoCleanSafeItems && store.HasAutomaticCleanupCandidates);
+                freshGuard.Watch(store.CacheItems, selections: true);
+                freshGuard.Watch(store.DevItems, selections: true);
+                var safeOutcome = session is null ? null : await store.ExecuteSafePermanentAsync(session, null, lease);
+                check(safeOutcome is { Action: CleanAction.PermanentDelete, DeletedCount: 2 }
+                    && !File.Exists(chromeFile) && !File.Exists(npmFile),
+                    "Safe home cleanup permanently deletes the whitelisted fast-slot targets");
+            }
+            await safeScan;
+            for (int i = 0; i < 160 && store.IsScanning; i++) await Task.Delay(25);
+            check(store.DevDeepPhase == ScanPhase.Done && store.DevItems.Any(i => i.Section == DevSectionKind.ProjectArtifact),
+                "The interrupted deep scan resumes automatically after Safe home cleanup");
+
+            // 7. Drive switch restore keeps named slots and never leaks a half-finished aggregate.
+            if (store.Mode != CleanupMode.Careful && store.CanSwitchMode && !store.TrySwitchMode(CleanupMode.Careful))
+                throw new InvalidOperationException("Fixture could not return to Careful mode.");
+            await Task.Delay(120);
+            store.TestAppCachesScan = null;
+            store.TestDevGlobalScan = null;
+            store.TestDevDeepScan = null;
+            store.RefreshDisk();
+            var drive = store.Drives.FirstOrDefault(d => !d.IsAllDrives && d.IsAvailable)?.Key;
+            if (drive is null) { check(false, "A local drive exists for the fast scan restore probe"); return; }
+            store.Settings.SelectedDrive = DriveVolumeItem.AllDrivesKey;
+            store.InvalidateAnalysis();
+            await Task.Delay(120);
+            store.TestPublishCleanSlot(CleanCategory.AppCaches);
+            store.TestPublishCleanSlot(CleanCategory.DevGlobalCaches);
+            store.TestSetSlotPhase(CleanCategory.DevDeep, ScanPhase.NotScanned);
+            store.DevItems.Clear();
+            store.DevItems.Add(NpmItem());
+            store.RefreshAllFilteredViews();
+            store.SetDrive(drive);
+            store.SetDrive(DriveVolumeItem.AllDrivesKey);
+            await Task.Delay(120);
+            check(store.CanViewCleanCategory(CleanCategory.AppCaches)
+                && store.CanViewCleanCategory(CleanCategory.DevGlobalCaches)
+                && !store.CanViewCleanCategory(CleanCategory.DevDeep)
+                && !store.CanViewCleanCategory(CleanCategory.DevTools)
+                && store.DevItems.All(i => i.Section == DevSectionKind.GlobalCache)
+                && store.DevGlobalPhase == ScanPhase.Done && store.DevDeepPhase == ScanPhase.NotScanned,
+                "Restoring a scope snapshot publishes each named slot without inferring the aggregate from DevPhase");
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.Scanning);
+            store.TestCaptureCurrentScopeSnapshot();
+            check(!store.TestHasScopeSnapshot(DriveVolumeItem.AllDrivesKey),
+                "A snapshot is never saved while a slot is scanning");
+        }
+        catch (Exception ex) { check(false, "Fast scan layer probe threw: " + ex); }
+        finally
+        {
+            store.TestAppCachesScan = originalAppCachesScan;
+            store.TestDevGlobalScan = originalDevGlobalScan;
+            store.TestDevDeepScan = originalDevDeepScan;
+            store.TestSkipScopeScan = originalSkip;
+            CacheCatalog.TestEntries = originalEntries;
+            FileDeleter.TestMoveDetailed = originalMove;
+            Environment.SetEnvironmentVariable("LOCALAPPDATA", originalLocalAppData);
+            Environment.SetEnvironmentVariable("APPDATA", originalAppData);
+            Environment.SetEnvironmentVariable("USERPROFILE", originalUserProfile);
+            store.Settings.SelectedDrive = originalDrive;
+            store.Settings.ExcludedPaths.Clear();
+            store.Settings.ExcludedPaths.AddRange(originalExcluded);
+            store.InvalidateAnalysis();
+            store.RefreshDisk();
+            store.CacheItems.Clear();
+            foreach (var item in originalCaches) store.CacheItems.Add(item);
+            store.DevItems.Clear();
+            foreach (var item in originalDev) store.DevItems.Add(item);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevGlobalCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevDeep, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Optimization, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalPhases[0]);
+            store.TestSetSlotPhase(CleanCategory.DevGlobalCaches, originalPhases[1]);
+            store.TestSetSlotPhase(CleanCategory.DevDeep, originalPhases[2]);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, originalPhases[3]);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, originalPhases[4]);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, originalPhases[5]);
+            store.TestSetSlotPhase(CleanCategory.Optimization, originalPhases[6]);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, originalPhases[7]);
+            store.LastScan = originalLastScan;
+            store.DevFilter = originalFilter;
+            store.DismissCelebration();
+            store.LastCleanOutcome = originalOutcome;
+            store.ShowCelebration = originalShow;
+            store.History.Entries.Clear();
+            store.History.Entries.AddRange(originalHistory);
+            AppData.Save("history.json", store.History);
+            AppData.Save("settings.json", originalSettings);
+            if (store.IsCleaning) { store.IsCleaning = false; store.CleaningLabel = ""; }
+            if (store.ActiveClean is not null) store.ActiveClean = null;
+            if (store.Mode != originalMode && store.CanSwitchMode)
+            {
+                try { store.TrySwitchMode(originalMode); } catch { }
+            }
+            store.RefreshAllFilteredViews();
+            store.RefreshAutomaticCleanupEstimate();
+            if (sandboxRoot is not null)
+                try { if (Directory.Exists(sandboxRoot)) Directory.Delete(sandboxRoot, recursive: true); } catch { }
+            await Task.Delay(160);
         }
     }
 

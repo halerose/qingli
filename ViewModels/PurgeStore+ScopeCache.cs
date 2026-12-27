@@ -20,9 +20,39 @@ public sealed partial class PurgeStore
         string? DuplicateGroupId = null, bool IsDuplicateKeeper = false, int DuplicateGroupCount = 0,
         string? FolderPath = null);
 
+    private static readonly CleanCategory[] NamedCleanSlots =
+    [
+        CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.DevDeep,
+        CleanCategory.LargeFiles, CleanCategory.OneDrive, CleanCategory.Uninstaller,
+        CleanCategory.Optimization, CleanCategory.EverythingElse,
+    ];
+
+    private sealed record ScopePhases(
+        ScanPhase AppCaches, ScanPhase DevGlobalCaches, ScanPhase DevDeep,
+        ScanPhase LargeFiles, ScanPhase OneDrive, ScanPhase Uninstaller,
+        ScanPhase Optimization, ScanPhase EverythingElse)
+    {
+        public ScanPhase Get(CleanCategory category) => category switch
+        {
+            CleanCategory.AppCaches => AppCaches,
+            CleanCategory.DevGlobalCaches => DevGlobalCaches,
+            CleanCategory.DevDeep => DevDeep,
+            CleanCategory.LargeFiles => LargeFiles,
+            CleanCategory.OneDrive => OneDrive,
+            CleanCategory.Uninstaller => Uninstaller,
+            CleanCategory.Optimization => Optimization,
+            CleanCategory.EverythingElse => EverythingElse,
+            _ => ScanPhase.NotScanned,
+        };
+
+        public bool AllDone => AppCaches == ScanPhase.Done && DevGlobalCaches == ScanPhase.Done
+            && DevDeep == ScanPhase.Done && LargeFiles == ScanPhase.Done && OneDrive == ScanPhase.Done
+            && Uninstaller == ScanPhase.Done && Optimization == ScanPhase.Done && EverythingElse == ScanPhase.Done;
+    }
+
     private sealed record ScopeSnapshot(List<CacheItem> Caches, List<DevItem> Dev,
         List<LargeFileItem> Large, List<OneDriveFileItem> OneDrive, List<InstalledAppItem> Apps, List<OrphanLeftoverItem> Orphans,
-        List<CliToolItem> Cli, List<EverythingElseFolder> Folders, ScanPhase[] Phases, DateTime? LastScan);
+        List<CliToolItem> Cli, List<EverythingElseFolder> Folders, ScopePhases Phases, DateTime? LastScan);
     private readonly ScopeSnapshotCache<ScopeSnapshot> _scopeCache = new();
 
     public void SaveScanCache()
@@ -89,7 +119,9 @@ public sealed partial class PurgeStore
                 if (items.Count == 0) return;
                 LastScan = cache.LastScan;
                 Replace(LargeFileItems, items);
+                var stamp = BeginCleanScan(_scopeSession.Current.Key, CleanCategory.LargeFiles);
                 LargePhase = ScanPhase.Done;
+                PublishCleanScan(stamp, complete: true, cleanable: false);
                 RefreshAllFilteredViews();
                 NotifyTotals();
                 NotifyScanState();
@@ -106,11 +138,11 @@ public sealed partial class PurgeStore
             _scopeCache.Remove(key);
             return;
         }
-        var phases = new[] { CachePhase, DevPhase, LargePhase, OneDrivePhase, UninstallPhase, OptimizationPhase, EverythingElsePhase };
-        bool complete = phases.All(phase => phase == ScanPhase.Done);
+        var phases = new ScopePhases(CachePhase, DevGlobalPhase, DevDeepPhase, LargePhase, OneDrivePhase,
+            UninstallPhase, OptimizationPhase, EverythingElsePhase);
         _scopeCache.TrySave(key, new(CacheItems.ToList(), DevItems.ToList(), LargeFileItems.ToList(),
             OneDriveItems.ToList(), InstalledApps.ToList(), OrphanLeftovers.ToList(), CliTools.ToList(), EverythingElseFolders.ToList(),
-            phases, complete ? LastScan : null), IsScanning);
+            phases, phases.AllDone ? LastScan : null), IsScanning);
     }
 
     private void RestoreScopeSnapshot(string key)
@@ -119,25 +151,33 @@ public sealed partial class PurgeStore
         _devSelection.Clear();
         CacheItems.Clear(); DevItems.Clear(); LargeFileItems.Clear(); OneDriveItems.Clear(); InstalledApps.Clear();
         OrphanLeftovers.Clear(); CliTools.Clear(); EverythingElseFolders.Clear();
-        CachePhase = DevPhase = LargePhase = OneDrivePhase = UninstallPhase = OptimizationPhase = EverythingElsePhase = ScanPhase.NotScanned;
+        CachePhase = DevGlobalPhase = DevDeepPhase = LargePhase = OneDrivePhase = UninstallPhase = OptimizationPhase = EverythingElsePhase = ScanPhase.NotScanned;
         LastScan = null;
         ScanLabel = "";
         SetScanNotice(ScanNotice.None);
         if (HasActiveDrives && _scopeCache.TryGet(key, out var saved))
         {
-            static ScanPhase Done(ScanPhase phase) => phase == ScanPhase.Scanning ? ScanPhase.NotScanned : phase;
-            CachePhase = Done(saved.Phases[0]); DevPhase = Done(saved.Phases[1]); LargePhase = Done(saved.Phases[2]);
-            OneDrivePhase = Done(saved.Phases[3]); UninstallPhase = Done(saved.Phases[4]); OptimizationPhase = Done(saved.Phases[5]);
-            EverythingElsePhase = Done(saved.Phases[6]);
+            // Load data first, then publish each named slot with a fresh version.
             Replace(CacheItems, saved.Caches); Replace(DevItems, saved.Dev); Replace(LargeFileItems, saved.Large);
             _devSelection.Synchronize(DevItems);
             Replace(OneDriveItems, saved.OneDrive); Replace(InstalledApps, saved.Apps); Replace(OrphanLeftovers, saved.Orphans); Replace(CliTools, saved.Cli);
             Replace(EverythingElseFolders, saved.Folders);
-            LastScan = new[] { CachePhase, DevPhase, LargePhase, OneDrivePhase, UninstallPhase, OptimizationPhase, EverythingElsePhase }
-                .All(phase => phase == ScanPhase.Done) ? saved.LastScan : null;
+            foreach (var category in NamedCleanSlots)
+            {
+                if (saved.Phases.Get(category) == ScanPhase.Done)
+                {
+                    var stamp = BeginCleanScan(key, category);
+                    SetSlotPhase(category, ScanPhase.Done);
+                    PublishCleanScan(stamp, complete: true, cleanable: IsCleanableCategory(category));
+                }
+                else
+                {
+                    SetSlotPhase(category, ScanPhase.NotScanned);
+                }
+            }
+            LastScan = NamedCleanSlots.All(category => saved.Phases.Get(category) == ScanPhase.Done) ? saved.LastScan : null;
             ClearSelections();
         }
-        SyncCleanStateFromPhases();
         RefreshAllFilteredViews();
         RefreshAutomaticCleanupEstimate();
         NotifyTotals();

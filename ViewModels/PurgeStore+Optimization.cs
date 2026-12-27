@@ -29,16 +29,9 @@ public sealed partial class PurgeStore
             $"{EnabledStartupCount} active{(EnabledStartupCount > 1 ? "s" : "")} au démarrage · {DisabledStartupCount} désactivée{(DisabledStartupCount > 1 ? "s" : "")} · {MaintenanceTasks.Count} outils système",
             $"{EnabledStartupCount} enabled at login · {DisabledStartupCount} disabled · {MaintenanceTasks.Count} system tasks");
 
-    public Task ScanOptimizationAsync() => IsChangingStartup ? Task.CompletedTask : RunScanAsync(
-        Loc.T("Optimisation & démarrage", "Optimization & Startup"), CleanCategory.Optimization,
-        p => OptimizationPhase = p,
-        (c, _) => StartupManagerService.ScanAsync(c.Token),
-        items =>
-        {
-            Replace(StartupItems, items, item => item.PropertyChanged += (_, _) => NotifyOptimizationChanged());
-            ApplyOptimizationFilter();
-            NotifyOptimizationChanged();
-        });
+    public Task ScanOptimizationAsync() => IsChangingStartup
+        ? Task.CompletedTask
+        : ScanSingleSlotAsync(CleanCategory.Optimization);
 
     public void ApplyOptimizationFilter()
     {

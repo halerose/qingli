@@ -85,6 +85,7 @@ public sealed partial class PurgeStore
     {
         if (IsCleaning || string.Equals(key, Settings.SelectedDrive, StringComparison.OrdinalIgnoreCase)) return;
         if (!Drives.Any(d => d.Key.Equals(key, StringComparison.OrdinalIgnoreCase))) return;
+        CancelActiveScanBatch();
         SaveScopeSnapshot();
         ClearSelections();
         Settings.SelectedDrive = key;
@@ -129,6 +130,7 @@ public sealed partial class PurgeStore
         var roots = ActiveDriveRoots;
         if (_scopeSession.Current.Generation > 0 && !_scopeSession.Current.Scope.Roots.SequenceEqual(roots, StringComparer.OrdinalIgnoreCase))
         {
+            CancelActiveScanBatch();
             _scopeCache.Clear();
             InvalidateCleanScope();
             _scopeSession.Change(Settings.SelectedDrive, CreateScope());
@@ -150,6 +152,7 @@ public sealed partial class PurgeStore
     public async Task RefreshCurrentScopeAsync()
     {
         if (IsCleaning) return;
+        CancelActiveScanBatch();
         _scopeCache.Remove(Settings.SelectedDrive);
         InvalidateCleanScope();
         _scopeSession.Change(Settings.SelectedDrive, CreateScope());
@@ -161,9 +164,16 @@ public sealed partial class PurgeStore
 
     public void CancelScan()
     {
+        var batch = CancelActiveScanBatch();
         _scopeSession.Cancel();
+        if (batch is not null)
+        {
+            ClearInterruptedSlots(batch);
+            if (ReferenceEquals(_scanBatch, batch)) _scanBatch = null;
+        }
         if (CachePhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.AppCaches); CachePhase = ScanPhase.NotScanned; }
-        if (DevPhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.DevTools); DevPhase = ScanPhase.NotScanned; }
+        if (DevGlobalPhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.DevGlobalCaches); DevGlobalPhase = ScanPhase.NotScanned; }
+        if (DevDeepPhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.DevDeep); DevDeepPhase = ScanPhase.NotScanned; }
         if (LargePhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.LargeFiles); LargePhase = ScanPhase.NotScanned; }
         if (OneDrivePhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.OneDrive); OneDrivePhase = ScanPhase.NotScanned; }
         if (UninstallPhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.Uninstaller); UninstallPhase = ScanPhase.NotScanned; }
@@ -186,6 +196,7 @@ public sealed partial class PurgeStore
     public void InvalidateAnalysis()
     {
         if (IsCleaning) return;
+        CancelActiveScanBatch();
         _scopeCache.Clear();
         InvalidateCleanScope();
         _scopeSession.Change(Settings.SelectedDrive, CreateScope());
@@ -208,6 +219,7 @@ public sealed partial class PurgeStore
         if (full == null || IsCleaning) return;
         if (!Settings.ExcludedPaths.Contains(full, StringComparer.OrdinalIgnoreCase)) Settings.ExcludedPaths.Add(full);
         SaveSettings();
+        CancelActiveScanBatch();
         _scopeCache.Clear();
         _ = RefreshCurrentScopeAsync();
     }

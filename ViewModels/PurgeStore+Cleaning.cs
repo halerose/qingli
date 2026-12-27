@@ -11,7 +11,8 @@ public sealed partial class PurgeStore
     [ObservableProperty] public partial CleanOutcome? LastCleanOutcome { get; set; }
     [ObservableProperty] public partial bool ShowCelebration { get; set; }
     [ObservableProperty] public partial CleanProgress? ActiveClean { get; internal set; }
-    private bool CanRunClean => !IsScanning && !IsCleaning && ActiveClean is null && HasActiveDrives;
+    private bool CanRunClean => CanRunCleanCore && Volatile.Read(ref _homeCleanRequest) == 0;
+    private bool CanRunCleanCore => !IsScanning && !IsCleaning && ActiveClean is null && HasActiveDrives;
 
     public async Task<bool> WaitForCleaningAppsAsync(RunningAppDetector.Snapshot apps)
     {
@@ -63,15 +64,17 @@ public sealed partial class PurgeStore
             origin: CleanupOrigin.InteractiveAppCaches);
     }
 
-    public Task<CleanOutcome?> CleanSafeItemsAsync()
+    public async Task<CleanOutcome?> CleanSafeItemsAsync()
     {
-        if (Mode == CleanupMode.Safe) return Task.FromResult<CleanOutcome?>(null);
-        if (!CanAutoCleanSafeItems) return Task.FromResult<CleanOutcome?>(null);
+        if (Mode == CleanupMode.Safe) return null;
+        if (!CanAutoCleanSafeItems) return null;
+        using var lease = await AcquireHomeCleanAsync();
+        if (lease is null) return null;
         var caches = CacheItems.Where(i => AutomaticCleanupPolicy.Includes(i.Entry)).ToList();
         var paths = DevItems.Where(i => i.IsInAutomaticCleanup)
             .SelectMany(i => i.Paths.Select(path => (i.Title, path))).ToList();
-        if (caches.Count + paths.Count == 0) return Task.FromResult<CleanOutcome?>(null);
-        return RunCleanAsync(caches, paths, "safe", origin: CleanupOrigin.InteractiveCleanHome);
+        if (caches.Count + paths.Count == 0) return null;
+        return await RunCleanAsync(caches, paths, "safe", origin: CleanupOrigin.InteractiveCleanHome, homeRequestHeld: true);
     }
 
     public Task<CleanOutcome?> CleanSafeToRecycleBinAsync(CleanupOrigin origin)
@@ -88,7 +91,9 @@ public sealed partial class PurgeStore
     public Task<CleanOutcome?> CleanSelectedDevAsync()
     {
         if (Mode == CleanupMode.Safe) return Task.FromResult<CleanOutcome?>(null);
+        if (!IsDevFilterComplete) return Task.FromResult<CleanOutcome?>(null);
         var selected = SelectedDevItems.ToList();
+        if (selected.Count == 0) return Task.FromResult<CleanOutcome?>(null);
         var worktrees = selected.Where(i => i.Section == DevSectionKind.OrphanWorktree)
             .SelectMany(i => i.Paths).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return RunCleanAsync([], selected.SelectMany(i => i.Paths.Select(path => (i.Title, path))).ToList(),
@@ -120,9 +125,9 @@ public sealed partial class PurgeStore
     private async Task<CleanOutcome?> RunCleanAsync(List<CacheItem> caches, List<(string Title, string Path)> paths,
         string trigger, IReadOnlyDictionary<string, string>? duplicateKeepers = null,
         IReadOnlySet<string>? gitWorktrees = null, FileDeleter.TemporaryCleanupPlan? temporary = null,
-        CleanupOrigin origin = CleanupOrigin.InteractiveCleanHome)
+        CleanupOrigin origin = CleanupOrigin.InteractiveCleanHome, bool homeRequestHeld = false)
     {
-        if (!CanRunClean || caches.Count + paths.Count == 0) return null;
+        if (!(homeRequestHeld ? CanRunCleanCore : CanRunClean) || caches.Count + paths.Count == 0) return null;
         bool recycleOnly = CleanupEntryPointPolicy.IsRecycleOnly(origin);
         if ((trigger == "safe" || recycleOnly) && !CanAutoCleanSafeItems) return null;
         EnsureScanContext();
@@ -196,7 +201,7 @@ public sealed partial class PurgeStore
             NotifyScope();
             releasedNotified = true;
             run.SetStage(CleanStage.Refreshing);
-            await RefreshAfterCleanAsync(context, caches, paths, outcome);
+            await RefreshAfterCleanAsync(context, caches, paths, outcome, homeRequestHeld);
             if (CleanAccounting.HasMovement(outcome) || outcome.FreedBytes > 0 || outcome.Failures.Count > 0 || outcome.SkippedCount > 0)
                 ShowCelebration = true;
             return outcome;
@@ -222,7 +227,7 @@ public sealed partial class PurgeStore
     }
 
     private async Task RefreshAfterCleanAsync(ScanContext context, List<CacheItem> caches,
-        List<(string Title, string Path)> paths, CleanOutcome outcome)
+        List<(string Title, string Path)> paths, CleanOutcome outcome, bool allowDuringHomeRequest = false)
     {
         bool diskRefreshed = false;
         bool cacheSaveDeferred = false;
@@ -232,12 +237,16 @@ public sealed partial class PurgeStore
             if (caches.Count > 0)
             {
                 cacheSaveDeferred = paths.Count == 0;
-                await ScanAppCachesAsync(saveScanCache: !cacheSaveDeferred);
+                await ScanAppCachesAsync(saveScanCache: !cacheSaveDeferred, allowDuringHomeRequest);
             }
             if (paths.Count > 0)
             {
-                if (DevItems.Any(d => d.Paths.Any(dp => paths.Any(p => string.Equals(p.Path, dp, StringComparison.OrdinalIgnoreCase)))))
-                    await ScanDevToolsAsync();
+                var affectedDev = DevItems.Where(d => d.Paths.Any(dp => paths.Any(p =>
+                    string.Equals(p.Path, dp, StringComparison.OrdinalIgnoreCase)))).ToList();
+                if (affectedDev.Any(d => d.Section == DevSectionKind.GlobalCache))
+                    await ScanDevGlobalCachesAsync(allowDuringHomeRequest);
+                if (affectedDev.Any(d => d.Section != DevSectionKind.GlobalCache))
+                    await ScanDevDeepAsync(allowDuringHomeRequest);
 
                 var removed = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
                 OnUi(() =>

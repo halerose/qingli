@@ -44,13 +44,7 @@ public sealed partial class PurgeStore
             $"{SelectedOneDriveCount} sélectionné{(SelectedOneDriveCount > 1 ? "s" : "")} ({ByteFormatter.Format(SelectedOneDriveBytes)})",
             $"{SelectedOneDriveCount} selected ({ByteFormatter.Format(SelectedOneDriveBytes)})");
 
-    public Task ScanOneDriveAsync() => RunScanAsync("OneDrive", CleanCategory.OneDrive, p => OneDrivePhase = p,
-        (c, _) => OneDriveScanner.ScanAsync(c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), c.Scope.Roots, c.Token),
-        items => Replace(OneDriveItems, items, item => item.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName is nameof(OneDriveFileItem.IsSelected) or nameof(OneDriveFileItem.SyncState))
-                NotifyOneDriveSelection();
-        }));
+    public Task ScanOneDriveAsync() => ScanSingleSlotAsync(CleanCategory.OneDrive);
 
     public void ApplyOneDriveFilter()
     {

@@ -95,7 +95,8 @@ public sealed partial class DevToolsView : UserControl
                 ? Loc.Format($"Nettoyer ({ByteFormatter.Format(Store.SelectedDevBytes)})", $"Clean ({ByteFormatter.Format(Store.SelectedDevBytes)})")
                 : Loc.T("Nettoyer la sélection", "Clean Selected");
         }
-        CleanSelectedBtn.IsEnabled = !_confirmingClean && Store.SelectedDevCount > 0 && !Store.IsScanning && !Store.IsCleaning;
+        CleanSelectedBtn.IsEnabled = !_confirmingClean && Store.IsDevFilterComplete
+            && Store.SelectedDevCount > 0 && !Store.IsScanning && !Store.IsCleaning;
 
         var safeMode = Store.Mode == CleanupMode.Safe;
         string TabLabel(string name, int count, long bytes) => safeMode
@@ -103,10 +104,15 @@ public sealed partial class DevToolsView : UserControl
                 $"{name} ({count}) · {ByteFormatter.Format(bytes)} permanently deletable",
                 $"{name} ({count}) · 可永久删除 {ByteFormatter.Format(bytes)}")
             : $"{name} ({count}) · {ByteFormatter.Format(bytes)}";
+        string SectionTab(string name, bool complete, string status, int count, long bytes) =>
+            complete ? TabLabel(name, count, bytes) : $"{name} · {status}";
         var globalName = Loc.T("Caches globaux", "Global Caches");
-        var globalTab = TabLabel(globalName, Store.DevGlobalCacheCount, Store.DevGlobalCacheBytes);
-        var projectTab = TabLabel(Loc.T("Artefacts de build", "Project build artifacts"), Store.DevProjectArtifactCount, Store.DevProjectArtifactBytes);
-        var onDemandTab = TabLabel(Loc.T("Émulateurs et espaces IA", "Emulators & AI workspaces"), Store.DevOnDemandCount, Store.DevOnDemandBytes);
+        var globalTab = SectionTab(globalName, Store.IsDevGlobalComplete,
+            Store.DevSectionStatusText(DevSectionKind.GlobalCache), Store.DevGlobalCacheCount, Store.DevGlobalCacheBytes);
+        var projectTab = SectionTab(Loc.T("Artefacts de build", "Project build artifacts"), Store.IsDevDeepComplete,
+            Store.DevSectionStatusText(DevSectionKind.ProjectArtifact), Store.DevProjectArtifactCount, Store.DevProjectArtifactBytes);
+        var onDemandTab = SectionTab(Loc.T("Émulateurs et espaces IA", "Emulators & AI workspaces"), Store.IsDevDeepComplete,
+            Store.DevSectionStatusText(DevSectionKind.AndroidAvd), Store.DevOnDemandCount, Store.DevOnDemandBytes);
         TabGlobalBtn.Content = globalTab;
         TabProjectBtn.Content = projectTab;
         TabOnDemandBtn.Content = onDemandTab;
@@ -140,6 +146,7 @@ public sealed partial class DevToolsView : UserControl
 
         SelectAllCheck.Content = Loc.T("Tout sélectionner", "Select All");
         AutomationProperties.SetName(SelectAllCheck, Loc.T("Tout sélectionner", "Select All"));
+        SelectAllCheck.IsEnabled = Store.IsDevFilterComplete;
         _isUpdatingSelectAll = true;
         SelectAllCheck.IsChecked = Store.IsAllDevSelected;
         _isUpdatingSelectAll = false;
@@ -150,10 +157,16 @@ public sealed partial class DevToolsView : UserControl
         SortNameItem.Content = Loc.T("Nom", "Name");
         SortDateItem.Content = Loc.T("Date de modification", "Date Modified");
 
-        EmptyTitle.Text = Loc.T("Aucun cache ou artefact de développement", "No developer caches or build artifacts found");
-        EmptySubtitle.Text = Loc.T(
-            "Lancez une analyse pour inspecter npm, NuGet, Cargo, Gradle et vos projets sur les disques sélectionnés.",
-            "Run a scan to inspect npm, NuGet, Cargo, Gradle, and your projects on the selected drives.");
+        bool filterComplete = Store.IsDevFilterComplete;
+        EmptyTitle.Text = filterComplete
+            ? Loc.T("Aucun cache ou artefact de développement", "No developer caches or build artifacts found")
+            : Store.DevFilterStatusText(Store.DevFilter);
+        EmptySubtitle.Text = filterComplete
+            ? Loc.T(
+                "Lancez une analyse pour inspecter npm, NuGet, Cargo, Gradle et vos projets sur les disques sélectionnés.",
+                "Run a scan to inspect npm, NuGet, Cargo, Gradle, and your projects on the selected drives.")
+            : "";
+        EmptySubtitle.Visibility = filterComplete ? Visibility.Visible : Visibility.Collapsed;
 
         EmptyState.Visibility = Store.FilteredDevItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         DevListView.Visibility = Store.FilteredDevItems.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -163,6 +176,7 @@ public sealed partial class DevToolsView : UserControl
 
     private async void OnCleanSelectedClick(object sender, RoutedEventArgs e)
     {
+        if (!Store.IsDevFilterComplete) return;
         var selected = Store.SelectedDevItems.ToList();
         if (_confirmingClean || selected.Count == 0) return;
         if (Store.Mode == CleanupMode.Safe)
@@ -222,6 +236,13 @@ public sealed partial class DevToolsView : UserControl
     private void OnSelectAllClick(object sender, RoutedEventArgs e)
     {
         if (_isUpdatingSelectAll) return;
+        if (!Store.IsDevFilterComplete)
+        {
+            _isUpdatingSelectAll = true;
+            SelectAllCheck.IsChecked = Store.IsAllDevSelected;
+            _isUpdatingSelectAll = false;
+            return;
+        }
         Store.SelectAllDev(SelectAllCheck.IsChecked == true);
     }
 

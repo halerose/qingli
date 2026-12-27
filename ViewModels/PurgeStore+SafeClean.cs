@@ -5,7 +5,8 @@ using PurgeWin.Utilities;
 namespace PurgeWin.ViewModels;
 
 public sealed record SafeCleanPreparation(
-    PermanentCleanPreparation Plan, ScanContext Context, bool RequiresAutoCleanGate);
+    PermanentCleanPreparation Plan, ScanContext Context, bool RequiresAutoCleanGate,
+    ScanVersionStamp? CacheStamp = null, ScanVersionStamp? DevStamp = null);
 
 public sealed partial class PurgeStore
 {
@@ -17,22 +18,28 @@ public sealed partial class PurgeStore
     internal Func<CancellationToken, Task>? TestPermanentPreparedGate { get; set; }
 #endif
 
-    public async Task<SafeCleanPreparation?> PrepareSafeHomeAsync()
+    public async Task<SafeCleanPreparation?> PrepareSafeHomeAsync(HomeCleanLease? lease = null)
     {
-        if (Mode != CleanupMode.Safe || !CanRunClean || !CanAutoCleanSafeItems) return null;
+        bool homeRequestHeld = lease is not null;
+        if (Mode != CleanupMode.Safe || !(homeRequestHeld ? CanRunCleanCore : CanRunClean) || !CanAutoCleanSafeItems) return null;
+        if (!TryGetCurrentCleanStamp(CleanCategory.AppCaches, out var cacheStamp)
+            || !TryGetCurrentCleanStamp(CleanCategory.DevGlobalCaches, out var devStamp))
+            return null;
         RefreshAutomaticCleanupEstimate();
         var caches = CacheItems.Where(i => AutomaticCleanupPolicy.Includes(i.Entry)).ToList();
         var dev = DevItems.Where(i => i.IsInAutomaticCleanup).ToList();
         if (caches.Count + dev.Count == 0) return null;
         return await PrepareSafePermanentAsync(
-            caches, dev, CleanupOrigin.InteractiveCleanHome, requireAutoCleanGate: true);
+            caches, dev, CleanupOrigin.InteractiveCleanHome, requireAutoCleanGate: true,
+            homeRequestHeld: homeRequestHeld, cacheStamp: cacheStamp, devStamp: devStamp);
     }
 
     public async Task<SafeCleanPreparation?> PrepareSafePermanentAsync(
         IEnumerable<CacheItem> caches, IEnumerable<DevItem> dev, CleanupOrigin origin,
-        bool requireAutoCleanGate = false, CancellationToken token = default)
+        bool requireAutoCleanGate = false, CancellationToken token = default,
+        bool homeRequestHeld = false, ScanVersionStamp? cacheStamp = null, ScanVersionStamp? devStamp = null)
     {
-        if (Mode != CleanupMode.Safe || !CanRunClean) return null;
+        if (Mode != CleanupMode.Safe || !(homeRequestHeld ? CanRunCleanCore : CanRunClean)) return null;
         if (requireAutoCleanGate && !CanAutoCleanSafeItems) return null;
         if (!CleanupEntryPointPolicy.IsInteractiveOrigin(origin)) return null;
         RefreshAutomaticCleanupEstimate();
@@ -83,7 +90,7 @@ public sealed partial class PurgeStore
                 || linked.Token.IsCancellationRequested
                 || !IsSafePreparationCurrent(preparationSource))
                 return null;
-            return new SafeCleanPreparation(prepared, context, requireAutoCleanGate);
+            return new SafeCleanPreparation(prepared, context, requireAutoCleanGate, cacheStamp, devStamp);
         }
         finally
         {
@@ -151,20 +158,23 @@ public sealed partial class PurgeStore
     }
 
     public async Task<CleanOutcome?> ExecuteSafePermanentAsync(
-        SafeCleanPreparation preparation, Func<Task>? onApprovalRejected = null)
+        SafeCleanPreparation preparation, Func<Task>? onApprovalRejected = null, HomeCleanLease? lease = null)
     {
         if (preparation is null) return null;
         var plan = preparation.Plan;
+        bool homeRequestHeld = lease is not null;
         async Task<CleanOutcome?> RejectAsync()
         {
             if (onApprovalRejected is not null) await onApprovalRejected();
             return null;
         }
-        if (Mode != CleanupMode.Safe || !CanRunClean || ModeRevision != plan.ModeRevision
+        if (Mode != CleanupMode.Safe || !(homeRequestHeld ? CanRunCleanCore : CanRunClean) || ModeRevision != plan.ModeRevision
             || PermanentPolicy.CategoryVersion != plan.CategoryVersion
             || !ReferenceEquals(CurrentScanContext, preparation.Context)
             || !_scopeSession.IsCurrent(preparation.Context)
-            || (preparation.RequiresAutoCleanGate && !CanAutoCleanSafeItems))
+            || (preparation.RequiresAutoCleanGate && !CanAutoCleanSafeItems)
+            || (preparation.CacheStamp is { } cacheStamp && !IsCurrentCleanScan(cacheStamp))
+            || (preparation.DevStamp is { } devStamp && !IsCurrentCleanScan(devStamp)))
             return await RejectAsync();
         RefreshAutomaticCleanupEstimate();
         var approved = PermanentCleanPlanner.ApproveAll(
@@ -225,7 +235,7 @@ public sealed partial class PurgeStore
             releasedNotified = true;
             run.SetStage(CleanStage.Refreshing);
             await RefreshAfterCleanAsync(context,
-                hasCacheTargets ? CacheItems.ToList() : [], devPaths, outcome);
+                hasCacheTargets ? CacheItems.ToList() : [], devPaths, outcome, homeRequestHeld);
             if (CleanAccounting.HasMovement(outcome) || outcome.FreedBytes > 0
                 || outcome.Failures.Count > 0 || outcome.SkippedCount > 0)
                 ShowCelebration = true;
