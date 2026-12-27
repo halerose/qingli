@@ -791,6 +791,49 @@ public sealed partial class MainWindow
                 Loc.SetLanguage("zh");
                 await Task.Delay(140);
             }
+
+            // Unload invalidation: open dropdown, queue a deferred refresh, unload the page before the queue runs.
+            store.SelectedTab = AppTab.AppCaches;
+            await Task.Delay(320);
+            var unloadView = DetailHost.Children.OfType<AppCachesView>().SingleOrDefault();
+            var unloadCombo = unloadView?.FindName("CmbSort") as ComboBox;
+            Check(unloadView is not null && unloadCombo is not null,
+                "App Caches view is hosted for the unload invalidation probe");
+            if (unloadView is not null && unloadCombo is not null)
+            {
+                store.SetLanguage("zh");
+                await Task.Delay(220);
+                var staleTexts = InlineComboTexts(unloadCombo);
+                int staleIndex = unloadCombo.SelectedIndex;
+                if (await OpenDropDownAsync(unloadCombo))
+                {
+                    store.SetLanguage("en");
+                    await Task.Delay(80);
+                    bool untouchedOpen = unloadCombo.IsDropDownOpen
+                        && InlineComboTexts(unloadCombo).SequenceEqual(staleTexts)
+                        && unloadCombo.SelectedIndex == staleIndex;
+                    unloadCombo.IsDropDownOpen = false;
+                    store.SelectedTab = AppTab.Overview;
+                    await Task.Delay(260);
+                    bool unloadedUntouched = InlineComboTexts(unloadCombo).SequenceEqual(staleTexts)
+                        && unloadCombo.SelectedIndex == staleIndex;
+                    bool responsiveAfterUnload = await RespondsAsync();
+                    store.SelectedTab = AppTab.AppCaches;
+                    bool reloaded = await WaitForAsync(() =>
+                        DetailHost.Children.Count == 1 && ReferenceEquals(DetailHost.Children[0], unloadView), 120);
+                    bool resynced = await WaitForAsync(() =>
+                        InlineComboTexts(unloadCombo).SequenceEqual(new[] { "Largest", "Name", "Date Modified" })
+                        && unloadCombo.SelectedIndex == staleIndex, 120);
+                    Check(untouchedOpen && unloadedUntouched && responsiveAfterUnload && reloaded && resynced,
+                        "An open-dropdown pending refresh is discarded after page unload and the reloaded page syncs cleanly");
+                    store.SetLanguage("zh");
+                    await Task.Delay(140);
+                }
+                else
+                {
+                    Check(false, "App Caches sort dropdown opens for the unload invalidation probe");
+                }
+            }
             SystemIntegration.TestApplyScheduledCleaningProbe = originalScheduleProbe;
         }
         catch (Exception ex)

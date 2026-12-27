@@ -79,6 +79,7 @@ public sealed partial class AppCachesView : UserControl
     private void UpdateUI()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(UpdateUI); return; }
+        if (!IsLoaded) return;
         var store = PurgeStore.Shared;
         var filter = store.CurrentFilter;
         var isManual = filter == SafetyFilter.ManualOnly;

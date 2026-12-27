@@ -12,6 +12,8 @@ internal static class MaintenanceTests
         var originalOperation = CarefulRecycleAdapter.TestRecycleOperation;
         string root = Path.Combine(Path.GetTempPath(), "PurgeUpdateSafety-" + Guid.NewGuid().ToString("N"));
         string junction = Path.Combine(root, "updates-junction");
+        string ancestorJunction = Path.Combine(root, "ancestor-junction");
+        string danglingJunction = Path.Combine(root, "dangling-junction");
         Directory.CreateDirectory(root);
         try
         {
@@ -24,11 +26,19 @@ internal static class MaintenanceTests
             string invalidPartial = Path.Combine(updates, "Purge-1.0.5-win-x64-Setup.exe.partial-short");
             string staleInstaller = Path.Combine(updates, "Purge-1.0.2-win-x64-Setup.exe");
             string newerInstaller = Path.Combine(updates, "Purge-1.0.5-win-x64-Setup.exe");
+            string personalInstaller = Path.Combine(updates, "Purge-1.0.2-personal-Setup.exe");
+            string unrelatedArchInstaller = Path.Combine(updates, "Purge-1.0.2-win-msix-Setup.exe");
+            string unrelatedLease = Path.Combine(updates, "Purge-1.0.5-win-x86-Setup.exe.partial-" + new string('d', 32) + ".lease");
+            string staleLeaseName = Path.Combine(updates, "Purge-1.0.2-win-arm64-Setup.exe.lease");
             File.WriteAllBytes(validPartial, new byte[11]);
             File.WriteAllBytes(notes, new byte[13]);
             File.WriteAllBytes(invalidPartial, new byte[17]);
             File.WriteAllBytes(staleInstaller, new byte[19]);
             File.WriteAllBytes(newerInstaller, new byte[23]);
+            File.WriteAllBytes(personalInstaller, new byte[37]);
+            File.WriteAllBytes(unrelatedArchInstaller, new byte[41]);
+            File.WriteAllBytes(unrelatedLease, new byte[43]);
+            File.WriteAllBytes(staleLeaseName, new byte[47]);
             var operations = new List<string>();
             CarefulRecycleAdapter.TestRecycleOperation = path =>
             {
@@ -45,6 +55,14 @@ internal static class MaintenanceTests
                     new[] { Path.GetFileName(validPartial), Path.GetFileName(staleInstaller) })
                 && File.Exists(notes) && File.Exists(invalidPartial) && File.Exists(newerInstaller)
                 && !File.Exists(validPartial) && !File.Exists(staleInstaller));
+            check("Non-standard installer names such as Purge-1.0.2-personal-Setup.exe are never stale installers",
+                !listed.Contains(Path.GetFileName(personalInstaller))
+                && !listed.Contains(Path.GetFileName(unrelatedArchInstaller))
+                && File.Exists(personalInstaller) && File.Exists(unrelatedArchInstaller));
+            check("Lease files themselves are never selected or recycled by updater cleanup",
+                !listed.Contains(Path.GetFileName(unrelatedLease))
+                && !listed.Contains(Path.GetFileName(staleLeaseName))
+                && File.Exists(unrelatedLease) && File.Exists(staleLeaseName));
 
             string target = Directory.CreateDirectory(Path.Combine(root, "junction-target")).FullName;
             string targetPartial = Path.Combine(target, "Purge-1.0.5-win-x64-Setup.exe.partial-" + new string('b', 32));
@@ -68,6 +86,160 @@ internal static class MaintenanceTests
                     && junctionResult.Failures.Contains(CarefulRecycleError.ReparsePoint)
                     && junctionOperations == 0 && File.Exists(targetPartial) && File.Exists(targetStale));
                 RemoveJunction(junction);
+            }
+
+            string ancestorTarget = Directory.CreateDirectory(Path.Combine(root, "ancestor-target")).FullName;
+            bool ancestorCreated = CreateJunction(ancestorJunction, ancestorTarget);
+            check("Ancestor junction fixture was created for the update cleanup boundary check", ancestorCreated);
+            if (ancestorCreated)
+            {
+                string ancestorUpdates = Path.Combine(ancestorJunction, "updates");
+                Directory.CreateDirectory(ancestorUpdates);
+                string ancestorPartial = Path.Combine(ancestorUpdates, "Purge-1.0.5-win-x64-Setup.exe.partial-" + new string('1', 32));
+                string ancestorStale = Path.Combine(ancestorUpdates, "Purge-1.0.2-win-x64-Setup.exe");
+                File.WriteAllBytes(ancestorPartial, new byte[53]);
+                File.WriteAllBytes(ancestorStale, new byte[59]);
+                int ancestorOperations = 0;
+                CarefulRecycleAdapter.TestRecycleOperation = _ =>
+                {
+                    ancestorOperations++;
+                    return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+                };
+                bool ancestorValidated = UpdateFilePolicy.TryValidateUpdatesFolder(ancestorUpdates, out _, out var ancestorReparse);
+                var ancestorListed = UpdateService.FindStaleInstallerFiles(ancestorUpdates, "1.0.3");
+                var ancestorResult = UpdateService.RecycleStaleInstallers(ancestorUpdates, "1.0.3");
+                check("An ancestor junction above the Updates folder refuses cleanup and never touches target files",
+                    !ancestorValidated && ancestorReparse && ancestorListed.Count == 0
+                    && ancestorResult.FreedBytes == 0 && ancestorResult.RecycledCount == 0
+                    && ancestorResult.Failures.Contains(CarefulRecycleError.ReparsePoint)
+                    && ancestorOperations == 0 && File.Exists(ancestorPartial) && File.Exists(ancestorStale));
+                RemoveJunction(ancestorJunction);
+            }
+
+            string danglingTarget = Directory.CreateDirectory(Path.Combine(root, "dangling-target")).FullName;
+            bool danglingCreated = CreateJunction(danglingJunction, danglingTarget);
+            check("Dangling junction fixture was created for the update cleanup boundary check", danglingCreated);
+            if (danglingCreated)
+            {
+                Directory.Delete(danglingTarget);
+                string danglingUpdates = Path.Combine(danglingJunction, "updates");
+                bool danglingValidated = UpdateFilePolicy.TryValidateUpdatesFolder(danglingUpdates, out _, out var danglingReparse);
+                var danglingListed = UpdateService.FindStaleInstallerFiles(danglingUpdates, "1.0.3");
+                var danglingResult = UpdateService.RecycleStaleInstallers(danglingUpdates, "1.0.3");
+                check("A dangling reparse point above the Updates folder is rejected fail-closed",
+                    !danglingValidated && danglingReparse && danglingListed.Count == 0
+                    && danglingResult.FreedBytes == 0 && danglingResult.RecycledCount == 0
+                    && danglingResult.Failures.Contains(CarefulRecycleError.ReparsePoint));
+                RemoveJunction(danglingJunction);
+            }
+
+            string blockerFile = Path.Combine(root, "blocker-file");
+            File.WriteAllText(blockerFile, "not a directory");
+            string blockedUpdates = Path.Combine(blockerFile, "updates");
+            bool blockedValidated = UpdateFilePolicy.TryValidateUpdatesFolder(blockedUpdates, out _, out var blockedReparse);
+            var blockedListed = UpdateService.FindStaleInstallerFiles(blockedUpdates, "1.0.3");
+            var blockedResult = UpdateService.RecycleStaleInstallers(blockedUpdates, "1.0.3");
+            check("An unverifiable non-directory ancestor is rejected even when Directory.Exists is false",
+                !blockedValidated && blockedReparse && blockedListed.Count == 0
+                && blockedResult.FreedBytes == 0 && blockedResult.RecycledCount == 0
+                && blockedResult.Failures.Contains(CarefulRecycleError.ReparsePoint)
+                && File.Exists(blockerFile));
+
+            string liveLeaseUpdates = Directory.CreateDirectory(Path.Combine(root, "live-lease-updates")).FullName;
+            string liveLeasePartial = Path.Combine(liveLeaseUpdates, "Purge-1.0.5-win-x64-Setup.exe.partial-" + new string('e', 32));
+            File.WriteAllBytes(liveLeasePartial, new byte[61]);
+            int liveLeaseOperations = 0;
+            CarefulRecycleAdapter.TestRecycleOperation = _ =>
+            {
+                liveLeaseOperations++;
+                return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+            };
+            using (var lease = ActiveUpdateDownload.Track(liveLeasePartial))
+            {
+                bool leaseActive = ActiveUpdateDownload.IsActive(liveLeasePartial);
+                var liveListed = UpdateService.FindStaleInstallerFiles(liveLeaseUpdates, "1.0.3");
+                var liveResult = UpdateService.RecycleStaleInstallers(liveLeaseUpdates, "1.0.3");
+                check("A filesystem exclusive lease protects its partial file without administrative privileges",
+                    leaseActive && liveListed.Count == 0 && liveResult.FreedBytes == 0
+                    && liveResult.RecycledCount == 0 && liveLeaseOperations == 0 && File.Exists(liveLeasePartial));
+            }
+            CarefulRecycleAdapter.TestRecycleOperation = path =>
+            {
+                liveLeaseOperations++;
+                if (File.Exists(path)) File.Delete(path);
+                return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+            };
+            bool releasedInactive = !ActiveUpdateDownload.IsActive(liveLeasePartial);
+            long releasedFreed = UpdateService.PurgeStaleInstallers(liveLeaseUpdates, "1.0.3");
+            check("Releasing the filesystem lease removes its .lease file and allows recycling the partial",
+                releasedInactive && releasedFreed == 61 && liveLeaseOperations == 1
+                && !File.Exists(liveLeasePartial)
+                && !Directory.GetFiles(liveLeaseUpdates, "*.lease").Any());
+
+            string identityUpdates = Directory.CreateDirectory(Path.Combine(root, "identity-updates")).FullName;
+            string identityPartial = Path.Combine(identityUpdates, "Purge-1.0.5-win-x64-Setup.exe.partial-" + new string('f', 32));
+            File.WriteAllBytes(identityPartial, new byte[67]);
+            UpdateFileIdentity expectedIdentity = default;
+            bool identityCaptured;
+            using (var identityHandle = File.OpenHandle(identityPartial, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete))
+                identityCaptured = UpdateFilePolicy.TryCaptureFileIdentity(identityHandle, out expectedIdentity);
+            bool mismatchedKept = !UpdateFilePolicy.TryDeleteOwnedPartial(identityPartial,
+                expectedIdentity with { CreationTimeUtcTicks = expectedIdentity.CreationTimeUtcTicks + 1 })
+                && File.Exists(identityPartial);
+            bool matchedDeleted = UpdateFilePolicy.TryDeleteOwnedPartial(identityPartial, expectedIdentity)
+                && !File.Exists(identityPartial);
+            check("Temporary cleanup deletes only the verified file identity and keeps a replaced entry",
+                identityCaptured && mismatchedKept && matchedDeleted);
+
+            string crashLeaseUpdates = Directory.CreateDirectory(Path.Combine(root, "crash-lease-updates")).FullName;
+            string crashPartial = Path.Combine(crashLeaseUpdates, "Purge-1.0.5-win-x64-Setup.exe.partial-" + new string('2', 32));
+            File.WriteAllBytes(crashPartial, new byte[71]);
+            string crashReady = Path.Combine(root, "crash-lease-ready.txt");
+            string crashRelease = Path.Combine(root, "crash-lease-release.txt");
+            Process? crashChild = null;
+            try
+            {
+                var crashStart = new ProcessStartInfo(Environment.ProcessPath!)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+                crashStart.ArgumentList.Add("--hold-partial-lease");
+                crashStart.ArgumentList.Add(crashPartial);
+                crashStart.ArgumentList.Add(crashReady);
+                crashStart.ArgumentList.Add(crashRelease);
+                crashChild = Process.Start(crashStart);
+                bool crashLeaseReady = crashChild is not null && await WaitForFileAsync(crashReady, TimeSpan.FromSeconds(10));
+                bool activeBeforeCrash = ActiveUpdateDownload.IsActive(crashPartial);
+                if (crashChild is not null)
+                {
+                    crashChild.Kill();
+                    await crashChild.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                }
+                bool inactiveAfterCrash = !ActiveUpdateDownload.IsActive(crashPartial)
+                    && !Directory.GetFiles(crashLeaseUpdates, "*.lease").Any();
+                int crashOperations = 0;
+                CarefulRecycleAdapter.TestRecycleOperation = path =>
+                {
+                    crashOperations++;
+                    if (File.Exists(path)) File.Delete(path);
+                    return new CarefulRecycleResult(true, true, CarefulRecycleError.None, 0, "");
+                };
+                long crashFreed = UpdateService.PurgeStaleInstallers(crashLeaseUpdates, "1.0.3");
+                check("A crashed lease holder releases its .lease file through the OS and the partial can be purged",
+                    crashLeaseReady && activeBeforeCrash && inactiveAfterCrash
+                    && crashFreed == 71 && crashOperations == 1 && !File.Exists(crashPartial));
+            }
+            finally
+            {
+                if (crashChild is not null && !crashChild.HasExited)
+                {
+                    try { crashChild.Kill(); } catch { }
+                }
+                crashChild?.Dispose();
             }
 
             string leaseUpdates = Directory.CreateDirectory(Path.Combine(root, "lease-updates")).FullName;
@@ -113,7 +285,8 @@ internal static class MaintenanceTests
                 leaseOperations = 0;
                 long leaseFreed = UpdateService.PurgeStaleInstallers(leaseUpdates, "1.0.3");
                 check("After the cross-process lease is released the exact partial file is recycled",
-                    leaseFreed == 9 && leaseOperations == 1 && !File.Exists(leasePartial));
+                    leaseFreed == 9 && leaseOperations == 1 && !File.Exists(leasePartial)
+                    && !Directory.GetFiles(leaseUpdates, "*.lease").Any());
             }
             finally
             {
@@ -131,6 +304,8 @@ internal static class MaintenanceTests
         finally
         {
             RemoveJunction(junction);
+            RemoveJunction(ancestorJunction);
+            RemoveJunction(danglingJunction);
             CarefulRecycleAdapter.TestVolumePolicyProbe = originalPolicy;
             CarefulRecycleAdapter.TestRecycleBinUsageProbe = originalUsage;
             CarefulRecycleAdapter.TestRecycleOperation = originalOperation;
@@ -214,9 +389,25 @@ internal static class MaintenanceTests
             };
             var updater = fixture.Create();
             await updater.CheckAsync();
+            bool verifyingPartialExists = false, verifyingLeaseHeld = false, verifyingCleanupSkipped = false;
+            updater.StateChanged += state =>
+            {
+                if (state.Stage != UpdateStage.Verifying) return;
+                var activePartials = Directory.GetFiles(fixture.Folder, "*.partial-*")
+                    .Where(file => !ActiveUpdateDownload.IsLeaseFile(Path.GetFileName(file))).ToArray();
+                verifyingPartialExists = activePartials.Length == 1;
+                if (!verifyingPartialExists) return;
+                verifyingLeaseHeld = ActiveUpdateDownload.IsActive(activePartials[0]);
+                int operationsBefore = operations;
+                var verifyingCleanup = MaintenanceRunner.RunStaleUpdatersClean(fixture.Folder, "1.0.3");
+                verifyingCleanupSkipped = verifyingCleanup.Success && verifyingCleanup.FreedBytes == 0
+                    && verifyingCleanup.Failures.Count == 0 && operations == operationsBefore
+                    && File.Exists(activePartials[0]);
+            };
             var downloading = updater.DownloadAsync();
             await fixture.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            var partials = Directory.GetFiles(fixture.Folder, "*.partial-*");
+            var partials = Directory.GetFiles(fixture.Folder, "*.partial-*")
+                .Where(file => !ActiveUpdateDownload.IsLeaseFile(Path.GetFileName(file))).ToArray();
             var stale = MaintenanceRunner.RunStaleUpdatersClean(fixture.Folder, "1.0.3");
             check("Stale updater cleanup skips the active update download .partial- file",
                 partials.Length == 1 && partials.All(File.Exists) && operations == 0
@@ -226,7 +417,10 @@ internal static class MaintenanceTests
             check("The active update download completes and verifies after cleanup skipped its partial file",
                 updater.State.Stage == UpdateStage.Ready && finalPath is not null
                 && File.Exists(finalPath) && File.ReadAllBytes(finalPath).SequenceEqual(fixture.Payload)
-                && !Directory.GetFiles(fixture.Folder, "*.partial-*").Any());
+                && !Directory.GetFiles(fixture.Folder, "*.partial-*").Any()
+                && !Directory.GetFiles(fixture.Folder, "*.lease").Any());
+            check("The lease stays active through the closed-stream verify and rename window",
+                verifyingPartialExists && verifyingLeaseHeld && verifyingCleanupSkipped);
 
             var leftoverPartial = Path.Combine(fixture.Folder, "Purge-1.0.5-win-x64-Setup.exe.partial-" + Guid.NewGuid().ToString("N"));
             File.WriteAllBytes(leftoverPartial, new byte[7]);
@@ -234,6 +428,40 @@ internal static class MaintenanceTests
             check("After the download ends a non-active partial file is still purged",
                 freedLeftover == 7 && operations == 1 && !File.Exists(leftoverPartial)
                 && File.Exists(finalPath));
+
+            var ownedFolder = Path.Combine(Path.GetTempPath(), "PurgeOwnedDownload-" + Guid.NewGuid().ToString("N"));
+            var ownedFixture = new UpdateScenarios(ownedFolder);
+            try
+            {
+                Directory.CreateDirectory(ownedFolder);
+                string installerPath = Path.Combine(ownedFolder, "Purge-1.0.4-win-x64-Setup.exe");
+                string forcedPartial = installerPath + ".partial-" + new string('b', 32);
+                byte[] original = System.Text.Encoding.UTF8.GetBytes("pre-existing unrelated content");
+                File.WriteAllBytes(forcedPartial, original);
+                UpdateDownloader.TestPartialPathFactory = path => path + ".partial-" + new string('b', 32);
+                try
+                {
+                    var blockedUpdater = ownedFixture.Create();
+                    await blockedUpdater.CheckAsync();
+                    await blockedUpdater.DownloadAsync();
+                    bool preserved = File.Exists(forcedPartial)
+                        && File.ReadAllBytes(forcedPartial).SequenceEqual(original)
+                        && !File.Exists(installerPath)
+                        && !Directory.GetFiles(ownedFolder, "*.lease").Any()
+                        && !ActiveUpdateDownload.IsActive(forcedPartial);
+                    check("A pre-existing file at the temporary path preserves the original when CreateNew fails",
+                        blockedUpdater.State.Stage == UpdateStage.Error
+                        && blockedUpdater.State.Error == UpdateError.Download && preserved);
+                }
+                finally
+                {
+                    UpdateDownloader.TestPartialPathFactory = null;
+                }
+            }
+            finally
+            {
+                ownedFixture.Cleanup();
+            }
         }
         catch (Exception ex)
         {
@@ -294,6 +522,13 @@ internal static class MaintenanceTests
         check("Stale update installer cleanup uses the fail-closed adapter without direct permanent deletion",
             service.Contains("CarefulRecycleAdapter.Recycle")
             && !service.Contains("File.Delete", StringComparison.Ordinal));
+        var downloader = File.ReadAllText(Path.Combine(repo, "Services", "UpdateDownloader.cs"));
+        check("Update download leases use a filesystem exclusive handle without session-bound named events",
+            downloader.Contains("FileOptions.DeleteOnClose", StringComparison.Ordinal)
+            && downloader.Contains("FileShare.None", StringComparison.Ordinal)
+            && !downloader.Contains("EventWaitHandle", StringComparison.Ordinal)
+            && !downloader.Contains(@"Local\", StringComparison.Ordinal)
+            && !downloader.Contains(@"Global\", StringComparison.Ordinal));
     }
 
     private static void CheckRecycleSuccess(Action<string, bool> check, string root)

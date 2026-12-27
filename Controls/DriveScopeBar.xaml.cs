@@ -25,8 +25,27 @@ public sealed partial class DriveScopeBar : UserControl
         _driveCombo.SelectionCommitted += OnDriveCommitted;
         RefreshIcon.SizeChanged += (_, _) =>
             ElementCompositionPreview.GetElementVisual(RefreshIcon).CenterPoint = new(RefreshIcon.ActualSize / 2, 0);
-        Loaded += (_, _) => { Store.PropertyChanged += OnStoreChanged; Loc.LanguageChanged += Sync; LiquidMotion.SettingsChanged += OnMotionSettingsChanged; Sync(); };
-        Unloaded += (_, _) => { Store.PropertyChanged -= OnStoreChanged; Loc.LanguageChanged -= Sync; LiquidMotion.SettingsChanged -= OnMotionSettingsChanged; Spin(false); };
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        Store.PropertyChanged -= OnStoreChanged;
+        Store.PropertyChanged += OnStoreChanged;
+        Loc.LanguageChanged -= Sync;
+        Loc.LanguageChanged += Sync;
+        LiquidMotion.SettingsChanged -= OnMotionSettingsChanged;
+        LiquidMotion.SettingsChanged += OnMotionSettingsChanged;
+        Sync();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        Store.PropertyChanged -= OnStoreChanged;
+        Loc.LanguageChanged -= Sync;
+        LiquidMotion.SettingsChanged -= OnMotionSettingsChanged;
+        Spin(false);
     }
 
     private void OnStoreChanged(object? sender, PropertyChangedEventArgs e)
@@ -35,11 +54,7 @@ public sealed partial class DriveScopeBar : UserControl
             or nameof(PurgeStore.DriveCatalogVersion) or nameof(PurgeStore.IsCleaning)
             or nameof(PurgeStore.IsScanning) or nameof(PurgeStore.SelectedTab))
         {
-            if (DispatcherQueue is { } q)
-            {
-                if (q.HasThreadAccess) Sync();
-                else q.TryEnqueue(Sync);
-            }
+            Sync();
         }
     }
 
@@ -48,7 +63,15 @@ public sealed partial class DriveScopeBar : UserControl
     internal bool TestSpinning => _spinning;
 #endif
 
-    private void OnMotionSettingsChanged() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) Sync(); });
+    private void OnMotionSettingsChanged()
+    {
+        if (DispatcherQueue is not { } queue) return;
+        queue.TryEnqueue(() =>
+        {
+            if (!IsLoaded) return;
+            Sync();
+        });
+    }
 
     private void Spin(bool active)
     {
@@ -72,6 +95,13 @@ public sealed partial class DriveScopeBar : UserControl
 
     private void Sync()
     {
+        if (DispatcherQueue is not { } q) return;
+        if (!q.HasThreadAccess)
+        {
+            q.TryEnqueue(Sync);
+            return;
+        }
+        if (!IsLoaded) return;
         _driveCombo.Refresh(UpdateDrivePicker, Sync);
         Visibility = Store.SelectedTab is AppTab.Overview or AppTab.About or AppTab.Settings ? Visibility.Collapsed : Visibility.Visible;
         RefreshButton.IsEnabled = !Store.IsCleaning && !Store.IsScanning;

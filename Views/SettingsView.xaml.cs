@@ -27,9 +27,33 @@ public sealed partial class SettingsView : UserControl
         _langCombo.SelectionCommitted += OnLanguageCommitted;
         _scheduleCombo.SelectionCommitted += OnScheduleCommitted;
         _staleCombo.SelectionCommitted += OnStaleCommitted;
-        Loc.LanguageChanged += SyncTexts;
-        ThemeBrushes.ThemeChanged += UpdateThemeCardBorders;
-        Loaded += (_, _) => LoadSettings();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        Loc.LanguageChanged -= OnLanguageChanged;
+        Loc.LanguageChanged += OnLanguageChanged;
+        ThemeBrushes.ThemeChanged -= OnThemeChanged;
+        ThemeBrushes.ThemeChanged += OnThemeChanged;
+        LoadSettings();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        Loc.LanguageChanged -= OnLanguageChanged;
+        ThemeBrushes.ThemeChanged -= OnThemeChanged;
+    }
+
+    private void OnLanguageChanged()
+    {
+        if (IsLoaded) SyncTexts();
+    }
+
+    private void OnThemeChanged()
+    {
+        if (IsLoaded) UpdateThemeCardBorders();
     }
 
     private void LoadSettings()
@@ -38,16 +62,16 @@ public sealed partial class SettingsView : UserControl
         var settings = PurgeStore.Shared.Settings;
         var history = PurgeStore.Shared.History;
 
-        _langCombo.Silently(() => CmbLang.SelectedValue = Loc.CurrentLanguage);
+        _langCombo.Refresh(() => CmbLang.SelectedValue = Loc.CurrentLanguage, SyncTexts);
         TglStartup.IsOn = SystemIntegration.IsLaunchAtStartupEnabled();
-        _scheduleCombo.Silently(() => CmbSchedule.SelectedIndex = settings.ScheduledFrequency switch
+        _scheduleCombo.Refresh(() => CmbSchedule.SelectedIndex = settings.ScheduledFrequency switch
         {
             "weekly" => 1, "monthly" => 2, "quarterly" => 3, _ => 0
-        });
-        _staleCombo.Silently(() => CmbStale.SelectedIndex = settings.StaleProjectDays switch
+        }, SyncTexts);
+        _staleCombo.Refresh(() => CmbStale.SelectedIndex = settings.StaleProjectDays switch
         {
             30 => 1, 90 => 2, 180 => 3, _ => 0
-        });
+        }, SyncTexts);
         TglAutoUpdate.IsOn = settings.AutoCheckUpdates;
         _loading = false;
 
@@ -232,7 +256,16 @@ public sealed partial class SettingsView : UserControl
                 CmbSchedule.IsEnabled = false;
                 bool applied;
                 try { applied = await Task.Run(() => SystemIntegration.ApplyScheduledCleaning(frequency)); }
-                finally { CmbSchedule.IsEnabled = true; }
+                finally { if (IsLoaded) CmbSchedule.IsEnabled = true; }
+                if (!IsLoaded)
+                {
+                    if (applied)
+                    {
+                        PurgeStore.Shared.Settings.ScheduledFrequency = frequency;
+                        PurgeStore.Shared.SaveSettings();
+                    }
+                    return;
+                }
                 if (applied)
                 {
                     PurgeStore.Shared.Settings.ScheduledFrequency = frequency;

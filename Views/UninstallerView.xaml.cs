@@ -32,7 +32,6 @@ public sealed partial class UninstallerView : UserControl
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         ActualThemeChanged += (_, _) => { if (IsLoaded) OnThemeChanged(); };
-        SyncUi();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -78,6 +77,7 @@ public sealed partial class UninstallerView : UserControl
     private void OnLanguageChanged()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(OnLanguageChanged); return; }
+        if (!IsLoaded) return;
         foreach (var app in Store.InstalledApps) app.RefreshLocalizedText();
         foreach (var orphan in Store.OrphanLeftovers) orphan.RefreshLocalizedText();
         foreach (var cli in Store.CliTools) cli.RefreshLocalizedText();
@@ -87,6 +87,7 @@ public sealed partial class UninstallerView : UserControl
     private void OnThemeChanged()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(OnThemeChanged); return; }
+        if (!IsLoaded) return;
         foreach (var app in Store.InstalledApps) app.RefreshTheme();
         foreach (var orphan in Store.OrphanLeftovers) orphan.RefreshTheme();
         foreach (var cli in Store.CliTools) cli.RefreshTheme();
@@ -110,6 +111,7 @@ public sealed partial class UninstallerView : UserControl
     private void SyncUi()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(SyncUi); return; }
+        if (!IsLoaded) return;
         PageTitle.Text = Loc.T("Désinstalleur", "Uninstaller");
         SubtitleText.Text = Store.UninstallSubtitle;
         TxtSafeModeNotice.Text = Store.Mode == CleanupMode.Safe ? CleanupModeText.RecycleOnlyPageNotice() : "";
