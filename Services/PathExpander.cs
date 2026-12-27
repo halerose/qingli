@@ -39,26 +39,25 @@ public static class PathExpander
         if (expanded.Contains('%')) yield break; // unknown variable: never guess
         var parts = expanded.Split('\\', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2) yield break;
-        var roots = new List<string> { parts[0] + "\\" };
+        IEnumerable<string> roots = [parts[0] + "\\"];
         foreach (var part in parts.Skip(1))
+            roots = roots.SelectMany(root => ExpandPart(root, part));
+        foreach (var root in roots) yield return Path.GetFullPath(root);
+    }
+
+    private static IEnumerable<string> ExpandPart(string root, string part)
+    {
+        if (part.Contains('*'))
         {
-            var next = new List<string>();
-            foreach (var root in roots)
-            {
-                if (part.Contains('*'))
-                {
-                    foreach (var dir in SafeDirectories(root, part)) next.Add(dir);
-                }
-                else
-                {
-                    var candidate = Path.Combine(root, part);
-                    if (Directory.Exists(candidate) && !IsReparsePoint(candidate)) next.Add(candidate);
-                }
-            }
-            roots = next;
-            if (roots.Count == 0) yield break;
+            foreach (var dir in Stream(() => Directory.EnumerateDirectories(root, part,
+                         new EnumerationOptions { IgnoreInaccessible = true })))
+                if (!IsReparsePoint(dir)) yield return dir;
         }
-        foreach (var r in roots) yield return Path.GetFullPath(r);
+        else
+        {
+            var candidate = Path.Combine(root, part);
+            if (Directory.Exists(candidate) && !IsReparsePoint(candidate)) yield return candidate;
+        }
     }
 
     /// <summary>Returns true if the reparse tag represents an in-place OS filter
@@ -104,15 +103,45 @@ public static class PathExpander
         return false;
     }
 
-    private static IEnumerable<string> SafeDirectories(string root, string pattern)
+    // Also linked by the standalone cleanup and performance test projects.
+    internal static IEnumerable<T> Stream<T>(Func<IEnumerable<T>> open, CancellationToken token = default,
+        Action<Exception>? onError = null)
     {
-        try
+        token.ThrowIfCancellationRequested();
+        IEnumerator<T> iterator;
+        try { iterator = open().GetEnumerator(); }
+        catch (Exception ex) when (IsEnumerationError(ex))
         {
-            return Directory.EnumerateDirectories(root, pattern, new EnumerationOptions
-            {
-                IgnoreInaccessible = true,
-            }).Where(d => !IsReparsePoint(d)).ToList();
+            token.ThrowIfCancellationRequested();
+            onError?.Invoke(ex);
+            yield break;
         }
-        catch { return []; }
+
+        using (iterator)
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                T item;
+                try
+                {
+                    bool more = iterator.MoveNext();
+                    token.ThrowIfCancellationRequested();
+                    if (!more) yield break;
+                    item = iterator.Current;
+                }
+                catch (Exception ex) when (IsEnumerationError(ex))
+                {
+                    token.ThrowIfCancellationRequested();
+                    onError?.Invoke(ex);
+                    yield break;
+                }
+                yield return item;
+            }
+        }
     }
+
+    private static bool IsEnumerationError(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
+            or System.Security.SecurityException;
 }

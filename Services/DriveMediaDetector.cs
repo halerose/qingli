@@ -1,0 +1,95 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace PurgeWin.Services;
+
+internal enum DriveMedium { Hdd, Ssd }
+
+internal sealed record DriveMedia(string PhysicalId, string VolumeId, DriveMedium Medium)
+{
+    public int Limit => Medium == DriveMedium.Ssd ? 2 : 1;
+}
+
+internal static class DriveMediaDetector
+{
+    private const uint IoctlStorageGetDeviceNumber = 0x002D1080;
+    private const uint IoctlStorageQueryProperty = 0x002D1400;
+    private const uint StorageDeviceSeekPenaltyProperty = 7;
+    private const uint PropertyStandardQuery = 0;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct StoragePropertyQuery
+    {
+        internal uint PropertyId;
+        internal uint QueryType;
+        internal byte AdditionalParameters;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SeekPenaltyDescriptor
+    {
+        internal uint Version;
+        internal uint Size;
+        internal byte IncursSeekPenalty;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DeviceNumber
+    {
+        internal uint Type, Number, Partition;
+    }
+
+    public static Task<DriveMedia> DetectAsync(string volumeRoot, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            var media = Detect(volumeRoot);
+            cancellationToken.ThrowIfCancellationRequested();
+            return media;
+        }, cancellationToken);
+
+    private static DriveMedia Detect(string root)
+    {
+        // Unknown devices share a serial lane. An empty ID cannot key a persisted preview.
+        var fallback = new DriveMedia("unknown", "", DriveMedium.Hdd);
+        if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(root) || root.StartsWith(@"\\"))
+            return fallback;
+        var mount = root.TrimEnd('\\', '/') + "\\";
+        if (GetDriveTypeW(mount) is not (2 or 3)) return fallback;
+        var name = new StringBuilder(64);
+        if (!GetVolumeNameForVolumeMountPointW(mount, name, (uint)name.Capacity)) return fallback;
+        string volume = name.ToString().TrimEnd('\\');
+        fallback = fallback with { VolumeId = volume };
+        using var handle = CreateFileW(volume, 0, FileShare.ReadWrite, 0, FileMode.Open, 0, 0);
+        if (handle.IsInvalid || !GetDeviceNumber(handle, IoctlStorageGetDeviceNumber, 0, 0, out var device, 12, out var size, 0)
+            || size != 12 || device.Type != 7 || device.Number == uint.MaxValue) return fallback;
+
+        fallback = fallback with { PhysicalId = $"disk:{device.Number}" };
+        var query = new StoragePropertyQuery { PropertyId = StorageDeviceSeekPenaltyProperty, QueryType = PropertyStandardQuery };
+        if (!QueryStorage(handle, IoctlStorageQueryProperty, in query, 12, out var result, 12, out var returned, 0))
+            return fallback;
+        return fallback with { Medium = Classify(result, returned) };
+    }
+
+    internal static DriveMedium Classify(SeekPenaltyDescriptor descriptor, uint returned) =>
+        returned == 12 && descriptor.Version == 12 && descriptor.Size == 12 && descriptor.IncursSeekPenalty == 0
+            ? DriveMedium.Ssd : DriveMedium.Hdd;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint GetDriveTypeW(string root);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern bool GetVolumeNameForVolumeMountPointW(string root, StringBuilder name, uint capacity);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share, nint security,
+        FileMode disposition, uint flags, nint template);
+
+    [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl")]
+    private static extern bool GetDeviceNumber(SafeFileHandle handle, uint code, nint input, uint inputSize,
+        out DeviceNumber output, uint outputSize, out uint returned, nint overlapped);
+
+    [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl")]
+    private static extern bool QueryStorage(SafeFileHandle handle, uint code, in StoragePropertyQuery input,
+        uint inputSize, out SeekPenaltyDescriptor output, uint outputSize, out uint returned, nint overlapped);
+}

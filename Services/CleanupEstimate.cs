@@ -23,7 +23,7 @@ internal static class CleanupEstimate
             token.ThrowIfCancellationRequested();
             if (entry.CleanMode == CleanMode.Contents)
             {
-                foreach (var child in FolderSizing.AgedChildren(path, entry.MinAgeHours))
+                foreach (var child in FolderSizing.StreamAgedChildren(path, entry.MinAgeHours, token))
                 {
                     token.ThrowIfCancellationRequested();
                     if (!scope.CanDelete(child.FullName)) continue;

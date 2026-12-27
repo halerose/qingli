@@ -1,0 +1,20 @@
+<Project>
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>obj/ScanCore/</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin/ScanCore/</BaseOutputPath>
+  </PropertyGroup>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);SCAN_CORE_TEST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="ScanCore/*.cs" />
+    <Compile Include="../Services/DriveMediaDetector.cs;../Services/ScanScheduler.cs;../Services/ScanThreadPolicy.cs;../Services/ScanCacheModels.cs;../Services/ScanCacheStore.cs;../Services/IScanBackend.cs;../Services/ITreeSource.cs;../Services/FileSystemTreeSource.cs;../Services/FolderSizing.cs;../Services/PathExpander.cs;../Services/PathScope.cs" Link="Services/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+</Project>

@@ -106,16 +106,11 @@ public static class OneDriveScanner
         token.ThrowIfCancellationRequested();
         if (depth > maxDepth) return;
 
-        IEnumerable<FileSystemInfo> entries;
-        try
+        var entries = FileSystemTreeSource.Instance.Entries(currentDir, new EnumerationOptions
         {
-            entries = new DirectoryInfo(currentDir).EnumerateFileSystemInfos("*", new EnumerationOptions
-            {
-                IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.System,
-            }).ToList();
-        }
-        catch { return; }
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.System,
+        }, token);
 
         foreach (var entry in entries)
         {

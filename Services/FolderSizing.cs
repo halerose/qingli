@@ -25,10 +25,7 @@ public static class FolderSizing
             {
                 token.ThrowIfCancellationRequested();
                 var current = stack.Pop();
-                IEnumerable<FileSystemInfo> entries;
-                try { entries = current.EnumerateFileSystemInfos("*", FlatOptions); }
-                catch { continue; }
-                foreach (var entry in entries)
+                foreach (var entry in PathExpander.Stream(() => current.EnumerateFileSystemInfos("*", FlatOptions), token))
                 {
                     token.ThrowIfCancellationRequested();
                     try
@@ -58,23 +55,34 @@ public static class FolderSizing
     }
 
     /// Children of a "contents" location older than the entry's minimum age.
-    public static IEnumerable<FileSystemInfo> AgedChildren(string root, int minAgeHours, Action<string, Exception>? onError = null)
+    public static IEnumerable<FileSystemInfo> AgedChildren(string root, int minAgeHours, Action<string, Exception>? onError = null) =>
+        PlanChildren(root, minAgeHours, onError, () => Enumerate(root, onError is null));
+
+    private static IEnumerable<FileSystemInfo> Enumerate(string root, bool ignoreInaccessible) =>
+        new DirectoryInfo(root).EnumerateFileSystemInfos("*", new EnumerationOptions { IgnoreInaccessible = ignoreInaccessible });
+
+    internal static IEnumerable<FileSystemInfo> PlanChildren(string root, int minAgeHours,
+        Action<string, Exception>? onError, Func<IEnumerable<FileSystemInfo>> open)
+    {
+        // Deletion can mutate the very directory being enumerated. Expose no prefix on read failure.
+        var plan = new List<FileSystemInfo>();
+        bool failed = false;
+        foreach (var child in StreamAgedChildren(root, minAgeHours, default, onError, () => failed = true, open))
+            plan.Add(child);
+        if (!failed)
+            foreach (var child in plan) yield return child;
+    }
+
+    internal static IEnumerable<FileSystemInfo> StreamAgedChildren(string root, int minAgeHours,
+        CancellationToken token, Action<string, Exception>? onError = null, Action? incomplete = null,
+        Func<IEnumerable<FileSystemInfo>>? open = null)
     {
         var cutoff = DateTime.Now.AddHours(-minAgeHours);
-        IEnumerable<FileSystemInfo> children;
-        try
+        var children = PathExpander.Stream(open ?? (() => Enumerate(root, onError is null)), token, ex =>
         {
-            children = new DirectoryInfo(root).EnumerateFileSystemInfos("*", new EnumerationOptions
-            {
-                IgnoreInaccessible = onError is null,
-            }).ToList();
-        }
-        catch (DirectoryNotFoundException) { yield break; }
-        catch (Exception ex)
-        {
-            onError?.Invoke(root, ex);
-            yield break;
-        }
+            incomplete?.Invoke();
+            if (ex is not DirectoryNotFoundException) onError?.Invoke(root, ex);
+        });
         foreach (var child in children)
         {
             DateTime modified;

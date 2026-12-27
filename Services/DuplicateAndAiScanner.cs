@@ -17,7 +17,7 @@ public static class DuplicateAndAiScanner
             ?? Path.Combine(home, ".cache", "huggingface", "hub");
         if (Directory.Exists(hfRoot) && (scope == null || scope.Allows(hfRoot)))
         {
-            foreach (var dir in SafeDirs(hfRoot, "models--*"))
+            foreach (var dir in FileSystemTreeSource.Instance.Directories(hfRoot, "models--*", token))
             {
                 token.ThrowIfCancellationRequested();
                 if (excluded.Contains(dir) || scope?.CanDelete(dir) == false) continue;
@@ -129,11 +129,5 @@ public static class DuplicateAndAiScanner
                 item.IsDuplicateKeeper = ReferenceEquals(item, keeper);
             }
         }
-    }
-
-    private static IEnumerable<string> SafeDirs(string root, string pattern)
-    {
-        try { return Directory.EnumerateDirectories(root, pattern).ToList(); }
-        catch { return []; }
     }
 }

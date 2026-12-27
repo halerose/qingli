@@ -27,7 +27,9 @@ public static class LargeFileScanner
             bool OnActiveDrive(string p) =>
                 scope.CanDelete(p);
 
-            var roots = GetScanRoots(activeDrives);
+            var roots = GetScanRoots(activeDrives, token)
+                .Where(r => !string.IsNullOrEmpty(r.Path) && activeDrives.Any(d => PathScope.IsWithin(r.Path, d)))
+                .DistinctBy(r => r.Path.TrimEnd('\\'), StringComparer.OrdinalIgnoreCase);
             var oneDriveRoot = Environment.GetEnvironmentVariable("OneDrive");
             var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -53,7 +55,7 @@ public static class LargeFileScanner
         return results.OrderByDescending(i => i.Bytes).ToList();
     }
 
-    private static List<(string Path, string LabelFr, string LabelEn, int MaxDepth)> GetScanRoots(IReadOnlyList<string> activeDrives)
+    private static IEnumerable<(string Path, string LabelFr, string LabelEn, int MaxDepth)> GetScanRoots(IReadOnlyList<string> activeDrives, CancellationToken token)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var list = new List<(string Path, string LabelFr, string LabelEn, int MaxDepth)>
@@ -66,28 +68,21 @@ public static class LargeFileScanner
             (Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Images", "Pictures", 5),
         };
 
+        foreach (var root in list) yield return root;
+
         var sysRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
         foreach (var drive in activeDrives)
         {
             if (string.Equals(drive, sysRoot, StringComparison.OrdinalIgnoreCase)) continue;
             if (!Directory.Exists(drive)) continue;
-            try
+            foreach (var sub in FileSystemTreeSource.Instance.Directories(drive, "*", token))
             {
-                foreach (var sub in Directory.EnumerateDirectories(drive))
-                {
-                    var name = Path.GetFileName(sub);
-                    if (name.StartsWith('$') || name.StartsWith('.') || SkippedDirs.Contains(name)) continue;
-                    var label = $"{drive.TrimEnd('\\')}\\{name}";
-                    list.Add((sub, label, label, 3));
-                }
+                var name = Path.GetFileName(sub);
+                if (name.StartsWith('$') || name.StartsWith('.') || SkippedDirs.Contains(name)) continue;
+                var label = $"{drive.TrimEnd('\\')}\\{name}";
+                yield return (sub, label, label, 3);
             }
-            catch { }
         }
-
-        return list.Where(r => !string.IsNullOrEmpty(r.Path) &&
-                activeDrives.Any(d => PathScope.IsWithin(r.Path, d)))
-            .DistinctBy(r => r.Path.TrimEnd('\\'), StringComparer.OrdinalIgnoreCase)
-            .ToList();
     }
 
     private static void WalkFolder(
@@ -96,16 +91,11 @@ public static class LargeFileScanner
     {
         token.ThrowIfCancellationRequested();
         if (depth > maxDepth) return;
-        IEnumerable<FileSystemInfo> entries;
-        try
+        var entries = FileSystemTreeSource.Instance.Entries(folder, new EnumerationOptions
         {
-            entries = new DirectoryInfo(folder).EnumerateFileSystemInfos("*", new EnumerationOptions
-            {
-                IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.System,
-            }).ToList();
-        }
-        catch { return; }
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.System,
+        }, token);
 
         foreach (var entry in entries)
         {
