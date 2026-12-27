@@ -62,7 +62,7 @@
 
             <!-- Right: Sort + Search + View switcher capsule -->
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <ComboBox x:Name="SortCombo" SelectionChanged="OnSortChanged" FontSize="12" CornerRadius="8" MinWidth="150" Padding="10,4">
+                <ComboBox x:Name="SortCombo" FontSize="12" CornerRadius="8" MinWidth="150" Padding="10,4">
                     <ComboBoxItem x:Name="SortLargestItem" Content="Taille (décroissante)" Tag="Largest" IsSelected="True"/>
                     <ComboBoxItem x:Name="SortSmallestItem" Content="Taille (croissante)" Tag="Smallest"/>
                     <ComboBoxItem x:Name="SortNameAZItem" Content="Nom (A à Z)" Tag="NameAZ"/>

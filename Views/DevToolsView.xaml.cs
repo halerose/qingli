@@ -29,15 +29,13 @@ public sealed partial class DevToolsView : UserControl
     private PurgeStore Store => PurgeStore.Shared;
     private bool _isUpdatingSelectAll;
     private bool _confirmingClean;
-    private bool _syncingSort;
-    private bool _sortQueued;
-    private SortOrder? _pendingSort;
-    private bool _comboRefreshPending;
+    private readonly ComboBoxCoordinator _sortCombo;
 
     public DevToolsView()
     {
         InitializeComponent();
-        ComboBoxText.WatchClosed(SortCombo, OnSortDropDownClosed);
+        _sortCombo = new ComboBoxCoordinator(SortCombo);
+        _sortCombo.SelectionCommitted += OnSortCommitted;
         DevListView.ItemsSource = Store.FilteredDevRows;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -150,29 +148,7 @@ public sealed partial class DevToolsView : UserControl
         _isUpdatingSelectAll = false;
         SelectionSummary.Text = Store.SelectedDevSummaryText;
         SortLabel.Text = Loc.T("Trier par :", "Sort by:");
-        if (SortCombo.IsDropDownOpen)
-        {
-            _comboRefreshPending = true;
-        }
-        else
-        {
-            ComboBoxText.SetAutomationName(SortCombo, Loc.T("Trier par :", "Sort by:"));
-            ComboBoxText.Set(SortCombo, SortLargestItem, Loc.T("Plus volumineux", "Largest"));
-            ComboBoxText.Set(SortCombo, SortNameItem, Loc.T("Nom", "Name"));
-            ComboBoxText.Set(SortCombo, SortDateItem, Loc.T("Date de modification", "Date Modified"));
-            int sortIndex = Store.DevSort switch
-            {
-                SortOrder.Name => 1,
-                SortOrder.DateModified => 2,
-                _ => 0
-            };
-            if (!_sortQueued && SortCombo.SelectedIndex != sortIndex)
-            {
-                _syncingSort = true;
-                try { SortCombo.SelectedIndex = sortIndex; }
-                finally { _syncingSort = false; }
-            }
-        }
+        _sortCombo.Refresh(UpdateSortCombo, SyncUi);
 
         EmptyTitle.Text = Loc.T("Aucun cache ou artefact de développement", "No developer caches or build artifacts found");
         EmptySubtitle.Text = Loc.T(
@@ -249,41 +225,32 @@ public sealed partial class DevToolsView : UserControl
         Store.SelectAllDev(SelectAllCheck.IsChecked == true);
     }
 
-    private void OnSortChanged(object sender, SelectionChangedEventArgs e)
+    private void UpdateSortCombo()
     {
-        if (SortCombo is null || _syncingSort) return;
+        ComboBoxText.SetAutomationName(SortCombo, Loc.T("Trier par :", "Sort by:"));
+        ComboBoxText.Set(SortLargestItem, Loc.T("Plus volumineux", "Largest"));
+        ComboBoxText.Set(SortNameItem, Loc.T("Nom", "Name"));
+        ComboBoxText.Set(SortDateItem, Loc.T("Date de modification", "Date Modified"));
+        int sortIndex = Store.DevSort switch
+        {
+            SortOrder.Name => 1,
+            SortOrder.DateModified => 2,
+            _ => 0
+        };
+        if (SortCombo.SelectedIndex != sortIndex) SortCombo.SelectedIndex = sortIndex;
+    }
+
+    private void OnSortCommitted()
+    {
         var sort = SortCombo.SelectedIndex switch
         {
             1 => SortOrder.Name,
             2 => SortOrder.DateModified,
             _ => SortOrder.Largest,
         };
-        if (!_sortQueued && Store.DevSort == sort) return;
-        _pendingSort = sort;
-        if (_sortQueued) return;
-        _sortQueued = true;
-        if (DispatcherQueue is not { } queue || !queue.TryEnqueue(ApplyPendingSort))
-        {
-            _sortQueued = false;
-            ApplyPendingSort();
-        }
-    }
-
-    private void ApplyPendingSort()
-    {
-        _sortQueued = false;
-        if (_pendingSort is not { } sort) return;
-        _pendingSort = null;
+        if (Store.DevSort == sort) return;
         Store.DevSort = sort;
         Store.ApplyDevFilter();
-    }
-
-    private void OnSortDropDownClosed()
-    {
-        if (!_comboRefreshPending) return;
-        _comboRefreshPending = false;
-        if (DispatcherQueue is { } queue && queue.TryEnqueue(SyncUi)) return;
-        SyncUi();
     }
 
     private void OnRevealItemClick(object sender, RoutedEventArgs e)

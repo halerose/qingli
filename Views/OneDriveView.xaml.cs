@@ -15,15 +15,13 @@ namespace PurgeWin.Views;
 public sealed partial class OneDriveView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
-    private bool _syncingSort;
-    private bool _sortQueued;
-    private SortOrder? _pendingSort;
-    private bool _comboRefreshPending;
+    private readonly ComboBoxCoordinator _sortCombo;
 
     public OneDriveView()
     {
         InitializeComponent();
-        ComboBoxText.WatchClosed(SortCombo, OnSortDropDownClosed);
+        _sortCombo = new ComboBoxCoordinator(SortCombo);
+        _sortCombo.SelectionCommitted += OnSortCommitted;
         FilesListView.ItemsSource = Store.FilteredOneDriveItems;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -123,28 +121,7 @@ public sealed partial class OneDriveView : UserControl
         SearchBox.PlaceholderText = Loc.T("Rechercher un fichier...", "Search files...");
         SelectionSummary.Text = Store.SelectedOneDriveSummaryText;
 
-        if (SortCombo.IsDropDownOpen)
-        {
-            _comboRefreshPending = true;
-        }
-        else
-        {
-            ComboBoxText.Set(SortCombo, SortSizeItem, Loc.T("Taille (décroissante)", "Size (largest)"));
-            ComboBoxText.Set(SortCombo, SortDateItem, Loc.T("Date de modification", "Date Modified"));
-            ComboBoxText.Set(SortCombo, SortNameItem, Loc.T("Nom (A–Z)", "Name (A–Z)"));
-            int sortIndex = Store.OneDriveSort switch
-            {
-                SortOrder.DateModified => 1,
-                SortOrder.Name => 2,
-                _ => 0
-            };
-            if (!_sortQueued && SortCombo.SelectedIndex != sortIndex)
-            {
-                _syncingSort = true;
-                try { SortCombo.SelectedIndex = sortIndex; }
-                finally { _syncingSort = false; }
-            }
-        }
+        _sortCombo.Refresh(UpdateSortCombo, SyncUi);
 
         EmptyTitle.Text = Loc.T("Aucun fichier OneDrive dans cette vue", "No OneDrive files in this view");
         EmptySubtitle.Text = Loc.T(
@@ -234,41 +211,31 @@ public sealed partial class OneDriveView : UserControl
         Store.ApplyOneDriveFilter();
     }
 
-    private void OnSortChanged(object sender, SelectionChangedEventArgs e)
+    private void UpdateSortCombo()
     {
-        if (SortCombo is null || _syncingSort) return;
+        ComboBoxText.Set(SortSizeItem, Loc.T("Taille (décroissante)", "Size (largest)"));
+        ComboBoxText.Set(SortDateItem, Loc.T("Date de modification", "Date Modified"));
+        ComboBoxText.Set(SortNameItem, Loc.T("Nom (A–Z)", "Name (A–Z)"));
+        int sortIndex = Store.OneDriveSort switch
+        {
+            SortOrder.DateModified => 1,
+            SortOrder.Name => 2,
+            _ => 0
+        };
+        if (SortCombo.SelectedIndex != sortIndex) SortCombo.SelectedIndex = sortIndex;
+    }
+
+    private void OnSortCommitted()
+    {
         var sort = SortCombo.SelectedIndex switch
         {
             1 => SortOrder.DateModified,
             2 => SortOrder.Name,
             _ => SortOrder.Largest,
         };
-        if (!_sortQueued && Store.OneDriveSort == sort) return;
-        _pendingSort = sort;
-        if (_sortQueued) return;
-        _sortQueued = true;
-        if (DispatcherQueue is not { } queue || !queue.TryEnqueue(ApplyPendingSort))
-        {
-            _sortQueued = false;
-            ApplyPendingSort();
-        }
-    }
-
-    private void ApplyPendingSort()
-    {
-        _sortQueued = false;
-        if (_pendingSort is not { } sort) return;
-        _pendingSort = null;
+        if (Store.OneDriveSort == sort) return;
         Store.OneDriveSort = sort;
         Store.ApplyOneDriveFilter();
-    }
-
-    private void OnSortDropDownClosed()
-    {
-        if (!_comboRefreshPending) return;
-        _comboRefreshPending = false;
-        if (DispatcherQueue is { } queue && queue.TryEnqueue(SyncUi)) return;
-        SyncUi();
     }
 
     private void OnEvictItemClick(object sender, RoutedEventArgs e)

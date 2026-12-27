@@ -12,7 +12,7 @@
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <TextBlock x:Name="ScopeLabel" Text="Disque" Style="{StaticResource CalloutText}" VerticalAlignment="Center"/>
       <ComboBox x:Name="DrivePicker" Grid.Column="1" HorizontalAlignment="Stretch" MinWidth="170"
-                SelectionChanged="OnDriveChanged" AutomationProperties.Name="Disque affiché dans toutes les analyses">
+                AutomationProperties.Name="Disque affiché dans toutes les analyses">
         <ComboBox.ItemTemplate><DataTemplate x:DataType="m:DriveVolumeItem">
           <TextBlock Text="{x:Bind PickerTitle}" TextTrimming="CharacterEllipsis"/>
         </DataTemplate></ComboBox.ItemTemplate>

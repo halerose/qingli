@@ -29,37 +29,6 @@ public sealed partial class SettingsView
         }.ShowAsync();
     }
 
-    private void CmbStale_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loading || CmbStale is null) return;
-        int days = CmbStale.SelectedIndex switch { 1 => 30, 2 => 90, 3 => 180, _ => 0 };
-        if (!_staleQueued && PurgeStore.Shared.Settings.StaleProjectDays == days) return;
-        _pendingStaleDays = days;
-        if (_staleQueued) return;
-        _staleQueued = true;
-        if (DispatcherQueue is not { } queue || !queue.TryEnqueue(ApplyPendingStaleDays))
-        {
-            _staleQueued = false;
-            ApplyPendingStaleDays();
-        }
-    }
-
-    private void ApplyPendingStaleDays()
-    {
-        _staleQueued = false;
-        if (_pendingStaleDays is not { } days) return;
-        _pendingStaleDays = null;
-        ApplyStaleProjectDays(days);
-    }
-
-    private void ApplyStaleProjectDays(int days)
-    {
-        if (PurgeStore.Shared.Settings.StaleProjectDays == days) return;
-        PurgeStore.Shared.Settings.StaleProjectDays = days;
-        PurgeStore.Shared.SaveSettings();
-        PurgeStore.Shared.InvalidateAnalysis();
-    }
-
     private void OnAutoUpdateToggled(object sender, RoutedEventArgs e)
     {
         if (_loading || TglAutoUpdate is null) return;
