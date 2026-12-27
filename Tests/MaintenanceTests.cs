@@ -219,6 +219,10 @@ internal static class MaintenanceTests
                     crashChild.Kill();
                     await crashChild.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
                 }
+                // Process exit can precede completion of the kernel's delete-on-close cleanup.
+                var releaseTimer = Stopwatch.StartNew();
+                while (ActiveUpdateDownload.IsActive(crashPartial) && releaseTimer.Elapsed < TimeSpan.FromSeconds(2))
+                    await Task.Delay(25);
                 bool inactiveAfterCrash = !ActiveUpdateDownload.IsActive(crashPartial)
                     && !Directory.GetFiles(crashLeaseUpdates, "*.lease").Any();
                 int crashOperations = 0;
@@ -429,6 +433,57 @@ internal static class MaintenanceTests
                 freedLeftover == 7 && operations == 1 && !File.Exists(leftoverPartial)
                 && File.Exists(finalPath));
 
+            string nested = Path.Combine(downloadFolder, "new-parent", "Updates");
+            check("Missing update directories validate without being created",
+                UpdateFilePolicy.TryValidateUpdatesFolder(nested, out _, out _) && !Directory.Exists(nested));
+            using (var pinned = UpdateDirectory.OpenOrCreate(nested))
+            {
+                bool renameBlocked = false;
+                try { Directory.Move(nested, nested + "-moved"); }
+                catch (IOException) { renameBlocked = true; }
+                catch (UnauthorizedAccessException) { renameBlocked = true; }
+                check("The open Updates handle blocks replacement before lease creation",
+                    renameBlocked && Directory.Exists(nested));
+            }
+
+            foreach (bool swapAfterCheck in new[] { false, true })
+            {
+                string link = Path.Combine(downloadFolder, "Updates");
+                string target = Directory.CreateDirectory(Path.Combine(downloadFolder, "outside")).FullName;
+                var redirected = new UpdateScenarios(link);
+                var blocked = redirected.Create();
+                await blocked.CheckAsync();
+                bool linked = false;
+                // A transient delete-on-close lease would also change the directory timestamp.
+                Directory.SetLastWriteTimeUtc(target, DateTime.UtcNow.AddDays(-1));
+                var before = Directory.GetLastWriteTimeUtc(target);
+                try
+                {
+                    if (swapAfterCheck)
+                    {
+                        Directory.CreateDirectory(link);
+                        UpdateDownloader.TestPartialPathFactory = path =>
+                        {
+                            Directory.Delete(link);
+                            linked = CreateJunction(link, target);
+                            return path + ".partial-" + Guid.NewGuid().ToString("N");
+                        };
+                    }
+                    else linked = CreateJunction(link, target);
+
+                    await blocked.DownloadAsync();
+                    check($"Updates junction rejected before any lease or fragment write (swap after check: {swapAfterCheck})",
+                        linked && blocked.State.Stage == UpdateStage.Error && blocked.State.Error == UpdateError.Integrity
+                        && redirected.Downloads == 0 && !Directory.EnumerateFileSystemEntries(target).Any()
+                        && Directory.GetLastWriteTimeUtc(target) == before);
+                }
+                finally
+                {
+                    UpdateDownloader.TestPartialPathFactory = null;
+                    if (linked) RemoveJunction(link);
+                }
+            }
+
             var ownedFolder = Path.Combine(Path.GetTempPath(), "PurgeOwnedDownload-" + Guid.NewGuid().ToString("N"));
             var ownedFixture = new UpdateScenarios(ownedFolder);
             try
@@ -523,8 +578,10 @@ internal static class MaintenanceTests
             service.Contains("CarefulRecycleAdapter.Recycle")
             && !service.Contains("File.Delete", StringComparison.Ordinal));
         var downloader = File.ReadAllText(Path.Combine(repo, "Services", "UpdateDownloader.cs"));
+        var directory = File.ReadAllText(Path.Combine(repo, "Services", "UpdateDirectory.cs"));
         check("Update download leases use a filesystem exclusive handle without session-bound named events",
-            downloader.Contains("FileOptions.DeleteOnClose", StringComparison.Ordinal)
+            directory.Contains("options |= FileDeleteOnClose", StringComparison.Ordinal)
+            && directory.Contains("shareAccess: 0", StringComparison.Ordinal)
             && downloader.Contains("FileShare.None", StringComparison.Ordinal)
             && !downloader.Contains("EventWaitHandle", StringComparison.Ordinal)
             && !downloader.Contains(@"Local\", StringComparison.Ordinal)

@@ -597,6 +597,41 @@ public sealed partial class MainWindow
                 throw;
             }
 
+            // Hold the fake scheduler until the cached page has genuinely unloaded.
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var applySchedule = SystemIntegration.TestApplyScheduledCleaningProbe;
+            int originalIndex = scheduleCombo.SelectedIndex;
+            int nextIndex = (originalIndex + 1) % scheduleCombo.Items.Count;
+            SystemIntegration.TestApplyScheduledCleaningProbe = _ =>
+            {
+                started.TrySetResult();
+                return release.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            };
+            try
+            {
+                scheduleCombo.SelectedIndex = nextIndex;
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Check(!scheduleCombo.IsEnabled, "Schedule is disabled during save");
+                store.SelectedTab = AppTab.AppCaches;
+                Check(await WaitForAsync(() => !settingsView.IsLoaded, 80), "Settings unloaded during save");
+                release.TrySetResult(true);
+                Check(await WaitForAsync(() => store.Settings.ScheduledFrequency == FrequencyAt(nextIndex), 80)
+                    && !settingsView.IsLoaded, "Schedule saved while away from Settings");
+            }
+            finally
+            {
+                release.TrySetResult(false);
+                SystemIntegration.TestApplyScheduledCleaningProbe = applySchedule;
+            }
+            store.SelectedTab = AppTab.Settings;
+            Check(await WaitForAsync(() => settingsView.IsLoaded && scheduleCombo.IsEnabled
+                && scheduleCombo.SelectedIndex == nextIndex, 80), "Cached Settings restores schedule after off-page save");
+            scheduleCombo.SelectedIndex = originalIndex;
+            Check(await WaitForAsync(() => scheduleCombo.IsEnabled
+                && store.Settings.ScheduledFrequency == FrequencyAt(originalIndex), 80)
+                && scheduleCalls.SequenceEqual([FrequencyAt(originalIndex)]), "Schedule accepts another change after returning");
+
             int staleAIndex = staleCombo.SelectedIndex;
             int staleBIndex = (staleAIndex + 1) % staleCombo.Items.Count;
             int staleDaysA = store.Settings.StaleProjectDays;

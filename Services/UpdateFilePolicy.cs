@@ -73,52 +73,12 @@ internal static class UpdateFilePolicy
     {
         reparsePoint = false;
         if (!TryNormalizeUpdatesFolder(folder, out root)) return false;
-        if (PathContainsReparsePoint(root))
+        if (!UpdateDirectory.IsSafeOrMissing(root))
         {
             reparsePoint = true;
             return false;
         }
         return true;
-    }
-
-    internal static bool PathContainsReparsePoint(string normalizedRoot)
-    {
-        var chain = new List<string>();
-        for (var current = normalizedRoot; !string.IsNullOrEmpty(current);)
-        {
-            var pathRoot = Path.GetPathRoot(current);
-            if (string.Equals(current, pathRoot?.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(current, pathRoot, StringComparison.OrdinalIgnoreCase)) break;
-            chain.Add(current);
-            var parent = Path.GetDirectoryName(current);
-            if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase)) break;
-            current = parent;
-        }
-        chain.Reverse();
-        foreach (var part in chain)
-        {
-            FileAttributes attributes;
-            try
-            {
-                attributes = File.GetAttributes(part);
-            }
-            catch (FileNotFoundException)
-            {
-                break;
-            }
-            catch (DirectoryNotFoundException)
-            {
-                break;
-            }
-            catch
-            {
-                // Access denied or any verification failure must not silently pass.
-                return true;
-            }
-            if ((attributes & FileAttributes.ReparsePoint) != 0 ||
-                (attributes & FileAttributes.Directory) == 0) return true;
-        }
-        return false;
     }
 
     internal static bool IsDirectChild(string file, string root)

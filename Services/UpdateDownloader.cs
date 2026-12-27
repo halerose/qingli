@@ -28,15 +28,13 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
             throw new UpdateException(UpdateError.Integrity);
         if (!UpdateFilePolicy.TryValidateUpdatesFolder(folder, out var updatesRoot, out _))
             throw new UpdateException(UpdateError.Integrity);
-        Directory.CreateDirectory(updatesRoot);
-        if (UpdateFilePolicy.PathContainsReparsePoint(updatesRoot))
-            throw new UpdateException(UpdateError.Integrity);
         var path = GetPath(asset);
         if (await IsVerifiedAsync(path, asset, token)) return path;
         var partial = CreatePartialPath(path);
+        using var directory = UpdateDirectory.OpenOrCreate(updatesRoot);
         bool ownedByThisDownload = false;
         UpdateFileIdentity ownedIdentity = default;
-        using var activeDownload = ActiveUpdateDownload.Track(partial);
+        using var activeDownload = ActiveUpdateDownload.Track(directory, partial);
         try
         {
             using var response = await github.OpenAssetAsync(asset.Id, token);
@@ -44,8 +42,8 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
                 throw new UpdateException(UpdateError.Integrity);
             await using (var input = await response.Content.ReadAsStreamAsync(token))
             {
-                await using var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write,
-                    FileShare.None, 81920, FileOptions.Asynchronous);
+                using var handle = directory.CreateFile(Path.GetFileName(partial), lease: false);
+                await using var output = new FileStream(handle, FileAccess.Write, 81920, isAsync: true);
                 ownedByThisDownload = true;
                 if (!UpdateFilePolicy.TryCaptureFileIdentity(output.SafeFileHandle, out ownedIdentity))
                     throw new UpdateException(UpdateError.Integrity);
@@ -88,20 +86,23 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
 /// Cross-process, cross-session lease for update .partial- files across the
 /// whole create -> write -> verify -> rename window. The lease is an
 /// exclusive filesystem handle next to the fragment; cleanup skips a fragment
-/// while its lease exists or cannot be opened exclusively. FileOptions.DeleteOnClose
+/// while its lease exists or cannot be opened exclusively. FILE_DELETE_ON_CLOSE
 /// lets the OS release the lease automatically if the process crashes.
 /// </summary>
 internal static class ActiveUpdateDownload
 {
     internal const string LeaseSuffix = ".lease";
 
+    internal static IDisposable Track(UpdateDirectory directory, string path) =>
+        directory.CreateFile(Path.GetFileName(path) + LeaseSuffix, lease: true);
+
+#if PURGE_CONSOLE_TEST
     internal static IDisposable Track(string path)
     {
-        var leasePath = LeasePath(path);
-        var stream = new FileStream(leasePath, FileMode.Create, FileAccess.ReadWrite, FileShare.None,
-            1, FileOptions.DeleteOnClose);
-        return new Lease(stream);
+        using var directory = UpdateDirectory.OpenOrCreate(Path.GetDirectoryName(path)!);
+        return Track(directory, path);
     }
+#endif
 
     internal static bool IsActive(string path)
     {
@@ -139,15 +140,4 @@ internal static class ActiveUpdateDownload
         !string.IsNullOrEmpty(fileName) && fileName.EndsWith(LeaseSuffix, StringComparison.OrdinalIgnoreCase);
 
     private static string LeasePath(string path) => Path.GetFullPath(path) + LeaseSuffix;
-
-    private sealed class Lease(FileStream stream) : IDisposable
-    {
-        private int _disposed;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            try { stream.Dispose(); } catch { }
-        }
-    }
 }
