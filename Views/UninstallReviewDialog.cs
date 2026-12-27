@@ -24,7 +24,8 @@ public static class UninstallReviewDialog
     public static async Task<bool> ShowBatchAsync(
         XamlRoot xamlRoot, IReadOnlyList<InstalledAppItem> apps, PurgeStore store)
     {
-        if (_reviewOpen || xamlRoot is null || apps.Count == 0 || store.IsScanning || store.IsCleaning) return false;
+        if (_reviewOpen || xamlRoot is null || apps.Count == 0 || store.IsScanning || store.IsCleaning
+            || store.IsDuplicateCheckBusy) return false;
         // Preparing the protection index is asynchronous, before the modal dialog owns input.
         _reviewOpen = true;
         try { return await ReviewAsync(xamlRoot, apps, store); }
@@ -34,7 +35,7 @@ public static class UninstallReviewDialog
     private static async Task<bool> ReviewAsync(
         XamlRoot xamlRoot, IReadOnlyList<InstalledAppItem> apps, PurgeStore store)
     {
-        using var guard = new ConfirmationGuard(store, () => !store.IsScanning && !store.IsCleaning);
+        using var guard = new ConfirmationGuard(store, () => !store.IsScanning && !store.IsCleaning && !store.IsDuplicateCheckBusy);
         guard.Watch(store.InstalledApps, selections: true);
         var selectedPlans = apps.Select(app => app.ToPlanApp(willUninstall: app.CanUninstall)).ToList();
         var cleanupPlan = await store.BuildUninstallCleanupPlanAsync(apps);

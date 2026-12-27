@@ -109,7 +109,7 @@ public sealed class TrayIconService : IDisposable
     {
         IsExiting = true;
         Dispose();
-        Microsoft.UI.Xaml.Application.Current.Exit();
+        Observe(() => AppExitCoordinator.ExitAsync(), "Exit");
     }
 
     private void ShowContextMenu()

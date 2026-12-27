@@ -206,9 +206,8 @@ internal static class DevLargeFilesTests
         var view = File.ReadAllText(Path.Combine(root, "Views", "DevToolsView.xaml.cs"));
         var xaml = File.ReadAllText(Path.Combine(root, "Views", "DevToolsView.xaml"));
         check("Dev selection summary and clean action only count the current tab's visible items and Safe-mode cleanable bytes",
-            filter.Contains("FilteredDevItems.Count(i => i.IsSelected")
-            && filter.Contains("FilteredDevItems.Where(i => i.IsSelected)")
-            && filter.Contains("CleanableDevBytes(i, intent)")
+            filter.Contains("FilteredDevItems.Where(i => i.IsSelected && IsDevSectionComplete(i.Section))")
+            && filter.Contains("CleanableDevBytes(item, intent)")
             && cleaning.Contains("var selected = SelectedDevItems.ToList();"));
         check("Dev select-all state recalculates from the visible tab on every selection change",
             filter.Contains("IsAllDevSelected = DevTabSelection.SelectAllState(FilteredDevItems.Select(i => (i.CanSelect, i.IsSelected)))")
@@ -338,6 +337,7 @@ internal static class DevLargeFilesTests
 
         var filter = File.ReadAllText(Path.Combine(root, "ViewModels", "PurgeStore+Filter.cs"));
         var store = File.ReadAllText(Path.Combine(root, "ViewModels", "PurgeStore.cs"));
+        var scanBatch = File.ReadAllText(Path.Combine(root, "ViewModels", "PurgeStore+ScanBatch.cs"));
         var largeView = File.ReadAllText(Path.Combine(root, "Views", "LargeFilesView.xaml.cs"));
         check("FilteredLargeFiles uses the bulk replacement collection instead of per-item adds",
             filter.Contains("public BulkObservableCollection<LargeFileItem> FilteredLargeFiles { get; } = [];")
@@ -349,11 +349,10 @@ internal static class DevLargeFilesTests
             && largeView.Contains("OnStorePropertyChanged(object? sender, PropertyChangedEventArgs e) => RequestSyncUi();")
             && largeView.Contains("if (_syncQueued) return;"));
         check("Dev select-all and replacements go through the batched selection controller",
-            filter.Contains("public void SelectAllDev(bool select) => _devSelection.SelectAll(FilteredDevItems, select);")
+            filter.Contains("_devSelection.SelectAll(FilteredDevItems, select);")
             && filter.Contains("OnPropertyChanged(string.Empty);")
-            && store.Contains("_devSelection.Attach(item)")
-            && store.Contains("_devSelection.Synchronize(snapshot)")
-            && store.Contains("ClearForScan(c, stamp, () => _filteredDev.ClearForScan(DevItems, _devSelection))")
+            && scanBatch.Contains("_devSelection.Attach(item)")
+            && scanBatch.Contains("_devSelection.Synchronize(merged)")
             && !store.Contains("nameof(DevItem.IsSelected)"));
     }
 
@@ -455,6 +454,11 @@ internal static class DevLargeFilesTests
                 && cache.Contains("LargeFileDisplay.LegacySpecialLabelEn(d.SpecialLabel)")
                 && cache.Contains("LargeFileDisplay.RestoreFolderDisplay(d.FolderDisplay, d.FolderDisplayEn, d.FolderPath)")
                 && cache.Contains("string? FolderPath = null);"));
+            check("Large file scanning leaves duplicate detection to the on-demand check",
+                !scanner.Contains("MarkDuplicates")
+                && aiScanner.Contains("DuplicateCheck.FindDuplicates")
+                && cache.Contains("ClearDuplicateMarkers(LargeFileItems)")
+                && cache.Contains("DuplicateStatus = DuplicateCheckStatus.NotChecked"));
         }
         finally
         {

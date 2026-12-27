@@ -60,12 +60,21 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
         if (!CanAct(state)) return;
         if (state.Stage == UpdateStage.Ready)
         {
-            if (await updater.RestartToInstallAsync(AppContext.BaseDirectory, Environment.ProcessId,
-                () => !PurgeStore.Shared.IsCleaning)) Microsoft.UI.Xaml.Application.Current.Exit();
+            await RestartAsync(updater);
         }
         else if (state.Stage == UpdateStage.CheckFailed) await updater.CheckAsync();
         else if (state.Info?.Asset != null) await updater.DownloadAsync();
         else await updater.CheckAsync();
+    }
+
+    internal static async Task RestartAsync(UpdateCoordinator updater)
+    {
+        var store = PurgeStore.Shared;
+        using var suspension = store.SuspendDuplicateCheck();
+        if (await updater.RestartToInstallAsync(AppContext.BaseDirectory, Environment.ProcessId,
+            () => !store.IsCleaning && !AppExitCoordinator.IsShuttingDown,
+            store.CancelAndWaitDuplicateCheckAsync))
+            await AppExitCoordinator.ExitAsync();
     }
 
     internal static string ErrorText(UpdateError? error) => error switch

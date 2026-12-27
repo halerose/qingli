@@ -2,7 +2,9 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.ViewModels;
@@ -123,5 +125,187 @@ public sealed partial class MainWindow
         }
         Environment.Exit(Environment.ExitCode);
     }
+
+    private async Task RunDuplicatePerformanceProbeAsync()
+    {
+        var root = Environment.GetEnvironmentVariable("PURGE_TEST_DATA_ROOT");
+        var output = Environment.GetEnvironmentVariable("PURGE_PERF_OUTPUT");
+        var label = Environment.GetEnvironmentVariable("PURGE_PERF_LABEL") ?? "unknown";
+        if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root) || string.IsNullOrWhiteSpace(output))
+            throw new InvalidOperationException("An isolated test root and output path are required.");
+        var store = PurgeStore.Shared;
+        string fixture = Path.Combine(root, "duplicate-fixture");
+        try
+        {
+            store.TestSkipScopeScan = true;
+            store.Settings.SelectedDrive = DriveVolumeItem.AllDrivesKey;
+            store.Settings.ExcludedPaths.Clear();
+            store.RefreshDisk();
+            if (store.Mode != CleanupMode.Careful && store.CanSwitchMode) store.TrySwitchMode(CleanupMode.Careful);
+            store.InvalidateAnalysis();
+            await Task.Delay(150);
+
+            if (Directory.Exists(fixture)) Directory.Delete(fixture, true);
+            Directory.CreateDirectory(fixture);
+            const int fileCount = 8;
+            const int fileSize = 8 * 1024 * 1024;
+            var payloads = new List<byte[]>();
+            for (int i = 0; i < fileCount / 2; i++)
+            {
+                var payload = new byte[fileSize];
+                new Random(100 + i).NextBytes(payload);
+                payloads.Add(payload);
+            }
+            var paths = new List<string>();
+            for (int i = 0; i < fileCount; i++)
+            {
+                string path = Path.Combine(fixture, $"file-{i:D2}.bin");
+                File.WriteAllBytes(path, payloads[i / 2]);
+                File.SetLastWriteTimeUtc(path, new DateTime(2024, 1, 1 + i, 0, 0, 0, DateTimeKind.Utc));
+                paths.Add(path);
+            }
+            store.LargeFileItems.Clear();
+            foreach (var path in paths)
+            {
+                store.LargeFileItems.Add(new LargeFileItem
+                {
+                    FullPath = path, Name = Path.GetFileName(path), FolderDisplay = fixture, FolderPath = fixture,
+                    Bytes = new FileInfo(path).Length, LastModified = File.GetLastWriteTime(path),
+                    Category = LargeFileCategory.Other
+                });
+            }
+            store.TestPublishCleanSlot(CleanCategory.LargeFiles);
+            store.LargeCategory = LargeFileCategory.Duplicate;
+            store.LargeSearchQuery = "";
+            store.LargeMinBytes = 5L * 1024 * 1024;
+            store.ApplyLargeFilter();
+
+            string cacheDir = Directory.CreateDirectory(Path.Combine(fixture, "cache")).FullName;
+            File.WriteAllBytes(Path.Combine(cacheDir, "cache.bin"), new byte[80_000]);
+            string devDir = Directory.CreateDirectory(Path.Combine(fixture, "dev")).FullName;
+            File.WriteAllBytes(Path.Combine(devDir, "dev.bin"), new byte[80_000]);
+            var cacheEntry = new CatalogEntry { Key = "fixture-perf", Tag = "safe", Mode = "folder", Paths = [cacheDir] };
+            store.TestAppCachesScan = (_, _) => Task.FromResult(new List<CacheItem>
+            {
+                new() { Entry = cacheEntry, Paths = [cacheDir], Bytes = 80_000, LastModified = DateTime.Now, CleanupTargets = [new(cacheDir, 80_000)] }
+            });
+            store.TestDevGlobalScan = (_, _) => Task.FromResult(new List<DevItem>
+            {
+                new()
+                {
+                    Id = "dev-npm", Title = "npm Cache", Subtitle = "", Explanation = "fixture",
+                    Paths = [devDir], Bytes = 80_000, LastModified = DateTime.Now, Level = SafetyLevel.Safe,
+                    Section = DevSectionKind.GlobalCache, CleanupTargets = [new(devDir, 80_000)]
+                }
+            });
+            var deepGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestDevDeepScan = async (_, token) =>
+            {
+                using var registration = token.Register(() => deepGate.TrySetCanceled());
+                await deepGate.Task;
+                return new List<DevItem>();
+            };
+            var scanWatch = Stopwatch.StartNew();
+            var scanTask = store.TestStartScanBatchAsync(CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
+            for (int i = 0; i < 400 && !(store.CanAutoCleanSafeItems && store.DevDeepPhase == ScanPhase.Scanning); i++)
+                await Task.Delay(5);
+            long fastReadyMs = scanWatch.ElapsedMilliseconds;
+            bool deepPending = store.IsScanning && store.DevDeepPhase == ScanPhase.Scanning;
+            bool homeEnabled = store.CanRequestHomeClean && deepPending;
+            store.SelectedTab = AppTab.Overview;
+            await Task.Delay(150);
+            var overview = DetailHost.Children.OfType<OverviewView>().Single();
+            var homeButton = (Button)overview.FindName("BtnCleanSafe");
+            bool homeButtonEnabled = homeButton.IsEnabled;
+            store.SelectedTab = AppTab.LargeFiles;
+            await Task.Delay(150);
+
+            long bytesBeforeClick = DuplicateCheck.TestBytesRead;
+            bool notCheckedBeforeClick = store.DuplicateStatus == DuplicateCheckStatus.NotChecked
+                && store.LargeFileItems.All(i => !i.IsDuplicate);
+
+            // Clicking Find duplicates while the deep scan is still reading queues the
+            // check without reading any duplicate bytes.
+            var queuedTask = store.StartDuplicateCheckAsync();
+            for (int i = 0; i < 400 && store.DuplicateStatus != DuplicateCheckStatus.Running; i++) await Task.Delay(5);
+            bool queuedWhileDeepPending = store.DuplicateStatus == DuplicateCheckStatus.Running
+                && store.IsScanning && store.DevDeepPhase == ScanPhase.Scanning
+                && DuplicateCheck.TestBytesRead == 0;
+            store.CancelDuplicateCheck();
+            await queuedTask;
+            deepGate.TrySetResult(true);
+            await scanTask;
+            store.TestAppCachesScan = null;
+            store.TestDevGlobalScan = null;
+            store.TestDevDeepScan = null;
+            await Task.Delay(80);
+
+            var coldWatch = Stopwatch.StartNew();
+            await store.StartDuplicateCheckAsync();
+            coldWatch.Stop();
+            long coldMs = coldWatch.ElapsedMilliseconds;
+            long bytesAfterCold = DuplicateCheck.TestBytesRead;
+            var coldGroups = DuplicateGroups(store);
+            bool coldCompleted = store.DuplicateStatus == DuplicateCheckStatus.CompletedWithDuplicates
+                && coldGroups.Count == fileCount / 2;
+
+            var warmWatch = Stopwatch.StartNew();
+            await store.StartDuplicateCheckAsync();
+            warmWatch.Stop();
+            long warmMs = warmWatch.ElapsedMilliseconds;
+            var warmGroups = DuplicateGroups(store);
+            bool warmCompleted = store.DuplicateStatus == DuplicateCheckStatus.CompletedWithDuplicates
+                && warmGroups.SequenceEqual(coldGroups);
+
+            var staleGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestDuplicateCheckGate = async token =>
+            {
+                using var registration = token.Register(() => staleGate.TrySetCanceled());
+                await staleGate.Task;
+            };
+            var staleTask = store.StartDuplicateCheckAsync();
+            for (int i = 0; i < 400 && store.DuplicateStatus != DuplicateCheckStatus.Running; i++) await Task.Delay(5);
+            store.LargeFileItems.Remove(store.LargeFileItems[0]);
+            staleGate.TrySetResult(true);
+            await staleTask;
+            await Task.Delay(80);
+            bool zeroStaleBackfill = store.DuplicateStatus == DuplicateCheckStatus.NotChecked
+                && store.LargeFileItems.All(i => !i.IsDuplicate);
+            store.TestDuplicateCheckGate = null;
+
+            var row = string.Join(',', label, fileCount, fileSize, fastReadyMs, deepPending, homeEnabled,
+                homeButtonEnabled, bytesBeforeClick, notCheckedBeforeClick, queuedWhileDeepPending,
+                coldMs, bytesAfterCold, coldCompleted, warmMs, warmCompleted, zeroStaleBackfill);
+            File.AppendAllLines(output, [row]);
+            File.WriteAllText(output + ".json", JsonSerializer.Serialize(new
+            {
+                label, fileCount, fileSize, fastReadyMs, deepPending, homeEnabled, homeButtonEnabled,
+                bytesBeforeClick, notCheckedBeforeClick, queuedWhileDeepPending,
+                coldMs, bytesAfterCold, coldCompleted, warmMs, warmCompleted, zeroStaleBackfill,
+                coldGroups, warmGroups,
+            }, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception ex)
+        {
+            File.WriteAllText(output + ".error", ex.ToString());
+            Environment.ExitCode = 1;
+        }
+        finally
+        {
+            store.TestAppCachesScan = null;
+            store.TestDevGlobalScan = null;
+            store.TestDevDeepScan = null;
+            store.TestDuplicateCheckGate = null;
+            try { if (Directory.Exists(fixture)) Directory.Delete(fixture, true); } catch { }
+        }
+        Environment.Exit(Environment.ExitCode);
+    }
+
+    private static List<string> DuplicateGroups(PurgeStore store) =>
+        store.LargeFileItems.Where(i => i.IsDuplicate)
+            .GroupBy(i => i.DuplicateGroupId)
+            .Select(g => string.Join("|", g.Select(i => i.FullPath).OrderBy(p => p, StringComparer.OrdinalIgnoreCase)))
+            .OrderBy(s => s, StringComparer.Ordinal)
+            .ToList();
 }
 #endif

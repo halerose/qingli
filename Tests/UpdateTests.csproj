@@ -28,6 +28,7 @@
     <Compile Include="..\Services\UninstallScanner.Registry.cs" Link="Services\UninstallScanner.Registry.cs" />
     <Compile Include="..\Services\UninstallCommand.cs" Link="Services\UninstallCommand.cs" />
     <Compile Include="..\Services\DuplicateFileVerifier.cs" Link="Services\DuplicateFileVerifier.cs" />
+    <Compile Include="..\Services\DuplicateCheck.cs" Link="Services\DuplicateCheck.cs" />
     <Compile Include="..\Services\GitWorktreeInspector.cs" Link="Services\GitWorktreeInspector.cs" />
     <Compile Include="..\Services\PackagedStartupTasks.cs" Link="Services\PackagedStartupTasks.cs" />
     <Compile Include="..\Services\StartupShortcut.cs" Link="Services\StartupShortcut.cs" />

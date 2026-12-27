@@ -1,6 +1,6 @@
 namespace PurgeWin.Services;
 
-public enum CleanCategory { AppCaches, DevTools, LargeFiles, OneDrive, Uninstaller, Optimization, EverythingElse }
+public enum CleanCategory { AppCaches, DevTools, LargeFiles, OneDrive, Uninstaller, Optimization, EverythingElse, DevGlobalCaches, DevDeep }
 
 public enum CleanAvailability { None, ViewOnly, Cleanable }
 
@@ -74,6 +74,18 @@ public sealed class CleanStateLedger
 
     public long CurrentVersion(CleanCategory category) => GetExistingSlot(_activeScope, category)?.CurrentVersion ?? 0;
 
+    public bool TryGetCurrentStamp(CleanCategory category, out ScanVersionStamp stamp)
+    {
+        var slot = GetExistingSlot(_activeScope, category);
+        if (slot is null || slot.CurrentVersion == 0)
+        {
+            stamp = default;
+            return false;
+        }
+        stamp = new ScanVersionStamp(_activeScope, category, slot.CurrentVersion);
+        return true;
+    }
+
     public bool IsCurrent(ScanVersionStamp stamp)
     {
         if (!string.Equals(stamp.ScopeKey, _activeScope, StringComparison.OrdinalIgnoreCase)) return false;
@@ -90,14 +102,6 @@ public sealed class CleanStateLedger
         return true;
     }
 
-    public void PublishCurrent(CleanCategory category, bool complete, bool cleanable)
-    {
-        var slot = GetSlot(_activeScope, category);
-        slot.PublishedVersion = slot.CurrentVersion;
-        slot.Complete = complete;
-        slot.Cleanable = complete && cleanable;
-    }
-
     public void ClearCurrent(CleanCategory category)
     {
         if (GetExistingSlot(_activeScope, category) is not { } slot) return;
@@ -108,11 +112,23 @@ public sealed class CleanStateLedger
 
     public CleanCategoryState Get(CleanCategory category)
     {
+        if (category == CleanCategory.DevTools) return GetDevToolsAggregate();
         var slot = GetExistingSlot(_activeScope, category);
         var availability = CleanAvailability.None;
         if (slot is not null && slot.PublishedVersion == slot.CurrentVersion && slot.Complete)
             availability = slot.Cleanable ? CleanAvailability.Cleanable : CleanAvailability.ViewOnly;
         return new CleanCategoryState(_activeScope, category, slot?.CurrentVersion ?? 0, availability);
+    }
+
+    private CleanCategoryState GetDevToolsAggregate()
+    {
+        var global = Get(CleanCategory.DevGlobalCaches);
+        var deep = Get(CleanCategory.DevDeep);
+        var availability = CleanAvailability.None;
+        if (global.CanView && deep.CanView)
+            availability = global.CanAutoClean && deep.CanAutoClean ? CleanAvailability.Cleanable : CleanAvailability.ViewOnly;
+        return new CleanCategoryState(_activeScope, CleanCategory.DevTools,
+            Math.Max(global.ScanVersion, deep.ScanVersion), availability);
     }
 
     public CleanHomeState BuildHomeState(long scopeRevision)

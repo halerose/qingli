@@ -340,6 +340,7 @@ LocalizationTests.Run(Check);
 OptimizationAndUninstallTests.Run(Check);
 DevLargeFilesTests.Run(Check);
 UpdateVersionTests.Run(Check);
+DuplicateCheckTests.Run(Check);
 ReleaseChannelTests.Run(Check);
 await BetaUpdateTests.RunAsync(Check);
 LiquidEasingTests.Run(Check);
