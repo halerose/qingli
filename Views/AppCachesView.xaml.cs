@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using PurgeWin.Controls;
 using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.Theme;
@@ -35,6 +36,9 @@ public sealed partial class AppCachesView : UserControl
 
     private bool _isUpdatingSelectAll;
     private bool _confirmingClean;
+    private bool _syncingSort;
+    private bool _sortQueued;
+    private SortOrder? _pendingSort;
 
     public AppCachesView()
     {
@@ -155,10 +159,22 @@ public sealed partial class AppCachesView : UserControl
         ChkSelectAll.Content = Loc.T("Tout sélectionner", "Select All");
         TxtSelectionSummary.Text = store.SelectedSummaryText;
         TxtSelectionSummary.Visibility = isManual ? Visibility.Collapsed : Visibility.Visible;
-        SortLargestItem.Content = Loc.T("Plus volumineux", "Largest");
-        SortNameItem.Content = Loc.T("Nom", "Name");
-        SortDateItem.Content = Loc.T("Date de modification", "Date Modified");
-        AutomationProperties.SetName(CmbSort, Loc.T("Trier par :", "Sort by:"));
+        ComboBoxText.Set(SortLargestItem, Loc.T("Plus volumineux", "Largest"));
+        ComboBoxText.Set(SortNameItem, Loc.T("Nom", "Name"));
+        ComboBoxText.Set(SortDateItem, Loc.T("Date de modification", "Date Modified"));
+        ComboBoxText.SetAutomationName(CmbSort, Loc.T("Trier par :", "Sort by:"));
+        int sortIndex = store.CurrentSort switch
+        {
+            SortOrder.Name => 1,
+            SortOrder.DateModified => 2,
+            _ => 0
+        };
+        if (!_sortQueued && CmbSort.SelectedIndex != sortIndex)
+        {
+            _syncingSort = true;
+            try { CmbSort.SelectedIndex = sortIndex; }
+            finally { _syncingSort = false; }
+        }
 
         _isUpdatingSelectAll = true;
         ChkSelectAll.IsChecked = store.IsAllSelected;
@@ -245,13 +261,29 @@ public sealed partial class AppCachesView : UserControl
 
     private void CmbSort_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (CmbSort is null) return;
+        if (CmbSort is null || _syncingSort) return;
         var sort = CmbSort.SelectedIndex switch
         {
             1 => SortOrder.Name,
             2 => SortOrder.DateModified,
             _ => SortOrder.Largest
         };
+        if (PurgeStore.Shared.CurrentSort == sort) return;
+        _pendingSort = sort;
+        if (_sortQueued) return;
+        _sortQueued = true;
+        if (DispatcherQueue is not { } queue || !queue.TryEnqueue(ApplyPendingSort))
+        {
+            _sortQueued = false;
+            ApplyPendingSort();
+        }
+    }
+
+    private void ApplyPendingSort()
+    {
+        _sortQueued = false;
+        if (_pendingSort is not { } sort) return;
+        _pendingSort = null;
         PurgeStore.Shared.SetSort(sort);
     }
 

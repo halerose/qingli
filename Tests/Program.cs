@@ -166,7 +166,8 @@ try
     var corrupt = fixture.Create();
     await corrupt.CheckAsync();
     await corrupt.DownloadAsync();
-    Check("Corrupt download never becomes ready", corrupt.State.Error == UpdateError.Integrity);
+    Check("Corrupt download never becomes ready", corrupt.State.Stage == UpdateStage.Error
+        && corrupt.State.Error == UpdateError.Integrity && corrupt.State.HasUpdate);
     Check("Failed partial files are removed", !Directory.GetFiles(fixture.Folder, "*.partial-*").Any());
     fixture.Corrupt = false;
     await corrupt.DownloadAsync();
@@ -180,12 +181,14 @@ try
     var updater = publicFixture.Create();
     publicFixture.LatestStatus = HttpStatusCode.TooManyRequests;
     await updater.CheckAsync();
-    Check("Rate limiting reports a check failure", updater.State.Error == UpdateError.Network && publicFixture.LatestRequestVerified);
+    Check("Rate limiting reports a check failure", updater.State.Stage == UpdateStage.CheckFailed
+        && updater.State.Error == UpdateError.Network && !updater.State.HasUpdate && publicFixture.LatestRequestVerified);
     publicFixture.LatestStatus = HttpStatusCode.NotFound;
     publicFixture.ReleaseListStatus = HttpStatusCode.NotFound;
     await updater.CheckAsync();
     Check("An inaccessible repository is distinguished from an empty release list",
-        updater.State.Error == UpdateError.Network && publicFixture.ReleaseListRequestVerified);
+        updater.State.Stage == UpdateStage.CheckFailed
+        && updater.State.Error == UpdateError.Network && publicFixture.ReleaseListRequestVerified);
     publicFixture.ReleaseListStatus = HttpStatusCode.OK;
     await updater.CheckAsync();
     Check("An accessible repository can have no official release", updater.State.Stage == UpdateStage.NoRelease);
@@ -194,14 +197,16 @@ try
     publicFixture.AssetRedirect = new Uri("https://untrusted.example/download");
     await updater.DownloadAsync();
     Check("Untrusted asset redirect is rejected before following it",
-        updater.State.Error == UpdateError.Integrity && publicFixture.Downloads == 0);
+        updater.State.Stage == UpdateStage.Error && updater.State.Error == UpdateError.Integrity
+        && publicFixture.Downloads == 0);
     publicFixture.AssetRedirect = new Uri("https://release-assets.githubusercontent.com/download");
     foreach (var status in new[] { HttpStatusCode.Forbidden, HttpStatusCode.NotFound })
     {
         publicFixture.CdnStatus = status;
         await updater.DownloadAsync();
         Check($"CDN response {status} leaves the update available to retry",
-            updater.State.Error == UpdateError.Download && updater.State.HasUpdate && updater.State.InstallerPath == null);
+            updater.State.Stage == UpdateStage.Error && updater.State.Error == UpdateError.Download
+            && updater.State.HasUpdate && updater.State.InstallerPath == null);
     }
     publicFixture.CdnStatus = HttpStatusCode.OK;
     await updater.DownloadAsync();
@@ -220,7 +225,8 @@ try
     await cancelFixture.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
     updater.CancelDownload();
     await downloading;
-    Check("Cancellation returns to available", updater.State.Stage == UpdateStage.Available);
+    Check("Cancellation returns to available", updater.State.Stage == UpdateStage.Available
+        && updater.State.Error == null && updater.State.HasUpdate);
     Check("Cancelled partial file is removed", !Directory.GetFiles(cancelFixture.Folder, "*.partial-*").Any());
     cancelFixture.Slow = false;
     await updater.DownloadAsync();
@@ -231,16 +237,71 @@ finally { cancelFixture.Cleanup(); }
 var offlineFixture = new UpdateScenarios { Offline = true };
 var offline = offlineFixture.Create();
 await offline.CheckAsync();
-Check("Offline check is recoverable", offline.State.Error == UpdateError.Network);
+Check("Offline check is recoverable", offline.State.Stage == UpdateStage.CheckFailed
+    && offline.State.Error == UpdateError.Network && offline.State.Info == null && !offline.State.HasUpdate);
+await offline.DownloadAsync();
+Check("A failed check cannot start a download", offline.State.Stage == UpdateStage.CheckFailed
+    && offlineFixture.Downloads == 0);
 offlineFixture.Offline = false;
 await offline.CheckAsync();
 Check("Network recovery allows checking again", offline.State.Stage == UpdateStage.Available);
 offlineFixture.MissingAsset = true;
 await offline.CheckAsync();
-Check("Missing installer is explicit", offline.State.Error == UpdateError.NoInstaller);
+Check("Missing installer is explicit", offline.State.Stage == UpdateStage.CheckFailed
+    && offline.State.Error == UpdateError.NoInstaller && offline.State.Info == null && !offline.State.HasUpdate);
 offlineFixture.Version = "1.0.3";
 await offline.CheckAsync();
 Check("A subsequent current version clears stale badge", offline.State.Stage == UpdateStage.UpToDate && offline.State.Info == null);
+
+var staleCheckFixture = new UpdateScenarios();
+try
+{
+    var staleCheck = staleCheckFixture.Create();
+    await staleCheck.CheckAsync();
+    Check("A newer release is offered before a failed re-check",
+        staleCheck.State.Stage == UpdateStage.Available && staleCheck.State.HasUpdate);
+    staleCheckFixture.Offline = true;
+    await staleCheck.CheckAsync();
+    Check("A failed re-check clears the stale update and reports a check failure",
+        staleCheck.State.Stage == UpdateStage.CheckFailed && staleCheck.State.Error == UpdateError.Network
+        && staleCheck.State.Info == null && !staleCheck.State.HasUpdate);
+    staleCheckFixture.Offline = false;
+    await staleCheck.CheckAsync();
+    Check("A failed check recovers cleanly on the next check",
+        staleCheck.State.Stage == UpdateStage.Available && staleCheck.State.HasUpdate);
+
+    staleCheckFixture.DigestOverride = "invalid";
+    await staleCheck.CheckAsync();
+    Check("Malformed release metadata reports a check failure instead of an interrupted update",
+        staleCheck.State.Stage == UpdateStage.CheckFailed && staleCheck.State.Error == UpdateError.Integrity
+        && staleCheck.State.Info == null && !staleCheck.State.HasUpdate);
+    staleCheckFixture.DigestOverride = null;
+
+    staleCheckFixture.Version = "2.1.2";
+    var sameVersion = staleCheckFixture.Create(current: "2.1.2");
+    await sameVersion.CheckAsync();
+    Check("A 2.1.2 build checking the latest 2.1.2 release reports up to date",
+        sameVersion.State.Stage == UpdateStage.UpToDate && sameVersion.State.Error == null
+        && sameVersion.State.Info == null && !sameVersion.State.HasUpdate);
+
+    Directory.CreateDirectory(staleCheckFixture.Folder);
+    string stalePartial = Path.Combine(staleCheckFixture.Folder, "Purge-1.0.4-win-x64-Setup.exe.partial-crash");
+    string corruptInstaller = Path.Combine(staleCheckFixture.Folder, "Purge-1.0.4-win-x64-Setup.exe");
+    File.WriteAllBytes(stalePartial, new byte[32]);
+    File.WriteAllBytes(corruptInstaller, new byte[64]);
+    staleCheckFixture.Version = "1.0.4";
+    var cleanup = staleCheckFixture.Create();
+    await cleanup.CheckAsync();
+    Check("A check clears orphaned partial fragments and ignores a corrupt installer",
+        cleanup.State.Stage == UpdateStage.Available && cleanup.State.Info is not null
+        && cleanup.State.InstallerPath == null && !File.Exists(stalePartial));
+    await cleanup.DownloadAsync();
+    Check("Retrying after orphaned fragments downloads and verifies a fresh installer",
+        cleanup.State.Stage == UpdateStage.Ready && File.Exists(corruptInstaller)
+        && File.ReadAllBytes(corruptInstaller).SequenceEqual(staleCheckFixture.Payload)
+        && !Directory.GetFiles(staleCheckFixture.Folder, "*.partial-*").Any());
+}
+finally { staleCheckFixture.Cleanup(); }
 
 var plan = UpdateInstaller.BuildStartInfo(@"C:\Downloads\Purge Setup.exe", @"C:\Program Files\Purge", 123, true);
 Check("Installer targets existing folder with correct scope", plan.ArgumentList.Contains(@"/DIR=C:\Program Files\Purge") && plan.ArgumentList.Contains("/ALLUSERS"));

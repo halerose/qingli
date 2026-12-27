@@ -17,6 +17,9 @@ public sealed partial class UninstallerView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
     private bool _subscribed;
+    private bool _syncingSort;
+    private bool _sortQueued;
+    private AppSortOption? _pendingSort;
     private readonly HashSet<Border> _hoveredCardBorders = [];
 
     public UninstallerView()
@@ -158,7 +161,7 @@ public sealed partial class UninstallerView : UserControl
         SearchBox.PlaceholderText = searchLabel;
         AutomationProperties.SetName(SearchBox, searchLabel);
         AutomationProperties.SetName(SelectAllCheck, SelectAllCheck.Content?.ToString() ?? "");
-        AutomationProperties.SetName(SortCombo, Loc.T("Trier par :", "Sort by:"));
+        ComboBoxText.SetAutomationName(SortCombo, Loc.T("Trier par :", "Sort by:"));
         AutomationProperties.SetName(ScanBtn, ScanBtn.Content?.ToString() ?? "");
         AutomationProperties.SetName(CleanSelectedBtn, CleanSelectedBtn.Content?.ToString() ?? "");
         AutomationProperties.SetName(TabAppsBtn, TabAppsBtn.Content?.ToString() ?? "");
@@ -166,9 +169,21 @@ public sealed partial class UninstallerView : UserControl
         AutomationProperties.SetName(TabCliBtn, TabCliBtn.Content?.ToString() ?? "");
 
         SelectionSummary.Text = Store.SelectedUninstallSummaryText;
-        SortLargestItem.Content = Loc.T("Taille (décroissante)", "Size (largest first)");
-        SortSmallestItem.Content = Loc.T("Taille (croissante)", "Size (smallest first)");
-        SortNameAZItem.Content = Loc.T("Nom (A à Z)", "Name (A to Z)");
+        ComboBoxText.Set(SortLargestItem, Loc.T("Taille (décroissante)", "Size (largest first)"));
+        ComboBoxText.Set(SortSmallestItem, Loc.T("Taille (croissante)", "Size (smallest first)"));
+        ComboBoxText.Set(SortNameAZItem, Loc.T("Nom (A à Z)", "Name (A to Z)"));
+        int sortIndex = Store.UninstallSortOption switch
+        {
+            AppSortOption.Smallest => 1,
+            AppSortOption.NameAZ => 2,
+            _ => 0
+        };
+        if (!_sortQueued && SortCombo.SelectedIndex != sortIndex)
+        {
+            _syncingSort = true;
+            try { SortCombo.SelectedIndex = sortIndex; }
+            finally { _syncingSort = false; }
+        }
         string gridViewLabel = Loc.T("Affichage en grille", "Grid view");
         string listViewLabel = Loc.T("Affichage en liste", "List view");
         ToolTipService.SetToolTip(ViewGridBtn, gridViewLabel);
@@ -260,11 +275,26 @@ public sealed partial class UninstallerView : UserControl
 
     private void OnSortChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (SortCombo?.SelectedItem is ComboBoxItem item && Enum.TryParse<AppSortOption>(item.Tag?.ToString(), out var sort))
+        if (_syncingSort || SortCombo?.SelectedItem is not ComboBoxItem item
+            || !Enum.TryParse<AppSortOption>(item.Tag?.ToString(), out var sort)) return;
+        if (Store.UninstallSortOption == sort) return;
+        _pendingSort = sort;
+        if (_sortQueued) return;
+        _sortQueued = true;
+        if (DispatcherQueue is not { } queue || !queue.TryEnqueue(ApplyPendingSort))
         {
-            Store.UninstallSortOption = sort;
-            Store.ApplyUninstallFilter();
+            _sortQueued = false;
+            ApplyPendingSort();
         }
+    }
+
+    private void ApplyPendingSort()
+    {
+        _sortQueued = false;
+        if (_pendingSort is not { } sort) return;
+        _pendingSort = null;
+        Store.UninstallSortOption = sort;
+        Store.ApplyUninstallFilter();
     }
 
     private void OnAppGridItemClick(object sender, ItemClickEventArgs e)

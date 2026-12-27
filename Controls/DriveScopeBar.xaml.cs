@@ -14,6 +14,7 @@ public sealed partial class DriveScopeBar : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
     private bool _syncing;
+    private bool _selectionInProgress;
     private int _catalog = -1;
 
     public DriveScopeBar()
@@ -68,16 +69,20 @@ public sealed partial class DriveScopeBar : UserControl
 
     private void Sync()
     {
+        if (_selectionInProgress) return;
         _syncing = true;
         try
         {
             Visibility = Store.SelectedTab is AppTab.Overview or AppTab.About or AppTab.Settings ? Visibility.Collapsed : Visibility.Visible;
             if (_catalog != Store.DriveCatalogVersion)
             {
-                DrivePicker.ItemsSource = Store.Drives.ToArray();
+                var drives = Store.Drives.ToArray();
+                if (PickerSourceChanged(drives)) DrivePicker.ItemsSource = drives;
                 _catalog = Store.DriveCatalogVersion;
             }
-            DrivePicker.SelectedItem = Store.Drives.FirstOrDefault(d => d.Key == Store.Settings.SelectedDrive);
+            var source = DrivePicker.ItemsSource as IEnumerable<DriveVolumeItem> ?? Store.Drives;
+            var selected = source.FirstOrDefault(d => string.Equals(d.Key, Store.Settings.SelectedDrive, StringComparison.OrdinalIgnoreCase));
+            if (!ReferenceEquals(DrivePicker.SelectedItem, selected)) DrivePicker.SelectedItem = selected;
             DrivePicker.IsEnabled = !Store.IsCleaning;
             RefreshButton.IsEnabled = !Store.IsCleaning && !Store.IsScanning;
             ScopeLabel.Text = Loc.T("Afficher", "Show");
@@ -94,9 +99,24 @@ public sealed partial class DriveScopeBar : UserControl
         finally { _syncing = false; }
     }
 
+    private bool PickerSourceChanged(DriveVolumeItem[] drives)
+    {
+        if (DrivePicker.ItemsSource is not DriveVolumeItem[] current || current.Length != drives.Length) return true;
+        for (int i = 0; i < current.Length; i++)
+            if (!string.Equals(current[i].Key, drives[i].Key, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(current[i].PickerTitle, drives[i].PickerTitle, StringComparison.Ordinal))
+                return true;
+        return false;
+    }
+
     private void OnDriveChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_syncing && DrivePicker.SelectedItem is DriveVolumeItem drive) Store.SetDrive(drive.Key);
+        if (_syncing || DrivePicker.SelectedItem is not DriveVolumeItem drive) return;
+        if (string.Equals(drive.Key, Store.Settings.SelectedDrive, StringComparison.OrdinalIgnoreCase)) return;
+        _selectionInProgress = true;
+        try { Store.SetDrive(drive.Key); }
+        finally { _selectionInProgress = false; }
+        DispatcherQueue.TryEnqueue(Sync);
     }
     private async void OnRefresh(object sender, RoutedEventArgs e) => await Store.RefreshCurrentScopeAsync();
     private void OnStop(object sender, RoutedEventArgs e) => Store.CancelScan();

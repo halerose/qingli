@@ -85,6 +85,11 @@ public sealed partial class MainWindow : Window
             _ = RunDiskMapProbeAsync();
             return;
         }
+        if (Environment.GetCommandLineArgs().Contains("--combobox-probe"))
+        {
+            _ = RunComboBoxProbeAsync();
+            return;
+        }
         if (Environment.GetCommandLineArgs().Contains("--clean-progress-probe"))
         {
             _ = RunCleanProgressProbeAsync();

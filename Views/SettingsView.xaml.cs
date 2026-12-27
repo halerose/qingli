@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using PurgeWin.Controls;
 using PurgeWin.Services;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
@@ -122,29 +123,32 @@ public sealed partial class SettingsView : UserControl
         TxtThemeDark.Text = Loc.T("Sombre", "Dark");
         TxtLangTitle.Text = Loc.T("Langue de l'interface", "Interface Language");
         TxtLangSub.Text = Loc.T("Choisissez la langue de l'interface.", "Choose the interface language.", "选择界面语言。");
-        bool wasLoading = _loading;
-        _loading = true;
-        CmbLang.SelectedValue = Loc.CurrentLanguage;
-        _loading = wasLoading;
+        if (!Equals(CmbLang.SelectedValue, Loc.CurrentLanguage))
+        {
+            bool wasLoading = _loading;
+            _loading = true;
+            CmbLang.SelectedValue = Loc.CurrentLanguage;
+            _loading = wasLoading;
+        }
 
         TxtSecAutomation.Text = Loc.T("Automatisation & Projets", "Automation & Projects");
         TxtStartupTitle.Text = Loc.T("Lancer au démarrage de Windows", "Launch at Windows Startup");
         TxtStartupSub.Text = Loc.T("Démarre Purge automatiquement à l'ouverture de session", "Starts Purge automatically when you sign in");
         TxtScheduleTitle.Text = Loc.T("Nettoyage automatique sécurisé", "Scheduled Safe Cleaning");
         TxtScheduleSub.Text = Loc.T("Nettoie uniquement les caches marqués « Sûr » vers la Corbeille", "Cleans only items marked 'Safe' into the Recycle Bin");
-        SchedOffItem.Content = Loc.T("Désactivé", "Off");
-        SchedWeeklyItem.Content = Loc.T("Chaque semaine", "Weekly");
-        SchedMonthlyItem.Content = Loc.T("Chaque mois", "Monthly");
-        SchedQuarterlyItem.Content = Loc.T("Chaque trimestre", "Quarterly");
-        RefreshComboSelection(CmbSchedule);
+        bool scheduleLabelsChanged = ComboBoxText.Set(SchedOffItem, Loc.T("Désactivé", "Off"));
+        scheduleLabelsChanged |= ComboBoxText.Set(SchedWeeklyItem, Loc.T("Chaque semaine", "Weekly"));
+        scheduleLabelsChanged |= ComboBoxText.Set(SchedMonthlyItem, Loc.T("Chaque mois", "Monthly"));
+        scheduleLabelsChanged |= ComboBoxText.Set(SchedQuarterlyItem, Loc.T("Chaque trimestre", "Quarterly"));
+        if (scheduleLabelsChanged) RefreshComboSelectionDeferred(CmbSchedule);
 
         TxtStaleTitle.Text = Loc.T("Ancienneté des artefacts de projets", "Project Build Artifact Age");
         TxtStaleSub.Text = Loc.T("Filtrer node_modules, target et .next selon leur dernière modification", "Filter node_modules, target, and .next by last modified date");
-        StaleAllItem.Content = Loc.T("Tous les projets", "All projects");
-        Stale30Item.Content = Loc.T("> 30 jours", "> 30 days");
-        Stale90Item.Content = Loc.T("> 90 jours", "> 90 days");
-        Stale180Item.Content = Loc.T("> 180 jours", "> 180 days");
-        RefreshComboSelection(CmbStale);
+        bool staleLabelsChanged = ComboBoxText.Set(StaleAllItem, Loc.T("Tous les projets", "All projects"));
+        staleLabelsChanged |= ComboBoxText.Set(Stale30Item, Loc.T("> 30 jours", "> 30 days"));
+        staleLabelsChanged |= ComboBoxText.Set(Stale90Item, Loc.T("> 90 jours", "> 90 days"));
+        staleLabelsChanged |= ComboBoxText.Set(Stale180Item, Loc.T("> 180 jours", "> 180 days"));
+        if (staleLabelsChanged) RefreshComboSelectionDeferred(CmbStale);
         TxtAutoUpdateTitle.Text = Loc.T("Vérifier les mises à jour au démarrage", "Check for updates on startup");
         TxtAutoUpdateSub.Text = Loc.T("Recherche discrètement si une nouvelle version est disponible sur GitHub", "Silently checks if a newer version is available on GitHub");
         TxtCustomRootsTitle.Text = Loc.T("Dossiers de projets personnalisés", "Custom Project Folders");
@@ -166,9 +170,15 @@ public sealed partial class SettingsView : UserControl
         BtnSelfUninstall.Content = Loc.T("Désinstaller Purge...", "Uninstall Purge...");
     }
 
+    private void RefreshComboSelectionDeferred(ComboBox cmb)
+    {
+        if (!IsLoaded || DispatcherQueue is not { } queue || !queue.TryEnqueue(() => RefreshComboSelection(cmb)))
+            RefreshComboSelection(cmb);
+    }
+
     private void RefreshComboSelection(ComboBox cmb)
     {
-        if (cmb is null) return;
+        if (cmb is null || cmb.SelectedIndex < 0) return;
         bool prev = _loading;
         _loading = true;
         int idx = cmb.SelectedIndex;
@@ -189,7 +199,12 @@ public sealed partial class SettingsView : UserControl
     private void CmbLang_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || CmbLang?.SelectedItem is not ComboBoxItem { Tag: string language }) return;
-        PurgeStore.Shared.SetLanguage(language);
+        if (language == Loc.CurrentLanguage) return;
+        if (DispatcherQueue is not { } queue || !queue.TryEnqueue(() =>
+            {
+                if (Loc.CurrentLanguage != language) PurgeStore.Shared.SetLanguage(language);
+            }))
+            PurgeStore.Shared.SetLanguage(language);
     }
 
     private async void OnStartupToggled(object sender, RoutedEventArgs e)

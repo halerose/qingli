@@ -39,6 +39,8 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
             UpdateStage.Installing => new(Loc.T("Redémarrage pour la mise à jour", "Restarting to update"),
                 Loc.T("Purge va se fermer puis se rouvrir après l'installation.", "Purge will close and reopen after installation."),
                 Loc.T("Redémarrage…", "Restarting…")),
+            UpdateStage.CheckFailed => new(Loc.T("Impossible de vérifier les mises à jour", "Could not check for updates", "无法检查更新"),
+                CheckErrorText(state.Error), Loc.T("Vérifier les mises à jour", "Check for updates", "检查更新")),
             UpdateStage.Error => new(Loc.T("Mise à jour interrompue", "Update interrupted"),
                 ErrorText(state.Error), Loc.T("Réessayer", "Retry")),
             _ => new(Loc.T("Mises à jour du logiciel", "Software updates"),
@@ -59,6 +61,7 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
             if (await updater.RestartToInstallAsync(AppContext.BaseDirectory, Environment.ProcessId,
                 () => !PurgeStore.Shared.IsCleaning)) Microsoft.UI.Xaml.Application.Current.Exit();
         }
+        else if (state.Stage == UpdateStage.CheckFailed) await updater.CheckAsync();
         else if (state.Info?.Asset != null) await updater.DownloadAsync();
         else await updater.CheckAsync();
     }
@@ -69,5 +72,18 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
         UpdateError.NoInstaller => Loc.T("Cette version n'a pas encore d'installateur compatible. Réessayez plus tard.", "This version has no compatible installer yet. Try again later."),
         UpdateError.Download => Loc.T("Téléchargement impossible. Vérifiez la connexion et l'espace disque, puis réessayez.", "Download failed. Check your connection and free disk space, then retry."),
         _ => Loc.T("Vérification impossible. Vérifiez votre connexion puis réessayez.", "Could not check for updates. Check your connection and try again.")
+    };
+
+    internal static string CheckErrorText(UpdateError? error) => error switch
+    {
+        UpdateError.NoInstaller => Loc.T("Cette version n'a pas encore d'installateur compatible. Réessayez plus tard.",
+            "This version has no compatible installer yet. Try again later.",
+            "此版本还没有兼容的安装程序，请稍后再试。"),
+        UpdateError.Release or UpdateError.Integrity => Loc.T("Les informations de la dernière version sont inutilisables. Réessayez plus tard.",
+            "The latest release information could not be read. Try again later.",
+            "无法读取最新版本信息，请稍后重试。"),
+        _ => Loc.T("Impossible de joindre GitHub pour le moment. Vérifiez votre connexion puis réessayez.",
+            "GitHub could not be reached right now. Check your connection and try again.",
+            "暂时无法连接 GitHub，请检查网络连接后重试。")
     };
 }

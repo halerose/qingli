@@ -1,6 +1,9 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using PurgeWin.Controls;
 using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.Theme;
@@ -12,21 +15,48 @@ namespace PurgeWin.Views;
 public sealed partial class OneDriveView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
+    private bool _syncingSort;
+    private bool _sortQueued;
+    private SortOrder? _pendingSort;
 
     public OneDriveView()
     {
         InitializeComponent();
         FilesListView.ItemsSource = Store.FilteredOneDriveItems;
-        Store.PropertyChanged += (_, _) => SyncUi();
-        Store.FilteredOneDriveItems.CollectionChanged += (_, _) => SyncUi();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        var store = Store;
+        store.PropertyChanged -= OnStorePropertyChanged;
+        store.PropertyChanged += OnStorePropertyChanged;
+        store.FilteredOneDriveItems.CollectionChanged -= OnFilteredItemsChanged;
+        store.FilteredOneDriveItems.CollectionChanged += OnFilteredItemsChanged;
+        Loc.LanguageChanged -= SyncUi;
         Loc.LanguageChanged += SyncUi;
+        ThemeBrushes.ThemeChanged -= SyncUi;
         ThemeBrushes.ThemeChanged += SyncUi;
         SyncUi();
     }
 
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        var store = Store;
+        store.PropertyChanged -= OnStorePropertyChanged;
+        store.FilteredOneDriveItems.CollectionChanged -= OnFilteredItemsChanged;
+        Loc.LanguageChanged -= SyncUi;
+        ThemeBrushes.ThemeChanged -= SyncUi;
+    }
+
+    private void OnStorePropertyChanged(object? sender, PropertyChangedEventArgs e) => SyncUi();
+    private void OnFilteredItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncUi();
+
     private void SyncUi()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(SyncUi); return; }
+        if (!IsLoaded) return;
         PageTitle.Text = "OneDrive";
         SubtitleText.Text = Store.OneDriveSubtitle;
         TxtSafeModeNotice.Text = Store.Mode == CleanupMode.Safe ? CleanupModeText.RecycleOnlyPageNotice() : "";
@@ -91,9 +121,21 @@ public sealed partial class OneDriveView : UserControl
         SearchBox.PlaceholderText = Loc.T("Rechercher un fichier...", "Search files...");
         SelectionSummary.Text = Store.SelectedOneDriveSummaryText;
 
-        SortSizeItem.Content = Loc.T("Taille (décroissante)", "Size (largest)");
-        SortDateItem.Content = Loc.T("Date de modification", "Date Modified");
-        SortNameItem.Content = Loc.T("Nom (A–Z)", "Name (A–Z)");
+        ComboBoxText.Set(SortSizeItem, Loc.T("Taille (décroissante)", "Size (largest)"));
+        ComboBoxText.Set(SortDateItem, Loc.T("Date de modification", "Date Modified"));
+        ComboBoxText.Set(SortNameItem, Loc.T("Nom (A–Z)", "Name (A–Z)"));
+        int sortIndex = Store.OneDriveSort switch
+        {
+            SortOrder.DateModified => 1,
+            SortOrder.Name => 2,
+            _ => 0
+        };
+        if (!_sortQueued && SortCombo.SelectedIndex != sortIndex)
+        {
+            _syncingSort = true;
+            try { SortCombo.SelectedIndex = sortIndex; }
+            finally { _syncingSort = false; }
+        }
 
         EmptyTitle.Text = Loc.T("Aucun fichier OneDrive dans cette vue", "No OneDrive files in this view");
         EmptySubtitle.Text = Loc.T(
@@ -185,13 +227,30 @@ public sealed partial class OneDriveView : UserControl
 
     private void OnSortChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (SortCombo is null) return;
-        Store.OneDriveSort = SortCombo.SelectedIndex switch
+        if (SortCombo is null || _syncingSort) return;
+        var sort = SortCombo.SelectedIndex switch
         {
             1 => SortOrder.DateModified,
             2 => SortOrder.Name,
             _ => SortOrder.Largest,
         };
+        if (Store.OneDriveSort == sort) return;
+        _pendingSort = sort;
+        if (_sortQueued) return;
+        _sortQueued = true;
+        if (DispatcherQueue is not { } queue || !queue.TryEnqueue(ApplyPendingSort))
+        {
+            _sortQueued = false;
+            ApplyPendingSort();
+        }
+    }
+
+    private void ApplyPendingSort()
+    {
+        _sortQueued = false;
+        if (_pendingSort is not { } sort) return;
+        _pendingSort = null;
+        Store.OneDriveSort = sort;
         Store.ApplyOneDriveFilter();
     }
 

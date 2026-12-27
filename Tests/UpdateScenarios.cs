@@ -33,6 +33,7 @@ internal sealed class UpdateScenarios
     public Uri? AssetRedirect;
     public HttpStatusCode CdnStatus = HttpStatusCode.OK;
     public string? LastDirectory;
+    public string? DigestOverride;
     public TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public string Release(string architecture = "x64", string? digest = null, long id = 123) => JsonSerializer.Serialize(new
@@ -60,7 +61,7 @@ internal sealed class UpdateScenarios
                 LatestRequestVerified = request.RequestUri.AbsoluteUri == "https://api.github.com/repos/halerose/qingli/releases/latest"
                     && request.Headers.Authorization == null
                     && request.Headers.Accept.SingleOrDefault()?.MediaType == "application/vnd.github+json";
-                return new(LatestStatus) { Content = new StringContent(Release(), Encoding.UTF8, "application/json") };
+                return new(LatestStatus) { Content = new StringContent(Release(digest: DigestOverride), Encoding.UTF8, "application/json") };
             }
             if (request.RequestUri.AbsolutePath.EndsWith("/releases/tags/v1.0.3", StringComparison.Ordinal))
             {

@@ -15,12 +15,28 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
 
     public string GetPath(UpdateAsset asset) => Path.Combine(folder, Path.GetFileName(asset.Name));
 
+    public void CleanupOrphanPartials()
+    {
+        try
+        {
+            if (!Directory.Exists(folder)) return;
+            foreach (var file in Directory.EnumerateFiles(folder))
+            {
+                if (!Path.GetFileName(file).Contains(".partial-", StringComparison.OrdinalIgnoreCase)) continue;
+                if (ActiveUpdateDownload.IsActive(file)) continue;
+                try { File.Delete(file); } catch { }
+            }
+        }
+        catch { }
+    }
+
     public async Task<string> DownloadAsync(UpdateAsset asset, Action<long> progress,
         Action verifying, CancellationToken token)
     {
         if (asset.Id <= 0 || Path.GetFileName(asset.Name) != asset.Name)
             throw new UpdateException(UpdateError.Integrity);
         Directory.CreateDirectory(folder);
+        CleanupOrphanPartials();
         var path = GetPath(asset);
         if (await IsVerifiedAsync(path, asset, token)) return path;
         var partial = path + ".partial-" + Guid.NewGuid().ToString("N");

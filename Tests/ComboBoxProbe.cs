@@ -1,0 +1,393 @@
+#if PURGE_UX_TEST
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using PurgeWin.Controls;
+using PurgeWin.Models;
+using PurgeWin.Services;
+using PurgeWin.Theme;
+using PurgeWin.Utilities;
+using PurgeWin.ViewModels;
+
+namespace PurgeWin.Views;
+
+public sealed partial class MainWindow
+{
+    private async Task RunComboBoxProbeAsync()
+    {
+        var store = PurgeStore.Shared;
+        var results = new List<string>();
+        void Check(bool passed, string label) => results.Add((passed ? "PASS " : "FAIL ") + label);
+        var originalItems = store.CacheItems.ToArray();
+        var originalFilter = store.CurrentFilter;
+        var originalSort = store.CurrentSort;
+        var originalLanguage = Loc.CurrentLanguage;
+        var originalAppearance = store.Settings.Appearance;
+        var originalSize = AppWindow.Size;
+        var originalTab = store.SelectedTab;
+        var originalMode = store.Mode;
+        var originalDevSort = store.DevSort;
+        var originalLargeBytes = store.LargeMinBytes;
+        var originalLargeAge = store.LargeMinAgeDays;
+        var originalOneDriveSort = store.OneDriveSort;
+        var originalUninstallSort = store.UninstallSortOption;
+        var originalStaleDays = store.Settings.StaleProjectDays;
+        try
+        {
+            await Task.Delay(300);
+            if (store.Mode != CleanupMode.Careful && !store.TrySwitchMode(CleanupMode.Careful))
+                throw new InvalidOperationException("Careful mode is required for the ComboBox probe.");
+            store.SetLanguage("zh");
+            ThemeBrushes.ApplyAppearance("light", this);
+            AppWindow.Resize(new(1040, 800));
+            await Task.Delay(240);
+
+            var stamp = new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Local);
+            CacheItem Make(string key, string title, string tag, long bytes, DateTime modified) => new()
+            {
+                Entry = new CatalogEntry
+                {
+                    Key = key, Tag = tag, Mode = "folder",
+                    DisplayNameFr = title, DisplayNameEn = title,
+                    ExplanationFr = "Fixture explanation", ExplanationEn = "Fixture explanation",
+                },
+                Paths = [Path.Combine(Path.GetTempPath(), "purge-sort-combobox-fixture", key)],
+                Bytes = bytes, LastModified = modified
+            };
+            CacheItem[] fixtures =
+            [
+                Make("fixture-sort-safe-alpha", "Alpha Cache", "safe", 300_000_000, stamp.AddDays(-2)),
+                Make("fixture-sort-safe-bravo", "Bravo Cache", "safe", 100_000_000, stamp),
+                Make("fixture-sort-safe-charlie", "Charlie Cache", "safe", 200_000_000, stamp.AddDays(-5)),
+                Make("fixture-sort-check-delta", "Delta Update", "medium", 50_000_000, stamp.AddDays(-3)),
+                Make("fixture-sort-check-echo", "Echo Update", "medium", 90_000_000, stamp.AddDays(-1)),
+                Make("fixture-sort-check-foxtrot", "Foxtrot Update", "medium", 70_000_000, stamp.AddDays(-7)),
+            ];
+            store.CacheItems.Clear();
+            foreach (var fixture in fixtures) store.CacheItems.Add(fixture);
+            store.SetFilter(SafetyFilter.Safe);
+            store.SetSort(SortOrder.Largest);
+
+            async Task<bool> WaitForAsync(Func<bool> condition, int attempts = 120)
+            {
+                for (int i = 0; i < attempts; i++)
+                {
+                    if (condition()) return true;
+                    await Task.Delay(25);
+                }
+                return condition();
+            }
+            async Task<bool> RespondsAsync()
+            {
+                var signal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (!DispatcherQueue.TryEnqueue(() => signal.TrySetResult(true))) return false;
+                var completed = await Task.WhenAny(signal.Task, Task.Delay(2000));
+                return completed == signal.Task && signal.Task.Result;
+            }
+            async Task<bool> ChooseAsync(ComboBox combo, int index)
+            {
+                if (index < 0 || index >= combo.Items.Count || combo.Items[index] is not ComboBoxItem item) return false;
+                if (combo.IsDropDownOpen) combo.IsDropDownOpen = false;
+                combo.IsDropDownOpen = true;
+                bool opened = await WaitForAsync(() => combo.IsDropDownOpen && item.IsLoaded && item.ActualHeight > 0, 80);
+                if (!opened) return false;
+                var peer = FrameworkElementAutomationPeer.CreatePeerForElement(item);
+                if (peer?.GetPattern(PatternInterface.Invoke) is IInvokeProvider invoke)
+                {
+                    invoke.Invoke();
+                }
+                else if (peer?.GetPattern(PatternInterface.SelectionItem) is ISelectionItemProvider selection)
+                {
+                    selection.Select();
+                }
+                else
+                {
+                    combo.SelectedIndex = index;
+                    if (combo.IsDropDownOpen) combo.IsDropDownOpen = false;
+                }
+                await WaitForAsync(() => combo.SelectedIndex == index && !combo.IsDropDownOpen, 80);
+                return combo.SelectedIndex == index && !combo.IsDropDownOpen;
+            }
+            static T? FindDescendant<T>(DependencyObject? parent) where T : DependencyObject
+            {
+                if (parent is null) return null;
+                if (parent is T match) return match;
+                for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                    if (FindDescendant<T>(VisualTreeHelper.GetChild(parent, i)) is { } found) return found;
+                return null;
+            }
+            void Invoke(Button button)
+            {
+                var peer = FrameworkElementAutomationPeer.CreatePeerForElement(button);
+                ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
+            }
+            static double ContrastRatio(Windows.UI.Color first, Windows.UI.Color second)
+            {
+                static double Linear(byte component)
+                {
+                    double value = component / 255.0;
+                    return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+                }
+                static double Luminance(Windows.UI.Color color) =>
+                    0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+                double a = Luminance(first), b = Luminance(second);
+                return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+            }
+            static Windows.UI.Color Composite(Windows.UI.Color top, Windows.UI.Color bottom)
+            {
+                double alpha = top.A / 255.0;
+                byte Channel(byte upper, byte lower) => (byte)Math.Round(upper * alpha + lower * (1 - alpha));
+                return Windows.UI.Color.FromArgb(255, Channel(top.R, bottom.R), Channel(top.G, bottom.G), Channel(top.B, bottom.B));
+            }
+
+            store.SelectedTab = AppTab.AppCaches;
+            await Task.Delay(320);
+            var appCachesView = DetailHost.Children.OfType<AppCachesView>().SingleOrDefault();
+            Check(appCachesView is not null, "App Caches view is hosted for the sort ComboBox probe");
+            if (appCachesView is null) throw new InvalidOperationException("App Caches view was not created.");
+            var sortCombo = appCachesView.FindName("CmbSort") as ComboBox;
+            var tabSafe = appCachesView.FindName("TabSafeBtn") as Button;
+            var tabCheck = appCachesView.FindName("TabCheckBtn") as Button;
+            var tabManual = appCachesView.FindName("TabManualBtn") as Button;
+            Check(sortCombo is not null && sortCombo.Items.Count == 3 && sortCombo.SelectedIndex == 0
+                && tabSafe is not null && tabCheck is not null && tabManual is not null,
+                "Sort ComboBox exposes its three options before interaction");
+            if (sortCombo is null || tabSafe is null || tabCheck is null || tabManual is null)
+                throw new InvalidOperationException("Sort ComboBox controls were not found.");
+
+            var sortCases = new (int Index, string Label, SortOrder Sort, string[] SafeTitles, string[] CheckTitles)[]
+            {
+                (1, "Name", SortOrder.Name,
+                    ["Alpha Cache", "Bravo Cache", "Charlie Cache"],
+                    ["Delta Update", "Echo Update", "Foxtrot Update"]),
+                (2, "Date modified", SortOrder.DateModified,
+                    ["Bravo Cache", "Alpha Cache", "Charlie Cache"],
+                    ["Echo Update", "Delta Update", "Foxtrot Update"]),
+                (0, "Largest", SortOrder.Largest,
+                    ["Alpha Cache", "Charlie Cache", "Bravo Cache"],
+                    ["Echo Update", "Foxtrot Update", "Delta Update"]),
+            };
+            foreach (var (index, label, sort, safeOrder, checkOrder) in sortCases)
+            {
+                foreach (var (tabButton, tabFilter, expectedOrder, otherButton, otherFilter) in new[]
+                {
+                    (tabSafe, SafetyFilter.Safe, safeOrder, tabCheck, SafetyFilter.CheckFirst),
+                    (tabCheck, SafetyFilter.CheckFirst, checkOrder, tabSafe, SafetyFilter.Safe),
+                })
+                {
+                    if (store.CurrentFilter != tabFilter)
+                    {
+                        Invoke(tabButton);
+                        await WaitForAsync(() => store.CurrentFilter == tabFilter, 80);
+                        await Task.Delay(80);
+                    }
+                    bool chosen = await ChooseAsync(sortCombo, index);
+                    bool applied = await WaitForAsync(() => store.CurrentSort == sort
+                        && store.FilteredCacheItems.Select(item => item.Title).SequenceEqual(expectedOrder), 80);
+                    Check(chosen && applied && !sortCombo.IsDropDownOpen && sortCombo.SelectedIndex == index,
+                        $"Choosing {label} from the open {tabFilter} sort dropdown collapses it, applies the sort and leaves the UI thread responsive");
+                    Invoke(otherButton);
+                    bool switched = await WaitForAsync(() => store.CurrentFilter == otherFilter, 80);
+                    Invoke(tabButton);
+                    bool returned = await WaitForAsync(() => store.CurrentFilter == tabFilter, 80);
+                    Check(switched && returned && await RespondsAsync(),
+                        $"Other controls keep responding after choosing {label} on the {tabFilter} tab");
+                }
+            }
+
+            if (store.CurrentFilter != SafetyFilter.CheckFirst)
+            {
+                Invoke(tabCheck);
+                await WaitForAsync(() => store.CurrentFilter == SafetyFilter.CheckFirst, 80);
+                await Task.Delay(80);
+            }
+            for (int round = 0; round < 3; round++)
+            {
+                foreach (int index in new[] { 1, 2, 0 })
+                {
+                    var expectedSort = index switch { 1 => SortOrder.Name, 2 => SortOrder.DateModified, _ => SortOrder.Largest };
+                    bool chosen = await ChooseAsync(sortCombo, index);
+                    bool applied = await WaitForAsync(() => store.CurrentSort == expectedSort, 80);
+                    Check(chosen && applied && !sortCombo.IsDropDownOpen && await RespondsAsync(),
+                        $"Rapid repeated sort selection {round + 1}.{index} on the Check first tab never freezes the window");
+                }
+            }
+            Invoke(tabManual);
+            bool manualSwitched = await WaitForAsync(() => store.CurrentFilter == SafetyFilter.ManualOnly, 80);
+            await Task.Delay(60);
+            bool manualChosen = await ChooseAsync(sortCombo, 2);
+            bool manualApplied = await WaitForAsync(() => store.CurrentSort == SortOrder.DateModified, 80);
+            Check(manualSwitched && manualChosen && manualApplied && !sortCombo.IsDropDownOpen,
+                "Sort ComboBox also works on the Manual cleanup tab");
+            Invoke(tabSafe);
+            await WaitForAsync(() => store.CurrentFilter == SafetyFilter.Safe, 80);
+
+            foreach (var (theme, dark) in new[] { ("light", false), ("dark", true) })
+            {
+                ThemeBrushes.ApplyAppearance(theme, this);
+                await Task.Delay(220);
+                sortCombo.IsDropDownOpen = true;
+                var opened = await WaitForAsync(() =>
+                {
+                    var first = sortCombo.Items[0] as ComboBoxItem;
+                    return sortCombo.IsDropDownOpen && first is { IsLoaded: true, ActualHeight: > 0 };
+                }, 80);
+                var probeItem = (ComboBoxItem)sortCombo.Items[0];
+                var foreground = (probeItem.Foreground ?? FindDescendant<TextBlock>(probeItem)?.Foreground) as SolidColorBrush;
+                var backdrop = ThemeBrushes.Get("SurfaceCard", dark).Color;
+                var effectiveForeground = foreground is null ? backdrop : Composite(foreground.Color, backdrop);
+                Check(opened && foreground is not null
+                    && ContrastRatio(effectiveForeground, backdrop) >= 4.5,
+                    $"{theme} sort dropdown options keep readable contrast ({foreground?.Color} on {backdrop})");
+                sortCombo.IsDropDownOpen = false;
+                await WaitForAsync(() => !sortCombo.IsDropDownOpen, 80);
+                Check(!sortCombo.IsDropDownOpen && await RespondsAsync(),
+                    $"{theme} sort dropdown closes cleanly and the UI thread stays responsive");
+            }
+
+            ThemeBrushes.ApplyAppearance("dark", this);
+            ThemeBrushes.TestHighContrastOverride = true;
+            ThemeBrushes.TestHighContrastPaletteOverride = new ThemeBrushes.HighContrastPalette(
+                Window: Windows.UI.Color.FromArgb(255, 255, 255, 255),
+                WindowText: Windows.UI.Color.FromArgb(255, 0, 0, 0),
+                Highlight: Windows.UI.Color.FromArgb(255, 0, 0, 192),
+                HighlightText: Windows.UI.Color.FromArgb(255, 255, 255, 255),
+                GrayText: Windows.UI.Color.FromArgb(255, 96, 96, 96));
+            LiquidMotion.TestNotifySettingsChanged();
+            await Task.Delay(140);
+            bool highContrastChosen = await ChooseAsync(sortCombo, 1);
+            bool highContrastApplied = await WaitForAsync(() => store.CurrentSort == SortOrder.Name, 80);
+            Check(highContrastChosen && highContrastApplied && !sortCombo.IsDropDownOpen && await RespondsAsync()
+                && sortCombo.ReadLocalValue(Control.ForegroundProperty) == DependencyProperty.UnsetValue
+                && sortCombo.ReadLocalValue(Control.BackgroundProperty) == DependencyProperty.UnsetValue,
+                "High-contrast notification leaves the sort ComboBox usable with native system brushes");
+            ThemeBrushes.TestHighContrastOverride = null;
+            ThemeBrushes.TestHighContrastPaletteOverride = null;
+            LiquidMotion.TestNotifySettingsChanged();
+            await Task.Delay(100);
+            ThemeBrushes.ApplyAppearance("light", this);
+
+            store.SelectedTab = AppTab.DevTools;
+            await Task.Delay(280);
+            var devView = DetailHost.Children.OfType<DevToolsView>().Single();
+            var devSort = devView.FindName("SortCombo") as ComboBox
+                ?? throw new InvalidOperationException("Dev Tools sort ComboBox was not found.");
+            bool devOk = true;
+            foreach (var (index, sort) in new[] { (1, SortOrder.Name), (2, SortOrder.DateModified), (0, SortOrder.Largest) })
+            {
+                bool chosen = await ChooseAsync(devSort, index);
+                bool applied = await WaitForAsync(() => store.DevSort == sort, 80);
+                devOk &= chosen && applied && !devSort.IsDropDownOpen;
+            }
+            Check(devOk && await RespondsAsync(),
+                "Dev Tools sort ComboBox opens, selects and collapses without freezing");
+
+            store.SelectedTab = AppTab.LargeFiles;
+            await Task.Delay(280);
+            var largeView = DetailHost.Children.OfType<LargeFilesView>().Single();
+            var sizeCombo = largeView.FindName("SizeCombo") as ComboBox
+                ?? throw new InvalidOperationException("Large Files size ComboBox was not found.");
+            var ageCombo = largeView.FindName("AgeCombo") as ComboBox
+                ?? throw new InvalidOperationException("Large Files age ComboBox was not found.");
+            bool largeOk = true;
+            foreach (var (index, bytes) in new[] { (1, 50L * 1024 * 1024), (2, 250L * 1024 * 1024), (3, 1024L * 1024 * 1024), (0, 5L * 1024 * 1024) })
+            {
+                bool chosen = await ChooseAsync(sizeCombo, index);
+                bool applied = await WaitForAsync(() => store.LargeMinBytes == bytes, 80);
+                largeOk &= chosen && applied && !sizeCombo.IsDropDownOpen;
+            }
+            foreach (var (index, days) in new[] { (1, 30), (2, 90), (3, 365), (0, 0) })
+            {
+                bool chosen = await ChooseAsync(ageCombo, index);
+                bool applied = await WaitForAsync(() => store.LargeMinAgeDays == days, 80);
+                largeOk &= chosen && applied && !ageCombo.IsDropDownOpen;
+            }
+            Check(largeOk && await RespondsAsync(),
+                "Large Files size and age ComboBoxes open, select and collapse without freezing");
+
+            store.SelectedTab = AppTab.OneDrive;
+            await Task.Delay(280);
+            var oneDriveView = DetailHost.Children.OfType<OneDriveView>().Single();
+            var oneDriveSort = oneDriveView.FindName("SortCombo") as ComboBox
+                ?? throw new InvalidOperationException("OneDrive sort ComboBox was not found.");
+            bool oneDriveOk = true;
+            foreach (var (index, sort) in new[] { (1, SortOrder.DateModified), (2, SortOrder.Name), (0, SortOrder.Largest) })
+            {
+                bool chosen = await ChooseAsync(oneDriveSort, index);
+                bool applied = await WaitForAsync(() => store.OneDriveSort == sort, 80);
+                oneDriveOk &= chosen && applied && !oneDriveSort.IsDropDownOpen;
+            }
+            Check(oneDriveOk && await RespondsAsync(),
+                "OneDrive sort ComboBox opens, selects and collapses without freezing");
+
+            store.SelectedTab = AppTab.Uninstaller;
+            await Task.Delay(280);
+            var uninstallerView = DetailHost.Children.OfType<UninstallerView>().Single();
+            var uninstallerSort = uninstallerView.FindName("SortCombo") as ComboBox
+                ?? throw new InvalidOperationException("Uninstaller sort ComboBox was not found.");
+            bool uninstallerOk = true;
+            foreach (var (index, option) in new[] { (2, AppSortOption.NameAZ), (1, AppSortOption.Smallest), (0, AppSortOption.Largest) })
+            {
+                bool chosen = await ChooseAsync(uninstallerSort, index);
+                bool applied = await WaitForAsync(() => store.UninstallSortOption == option, 80);
+                uninstallerOk &= chosen && applied && !uninstallerSort.IsDropDownOpen;
+            }
+            Check(uninstallerOk && await RespondsAsync(),
+                "Uninstaller sort ComboBox opens, selects and collapses without freezing");
+
+            store.SelectedTab = AppTab.Settings;
+            await Task.Delay(280);
+            var settingsView = DetailHost.Children.OfType<SettingsView>().Single();
+            var languageCombo = settingsView.FindName("CmbLang") as ComboBox
+                ?? throw new InvalidOperationException("Settings language ComboBox was not found.");
+            var staleCombo = settingsView.FindName("CmbStale") as ComboBox
+                ?? throw new InvalidOperationException("Settings project-age ComboBox was not found.");
+            bool languageChosen = await ChooseAsync(languageCombo, 1);
+            bool languageApplied = await WaitForAsync(() => Loc.CurrentLanguage == "en", 80);
+            bool languageRestored = await ChooseAsync(languageCombo, 2);
+            bool languageBack = await WaitForAsync(() => Loc.CurrentLanguage == "zh", 80);
+            Check(languageChosen && languageApplied && languageRestored && languageBack && !languageCombo.IsDropDownOpen
+                && await RespondsAsync(),
+                "Settings language ComboBox switches languages and collapses without freezing");
+            bool staleOk = true;
+            foreach (var (index, days) in new[] { (1, 30), (2, 90), (3, 180), (0, 0) })
+            {
+                bool chosen = await ChooseAsync(staleCombo, index);
+                bool applied = await WaitForAsync(() => store.Settings.StaleProjectDays == days, 80);
+                staleOk &= chosen && applied && !staleCombo.IsDropDownOpen;
+            }
+            Check(staleOk && await RespondsAsync(),
+                "Settings project-age ComboBox opens, selects and collapses without freezing");
+        }
+        catch (Exception ex)
+        {
+            results.Add("FAIL " + ex);
+        }
+        finally
+        {
+            ThemeBrushes.TestHighContrastOverride = null;
+            ThemeBrushes.TestHighContrastPaletteOverride = null;
+            store.CacheItems.Clear();
+            foreach (var item in originalItems) store.CacheItems.Add(item);
+            store.SetFilter(originalFilter);
+            store.SetSort(originalSort);
+            store.DevSort = originalDevSort;
+            store.LargeMinBytes = originalLargeBytes;
+            store.LargeMinAgeDays = originalLargeAge;
+            store.OneDriveSort = originalOneDriveSort;
+            store.UninstallSortOption = originalUninstallSort;
+            store.Settings.StaleProjectDays = originalStaleDays;
+            store.SetLanguage(originalLanguage);
+            ThemeBrushes.ApplyAppearance(originalAppearance, this);
+            AppWindow.Resize(originalSize);
+            store.SelectedTab = originalTab;
+            if (originalMode != store.Mode) store.TrySwitchMode(originalMode);
+        }
+        await File.WriteAllLinesAsync(Path.Combine(AppData.Folder, "combobox-probe.txt"), results);
+        Environment.ExitCode = results.Any(result => result.StartsWith("FAIL")) ? 1 : 0;
+        Close();
+    }
+}
+#endif
