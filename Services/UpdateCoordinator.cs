@@ -11,6 +11,10 @@ internal sealed class UpdateCoordinator(UpdateGitHub github, string folder, stri
     public UpdateState State => Volatile.Read(ref _state);
     public event Action<UpdateState>? StateChanged;
 
+#if PURGE_UX_TEST
+    internal void TestSetReady(UpdateInfo info, string path) => Set(new(UpdateStage.Ready, info, InstallerPath: path));
+#endif
+
     private void Set(UpdateState state)
     {
         Volatile.Write(ref _state, state);
@@ -72,7 +76,8 @@ internal sealed class UpdateCoordinator(UpdateGitHub github, string folder, stri
         catch (ObjectDisposedException) { /* A completed download cannot be cancelled. */ }
     }
 
-    public async Task<bool> RestartToInstallAsync(string installationFolder, int processId, Func<bool>? canRestart = null)
+    public async Task<bool> RestartToInstallAsync(string installationFolder, int processId, Func<bool>? canRestart = null,
+        Func<Task>? beforeVerification = null)
     {
         if (!await _operation.WaitAsync(0)) return false;
         var state = State;
@@ -80,6 +85,8 @@ internal sealed class UpdateCoordinator(UpdateGitHub github, string folder, stri
         {
             if (state.Stage != UpdateStage.Ready || state.Info?.Asset == null || state.InstallerPath == null) return false;
             Set(state with { Stage = UpdateStage.Installing });
+            // A blocked disk read must not consume the verification timeout.
+            if (beforeVerification is not null) await beforeVerification();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             if (!await _downloader.IsVerifiedAsync(state.InstallerPath, state.Info.Asset, timeout.Token))
                 throw new UpdateException(UpdateError.Integrity);

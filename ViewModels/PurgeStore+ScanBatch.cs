@@ -92,8 +92,6 @@ public sealed partial class PurgeStore
     }
 #endif
 
-    private bool HasBlockingScan => _scanBatch is { } batch ? !batch.IsStopped : IsScanning;
-
     public bool HasValidScanContext => _scopeSession.IsCurrent(_scopeSession.Current);
 
     public bool CanRequestHomeClean => !IsCleaning && ActiveClean is null && HasActiveDrives
@@ -454,7 +452,15 @@ public sealed partial class PurgeStore
                     lock (_operationGate)
                     {
                         cleared = ReferenceEquals(_scanBatch, batch);
-                        if (cleared) _scanBatch = null;
+                        if (cleared)
+                        {
+                            // Late requests share successful slots. Keep failed or interrupted slots queued.
+                            if (!batch.IsStopped && _pendingScan is { } pending
+                                && ReferenceEquals(pending.Context, batch.Context))
+                                pending.Categories.RemoveAll(category => batch.Slots.ContainsKey(category)
+                                    && GetSlotPhase(category) == ScanPhase.Done);
+                            _scanBatch = null;
+                        }
                     }
                     if (cleared) ScanLabel = "";
                     batch.IdleSignal.TrySetResult(true);
@@ -732,16 +738,20 @@ public sealed partial class PurgeStore
         if (IsCleaning || ActiveClean is not null || IsWriteOperationActive || !HasActiveDrives) return null;
         if (!HasValidScanContext) return null;
         if (!CanAutoCleanSafeItems || !HasAutomaticCleanupCandidates) return null;
-        if (Interlocked.CompareExchange(ref _homeCleanRequest, 1, 0) != 0) return null;
-        OnPropertyChanged(nameof(CanSwitchMode));
-        await CancelAndWaitDuplicateCheckAsync();
-        var context = _scopeSession.Current;
+        var context = CurrentScanContext;
         var modeRevision = ModeRevision;
+        if (!TryGetCurrentCleanStamp(CleanCategory.AppCaches, out var cacheStamp)
+            || !TryGetCurrentCleanStamp(CleanCategory.DevGlobalCaches, out var devStamp)) return null;
+        bool StillCurrent() => _scopeSession.IsCurrent(context) && ModeRevision == modeRevision
+            && IsCurrentCleanScan(cacheStamp) && IsCurrentCleanScan(devStamp);
+
+        if (Interlocked.CompareExchange(ref _homeCleanRequest, 1, 0) != 0) return null;
         var interrupted = new List<CleanCategory>();
         try
         {
-            if (!TryGetCurrentCleanStamp(CleanCategory.AppCaches, out var cacheStamp)
-                || !TryGetCurrentCleanStamp(CleanCategory.DevGlobalCaches, out var devStamp))
+            OnPropertyChanged(nameof(CanSwitchMode));
+            await CancelAndWaitDuplicateCheckAsync();
+            if (!StillCurrent())
             {
                 EndHomeCleanRequest();
                 return null;
@@ -756,9 +766,7 @@ public sealed partial class PurgeStore
                 await OnUiAsync(() => { ClearInterruptedSlots(batch); return true; });
             }
             await WaitForScanPumpIdleAsync();
-            if (!_scopeSession.IsCurrent(context) || ModeRevision != modeRevision
-                || !IsCurrentCleanScan(cacheStamp) || !IsCurrentCleanScan(devStamp)
-                || !CanAutoCleanSafeItems || !HasAutomaticCleanupCandidates)
+            if (!StillCurrent() || !CanAutoCleanSafeItems || !HasAutomaticCleanupCandidates)
             {
                 EndHomeCleanRequest();
                 await ResumeInterruptedScanAsync(context, interrupted);
@@ -783,7 +791,7 @@ public sealed partial class PurgeStore
     {
         if (interrupted.Count == 0) return;
         if (!_scopeSession.IsCurrent(context)) return;
-        if (HasBlockingScan || IsCleaning || !HasActiveDrives) return;
+        if (IsCleaning || !HasActiveDrives) return;
         if (Volatile.Read(ref _homeCleanRequest) != 0) return;
         var pending = interrupted.Where(category => GetSlotPhase(category) != ScanPhase.Done).ToList();
         if (pending.Count == 0) return;

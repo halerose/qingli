@@ -15,7 +15,11 @@ public sealed partial class PurgeStore
     private bool CanRunCleanCore => !IsScanning && !IsCleaning && ActiveClean is null && HasActiveDrives
         && !IsWriteOperationActive && !IsScanOperationActive;
 
-    public async Task<bool> WaitForCleaningAppsAsync(RunningAppDetector.Snapshot apps)
+#if PURGE_UX_TEST
+    internal Func<RunningAppDetector.Snapshot, Task>? TestCloseApps { get; set; }
+#endif
+    public async Task<bool> WaitForCleaningAppsAsync(RunningAppDetector.Snapshot apps,
+        ScanContext expectedContext, long expectedModeRevision)
     {
         var run = new CleanProgress(0);
         if (!TryReserveWriteOperation()) return false;
@@ -27,8 +31,12 @@ public sealed partial class PurgeStore
             NotifyScope();
             using var duplicateSuspension = SuspendDuplicateCheck();
             await CancelAndWaitDuplicateCheckAsync();
-            if (!IsWriteOperationConditionValid(_scopeSession.Current, ModeRevision)) return false;
-            await RunningAppDetector.CloseGracefullyAsync(apps);
+            if (!IsWriteOperationConditionValid(expectedContext, expectedModeRevision)) return false;
+#if PURGE_UX_TEST
+            if (TestCloseApps is { } close) await close(apps);
+            else
+#endif
+                await RunningAppDetector.CloseGracefullyAsync(apps);
             return true;
         }
         finally
@@ -79,7 +87,8 @@ public sealed partial class PurgeStore
         var paths = AutomaticCleanupDevPaths();
         if (caches.Count + paths.Count == 0) return null;
         return await RunCleanAsync(caches, paths, "safe", origin: CleanupOrigin.InteractiveCleanHome, homeRequestHeld: true,
-            targetsStillValid: () => IsCurrentCleanScan(lease.CacheStamp) && IsCurrentCleanScan(lease.DevStamp)
+            requiredContext: lease.Context,
+            targetsStillValid: () => ModeRevision == lease.ModeRevision && IsCurrentCleanScan(lease.CacheStamp) && IsCurrentCleanScan(lease.DevStamp)
                 && AutomaticCleanupTargetsMatch(caches, paths));
     }
 

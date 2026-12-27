@@ -35,6 +35,7 @@ public sealed partial class PurgeStore
 
 #if PURGE_UX_TEST
     internal bool TestSkipScopeScan { get; set; }
+    internal string[]? TestDriveRoots { get; set; }
 #endif
 
     private void StartScopeScanIfAllowed()
@@ -117,6 +118,12 @@ public sealed partial class PurgeStore
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+#if PURGE_UX_TEST
+        if (TestDriveRoots is { } testRoots)
+            items = testRoots.Select(key => new DriveVolumeItem { Key = key, Name = key,
+                VolumeLabel = "Fixture", TotalBytes = 4096, FreeBytes = 1024,
+                IsAllDrives = false, IsActive = key == Settings.SelectedDrive }).ToList();
+#endif
         if (!IsAllDrives && !items.Any(d => d.IsActive))
             items.Add(new() { Key = Settings.SelectedDrive, Name = Settings.SelectedDrive, VolumeLabel = Loc.T("Indisponible", "Unavailable"),
                 TotalBytes = 0, FreeBytes = 0, IsAllDrives = false, IsActive = true, IsAvailable = false });

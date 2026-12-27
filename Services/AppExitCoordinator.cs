@@ -14,6 +14,11 @@ internal static class AppExitCoordinator
     internal static Action? TestExitSink { get; set; }
 #endif
 
+    internal static bool IsShuttingDown
+    {
+        get { lock (_gate) return _shutdownSignal is not null; }
+    }
+
     internal static Task WaitForShutdownAsync()
     {
         TaskCompletionSource<bool> signal;

@@ -6987,6 +6987,27 @@ public sealed partial class MainWindow
                     $" [merged={scanRequestsMerged};single={singleScan.IsCompleted};full={fullScan.IsCompleted};" +
                     $"phases={store.CachePhase}/{store.DevGlobalPhase}/{store.DevDeepPhase}/{store.LargePhase}/{store.OneDrivePhase}/{store.UninstallPhase}/{store.OptimizationPhase}/{store.EverythingElsePhase};" +
                     $"calls={appScans}/{devGlobalScans}/{devDeepScans}/{largeScans}/{oneDriveScans}/{uninstallScans}/{optimizationScans}/{everythingScans}]"));
+
+            // A full scan can also arrive after the first batch has claimed its slots.
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestUninstallScan = async (_, token) =>
+            {
+                Interlocked.Increment(ref uninstallScans);
+                entered.TrySetResult(true);
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+                return ([], [], []);
+            };
+            var running = store.ScanUninstallerAsync();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var lateFull = store.ScanEverythingAsync(force: true);
+            bool queued = store.TestHasScanBatch && store.TestHasPendingScan && !lateFull.IsCompleted;
+            release.SetResult(true);
+            await Task.WhenAll(running, lateFull).WaitAsync(TimeSpan.FromSeconds(15));
+            check(queued && appScans == 2 && devGlobalScans == 2 && devDeepScans == 2 && largeScans == 2
+                && oneDriveScans == 2 && uninstallScans == 2 && optimizationScans == 2 && everythingScans == 2
+                && !store.TestHasPendingScan && !store.IsScanning,
+                "A full scan during an active single-category batch completes each remaining category exactly once");
         }
         catch (Exception ex) { check(false, "Duplicate concurrency probe threw: " + ex); }
         finally
@@ -7478,6 +7499,55 @@ public sealed partial class MainWindow
                     $" [waiting={contextCleanWaiting};outcome={(contextOutcome is null ? "null" : contextOutcome.MovedCount.ToString())};ops={quickOps};" +
                     $"cleaning={store.IsCleaning};exists={Directory.Exists(cacheFolder) && Directory.Exists(devFolder)}]"));
 
+            // Use two disposable roots and restore B's actual cached quick slots while A is waiting.
+            store.TestDriveRoots = [root, quickRoot];
+            store.RefreshDisk();
+            store.SetDrive(quickRoot);
+            ResetQuickFixtures();
+            var cachedB = store.CacheItems.Single();
+            store.SetDrive(root);
+            ResetQuickFixtures();
+            ResetLargeFiles();
+            ArmReadGate();
+            var homeDup = store.StartDuplicateCheckAsync();
+            WaitReadEntered("home drive change");
+            var homeClean = store.CleanSafeItemsAsync();
+            bool homeWaiting = !homeClean.IsCompleted && store.CurrentScanContext.Key == root;
+            store.SetDrive(quickRoot);
+            bool restoredB = store.CurrentScanContext.Key == quickRoot && store.CacheItems.Contains(cachedB)
+                && store.CanAutoCleanSafeItems && store.HasAutomaticCleanupCandidates;
+            readGate.Set();
+            var homeOutcome = await homeClean.WaitAsync(TimeSpan.FromSeconds(10));
+            await homeDup;
+            check(homeWaiting && restoredB && homeOutcome is null && quickOps == 0
+                && Directory.Exists(cacheFolder) && Directory.Exists(devFolder),
+                "A home clean blocked on drive A never cleans a restored drive B snapshot"
+                + $" (waiting={homeWaiting}, restored={restoredB}, writes={quickOps})");
+
+            store.SetDrive(DriveVolumeItem.AllDrivesKey);
+            ResetLargeFiles();
+            ArmReadGate();
+            var closeRead = store.StartDuplicateCheckAsync();
+            WaitReadEntered("close apps disk refresh");
+            int closes = 0;
+            store.TestCloseApps = _ => { closes++; return Task.CompletedTask; };
+            using var apps = new RunningAppDetector.Snapshot();
+            apps.Items.Add(new("Fixture", 1, 1));
+            var confirmed = store.CurrentScanContext;
+            var closing = store.WaitForCleaningAppsAsync(apps, confirmed, store.ModeRevision);
+            bool closeWaiting = !closing.IsCompleted && store.IsCleaning;
+            store.TestDriveRoots = [root];
+            store.RefreshDisk();
+            readGate.Set();
+            bool closed = await closing.WaitAsync(TimeSpan.FromSeconds(10));
+            await closeRead;
+            check(closeWaiting && !ReferenceEquals(confirmed, store.CurrentScanContext)
+                && !closed && closes == 0 && !store.IsCleaning,
+                "RefreshDisk replacing the confirmed context while waiting prevents every app close");
+            store.TestCloseApps = null;
+            store.TestDriveRoots = null;
+            store.RefreshDisk();
+
             // 2. Uninstall and maintenance reuse the same write gate and wait for the duplicate thread.
             store.InvalidateAnalysis();
             await Task.Delay(80);
@@ -7581,6 +7651,43 @@ public sealed partial class MainWindow
                 + (startFailed && retrySucceeded ? "" :
                     $" [failed={startFailed};status={store.DuplicateStatus};busy={store.IsDuplicateCheckBusy};exiting={store.TestHasExitingDuplicateTask};retry={retrySucceeded}]"));
 
+            // Run the real verification and handoff with a fake installer and exit sink.
+            RestoreDupFiles();
+            ResetLargeFiles();
+            ArmReadGate();
+            var updateRead = store.StartDuplicateCheckAsync();
+            WaitReadEntered("update handoff");
+            var updates = Directory.CreateDirectory(Path.Combine(root, "updates")).FullName;
+            var asset = new UpdateAsset("Purge-9.9.9-win-x64-Setup.exe", 1, payload.Length,
+                Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)));
+            var installer = Path.Combine(updates, asset.Name);
+            File.WriteAllBytes(installer, payload);
+            var events = new List<string>();
+            using var http = new System.Net.Http.HttpClient();
+            var updater = new UpdateCoordinator(new UpdateGitHub(http), updates, "1.0.0", "x64",
+                (_, _, _) => events.Add(store.IsDuplicateCheckBusy ? "early" : "start"), () => false);
+            updater.TestSetReady(new UpdateInfo("9.9.9", "", "", "", asset), installer);
+            AppExitCoordinator.TestExitSink = () => events.Add("exit");
+            var restart = UpdatePresentation.RestartAsync(updater);
+            await UpdatePresentation.RestartAsync(updater);
+            bool updateWaiting = !restart.IsCompleted && updater.State.Stage == UpdateStage.Installing
+                && events.Count == 0 && store.TestHasExitingDuplicateTask;
+            readGate.Set();
+            await Task.WhenAll(updateRead, restart).WaitAsync(TimeSpan.FromSeconds(15));
+            check(updateWaiting && events.SequenceEqual(["start", "exit"]),
+                "Update starts once after the duplicate worker exits and immediately requests exit");
+            AppExitCoordinator.TestReset();
+
+            var cancelled = new UpdateCoordinator(new UpdateGitHub(http), updates, "1.0.0", "x64",
+                (_, _, _) => throw new Win32Exception(1223), () => false);
+            cancelled.TestSetReady(new UpdateInfo("9.9.9", "", "", "", asset), installer);
+            AppExitCoordinator.TestExitSink = () => events.Add("unexpected exit");
+            await UpdatePresentation.RestartAsync(cancelled);
+            check(cancelled.State is { Stage: UpdateStage.Ready, Error: UpdateError.Install }
+                && store.CanStartDuplicateCheck && events.Count == 2 && !AppExitCoordinator.IsShuttingDown,
+                "A cancelled installer restores update and duplicate actions without exiting");
+            AppExitCoordinator.TestReset();
+
             // 4. Unified exit waits for the duplicate-thread latch before exiting once.
             RestoreDupFiles();
             ResetLargeFiles();
@@ -7631,6 +7738,8 @@ public sealed partial class MainWindow
             DuplicateCheck.TestChunkRead = null;
             store.TestDuplicateCheckGate = originalGate;
             store.TestBeforeDuplicateThreadStart = originalThreadStart;
+            store.TestCloseApps = null;
+            store.TestDriveRoots = null;
             store.TestAppCachesScan = originalAppCachesScan;
             store.TestDevGlobalScan = originalDevGlobalScan;
             store.TestDevDeepScan = originalDevDeepScan;

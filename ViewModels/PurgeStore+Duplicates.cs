@@ -61,12 +61,13 @@ public sealed partial class PurgeStore
 
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0)
-                Interlocked.Decrement(ref _store._duplicateCheckSuspended);
+            if (Interlocked.Exchange(ref _disposed, 1) == 0
+                && Interlocked.Decrement(ref _store._duplicateCheckSuspended) == 0)
+                _store.OnPropertyChanged(nameof(CanStartDuplicateCheck));
         }
     }
 
-    private IDisposable SuspendDuplicateCheck() => new DuplicateSuspension(this);
+    internal IDisposable SuspendDuplicateCheck() => new DuplicateSuspension(this);
 
     public async Task StartDuplicateCheckAsync()
     {
@@ -333,7 +334,7 @@ public sealed partial class PurgeStore
         get { lock (_duplicateGate) return _duplicateTask is not null; }
     }
 
-    private async Task CancelAndWaitDuplicateCheckAsync()
+    internal async Task CancelAndWaitDuplicateCheckAsync()
     {
         while (true)
         {
