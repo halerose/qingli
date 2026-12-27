@@ -5,9 +5,15 @@ namespace PurgeWin.Services;
 
 internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
 {
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+    internal static Func<string, string>? TestPartialPathFactory { get; set; }
+#endif
+
     public async Task<bool> IsVerifiedAsync(string path, UpdateAsset asset, CancellationToken token)
     {
         if (!File.Exists(path) || new FileInfo(path).Length != asset.Size) return false;
+        if (!UpdateFilePolicy.TryValidateUpdatesFolder(folder, out var root, out _)) return false;
+        if (!UpdateFilePolicy.IsDirectChild(path, root) || UpdateFilePolicy.IsReparsePointEntry(path)) return false;
         await using var file = File.OpenRead(path);
         var digest = await SHA256.HashDataAsync(file, token);
         return Convert.ToHexString(digest).Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase);
@@ -20,20 +26,27 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
     {
         if (asset.Id <= 0 || Path.GetFileName(asset.Name) != asset.Name)
             throw new UpdateException(UpdateError.Integrity);
-        Directory.CreateDirectory(folder);
+        if (!UpdateFilePolicy.TryValidateUpdatesFolder(folder, out var updatesRoot, out _))
+            throw new UpdateException(UpdateError.Integrity);
         var path = GetPath(asset);
         if (await IsVerifiedAsync(path, asset, token)) return path;
-        var partial = path + ".partial-" + Guid.NewGuid().ToString("N");
-        using var activeDownload = ActiveUpdateDownload.Track(partial);
+        var partial = CreatePartialPath(path);
+        using var directory = UpdateDirectory.OpenOrCreate(updatesRoot);
+        bool ownedByThisDownload = false;
+        UpdateFileIdentity ownedIdentity = default;
+        using var activeDownload = ActiveUpdateDownload.Track(directory, partial);
         try
         {
             using var response = await github.OpenAssetAsync(asset.Id, token);
             if (response.Content.Headers.ContentLength is { } length && length != asset.Size)
                 throw new UpdateException(UpdateError.Integrity);
             await using (var input = await response.Content.ReadAsStreamAsync(token))
-            await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write,
-                FileShare.None, 81920, FileOptions.Asynchronous))
             {
+                using var handle = directory.CreateFile(Path.GetFileName(partial), lease: false);
+                await using var output = new FileStream(handle, FileAccess.Write, 81920, isAsync: true);
+                ownedByThisDownload = true;
+                if (!UpdateFilePolicy.TryCaptureFileIdentity(output.SafeFileHandle, out ownedIdentity))
+                    throw new UpdateException(UpdateError.Integrity);
                 byte[] buffer = new byte[81920];
                 long total = 0;
                 var timer = Stopwatch.StartNew();
@@ -54,45 +67,77 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
         }
         finally
         {
-            if (File.Exists(partial)) File.Delete(partial);
+            // Only the unique temporary file created by this download attempt is removed.
+            if (ownedByThisDownload)
+                UpdateFilePolicy.TryDeleteOwnedPartial(partial, ownedIdentity);
         }
+    }
+
+    private static string CreatePartialPath(string path)
+    {
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+        if (TestPartialPathFactory is { } factory) return factory(path);
+#endif
+        return path + ".partial-" + Guid.NewGuid().ToString("N");
     }
 }
 
 /// <summary>
-/// Tracks .partial- files that an in-process update download is still writing
-/// so maintenance cleanup skips active transfers instead of recycling them.
+/// Cross-process, cross-session lease for update .partial- files across the
+/// whole create -> write -> verify -> rename window. The lease is an
+/// exclusive filesystem handle next to the fragment; cleanup skips a fragment
+/// while its lease exists or cannot be opened exclusively. FILE_DELETE_ON_CLOSE
+/// lets the OS release the lease automatically if the process crashes.
 /// </summary>
 internal static class ActiveUpdateDownload
 {
-    private static readonly object Gate = new();
-    private static readonly HashSet<string> ActivePaths = new(StringComparer.OrdinalIgnoreCase);
+    internal const string LeaseSuffix = ".lease";
 
+    internal static IDisposable Track(UpdateDirectory directory, string path) =>
+        directory.CreateFile(Path.GetFileName(path) + LeaseSuffix, lease: true);
+
+#if PURGE_CONSOLE_TEST
     internal static IDisposable Track(string path)
     {
-        var normalized = Path.GetFullPath(path);
-        lock (Gate) ActivePaths.Add(normalized);
-        return new Lease(normalized);
+        using var directory = UpdateDirectory.OpenOrCreate(Path.GetDirectoryName(path)!);
+        return Track(directory, path);
     }
+#endif
 
     internal static bool IsActive(string path)
     {
         try
         {
-            var normalized = Path.GetFullPath(path);
-            lock (Gate) return ActivePaths.Contains(normalized);
+            var leasePath = LeasePath(path);
+            if (File.Exists(leasePath)) return true;
+            try
+            {
+                using var probe = new FileStream(leasePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None,
+                    1, FileOptions.None);
+                return false;
+            }
+            catch (FileNotFoundException)
+            {
+                return false;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return false;
+            }
+            catch
+            {
+                // Sharing violation, delete pending, access denied or unreadable state: fail closed.
+                return true;
+            }
         }
-        catch { return false; }
-    }
-
-    private sealed class Lease(string path) : IDisposable
-    {
-        private int _disposed;
-
-        public void Dispose()
+        catch
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            lock (Gate) ActivePaths.Remove(path);
+            return true;
         }
     }
+
+    internal static bool IsLeaseFile(string? fileName) =>
+        !string.IsNullOrEmpty(fileName) && fileName.EndsWith(LeaseSuffix, StringComparison.OrdinalIgnoreCase);
+
+    private static string LeasePath(string path) => Path.GetFullPath(path) + LeaseSuffix;
 }

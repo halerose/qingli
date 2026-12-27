@@ -154,7 +154,7 @@
 
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                 <TextBox x:Name="SearchBox" PlaceholderText="Rechercher un fichier..." TextChanged="OnSearchChanged" Width="210"/>
-                <ComboBox x:Name="SortCombo" SelectionChanged="OnSortChanged" SelectedIndex="0" FontSize="12" CornerRadius="8" MinWidth="160">
+                <ComboBox x:Name="SortCombo" SelectedIndex="0" FontSize="12" CornerRadius="8" MinWidth="160">
                     <ComboBoxItem x:Name="SortSizeItem" Content="Taille (décroissante)"/>
                     <ComboBoxItem x:Name="SortDateItem" Content="Date de modification"/>
                     <ComboBoxItem x:Name="SortNameItem" Content="Nom (A–Z)"/>

@@ -80,7 +80,7 @@
             </Grid>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <TextBlock x:Name="SortLabel" Text="Trier par :" Style="{StaticResource PurgeCaption}" VerticalAlignment="Center"/>
-                <ComboBox x:Name="SortCombo" SelectionChanged="OnSortChanged" SelectedIndex="0" FontSize="12" CornerRadius="8">
+                <ComboBox x:Name="SortCombo" SelectedIndex="0" FontSize="12" CornerRadius="8">
                     <ComboBoxItem x:Name="SortLargestItem" Content="Plus volumineux"/>
                     <ComboBoxItem x:Name="SortNameItem" Content="Nom"/>
                     <ComboBoxItem x:Name="SortDateItem" Content="Date de modification"/>

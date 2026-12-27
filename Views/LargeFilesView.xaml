@@ -63,14 +63,14 @@
             <TextBox x:Name="SearchBox" PlaceholderText="" TextChanged="OnSearchChanged"/>
             <TextBlock Grid.Column="1" x:Name="SelectionSummary" Style="{StaticResource PurgeCaption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
 
-            <ComboBox Grid.Column="2" x:Name="SizeCombo" SelectionChanged="OnSizeChanged" SelectedIndex="0" FontSize="12" CornerRadius="8">
+            <ComboBox Grid.Column="2" x:Name="SizeCombo" SelectedIndex="0" FontSize="12" CornerRadius="8">
                 <ComboBoxItem Content="&gt; 5 MB"/>
                 <ComboBoxItem Content="&gt; 50 MB"/>
                 <ComboBoxItem Content="&gt; 250 MB"/>
                 <ComboBoxItem Content="&gt; 1 GB"/>
             </ComboBox>
 
-            <ComboBox Grid.Column="3" x:Name="AgeCombo" SelectionChanged="OnAgeChanged" SelectedIndex="0" FontSize="12" CornerRadius="8">
+            <ComboBox Grid.Column="3" x:Name="AgeCombo" SelectedIndex="0" FontSize="12" CornerRadius="8">
                 <ComboBoxItem x:Name="AgeAllItem" Content=""/>
                 <ComboBoxItem x:Name="Age30Item" Content=""/>
                 <ComboBoxItem x:Name="Age90Item" Content=""/>

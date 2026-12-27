@@ -726,7 +726,7 @@ public sealed class NtfsTree : IDisposable
     private static NtfsPathValidation Fail(NtfsPathError error, string detail) =>
         new(false, error, detail);
 
-    private static string? GetVolumeGuid(string driveRoot)
+    internal static string? GetVolumeGuid(string driveRoot)
     {
         var buffer = new StringBuilder(128);
         if (!NtfsNative.GetVolumeNameForVolumeMountPointW(driveRoot, buffer, (uint)buffer.Capacity))
@@ -737,7 +737,7 @@ public sealed class NtfsTree : IDisposable
         return value;
     }
 
-    private static string? GetFinalVolumeGuid(SafeFileHandle handle)
+    internal static string? GetFinalVolumeGuid(SafeFileHandle handle)
     {
         var buffer = new StringBuilder(512);
         var length = NtfsNative.GetFinalPathNameByHandleW(
@@ -753,7 +753,7 @@ public sealed class NtfsTree : IDisposable
         return buffer.ToString().TrimEnd('\\');
     }
 
-    private static bool IsSingleSegment(string? name)
+    internal static bool IsSingleSegment(string? name)
     {
         if (string.IsNullOrEmpty(name) || name.Length > 255) return false;
         if (name is "." or "..") return false;

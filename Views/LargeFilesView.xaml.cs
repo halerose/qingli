@@ -16,10 +16,16 @@ public sealed partial class LargeFilesView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
     private bool _syncQueued;
+    private readonly ComboBoxCoordinator _sizeCombo;
+    private readonly ComboBoxCoordinator _ageCombo;
 
     public LargeFilesView()
     {
         InitializeComponent();
+        _sizeCombo = new ComboBoxCoordinator(SizeCombo);
+        _ageCombo = new ComboBoxCoordinator(AgeCombo);
+        _sizeCombo.SelectionCommitted += OnLargeFilterCommitted;
+        _ageCombo.SelectionCommitted += OnLargeFilterCommitted;
         FilesListView.ItemsSource = Store.FilteredLargeFiles;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -124,10 +130,8 @@ public sealed partial class LargeFilesView : UserControl
         SearchBox.PlaceholderText = Loc.T("Rechercher un fichier...", "Search files...");
         AutomationProperties.SetName(SearchBox, Loc.T("Rechercher un fichier...", "Search files..."));
         SelectionSummary.Text = Store.SelectedLargeSummaryText;
-        AgeAllItem.Content = Loc.T("Sans limite d'ancienneté", "Any age");
-        Age30Item.Content = Loc.T("> 30 jours", "> 30 days");
-        Age90Item.Content = Loc.T("> 90 jours", "> 90 days");
-        Age365Item.Content = Loc.T("> 1 an", "> 1 year");
+        _sizeCombo.Refresh(UpdateSizeCombo, SyncUi);
+        _ageCombo.Refresh(UpdateAgeCombo, SyncUi);
 
         EmptyTitle.Text = Loc.T("Aucun fichier volumineux à afficher", "No large files to display");
         EmptySubtitle.Text = Loc.T(
@@ -168,29 +172,42 @@ public sealed partial class LargeFilesView : UserControl
         Store.ApplyLargeFilter();
     }
 
-    private void OnSizeChanged(object sender, SelectionChangedEventArgs e)
+    private void UpdateSizeCombo()
     {
-        if (SizeCombo is null) return;
-        Store.LargeMinBytes = SizeCombo.SelectedIndex switch
+        int sizeIndex = Store.LargeMinBytes switch
+        {
+            5L * 1024 * 1024 => 0,
+            50L * 1024 * 1024 => 1,
+            250L * 1024 * 1024 => 2,
+            1024L * 1024 * 1024 => 3,
+            _ => -1
+        };
+        if (sizeIndex >= 0 && SizeCombo.SelectedIndex != sizeIndex) SizeCombo.SelectedIndex = sizeIndex;
+    }
+
+    private void UpdateAgeCombo()
+    {
+        ComboBoxText.Set(AgeAllItem, Loc.T("Sans limite d'ancienneté", "Any age"));
+        ComboBoxText.Set(Age30Item, Loc.T("> 30 jours", "> 30 days"));
+        ComboBoxText.Set(Age90Item, Loc.T("> 90 jours", "> 90 days"));
+        ComboBoxText.Set(Age365Item, Loc.T("> 1 an", "> 1 year"));
+        int ageIndex = Store.LargeMinAgeDays switch { 0 => 0, 30 => 1, 90 => 2, 365 => 3, _ => -1 };
+        if (ageIndex >= 0 && AgeCombo.SelectedIndex != ageIndex) AgeCombo.SelectedIndex = ageIndex;
+    }
+
+    private void OnLargeFilterCommitted()
+    {
+        long minBytes = SizeCombo.SelectedIndex switch
         {
             1 => 50L * 1024 * 1024,
             2 => 250L * 1024 * 1024,
             3 => 1024L * 1024 * 1024,
             _ => 5L * 1024 * 1024,
         };
-        Store.ApplyLargeFilter();
-    }
-
-    private void OnAgeChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (AgeCombo is null) return;
-        Store.LargeMinAgeDays = AgeCombo.SelectedIndex switch
-        {
-            1 => 30,
-            2 => 90,
-            3 => 365,
-            _ => 0,
-        };
+        int minAge = AgeCombo.SelectedIndex switch { 1 => 30, 2 => 90, 3 => 365, _ => 0 };
+        if (Store.LargeMinBytes == minBytes && Store.LargeMinAgeDays == minAge) return;
+        Store.LargeMinBytes = minBytes;
+        Store.LargeMinAgeDays = minAge;
         Store.ApplyLargeFilter();
     }
 

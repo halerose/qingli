@@ -112,7 +112,7 @@
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       </Grid>
 
-      <ComboBox x:Name="CmbSort" Grid.Column="1" SelectionChanged="CmbSort_SelectionChanged"
+      <ComboBox x:Name="CmbSort" Grid.Column="1"
                 SelectedIndex="0" Height="28" Padding="10,0" CornerRadius="{StaticResource RadiusMd}"
                 FontFamily="{StaticResource Onest}" FontSize="12" AutomationProperties.Name="Trier par :">
         <ComboBoxItem x:Name="SortLargestItem" Content="Plus volumineux"/>

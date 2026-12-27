@@ -73,7 +73,12 @@ public sealed partial class CacheItem : ObservableObject
         : ByteFormatter.Format(Bytes);
     public string SafetyText => Entry.ManualOnly
         ? Loc.T("Nettoyage manuel uniquement", "Manual cleanup only") : Level.DisplayName();
-    public string PathSummary => Paths.Count == 1 ? Paths[0] : $"{Paths[0]}  (+{Paths.Count - 1})";
+    public string PathSummary => Paths.Count switch
+    {
+        0 => "",
+        1 => Paths[0],
+        _ => $"{Paths[0]}  (+{Paths.Count - 1})"
+    };
 
     public void RefreshLocalizedText()
     {

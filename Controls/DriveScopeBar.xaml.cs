@@ -13,16 +13,39 @@ namespace PurgeWin.Controls;
 public sealed partial class DriveScopeBar : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
-    private bool _syncing;
     private int _catalog = -1;
+    private string _appliedLanguage = "";
+    private string[] _appliedTitles = [];
+    private readonly ComboBoxCoordinator _driveCombo;
 
     public DriveScopeBar()
     {
         InitializeComponent();
+        _driveCombo = new ComboBoxCoordinator(DrivePicker);
+        _driveCombo.SelectionCommitted += OnDriveCommitted;
         RefreshIcon.SizeChanged += (_, _) =>
             ElementCompositionPreview.GetElementVisual(RefreshIcon).CenterPoint = new(RefreshIcon.ActualSize / 2, 0);
-        Loaded += (_, _) => { Store.PropertyChanged += OnStoreChanged; Loc.LanguageChanged += Sync; LiquidMotion.SettingsChanged += OnMotionSettingsChanged; Sync(); };
-        Unloaded += (_, _) => { Store.PropertyChanged -= OnStoreChanged; Loc.LanguageChanged -= Sync; LiquidMotion.SettingsChanged -= OnMotionSettingsChanged; Spin(false); };
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        Store.PropertyChanged -= OnStoreChanged;
+        Store.PropertyChanged += OnStoreChanged;
+        Loc.LanguageChanged -= Sync;
+        Loc.LanguageChanged += Sync;
+        LiquidMotion.SettingsChanged -= OnMotionSettingsChanged;
+        LiquidMotion.SettingsChanged += OnMotionSettingsChanged;
+        Sync();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        Store.PropertyChanged -= OnStoreChanged;
+        Loc.LanguageChanged -= Sync;
+        LiquidMotion.SettingsChanged -= OnMotionSettingsChanged;
+        Spin(false);
     }
 
     private void OnStoreChanged(object? sender, PropertyChangedEventArgs e)
@@ -31,11 +54,7 @@ public sealed partial class DriveScopeBar : UserControl
             or nameof(PurgeStore.DriveCatalogVersion) or nameof(PurgeStore.IsCleaning)
             or nameof(PurgeStore.IsScanning) or nameof(PurgeStore.SelectedTab))
         {
-            if (DispatcherQueue is { } q)
-            {
-                if (q.HasThreadAccess) Sync();
-                else q.TryEnqueue(Sync);
-            }
+            Sync();
         }
     }
 
@@ -44,7 +63,15 @@ public sealed partial class DriveScopeBar : UserControl
     internal bool TestSpinning => _spinning;
 #endif
 
-    private void OnMotionSettingsChanged() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) Sync(); });
+    private void OnMotionSettingsChanged()
+    {
+        if (DispatcherQueue is not { } queue) return;
+        queue.TryEnqueue(() =>
+        {
+            if (!IsLoaded) return;
+            Sync();
+        });
+    }
 
     private void Spin(bool active)
     {
@@ -68,36 +95,72 @@ public sealed partial class DriveScopeBar : UserControl
 
     private void Sync()
     {
-        _syncing = true;
-        try
+        if (DispatcherQueue is not { } q) return;
+        if (!q.HasThreadAccess)
         {
-            Visibility = Store.SelectedTab is AppTab.Overview or AppTab.About or AppTab.Settings ? Visibility.Collapsed : Visibility.Visible;
-            if (_catalog != Store.DriveCatalogVersion)
-            {
-                DrivePicker.ItemsSource = Store.Drives.ToArray();
-                _catalog = Store.DriveCatalogVersion;
-            }
-            DrivePicker.SelectedItem = Store.Drives.FirstOrDefault(d => d.Key == Store.Settings.SelectedDrive);
-            DrivePicker.IsEnabled = !Store.IsCleaning;
-            RefreshButton.IsEnabled = !Store.IsCleaning && !Store.IsScanning;
-            ScopeLabel.Text = Loc.T("Afficher", "Show");
-            ScopeStatus.Text = Store.ScopeStatus;
-            StopButton.Content = Loc.T("Arrêter", "Stop");
-            StopButton.Visibility = Store.IsScanning ? Visibility.Visible : Visibility.Collapsed;
-            ScanRing.Visibility = Store.IsScanning ? Visibility.Visible : Visibility.Collapsed;
-            ScanRing.IsActive = Store.IsScanning;
-            Spin(IsLoaded && Visibility == Visibility.Visible && Store.IsScanning && LiquidMotion.Enabled);
-            AutomationProperties.SetName(DrivePicker, Loc.T("Disque affiché dans toutes les analyses", "Drive shown in all scans"));
-            AutomationProperties.SetName(RefreshButton, Loc.T("Actualiser les disques et analyser ce périmètre", "Refresh drives and scan this scope"));
-            ToolTipService.SetToolTip(RefreshButton, Loc.T("Actualiser les disques et les résultats", "Refresh drives and results"));
+            q.TryEnqueue(Sync);
+            return;
         }
-        finally { _syncing = false; }
+        if (!IsLoaded) return;
+        _driveCombo.Refresh(UpdateDrivePicker, Sync);
+        Visibility = Store.SelectedTab is AppTab.Overview or AppTab.About or AppTab.Settings ? Visibility.Collapsed : Visibility.Visible;
+        RefreshButton.IsEnabled = !Store.IsCleaning && !Store.IsScanning;
+        ScopeLabel.Text = Loc.T("Afficher", "Show");
+        ScopeStatus.Text = Store.ScopeStatus;
+        StopButton.Content = Loc.T("Arrêter", "Stop");
+        StopButton.Visibility = Store.IsScanning ? Visibility.Visible : Visibility.Collapsed;
+        ScanRing.Visibility = Store.IsScanning ? Visibility.Visible : Visibility.Collapsed;
+        ScanRing.IsActive = Store.IsScanning;
+        Spin(IsLoaded && Visibility == Visibility.Visible && Store.IsScanning && LiquidMotion.Enabled);
+        AutomationProperties.SetName(RefreshButton, Loc.T("Actualiser les disques et analyser ce périmètre", "Refresh drives and scan this scope"));
+        ToolTipService.SetToolTip(RefreshButton, Loc.T("Actualiser les disques et les résultats", "Refresh drives and results"));
     }
 
-    private void OnDriveChanged(object sender, SelectionChangedEventArgs e)
+    private void UpdateDrivePicker()
     {
-        if (!_syncing && DrivePicker.SelectedItem is DriveVolumeItem drive) Store.SetDrive(drive.Key);
+        var drives = Store.Drives.ToArray();
+        bool languageChanged = !string.Equals(_appliedLanguage, Loc.CurrentLanguage, StringComparison.Ordinal);
+        bool sourceChanged = languageChanged || (_catalog != Store.DriveCatalogVersion && PickerSourceChanged(drives));
+        if (sourceChanged)
+        {
+            if (languageChanged)
+            {
+                DrivePicker.ItemsSource = null;
+                DrivePicker.ItemsSource = drives;
+            }
+            else
+            {
+                DrivePicker.ItemsSource = drives;
+            }
+            _appliedLanguage = Loc.CurrentLanguage;
+            _appliedTitles = drives.Select(d => d.PickerTitle).ToArray();
+        }
+        _catalog = Store.DriveCatalogVersion;
+        var source = DrivePicker.ItemsSource as IEnumerable<DriveVolumeItem> ?? drives;
+        var selected = source.FirstOrDefault(d => string.Equals(d.Key, Store.Settings.SelectedDrive, StringComparison.OrdinalIgnoreCase));
+        if (!ReferenceEquals(DrivePicker.SelectedItem, selected)) DrivePicker.SelectedItem = selected;
+        DrivePicker.IsEnabled = !Store.IsCleaning;
+        AutomationProperties.SetName(DrivePicker, Loc.T("Disque affiché dans toutes les analyses", "Drive shown in all scans"));
     }
+
+    private bool PickerSourceChanged(DriveVolumeItem[] drives)
+    {
+        if (DrivePicker.ItemsSource is not DriveVolumeItem[] current || current.Length != drives.Length
+            || _appliedTitles.Length != drives.Length) return true;
+        for (int i = 0; i < current.Length; i++)
+            if (!string.Equals(current[i].Key, drives[i].Key, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(_appliedTitles[i], drives[i].PickerTitle, StringComparison.Ordinal))
+                return true;
+        return false;
+    }
+
+    private void OnDriveCommitted()
+    {
+        if (DrivePicker.SelectedItem is not DriveVolumeItem drive) return;
+        if (string.Equals(drive.Key, Store.Settings.SelectedDrive, StringComparison.OrdinalIgnoreCase)) return;
+        Store.SetDrive(drive.Key);
+    }
+
     private async void OnRefresh(object sender, RoutedEventArgs e) => await Store.RefreshCurrentScopeAsync();
     private void OnStop(object sender, RoutedEventArgs e) => Store.CancelScan();
 }

@@ -42,6 +42,7 @@
     <Compile Include="Tests\CleanPerformanceProbe.cs" Condition="'$(UxTest)' == 'true'" />
     <Compile Include="Tests\RefreshPerformanceProbe.cs" Condition="'$(UxTest)' == 'true'" />
     <Compile Include="Tests\DiskMapProbe.cs" Condition="'$(UxTest)' == 'true'" />
+    <Compile Include="Tests\ComboBoxProbe.cs" Condition="'$(UxTest)' == 'true'" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.*" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.*" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.*" />

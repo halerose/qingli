@@ -29,14 +29,6 @@ public sealed partial class SettingsView
         }.ShowAsync();
     }
 
-    private void CmbStale_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loading || CmbStale is null) return;
-        PurgeStore.Shared.Settings.StaleProjectDays = CmbStale.SelectedIndex switch { 1 => 30, 2 => 90, 3 => 180, _ => 0 };
-        PurgeStore.Shared.SaveSettings();
-        PurgeStore.Shared.InvalidateAnalysis();
-    }
-
     private void OnAutoUpdateToggled(object sender, RoutedEventArgs e)
     {
         if (_loading || TglAutoUpdate is null) return;
