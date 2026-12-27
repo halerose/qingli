@@ -466,7 +466,7 @@ public sealed partial class PurgeStore
 
     public void ApplyLargeFilter()
     {
-        var baseItems = LargeBaseFilteredItems().ToList();
+        var baseItems = LargePhase == ScanPhase.Done ? LargeBaseFilteredItems().ToList() : [];
         _largeCategoryCounts.Clear();
         _largeCategoryCounts[LargeFileCategory.All] = baseItems.Count;
         _largeCategoryCounts[LargeFileCategory.Duplicate] = baseItems.Count(i => i.IsDuplicate);

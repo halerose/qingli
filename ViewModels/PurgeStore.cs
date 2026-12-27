@@ -279,7 +279,7 @@ public sealed partial class PurgeStore : ObservableObject
     public async Task ScanEverythingAsync(bool force = true)
     {
         if (Volatile.Read(ref _homeCleanRequest) != 0) return;
-        if (IsScanning || IsCleaning || !HasActiveDrives) return;
+        if (HasBlockingScan || IsCleaning || !HasActiveDrives) return;
         if (!force && IsCacheFresh()) return;
         EnsureScanContext();
         var context = _scopeSession.Current;
@@ -312,6 +312,7 @@ public sealed partial class PurgeStore : ObservableObject
                 CliTools.Clear();
                 break;
             case CleanCategory.EverythingElse: EverythingElseFolders.Clear(); break;
+            case CleanCategory.Optimization: StartupItems.Clear(); break;
         }
     }
 
@@ -336,7 +337,7 @@ public sealed partial class PurgeStore : ObservableObject
             if (batch is null) return;
             OnUi(() =>
             {
-                if (!slot.Running || !_scopeSession.IsCurrent(slot.Context) || !IsCurrentCleanScan(slot.Stamp)) return;
+                if (!slot.Running || slot.Batch.IsStopped || !_scopeSession.IsCurrent(slot.Context) || !IsCurrentCleanScan(slot.Stamp)) return;
                 foreach (var entry in batch)
                 {
                     attach?.Invoke(entry);
@@ -353,7 +354,7 @@ public sealed partial class PurgeStore : ObservableObject
     private async Task ScanAppCachesAsync(bool saveScanCache, bool allowDuringHomeRequest)
     {
         if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0) return;
-        if (IsScanning || IsCleaning || !HasActiveDrives) return;
+        if (HasBlockingScan || IsCleaning || !HasActiveDrives) return;
         EnsureScanContext();
         await StartScanBatchAsync(_scopeSession.Current, [CleanCategory.AppCaches], allowDuringHomeRequest, saveScanCache);
     }
@@ -361,7 +362,7 @@ public sealed partial class PurgeStore : ObservableObject
     public async Task ScanDevToolsAsync()
     {
         if (Volatile.Read(ref _homeCleanRequest) != 0) return;
-        if (IsScanning || IsCleaning || !HasActiveDrives) return;
+        if (HasBlockingScan || IsCleaning || !HasActiveDrives) return;
         EnsureScanContext();
         await StartScanBatchAsync(_scopeSession.Current, [CleanCategory.DevGlobalCaches, CleanCategory.DevDeep]);
     }
@@ -375,7 +376,7 @@ public sealed partial class PurgeStore : ObservableObject
     private async Task ScanSingleSlotAsync(CleanCategory category, bool allowDuringHomeRequest = false, bool saveScanCache = true)
     {
         if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0) return;
-        if (IsScanning || IsCleaning || !HasActiveDrives) return;
+        if (HasBlockingScan || IsCleaning || !HasActiveDrives) return;
         EnsureScanContext();
         await StartScanBatchAsync(_scopeSession.Current, [category], allowDuringHomeRequest, saveScanCache);
     }

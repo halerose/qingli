@@ -1202,6 +1202,8 @@ public sealed partial class MainWindow
             await VerifyThrowingListenerRecoveryAsync(store, Check);
             await VerifyFastScanLayerAsync(store, Check);
             await VerifyDuplicateCheckAsync(store, Check);
+            await VerifyScanBatchContractAsync(store, Check);
+            await VerifyDuplicateConcurrencyAsync(store, Check);
 
             var folder = Directory.CreateTempSubdirectory("Purge-clean-progress-");
             var paths = Enumerable.Range(0, 300).Select(i => Path.Combine(folder.FullName, i + ".txt")).ToArray();
@@ -1389,6 +1391,7 @@ public sealed partial class MainWindow
     private async Task VerifyRefreshAfterMixedCleanAsync(PurgeStore store, Action<bool, string> check)
     {
         var folder = Directory.CreateTempSubdirectory("Purge-refresh-regression-");
+        var originalLargePhase = store.LargePhase;
         try
         {
             string selected = Directory.CreateDirectory(Path.Combine(folder.FullName, "selected-cache")).FullName;
@@ -1407,6 +1410,7 @@ public sealed partial class MainWindow
             };
             CacheCatalog.TestEntries = entries;
             await store.ScanAppCachesAsync();
+            store.TestPublishCleanSlot(CleanCategory.LargeFiles);
             var cache = store.CacheItems.Single(i => i.Entry == entries[0]);
             cache.IsSelected = true;
             foreach (string path in new[] { moved, failed })
@@ -1446,6 +1450,7 @@ public sealed partial class MainWindow
             CacheCatalog.TestEntries = null;
             store.CacheItems.Clear();
             store.LargeFileItems.Clear();
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, originalLargePhase);
             store.RefreshAllFilteredViews();
             store.DismissCelebration();
             folder.Delete(true);
@@ -5878,6 +5883,7 @@ public sealed partial class MainWindow
         var originalHistory = store.History.Entries.ToList();
         var originalGate = store.TestDuplicateCheckGate;
         var originalMove = FileDeleter.TestMoveDetailed;
+        var originalEvict = OneDriveScanner.TestEvictLocalCopy;
         var originalSettings = AppData.Load<AppSettings>("settings.json");
         var originalDrive = store.Settings.SelectedDrive;
         var originalExcluded = store.Settings.ExcludedPaths.ToArray();
@@ -6075,17 +6081,20 @@ public sealed partial class MainWindow
             };
             var blockTask = store.StartDuplicateCheckAsync();
             for (int i = 0; i < 80 && store.DuplicateStatus != DuplicateCheckStatus.Running; i++) await Task.Delay(25);
+            int blockedEvictCalls = 0;
+            OneDriveScanner.TestEvictLocalCopy = _ => { blockedEvictCalls++; return true; };
             var blockedClean = await store.CleanSelectedLargeFilesAsync();
             check(blockedClean is null && store.IsDuplicateCheckRunning
                 && !store.EvictOneDriveFile(new LargeFileItem
                 {
                     FullPath = dupA, Name = "x", FolderDisplay = folder, Bytes = 1,
-                    LastModified = DateTime.Now, Category = LargeFileCategory.Other
-                }),
+                    LastModified = DateTime.Now, Category = LargeFileCategory.Other, IsOneDriveSynced = true
+                }) && blockedEvictCalls == 0,
                 "Large-file cleanup and cloud release are blocked while the duplicate check is running");
             store.CancelDuplicateCheck();
             await blockTask;
             store.TestDuplicateCheckGate = null;
+            OneDriveScanner.TestEvictLocalCopy = originalEvict;
 
             ResetLargeFiles();
             store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.Scanning);
@@ -6117,34 +6126,46 @@ public sealed partial class MainWindow
                 && store.LargeFileItems.All(i => !i.IsDuplicate)
                 && store.DuplicateStatus == DuplicateCheckStatus.CompletedNoDuplicates,
                 "Deleting a duplicate normalizes the remaining group and advances the duplicate version");
-            var saved = System.Text.Json.JsonSerializer.Deserialize<PurgeStore.ScanCacheRecord>(
-                File.ReadAllText(Path.Combine(AppData.Folder, "scan-cache.json")));
+            var cachePath = Path.Combine(AppData.Folder, "scan-cache.json");
+            var savedText = File.ReadAllText(cachePath);
+            var saved = System.Text.Json.JsonSerializer.Deserialize<PurgeStore.ScanCacheRecord>(savedText);
             check(saved is not null && saved.LargeFiles.Count > 0
-                && saved.LargeFiles.All(l => l.DuplicateGroupId is null && !l.IsDuplicateKeeper && l.DuplicateGroupCount == 0),
-                "New scan cache files never persist duplicate markers");
+                && !savedText.Contains("DuplicateGroupId")
+                && !savedText.Contains("IsDuplicateKeeper")
+                && !savedText.Contains("DuplicateGroupCount"),
+                "New schema 2 scan cache files omit all legacy duplicate fields");
 
-            var oldRecord = new PurgeStore.ScanCacheRecord
+            var oldRecord = new
             {
                 SchemaVersion = 2,
                 LastScan = DateTime.Now,
                 ScopeKey = store.CurrentScanContext.Key,
-                LargeFiles =
-                [
-                    new PurgeStore.LargeFileCacheDto(dupA, "dup-a.bin", folder, new FileInfo(dupA).Length,
-                        File.GetLastWriteTime(dupA), LargeFileCategory.Other, null, null, false,
-                        DuplicateGroupId: "dup-1", IsDuplicateKeeper: true, DuplicateGroupCount: 2, FolderPath: folder)
-                ]
+                LargeFiles = new[]
+                {
+                    new
+                    {
+                        FullPath = dupA, Name = "dup-a.bin", FolderDisplay = folder,
+                        Bytes = new FileInfo(dupA).Length, LastModified = File.GetLastWriteTime(dupA),
+                        Category = LargeFileCategory.Other, SpecialLabel = (string?)null, SpecialExplanation = (string?)null,
+                        IsOneDriveSynced = false, NameEn = (string?)null, FolderDisplayEn = (string?)null,
+                        SpecialLabelEn = (string?)null, SpecialExplanationEn = (string?)null,
+                        DuplicateGroupId = "dup-1", IsDuplicateKeeper = true, DuplicateGroupCount = 2,
+                        FolderPath = folder
+                    }
+                }
             };
             AppData.Save("scan-cache.json", oldRecord);
+            var oldText = File.ReadAllText(cachePath);
             store.LargeFileItems.Clear();
             store.DuplicateStatus = DuplicateCheckStatus.CompletedNoDuplicates;
             store.LoadScanCache();
-            check(store.LargeFileItems.Count == 1
+            check(oldText.Contains("DuplicateGroupId") && oldText.Contains("DuplicateGroupCount")
+                && store.LargeFileItems.Count == 1
                 && store.LargeFileItems[0].DuplicateGroupId is null
                 && !store.LargeFileItems[0].IsDuplicateKeeper
                 && store.LargeFileItems[0].DuplicateGroupCount == 0
                 && store.DuplicateStatus == DuplicateCheckStatus.NotChecked,
-                "Loading an old cache ignores duplicate markers and returns to NotChecked");
+                "Old schema 2 cache files with legacy duplicate keys still load and reset to NotChecked");
 
             if (!File.Exists(dupB)) File.WriteAllBytes(dupB, payload);
             File.SetLastWriteTimeUtc(dupB, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
@@ -6170,10 +6191,773 @@ public sealed partial class MainWindow
             store.TestDuplicateCheckGate = originalGate;
             store.TestSkipScopeScan = originalSkip;
             FileDeleter.TestMoveDetailed = originalMove;
+            OneDriveScanner.TestEvictLocalCopy = originalEvict;
             store.Settings.SelectedDrive = originalDrive;
             store.Settings.ExcludedPaths.Clear();
             store.Settings.ExcludedPaths.AddRange(originalExcluded);
             store.InvalidateAnalysis();
+            store.RefreshDisk();
+            store.CacheItems.Clear();
+            foreach (var item in originalCaches) store.CacheItems.Add(item);
+            store.DevItems.Clear();
+            foreach (var item in originalDev) store.DevItems.Add(item);
+            store.LargeFileItems.Clear();
+            foreach (var item in originalLarge) store.LargeFileItems.Add(item);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevGlobalCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevDeep, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Optimization, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalPhases[0]);
+            store.TestSetSlotPhase(CleanCategory.DevGlobalCaches, originalPhases[1]);
+            store.TestSetSlotPhase(CleanCategory.DevDeep, originalPhases[2]);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, originalPhases[3]);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, originalPhases[4]);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, originalPhases[5]);
+            store.TestSetSlotPhase(CleanCategory.Optimization, originalPhases[6]);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, originalPhases[7]);
+            store.LargeCategory = originalCategory;
+            store.LargeSearchQuery = originalSearch;
+            store.LargeMinBytes = originalMinBytes;
+            store.LargeCleanConfirming = false;
+            store.LastScan = originalLastScan;
+            store.DismissCelebration();
+            store.LastCleanOutcome = originalOutcome;
+            store.ShowCelebration = originalShow;
+            store.History.Entries.Clear();
+            store.History.Entries.AddRange(originalHistory);
+            AppData.Save("history.json", store.History);
+            AppData.Save("settings.json", originalSettings);
+            if (store.IsCleaning) { store.IsCleaning = false; store.CleaningLabel = ""; }
+            if (store.ActiveClean is not null) store.ActiveClean = null;
+            if (store.Mode != originalMode && store.CanSwitchMode)
+            {
+                try { store.TrySwitchMode(originalMode); } catch { }
+            }
+            store.RefreshAllFilteredViews();
+            store.RefreshAutomaticCleanupEstimate();
+            if (root is not null)
+                try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch { }
+            await Task.Delay(160);
+        }
+    }
+
+    private async Task VerifyScanBatchContractAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var originalCaches = store.CacheItems.ToArray();
+        var originalDev = store.DevItems.ToArray();
+        var originalLarge = store.LargeFileItems.ToArray();
+        var originalOneDrive = store.OneDriveItems.ToArray();
+        var originalApps = store.InstalledApps.ToArray();
+        var originalOrphans = store.OrphanLeftovers.ToArray();
+        var originalCli = store.CliTools.ToArray();
+        var originalStartup = store.StartupItems.ToArray();
+        var originalFolders = store.EverythingElseFolders.ToArray();
+        var originalPhases = new[] { store.CachePhase, store.DevGlobalPhase, store.DevDeepPhase, store.LargePhase,
+            store.OneDrivePhase, store.UninstallPhase, store.OptimizationPhase, store.EverythingElsePhase };
+        var originalLastScan = store.LastScan;
+        var originalMode = store.Mode;
+        var originalOutcome = store.LastCleanOutcome;
+        var originalShow = store.ShowCelebration;
+        var originalHistory = store.History.Entries.ToList();
+        var originalAppCachesScan = store.TestAppCachesScan;
+        var originalDevGlobalScan = store.TestDevGlobalScan;
+        var originalDevDeepScan = store.TestDevDeepScan;
+        var originalLargeScan = store.TestLargeFilesScan;
+        var originalOneDriveScan = store.TestOneDriveScan;
+        var originalUninstallScan = store.TestUninstallScan;
+        var originalOptimizationScan = store.TestOptimizationScan;
+        var originalEverythingScan = store.TestEverythingElseScan;
+        var originalSkip = store.TestSkipScopeScan;
+        var originalMove = FileDeleter.TestMoveDetailed;
+        var originalEvict = OneDriveScanner.TestEvictLocalCopy;
+        var originalSettings = AppData.Load<AppSettings>("settings.json");
+        var originalDrive = store.Settings.SelectedDrive;
+        var originalExcluded = store.Settings.ExcludedPaths.ToArray();
+        var originalLanguage = Loc.CurrentLanguage;
+        string? root = null;
+        try
+        {
+            Loc.SetLanguage("en");
+            store.TestSkipScopeScan = true;
+            store.Settings.SelectedDrive = DriveVolumeItem.AllDrivesKey;
+            store.Settings.ExcludedPaths.Clear();
+            store.RefreshDisk();
+            if (store.Mode != CleanupMode.Careful && store.CanSwitchMode) store.TrySwitchMode(CleanupMode.Careful);
+            store.InvalidateAnalysis();
+            await Task.Delay(120);
+
+            root = Directory.CreateTempSubdirectory("Purge-scan-batch-contract-").FullName;
+            string cacheDir = Directory.CreateDirectory(Path.Combine(root, "cache")).FullName;
+            string devDir = Directory.CreateDirectory(Path.Combine(root, "dev")).FullName;
+            string partialA = Path.Combine(root, "partial-a.bin");
+            string partialB = Path.Combine(root, "partial-b.bin");
+            File.WriteAllBytes(partialA, new byte[4096]);
+            File.WriteAllBytes(partialB, new byte[4096]);
+            var cacheEntry = new CatalogEntry { Key = "fixture-scan-cache", DisplayNameEn = "Fixture cache", Tag = "safe", Mode = "folder", Paths = [cacheDir] };
+            CacheItem CacheFixture() => new() { Entry = cacheEntry, Paths = [cacheDir], Bytes = 4096, LastModified = DateTime.Now, CleanupTargets = [new(cacheDir, 4096)] };
+            DevItem DevFixture() => new() { Id = "dev-npm", Title = "npm Cache", Subtitle = "", Explanation = "fixture", Paths = [devDir], Bytes = 4096, LastModified = DateTime.Now, Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache, CleanupTargets = [new(devDir, 4096)] };
+            DevItem DeepItem() => new() { Id = "proj:deep", Title = "Deep project", Subtitle = "", Explanation = "fixture", Paths = [root], Bytes = 1024, LastModified = DateTime.Now, Level = SafetyLevel.Safe, Section = DevSectionKind.ProjectArtifact };
+            LargeFileItem LargeItem(string path) => new() { FullPath = path, Name = Path.GetFileName(path), FolderDisplay = root, FolderPath = root, Bytes = 4096, LastModified = DateTime.Now, Category = LargeFileCategory.Other };
+
+            void SetQuickHooks()
+            {
+                store.TestAppCachesScan = (_, _) => Task.FromResult(new List<CacheItem> { CacheFixture() });
+                store.TestDevGlobalScan = (_, _) => Task.FromResult(new List<DevItem> { DevFixture() });
+                store.TestDevDeepScan = (_, _) => Task.FromResult(new List<DevItem> { DeepItem() });
+                store.TestLargeFilesScan = (_, _, _) => Task.FromResult(new List<LargeFileItem>());
+                store.TestOneDriveScan = (_, _) => Task.FromResult(new List<OneDriveFileItem>());
+                store.TestUninstallScan = (_, _) => Task.FromResult((new List<InstalledAppItem>(), new List<OrphanLeftoverItem>(), new List<CliToolItem>()));
+                store.TestOptimizationScan = (_, _) => Task.FromResult(new List<StartupAppItem>());
+                store.TestEverythingElseScan = (_, _) => Task.FromResult(new List<EverythingElseFolder>());
+            }
+            SetQuickHooks();
+            var drive = store.Drives.FirstOrDefault(d => !d.IsAllDrives && d.IsAvailable)?.Key;
+            if (drive is null) { check(false, "A local drive exists for the scan batch contract probe"); return; }
+
+            // 1. Cancelling a streaming large-file scan clears partial rows and never publishes the late result as Done.
+            var cancelGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cancelEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestLargeFilesScan = async (emit, _, _) =>
+            {
+                emit(LargeItem(partialA));
+                await Task.Delay(260);
+                emit(LargeItem(partialB));
+                cancelEntered.TrySetResult(true);
+                await cancelGate.Task;
+                return [LargeItem(partialA), LargeItem(partialB)];
+            };
+            var cancelScanTask = store.TestStartScanBatchAsync(CleanCategory.LargeFiles);
+            await cancelEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            for (int i = 0; i < 100 && store.LargeFileItems.Count < 2; i++) await Task.Delay(10);
+            bool cancelStreamedPartial = store.LargePhase == ScanPhase.Scanning && store.LargeFileItems.Count == 2;
+            store.CancelScan();
+            bool cancelRetainedBatch = store.TestHasScanBatch && store.IsScanning;
+            cancelGate.TrySetResult(true);
+            await cancelScanTask;
+            check(cancelStreamedPartial && cancelRetainedBatch && store.LargePhase == ScanPhase.NotScanned
+                && store.LargeFileItems.Count == 0 && store.FilteredLargeFiles.Count == 0,
+                "Cancelling a streaming large-file scan clears partial rows, keeps the batch until exit, and never publishes Done");
+
+            // 2. Home cleanup interrupts a partially streamed large-file scan and resumes without partial rows.
+            var homeGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var homeStreamed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int homeLargeCalls = 0;
+            store.TestLargeFilesScan = async (emit, _, _) =>
+            {
+                if (Interlocked.Increment(ref homeLargeCalls) == 1)
+                {
+                    emit(LargeItem(partialA));
+                    await Task.Delay(260);
+                    emit(LargeItem(partialB));
+                    homeStreamed.TrySetResult(true);
+                    await homeGate.Task;
+                    return [LargeItem(partialA), LargeItem(partialB)];
+                }
+                return [];
+            };
+            var cachePath = Path.Combine(AppData.Folder, "scan-cache.json");
+            const string sentinelCache = "{\"SchemaVersion\":2,\"LastScan\":null,\"ScopeKey\":\"sentinel\",\"LargeFiles\":[]}";
+            File.WriteAllText(cachePath, sentinelCache);
+            var homeScanTask = store.TestStartScanBatchAsync(CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.LargeFiles);
+            await homeStreamed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            for (int i = 0; i < 100 && !(store.CanAutoCleanSafeItems && store.LargeFileItems.Count == 2); i++) await Task.Delay(10);
+            bool homeReady = store.CanAutoCleanSafeItems && store.LargeFileItems.Count == 2 && store.LargePhase == ScanPhase.Scanning;
+            store.SaveScanCache();
+            bool sentinelKept = File.ReadAllText(cachePath) == sentinelCache;
+            var acquireTask = store.AcquireHomeCleanAsync();
+            for (int i = 0; i < 100 && store.CanRequestHomeClean; i++) await Task.Delay(10);
+            bool acquireBlocked = store.TestHasScanBatch && !acquireTask.IsCompleted;
+            homeGate.TrySetResult(true);
+            var lease = await acquireTask;
+            bool leaseOk = lease is not null && lease.Interrupted.Contains(CleanCategory.LargeFiles)
+                && store.LargePhase == ScanPhase.NotScanned
+                && store.LargeFileItems.Count == 0 && store.FilteredLargeFiles.Count == 0;
+            lease?.Dispose();
+            for (int i = 0; i < 200 && store.IsScanning; i++) await Task.Delay(10);
+            await homeScanTask;
+            bool resumedNoPartial = homeLargeCalls == 2 && store.LargePhase == ScanPhase.Done
+                && store.LargeFileItems.Count == 0 && store.FilteredLargeFiles.Count == 0;
+            var cacheAfter = File.Exists(cachePath) ? File.ReadAllText(cachePath) : "";
+            check(homeReady && sentinelKept && acquireBlocked && leaseOk && resumedNoPartial
+                && !cacheAfter.Contains("partial-a.bin") && !cacheAfter.Contains("partial-b.bin"),
+                "Home cleanup interrupts a streaming large-file scan, preserves a completed cache, and resumes without partial rows");
+
+            // 2b. End-to-end home cleanup removes fast-slot targets, interrupts the partial scan,
+            //     and leaves no partial rows after a drive switch or simulated restart.
+            string movedCache = Directory.CreateDirectory(Path.Combine(root, "home-cache")).FullName;
+            string movedDev = Directory.CreateDirectory(Path.Combine(root, "home-dev")).FullName;
+            File.WriteAllBytes(Path.Combine(movedCache, "cache.bin"), new byte[64]);
+            File.WriteAllBytes(Path.Combine(movedDev, "dev.bin"), new byte[64]);
+            var homeEntry = new CatalogEntry { Key = "fixture-home-clean", DisplayNameEn = "Home fixture", Tag = "safe", Mode = "folder", Paths = [movedCache] };
+            CacheItem HomeCache() => new() { Entry = homeEntry, Paths = [movedCache], Bytes = 64, LastModified = DateTime.Now, CleanupTargets = [new(movedCache, 64)] };
+            DevItem HomeDev() => new() { Id = "dev-npm", Title = "npm Cache", Subtitle = "", Explanation = "fixture", Paths = [movedDev], Bytes = 64, LastModified = DateTime.Now, Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache, CleanupTargets = [new(movedDev, 64)] };
+            store.InvalidateAnalysis();
+            await Task.Delay(80);
+            store.TestAppCachesScan = (_, _) => Task.FromResult(new List<CacheItem> { HomeCache() });
+            store.TestDevGlobalScan = (_, _) => Task.FromResult(new List<DevItem> { HomeDev() });
+            var endGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var endStreamed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int endLargeCalls = 0;
+            store.TestLargeFilesScan = async (emit, _, _) =>
+            {
+                if (Interlocked.Increment(ref endLargeCalls) == 1)
+                {
+                    emit(LargeItem(partialA));
+                    await Task.Delay(260);
+                    emit(LargeItem(partialB));
+                    endStreamed.TrySetResult(true);
+                    await endGate.Task;
+                    return [LargeItem(partialA), LargeItem(partialB)];
+                }
+                return [];
+            };
+            int homeMoved = 0;
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                if (string.Equals(path, movedCache, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(path, movedDev, StringComparison.OrdinalIgnoreCase))
+                {
+                    Interlocked.Increment(ref homeMoved);
+                    if (Directory.Exists(path)) Directory.Delete(path, true); else File.Delete(path);
+                }
+                return new(0, false, false);
+            };
+            var endScanTask = store.TestStartScanBatchAsync(CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.LargeFiles);
+            await endStreamed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            for (int i = 0; i < 100 && !(store.CanAutoCleanSafeItems && store.LargeFileItems.Count == 2); i++) await Task.Delay(10);
+            var cleanTask = store.CleanSafeItemsAsync();
+            for (int i = 0; i < 100 && store.CanRequestHomeClean; i++) await Task.Delay(10);
+            bool cleanBlocked = store.TestHasScanBatch && !cleanTask.IsCompleted && homeMoved == 0;
+            endGate.TrySetResult(true);
+            var cleanOutcome = await cleanTask;
+            for (int i = 0; i < 200 && store.IsScanning; i++) await Task.Delay(10);
+            await endScanTask;
+            bool cleaned = cleanOutcome is { MovedCount: 2 } && homeMoved == 2
+                && !Directory.Exists(movedCache) && !Directory.Exists(movedDev);
+            bool afterClean = endLargeCalls == 2 && store.LargePhase == ScanPhase.Done
+                && store.LargeFileItems.Count == 0 && store.FilteredLargeFiles.Count == 0;
+            var cacheFile = Path.Combine(AppData.Folder, "scan-cache.json");
+            var endCacheText = File.Exists(cacheFile) ? File.ReadAllText(cacheFile) : "";
+            store.TestSkipScopeScan = true;
+            store.SetDrive(drive);
+            store.SetDrive(DriveVolumeItem.AllDrivesKey);
+            await Task.Delay(120);
+            bool switchedClean = store.LargeFileItems.All(i => i.FullPath != partialA && i.FullPath != partialB)
+                && store.FilteredLargeFiles.Count == 0;
+            store.LargeFileItems.Clear();
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.NotScanned);
+            store.LoadScanCache();
+            bool restartedClean = store.LargeFileItems.All(i => i.FullPath != partialA && i.FullPath != partialB)
+                && store.FilteredLargeFiles.Count == 0
+                && !endCacheText.Contains("partial-a.bin") && !endCacheText.Contains("partial-b.bin");
+            check(cleanBlocked && cleaned && afterClean && switchedClean && restartedClean,
+                "Home one-click cleanup interrupts a partial large-file scan and leaves no partial rows after drive switch or restart");
+
+            // 3. Non-Done large-file rows are rejected by filters, cleanup and snapshot restore.
+            store.InvalidateAnalysis();
+            await Task.Delay(80);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.NotScanned);
+            var staleLarge = LargeItem(partialA);
+            staleLarge.IsSelected = true;
+            store.LargeFileItems.Add(staleLarge);
+            store.RefreshAllFilteredViews();
+            bool nonDoneFiltered = store.FilteredLargeFiles.Count == 0;
+            bool nonDoneCleanBlocked = await store.CleanSelectedLargeFilesAsync() is null;
+            store.TestCaptureCurrentScopeSnapshot();
+            store.SetDrive(drive);
+            store.SetDrive(DriveVolumeItem.AllDrivesKey);
+            await Task.Delay(120);
+            check(nonDoneFiltered && nonDoneCleanBlocked && store.LargePhase == ScanPhase.NotScanned
+                && store.LargeFileItems.Count == 0 && store.FilteredLargeFiles.Count == 0,
+                "Large-file filters, cleanup and snapshot restore reject non-Done slots");
+
+            // 4. A late result ignoring cancellation never publishes Done and the resumed scan rescans the slot.
+            int deepCalls = 0;
+            var deepGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var deepEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestDevDeepScan = async (_, _) =>
+            {
+                if (Interlocked.Increment(ref deepCalls) == 1)
+                {
+                    deepEntered.TrySetResult(true);
+                    await deepGate.Task;
+                    return [DeepItem()];
+                }
+                return [DeepItem()];
+            };
+            var lateScan = store.TestStartScanBatchAsync(CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.DevDeep);
+            await deepEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            for (int i = 0; i < 100 && !(store.CanAutoCleanSafeItems && store.DevDeepPhase == ScanPhase.Scanning); i++) await Task.Delay(10);
+            var lateAcquire = store.AcquireHomeCleanAsync();
+            for (int i = 0; i < 100 && store.CanRequestHomeClean; i++) await Task.Delay(10);
+            bool lateWaiting = store.TestHasScanBatch && !lateAcquire.IsCompleted
+                && !store.CurrentScanContext.Token.IsCancellationRequested;
+            deepGate.TrySetResult(true);
+            var lateLease = await lateAcquire;
+            bool lateNotPublished = lateLease is not null && store.DevDeepPhase == ScanPhase.NotScanned
+                && store.DevItems.All(i => i.Section != DevSectionKind.ProjectArtifact)
+                && !store.CurrentScanContext.Token.IsCancellationRequested;
+            await lateScan;
+            lateLease?.Dispose();
+            for (int i = 0; i < 200 && store.IsScanning; i++) await Task.Delay(10);
+            check(lateWaiting && lateNotPublished && deepCalls == 2 && store.DevDeepPhase == ScanPhase.Done
+                && store.DevItems.Any(i => i.Section == DevSectionKind.ProjectArtifact),
+                "A late result from a cancelled child batch never publishes Done and the resumed scan rescans that slot");
+
+            // 5. Stop followed immediately by a rescan: no concurrent batch, the pending rescan always runs.
+            int stopCalls = 0;
+            var stopGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var stopEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestDevDeepScan = async (_, _) =>
+            {
+                if (Interlocked.Increment(ref stopCalls) == 1)
+                {
+                    stopEntered.TrySetResult(true);
+                    await stopGate.Task;
+                    return [DeepItem()];
+                }
+                return [DeepItem()];
+            };
+            var stopScan = store.TestStartScanBatchAsync(CleanCategory.DevDeep);
+            await stopEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            store.CancelScan();
+            bool stopRetained = store.TestHasScanBatch && store.IsScanning && store.DevDeepPhase == ScanPhase.NotScanned;
+            var rescanTask = store.TestStartScanBatchAsync(CleanCategory.DevDeep);
+            await Task.Delay(120);
+            bool stopSerialized = store.TestHasScanBatch && store.TestHasPendingScan
+                && !rescanTask.IsCompleted && stopCalls == 1;
+            stopGate.TrySetResult(true);
+            await stopScan;
+            await rescanTask;
+            check(stopRetained && stopSerialized && stopCalls == 2 && store.DevDeepPhase == ScanPhase.Done
+                && store.DevItems.Any(i => i.Section == DevSectionKind.ProjectArtifact),
+                "Stopping a blocked scan never starts a second batch until it exits, then rescans the requested slot");
+
+            // 6. Switching drives while a blocked batch exits queues and completes the new scope scan.
+            store.InvalidateAnalysis();
+            await Task.Delay(80);
+            store.SetDrive(drive);
+            await Task.Delay(80);
+            store.TestPublishCleanSlot(CleanCategory.AppCaches);
+            store.TestPublishCleanSlot(CleanCategory.DevGlobalCaches);
+            store.TestPublishCleanSlot(CleanCategory.LargeFiles);
+            store.TestPublishCleanSlot(CleanCategory.OneDrive);
+            store.TestPublishCleanSlot(CleanCategory.Uninstaller);
+            store.TestPublishCleanSlot(CleanCategory.Optimization);
+            store.TestPublishCleanSlot(CleanCategory.EverythingElse);
+            store.TestSetSlotPhase(CleanCategory.DevDeep, ScanPhase.NotScanned);
+            store.TestCaptureCurrentScopeSnapshot();
+            store.SetDrive(DriveVolumeItem.AllDrivesKey);
+            await Task.Delay(80);
+            store.TestSkipScopeScan = false;
+            int driveCalls = 0;
+            bool firstReturned = false;
+            bool secondAfterFirst = false;
+            var driveGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var driveEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestDevDeepScan = async (_, _) =>
+            {
+                if (Interlocked.Increment(ref driveCalls) == 1)
+                {
+                    driveEntered.TrySetResult(true);
+                    await driveGate.Task;
+                    firstReturned = true;
+                    return [DeepItem()];
+                }
+                secondAfterFirst = firstReturned;
+                return [DeepItem()];
+            };
+            var driveOldScan = store.TestStartScanBatchAsync(CleanCategory.DevDeep);
+            await driveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            store.SetDrive(drive);
+            for (int i = 0; i < 100 && !store.TestHasPendingScan; i++) await Task.Delay(10);
+            bool drivePending = store.TestHasPendingScan && store.TestHasScanBatch && driveCalls == 1
+                && store.Settings.SelectedDrive == drive;
+            driveGate.TrySetResult(true);
+            await driveOldScan;
+            check(drivePending && secondAfterFirst && driveCalls == 2
+                && store.DevDeepPhase == ScanPhase.Done
+                && store.DevItems.Any(i => i.Section == DevSectionKind.ProjectArtifact)
+                && store.CurrentScanContext.Key == drive && !store.TestHasPendingScan,
+                "Switching drives while a blocked scan exits queues and completes the new scope scan");
+
+            // 7. Refreshing while a blocked batch exits queues one complete rescan for the new context.
+            store.TestSkipScopeScan = true;
+            store.SetDrive(DriveVolumeItem.AllDrivesKey);
+            await Task.Delay(80);
+            store.InvalidateAnalysis();
+            await Task.Delay(80);
+            int appCalls = 0, devGlobalCalls = 0, devDeepCalls = 0, largeCalls = 0, oneDriveCalls = 0,
+                uninstallCalls = 0, optimizationCalls = 0, everythingCalls = 0;
+            store.TestAppCachesScan = (_, _) => { Interlocked.Increment(ref appCalls); return Task.FromResult(new List<CacheItem>()); };
+            store.TestDevGlobalScan = (_, _) => { Interlocked.Increment(ref devGlobalCalls); return Task.FromResult(new List<DevItem>()); };
+            store.TestLargeFilesScan = (_, _, _) => { Interlocked.Increment(ref largeCalls); return Task.FromResult(new List<LargeFileItem>()); };
+            store.TestOneDriveScan = (_, _) => { Interlocked.Increment(ref oneDriveCalls); return Task.FromResult(new List<OneDriveFileItem>()); };
+            store.TestUninstallScan = (_, _) => { Interlocked.Increment(ref uninstallCalls); return Task.FromResult((new List<InstalledAppItem>(), new List<OrphanLeftoverItem>(), new List<CliToolItem>())); };
+            store.TestOptimizationScan = (_, _) => { Interlocked.Increment(ref optimizationCalls); return Task.FromResult(new List<StartupAppItem>()); };
+            store.TestEverythingElseScan = (_, _) => { Interlocked.Increment(ref everythingCalls); return Task.FromResult(new List<EverythingElseFolder>()); };
+            var refreshGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var refreshEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestDevDeepScan = async (_, _) =>
+            {
+                if (Interlocked.Increment(ref devDeepCalls) == 1)
+                {
+                    refreshEntered.TrySetResult(true);
+                    await refreshGate.Task;
+                }
+                return [];
+            };
+            var oldContext = store.CurrentScanContext;
+            var oldRescan = store.TestStartScanBatchAsync(CleanCategory.DevDeep);
+            await refreshEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var refreshTask = store.RefreshCurrentScopeAsync();
+            for (int i = 0; i < 100 && !store.TestHasPendingScan; i++) await Task.Delay(10);
+            bool refreshPending = store.TestHasPendingScan && store.TestHasScanBatch && !refreshTask.IsCompleted
+                && devDeepCalls == 1;
+            refreshGate.TrySetResult(true);
+            await oldRescan;
+            await refreshTask;
+            bool allDone = store.CachePhase == ScanPhase.Done && store.DevGlobalPhase == ScanPhase.Done
+                && store.DevDeepPhase == ScanPhase.Done && store.LargePhase == ScanPhase.Done
+                && store.OneDrivePhase == ScanPhase.Done && store.UninstallPhase == ScanPhase.Done
+                && store.OptimizationPhase == ScanPhase.Done && store.EverythingElsePhase == ScanPhase.Done;
+            check(refreshPending && allDone
+                && appCalls == 1 && devGlobalCalls == 1 && devDeepCalls == 2 && largeCalls == 1
+                && oneDriveCalls == 1 && uninstallCalls == 1 && optimizationCalls == 1 && everythingCalls == 1
+                && !ReferenceEquals(store.CurrentScanContext, oldContext)
+                && store.CurrentScanContext.Generation > oldContext.Generation,
+                "Refreshing while a blocked batch exits queues one complete rescan for the new context");
+        }
+        catch (Exception ex) { check(false, "Scan batch contract probe threw: " + ex); }
+        finally
+        {
+            store.TestAppCachesScan = originalAppCachesScan;
+            store.TestDevGlobalScan = originalDevGlobalScan;
+            store.TestDevDeepScan = originalDevDeepScan;
+            store.TestLargeFilesScan = originalLargeScan;
+            store.TestOneDriveScan = originalOneDriveScan;
+            store.TestUninstallScan = originalUninstallScan;
+            store.TestOptimizationScan = originalOptimizationScan;
+            store.TestEverythingElseScan = originalEverythingScan;
+            store.TestSkipScopeScan = originalSkip;
+            FileDeleter.TestMoveDetailed = originalMove;
+            OneDriveScanner.TestEvictLocalCopy = originalEvict;
+            store.Settings.SelectedDrive = originalDrive;
+            store.Settings.ExcludedPaths.Clear();
+            store.Settings.ExcludedPaths.AddRange(originalExcluded);
+            Loc.SetLanguage(originalLanguage);
+            store.InvalidateAnalysis();
+            await Task.Delay(80);
+            store.RefreshDisk();
+            store.CacheItems.Clear();
+            foreach (var item in originalCaches) store.CacheItems.Add(item);
+            store.DevItems.Clear();
+            foreach (var item in originalDev) store.DevItems.Add(item);
+            store.LargeFileItems.Clear();
+            foreach (var item in originalLarge) store.LargeFileItems.Add(item);
+            store.OneDriveItems.Clear();
+            foreach (var item in originalOneDrive) store.OneDriveItems.Add(item);
+            store.InstalledApps.Clear();
+            foreach (var item in originalApps) store.InstalledApps.Add(item);
+            store.OrphanLeftovers.Clear();
+            foreach (var item in originalOrphans) store.OrphanLeftovers.Add(item);
+            store.CliTools.Clear();
+            foreach (var item in originalCli) store.CliTools.Add(item);
+            store.StartupItems.Clear();
+            foreach (var item in originalStartup) store.StartupItems.Add(item);
+            store.EverythingElseFolders.Clear();
+            foreach (var item in originalFolders) store.EverythingElseFolders.Add(item);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevGlobalCaches, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.DevDeep, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.Optimization, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalPhases[0]);
+            store.TestSetSlotPhase(CleanCategory.DevGlobalCaches, originalPhases[1]);
+            store.TestSetSlotPhase(CleanCategory.DevDeep, originalPhases[2]);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, originalPhases[3]);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, originalPhases[4]);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, originalPhases[5]);
+            store.TestSetSlotPhase(CleanCategory.Optimization, originalPhases[6]);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, originalPhases[7]);
+            store.LastScan = originalLastScan;
+            store.DismissCelebration();
+            store.LastCleanOutcome = originalOutcome;
+            store.ShowCelebration = originalShow;
+            store.History.Entries.Clear();
+            store.History.Entries.AddRange(originalHistory);
+            AppData.Save("history.json", store.History);
+            AppData.Save("settings.json", originalSettings);
+            if (store.IsCleaning) { store.IsCleaning = false; store.CleaningLabel = ""; }
+            if (store.ActiveClean is not null) store.ActiveClean = null;
+            if (store.Mode != originalMode && store.CanSwitchMode)
+            {
+                try { store.TrySwitchMode(originalMode); } catch { }
+            }
+            store.RefreshAllFilteredViews();
+            store.RefreshAutomaticCleanupEstimate();
+            if (root is not null)
+                try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch { }
+            await Task.Delay(160);
+        }
+    }
+
+    private async Task VerifyDuplicateConcurrencyAsync(PurgeStore store, Action<bool, string> check)
+    {
+        var originalCaches = store.CacheItems.ToArray();
+        var originalDev = store.DevItems.ToArray();
+        var originalLarge = store.LargeFileItems.ToArray();
+        var originalPhases = new[] { store.CachePhase, store.DevGlobalPhase, store.DevDeepPhase, store.LargePhase,
+            store.OneDrivePhase, store.UninstallPhase, store.OptimizationPhase, store.EverythingElsePhase };
+        var originalLastScan = store.LastScan;
+        var originalMode = store.Mode;
+        var originalOutcome = store.LastCleanOutcome;
+        var originalShow = store.ShowCelebration;
+        var originalHistory = store.History.Entries.ToList();
+        var originalGate = store.TestDuplicateCheckGate;
+        var originalDevDeepScan = store.TestDevDeepScan;
+        var originalMove = FileDeleter.TestMoveDetailed;
+        var originalEvict = OneDriveScanner.TestEvictLocalCopy;
+        var originalSettings = AppData.Load<AppSettings>("settings.json");
+        var originalDrive = store.Settings.SelectedDrive;
+        var originalExcluded = store.Settings.ExcludedPaths.ToArray();
+        var originalCategory = store.LargeCategory;
+        var originalSearch = store.LargeSearchQuery;
+        var originalMinBytes = store.LargeMinBytes;
+        var originalSkip = store.TestSkipScopeScan;
+        var originalLanguage = Loc.CurrentLanguage;
+        ManualResetEventSlim? readRelease = null;
+        string? root = null;
+        try
+        {
+            Loc.SetLanguage("en");
+            store.TestSkipScopeScan = true;
+            store.Settings.SelectedDrive = DriveVolumeItem.AllDrivesKey;
+            store.Settings.ExcludedPaths.Clear();
+            store.RefreshDisk();
+            if (store.Mode != CleanupMode.Careful && store.CanSwitchMode) store.TrySwitchMode(CleanupMode.Careful);
+            store.InvalidateAnalysis();
+            await Task.Delay(120);
+
+            root = Directory.CreateTempSubdirectory("Purge-duplicate-concurrency-").FullName;
+            string dupA = Path.Combine(root, "dup-a.bin");
+            string dupB = Path.Combine(root, "dup-b.bin");
+            string unique = Path.Combine(root, "unique.bin");
+            byte[] payload = new byte[512 * 1024];
+            new Random(41).NextBytes(payload);
+            byte[] otherPayload = new byte[payload.Length];
+            new Random(42).NextBytes(otherPayload);
+            File.WriteAllBytes(dupA, payload);
+            File.WriteAllBytes(dupB, payload);
+            File.WriteAllBytes(unique, otherPayload);
+            File.SetLastWriteTimeUtc(dupA, new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            File.SetLastWriteTimeUtc(dupB, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            File.SetLastWriteTimeUtc(unique, new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            LargeFileItem Item(string path) => new()
+            {
+                FullPath = path, Name = Path.GetFileName(path), FolderDisplay = root, FolderPath = root,
+                Bytes = new FileInfo(path).Length, LastModified = File.GetLastWriteTime(path),
+                Category = LargeFileCategory.Other
+            };
+            void RestoreDupFiles()
+            {
+                if (!File.Exists(dupB)) File.WriteAllBytes(dupB, payload);
+                File.SetLastWriteTimeUtc(dupA, new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+                File.SetLastWriteTimeUtc(dupB, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+                File.SetLastWriteTimeUtc(unique, new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            }
+            void ResetLargeFiles()
+            {
+                DuplicateCheck.TestChunkRead = null;
+                store.TestDuplicateCheckGate = null;
+                FileDeleter.TestMoveDetailed = null;
+                foreach (var item in store.LargeFileItems) item.IsSelected = false;
+                store.LargeFileItems.Clear();
+                store.LargeFileItems.Add(Item(dupA));
+                store.LargeFileItems.Add(Item(dupB));
+                store.LargeFileItems.Add(Item(unique));
+                store.TestPublishCleanSlot(CleanCategory.LargeFiles);
+                store.LargeCategory = LargeFileCategory.All;
+                store.LargeSearchQuery = "";
+                store.LargeMinBytes = 0;
+                store.ApplyLargeFilter();
+            }
+            void SelectOnly(string path)
+            {
+                foreach (var item in store.LargeFileItems)
+                    item.IsSelected = string.Equals(item.FullPath, path, StringComparison.OrdinalIgnoreCase);
+                store.NotifyLargeSelection();
+            }
+            ResetLargeFiles();
+
+            // 1. Cancelling keeps the exiting thread handle; retry starts only after its thread exits.
+            var readEntered = new ManualResetEventSlim(false);
+            var readGate = new ManualResetEventSlim(false);
+            readRelease = readGate;
+            int readGateHits = 0;
+            void ArmReadGate()
+            {
+                readGateHits = 0;
+                readEntered.Reset();
+                readGate.Reset();
+                DuplicateCheck.TestChunkRead = () =>
+                {
+                    if (Interlocked.Increment(ref readGateHits) == 1)
+                    {
+                        readEntered.Set();
+                        readGate.Wait();
+                    }
+                };
+            }
+            ArmReadGate();
+            var oldDuplicateTask = store.StartDuplicateCheckAsync();
+            if (!readEntered.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Duplicate read gate was not reached.");
+            store.CancelDuplicateCheck();
+            bool cancelKeepsThread = store.DuplicateStatus == DuplicateCheckStatus.Cancelled
+                && !store.IsDuplicateCheckRunning && store.IsDuplicateCheckBusy && store.TestHasExitingDuplicateTask;
+            var retryDuplicateTask = store.StartDuplicateCheckAsync();
+            await Task.Delay(120);
+            var retryCleanup = await store.CleanSelectedLargeFilesAsync();
+            bool retryWaitsForOldThread = store.DuplicateStatus == DuplicateCheckStatus.Running
+                && !retryDuplicateTask.IsCompleted && readGateHits == 1 && store.IsDuplicateCheckBusy
+                && retryCleanup is null;
+            readGate.Set();
+            await oldDuplicateTask;
+            await retryDuplicateTask;
+            check(cancelKeepsThread && retryWaitsForOldThread
+                && store.DuplicateStatus == DuplicateCheckStatus.CompletedWithDuplicates
+                && !store.IsDuplicateCheckBusy && !store.TestHasExitingDuplicateTask
+                && readGateHits > 1
+                && store.LargeFileItems.Single(i => i.FullPath == dupA).DuplicateGroupId is not null,
+                "A cancelled duplicate check keeps its exiting thread handle and a retry starts only after it exits");
+
+            // 2. Large-file cleanup awaits the cancelled duplicate thread before moving anything.
+            ResetLargeFiles();
+            ArmReadGate();
+            int moveCalls = 0;
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                if (string.Equals(path, dupB, StringComparison.OrdinalIgnoreCase))
+                {
+                    Interlocked.Increment(ref moveCalls);
+                    File.Delete(path);
+                }
+                return new(0, false, false);
+            };
+            SelectOnly(dupB);
+            var cleanOldTask = store.StartDuplicateCheckAsync();
+            if (!readEntered.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Duplicate read gate was not reached for cleanup.");
+            store.CancelDuplicateCheck();
+            var cleanupTask = store.CleanSelectedLargeFilesAsync();
+            await Task.Delay(150);
+            bool cleanupWaits = !cleanupTask.IsCompleted && moveCalls == 0
+                && store.IsDuplicateCheckBusy && store.TestHasExitingDuplicateTask;
+            readGate.Set();
+            var cleanupOutcome = await cleanupTask;
+            await cleanOldTask;
+            check(cleanupWaits && cleanupOutcome is { MovedCount: 1 } && moveCalls == 1
+                && !File.Exists(dupB) && !store.IsDuplicateCheckBusy
+                && store.LargeFileItems.All(i => i.FullPath != dupB),
+                "Large-file cleanup waits for the cancelled duplicate thread to exit before deleting anything");
+
+            // 3. Starting a scan waits for an exiting duplicate thread before creating its batch.
+            RestoreDupFiles();
+            ResetLargeFiles();
+            ArmReadGate();
+            int deepScanCalls = 0;
+            store.TestDevDeepScan = (_, _) => { Interlocked.Increment(ref deepScanCalls); return Task.FromResult(new List<DevItem>()); };
+            var scanOldTask = store.StartDuplicateCheckAsync();
+            if (!readEntered.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Duplicate read gate was not reached for scan.");
+            store.CancelDuplicateCheck();
+            var waitScanTask = store.TestStartScanBatchAsync(CleanCategory.DevDeep);
+            await Task.Delay(120);
+            bool scanWaits = !waitScanTask.IsCompleted && deepScanCalls == 0 && !store.TestHasScanBatch
+                && store.TestHasExitingDuplicateTask;
+            readGate.Set();
+            await scanOldTask;
+            await waitScanTask;
+            check(scanWaits && deepScanCalls == 1 && store.DevDeepPhase == ScanPhase.Done
+                && !store.IsDuplicateCheckBusy,
+                "Starting a scan waits for an exiting duplicate check thread before creating its batch");
+
+            // 4. Store cloud-release entries reject valid synced targets while running or exiting,
+            //    and release normally once the duplicate thread has exited.
+            RestoreDupFiles();
+            ResetLargeFiles();
+            int evictCalls = 0;
+            OneDriveScanner.TestEvictLocalCopy = _ => { Interlocked.Increment(ref evictCalls); return true; };
+            LargeFileItem SyncedLarge() => new()
+            {
+                FullPath = dupA, Name = "dup-a.bin", FolderDisplay = root, FolderPath = root,
+                Bytes = new FileInfo(dupA).Length, LastModified = File.GetLastWriteTime(dupA),
+                Category = LargeFileCategory.Other, IsOneDriveSynced = true
+            };
+            OneDriveFileItem SyncedCloud() => new()
+            {
+                FullPath = dupA, Name = "dup-a.bin", FolderDisplay = root,
+                Bytes = new FileInfo(dupA).Length, LastModified = File.GetLastWriteTime(dupA),
+                Category = LargeFileCategory.Other, SyncState = OneDriveSyncState.Local
+            };
+            ArmReadGate();
+            var evictOldTask = store.StartDuplicateCheckAsync();
+            if (!readEntered.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Duplicate read gate was not reached for eviction.");
+            bool evictRunningBlocked = store.IsDuplicateCheckRunning
+                && !store.EvictOneDriveFile(SyncedLarge()) && !store.EvictOneDriveItem(SyncedCloud())
+                && evictCalls == 0;
+            store.CancelDuplicateCheck();
+            bool evictExitingBlocked = !store.IsDuplicateCheckRunning && store.IsDuplicateCheckBusy
+                && !store.EvictOneDriveFile(SyncedLarge()) && !store.EvictOneDriveItem(SyncedCloud())
+                && evictCalls == 0;
+            readGate.Set();
+            await evictOldTask;
+            bool evictAllowed = store.EvictOneDriveFile(SyncedLarge()) && evictCalls == 1
+                && store.EvictOneDriveItem(SyncedCloud()) && evictCalls == 2;
+            check(evictRunningBlocked && evictExitingBlocked && evictAllowed,
+                "Store cloud-release entries reject valid synced targets while a duplicate check runs or its thread is exiting");
+
+            // 5. A snapshot file that disappears after the snapshot starts makes the check Failed.
+            OneDriveScanner.TestEvictLocalCopy = originalEvict;
+            RestoreDupFiles();
+            ResetLargeFiles();
+            var missingGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestDuplicateCheckGate = async _ => { await missingGate.Task; };
+            var missingTask = store.StartDuplicateCheckAsync();
+            for (int i = 0; i < 100 && store.DuplicateStatus != DuplicateCheckStatus.Running; i++) await Task.Delay(10);
+            File.Delete(dupB);
+            missingGate.TrySetResult(true);
+            await missingTask;
+            bool missingFailed = store.DuplicateStatus == DuplicateCheckStatus.Failed
+                && !store.IsDuplicateCheckBusy && store.LargeFileItems.All(i => !i.IsDuplicate);
+            store.TestDuplicateCheckGate = null;
+            RestoreDupFiles();
+            check(missingFailed,
+                "A snapshot file deleted after the snapshot starts makes the store check Failed instead of No duplicates");
+        }
+        catch (Exception ex) { check(false, "Duplicate concurrency probe threw: " + ex); }
+        finally
+        {
+            try { readRelease?.Set(); } catch { }
+            try { readRelease?.Dispose(); } catch { }
+            DuplicateCheck.TestChunkRead = null;
+            store.TestDuplicateCheckGate = originalGate;
+            store.TestDevDeepScan = originalDevDeepScan;
+            FileDeleter.TestMoveDetailed = originalMove;
+            OneDriveScanner.TestEvictLocalCopy = originalEvict;
+            store.TestSkipScopeScan = originalSkip;
+            await store.CancelBackgroundWorkForExitAsync(TimeSpan.FromSeconds(2));
+            store.Settings.SelectedDrive = originalDrive;
+            store.Settings.ExcludedPaths.Clear();
+            store.Settings.ExcludedPaths.AddRange(originalExcluded);
+            Loc.SetLanguage(originalLanguage);
+            store.InvalidateAnalysis();
+            await Task.Delay(120);
             store.RefreshDisk();
             store.CacheItems.Clear();
             foreach (var item in originalCaches) store.CacheItems.Add(item);

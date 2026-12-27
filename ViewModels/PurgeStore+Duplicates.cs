@@ -10,24 +10,59 @@ public sealed partial class PurgeStore
     [ObservableProperty] public partial DuplicateCheckStatus DuplicateStatus { get; set; }
     [ObservableProperty] public partial bool LargeCleanConfirming { get; set; }
 
+    private readonly object _duplicateGate = new();
     private long _largeFilesVersion;
     private long _duplicateRunId;
     private CancellationTokenSource? _duplicateCts;
     private Task? _duplicateTask;
+    private int _duplicateCheckSuspended;
     private TaskCompletionSource<bool> _scanBatchIdle = new(TaskCreationOptions.RunContinuationsAsynchronously);
 #if PURGE_UX_TEST
     internal Func<CancellationToken, Task>? TestDuplicateCheckGate { get; set; }
+    internal bool TestHasExitingDuplicateTask
+    {
+        get { lock (_duplicateGate) return _duplicateTask is not null; }
+    }
 #endif
 
     public bool IsDuplicateCheckRunning => DuplicateStatus == DuplicateCheckStatus.Running;
+    public bool IsDuplicateCheckBusy
+    {
+        get
+        {
+            lock (_duplicateGate)
+                return DuplicateStatus == DuplicateCheckStatus.Running || _duplicateTask is not null;
+        }
+    }
     public bool HasDuplicateResult => DuplicateStatus is DuplicateCheckStatus.CompletedWithDuplicates
         or DuplicateCheckStatus.CompletedNoDuplicates;
 
     public bool CanStartDuplicateCheck => !IsCleaning && ActiveClean is null && HasActiveDrives
         && HasValidScanContext && Volatile.Read(ref _homeCleanRequest) == 0
+        && Volatile.Read(ref _duplicateCheckSuspended) == 0
         && !LargeCleanConfirming
         && LargePhase == ScanPhase.Done && CanViewCleanCategory(CleanCategory.LargeFiles)
         && DuplicateStatus != DuplicateCheckStatus.Running;
+
+    private sealed class DuplicateSuspension : IDisposable
+    {
+        private readonly PurgeStore _store;
+        private int _disposed;
+
+        public DuplicateSuspension(PurgeStore store)
+        {
+            _store = store;
+            Interlocked.Increment(ref _store._duplicateCheckSuspended);
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                Interlocked.Decrement(ref _store._duplicateCheckSuspended);
+        }
+    }
+
+    private IDisposable SuspendDuplicateCheck() => new DuplicateSuspension(this);
 
     public async Task StartDuplicateCheckAsync()
     {
@@ -35,104 +70,162 @@ public sealed partial class PurgeStore
         var context = _scopeSession.Current;
         var modeRevision = ModeRevision;
         var largeFilesVersion = _largeFilesVersion;
-        var runId = ++_duplicateRunId;
         var snapshot = LargeFileItems
             .Select(item => new DuplicateCheckFile(item.FullPath, item.Bytes, item.LastModified, item.Category))
             .ToArray();
         ClearDuplicateMarkers(LargeFileItems);
         ApplyLargeFilter();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(context.Token);
-        var previous = _duplicateCts;
-        _duplicateCts = cts;
+        CancellationTokenSource? previousCts;
+        Task? previousTask;
+        long runId;
+        lock (_duplicateGate)
+        {
+            runId = ++_duplicateRunId;
+            previousCts = _duplicateCts;
+            previousTask = _duplicateTask;
+            _duplicateCts = cts;
+        }
         DuplicateStatus = DuplicateCheckStatus.Running;
-        try { previous?.Cancel(); } catch (ObjectDisposedException) { }
+        try { previousCts?.Cancel(); } catch (ObjectDisposedException) { }
+        if (previousTask is not null)
+        {
+            try { await previousTask; } catch { }
+        }
+        var exit = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool aborted;
+        bool currentRun;
+        lock (_duplicateGate)
+        {
+            aborted = runId != _duplicateRunId || cts.IsCancellationRequested || !_scopeSession.IsCurrent(context);
+            currentRun = runId == _duplicateRunId;
+            if (aborted)
+            {
+                if (ReferenceEquals(_duplicateCts, cts)) _duplicateCts = null;
+            }
+            else
+            {
+                _duplicateTask = exit.Task;
+            }
+        }
+        if (aborted)
+        {
+            cts.Dispose();
+            if (currentRun)
+            {
+                if (!_scopeSession.IsCurrent(context))
+                {
+                    ClearDuplicateMarkers(LargeFileItems);
+                    ApplyLargeFilter();
+                    DuplicateStatus = DuplicateCheckStatus.NotChecked;
+                }
+                else
+                {
+                    DuplicateStatus = DuplicateCheckStatus.Cancelled;
+                }
+            }
+            return;
+        }
         var waitForIdle = WaitForScanBatchIdleAsync(cts.Token);
-        var task = RunDuplicateCheckAsync(runId, context, modeRevision, largeFilesVersion, snapshot, cts, waitForIdle);
-        _duplicateTask = task;
-        await task;
+        _ = RunDuplicateCheckAsync(runId, context, modeRevision, largeFilesVersion, snapshot, cts, waitForIdle, exit);
+        await exit.Task;
     }
 
     public void CancelDuplicateCheck()
     {
         if (DuplicateStatus != DuplicateCheckStatus.Running) return;
-        var cts = _duplicateCts;
-        _duplicateRunId++;
-        _duplicateCts = null;
-        _duplicateTask = null;
+        CancellationTokenSource? cts;
+        lock (_duplicateGate)
+        {
+            _duplicateRunId++;
+            cts = _duplicateCts;
+            _duplicateCts = null;
+        }
         DuplicateStatus = DuplicateCheckStatus.Cancelled;
         try { cts?.Cancel(); } catch (ObjectDisposedException) { }
     }
 
     private async Task RunDuplicateCheckAsync(long runId, ScanContext context, long modeRevision,
-        long largeFilesVersion, DuplicateCheckFile[] snapshot, CancellationTokenSource cts, Task waitForIdle)
+        long largeFilesVersion, DuplicateCheckFile[] snapshot, CancellationTokenSource cts, Task waitForIdle,
+        TaskCompletionSource<bool> exit)
     {
         var token = cts.Token;
-        var completion = new TaskCompletionSource<IReadOnlyList<DuplicateGroup>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                waitForIdle.GetAwaiter().GetResult();
-                token.ThrowIfCancellationRequested();
-#if PURGE_UX_TEST
-                if (TestDuplicateCheckGate is { } gate) gate(token).GetAwaiter().GetResult();
-#endif
-                token.ThrowIfCancellationRequested();
-                var groups = DuplicateCheck.FindDuplicates(snapshot, token);
-                token.ThrowIfCancellationRequested();
-                completion.TrySetResult(groups);
-            }
-            catch (OperationCanceledException ex) { completion.TrySetCanceled(ex.CancellationToken); }
-            catch (Exception ex) { completion.TrySetException(ex); }
-        })
-        {
-            IsBackground = true,
-            Priority = ThreadPriority.BelowNormal,
-            Name = "Purge duplicate check",
-        };
-        thread.Start();
+        Thread? thread = null;
         try
         {
-            var groups = await completion.Task;
-            await OnUiAsync(() =>
+            var completion = new TaskCompletionSource<IReadOnlyList<DuplicateGroup>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            thread = new Thread(() =>
             {
-                if (runId != _duplicateRunId) return false;
-                if (!ReferenceEquals(context, _scopeSession.Current) || !_scopeSession.IsCurrent(context)) return false;
-                if (ModeRevision != modeRevision) return false;
-                if (_largeFilesVersion != largeFilesVersion) return false;
-                if (token.IsCancellationRequested) return false;
-                ApplyDuplicateGroups(groups);
-                DuplicateStatus = groups.Count > 0
-                    ? DuplicateCheckStatus.CompletedWithDuplicates
-                    : DuplicateCheckStatus.CompletedNoDuplicates;
-                return true;
-            });
-        }
-        catch (OperationCanceledException)
-        {
-            await OnUiAsync(() =>
+                try
+                {
+                    waitForIdle.GetAwaiter().GetResult();
+                    token.ThrowIfCancellationRequested();
+#if PURGE_UX_TEST
+                    if (TestDuplicateCheckGate is { } gate) gate(token).GetAwaiter().GetResult();
+#endif
+                    token.ThrowIfCancellationRequested();
+                    var groups = DuplicateCheck.FindDuplicates(snapshot, token);
+                    token.ThrowIfCancellationRequested();
+                    completion.TrySetResult(groups);
+                }
+                catch (OperationCanceledException ex) { completion.TrySetCanceled(ex.CancellationToken); }
+                catch (Exception ex) { completion.TrySetException(ex); }
+            })
             {
-                if (runId == _duplicateRunId) DuplicateStatus = DuplicateCheckStatus.Cancelled;
-                return true;
-            });
+                IsBackground = true,
+                Priority = ThreadPriority.BelowNormal,
+                Name = "Purge duplicate check",
+            };
+            thread.Start();
+            try
+            {
+                var groups = await completion.Task;
+                await OnUiAsync(() =>
+                {
+                    if (runId != _duplicateRunId) return false;
+                    if (!ReferenceEquals(context, _scopeSession.Current) || !_scopeSession.IsCurrent(context)) return false;
+                    if (ModeRevision != modeRevision) return false;
+                    if (_largeFilesVersion != largeFilesVersion) return false;
+                    if (token.IsCancellationRequested) return false;
+                    ApplyDuplicateGroups(groups);
+                    DuplicateStatus = groups.Count > 0
+                        ? DuplicateCheckStatus.CompletedWithDuplicates
+                        : DuplicateCheckStatus.CompletedNoDuplicates;
+                    return true;
+                });
+            }
+            catch (OperationCanceledException)
+            {
+                await OnUiAsync(() =>
+                {
+                    if (runId == _duplicateRunId) DuplicateStatus = DuplicateCheckStatus.Cancelled;
+                    return true;
+                });
+            }
+            catch (Exception ex)
+            {
+                App.LogCrash("Duplicate check", ex);
+                await OnUiAsync(() =>
+                {
+                    if (runId == _duplicateRunId) DuplicateStatus = DuplicateCheckStatus.Failed;
+                    return true;
+                });
+            }
         }
         catch (Exception ex)
         {
             App.LogCrash("Duplicate check", ex);
-            await OnUiAsync(() =>
-            {
-                if (runId == _duplicateRunId) DuplicateStatus = DuplicateCheckStatus.Failed;
-                return true;
-            });
         }
         finally
         {
-            if (runId == _duplicateRunId)
+            if (thread is not null && thread.IsAlive) thread.Join();
+            lock (_duplicateGate)
             {
                 if (ReferenceEquals(_duplicateCts, cts)) _duplicateCts = null;
-                _duplicateTask = null;
+                if (ReferenceEquals(_duplicateTask, exit.Task)) _duplicateTask = null;
             }
             cts.Dispose();
+            exit.TrySetResult(true);
         }
     }
 
@@ -178,10 +271,13 @@ public sealed partial class PurgeStore
 
     private void InvalidateDuplicateCheck(bool clearMarkers)
     {
-        var cts = _duplicateCts;
-        _duplicateRunId++;
-        _duplicateCts = null;
-        _duplicateTask = null;
+        CancellationTokenSource? cts;
+        lock (_duplicateGate)
+        {
+            _duplicateRunId++;
+            cts = _duplicateCts;
+            _duplicateCts = null;
+        }
         try { cts?.Cancel(); } catch (ObjectDisposedException) { }
         if (DuplicateStatus != DuplicateCheckStatus.NotChecked)
             DuplicateStatus = DuplicateCheckStatus.NotChecked;
@@ -192,15 +288,55 @@ public sealed partial class PurgeStore
         }
     }
 
+    private bool HasExitingDuplicateCheck
+    {
+        get { lock (_duplicateGate) return _duplicateTask is not null; }
+    }
+
     private async Task CancelAndWaitDuplicateCheckAsync()
     {
-        var task = _duplicateTask;
-        if (DuplicateStatus == DuplicateCheckStatus.Running || task is not null)
-            InvalidateDuplicateCheck(clearMarkers: true);
-        if (task is not null)
+        while (true)
         {
+            Task? task;
+            CancellationTokenSource? cts = null;
+            bool active;
+            lock (_duplicateGate)
+            {
+                active = DuplicateStatus == DuplicateCheckStatus.Running || _duplicateTask is not null;
+                if (active)
+                {
+                    _duplicateRunId++;
+                    cts = _duplicateCts;
+                    _duplicateCts = null;
+                }
+                task = _duplicateTask;
+            }
+            if (active)
+            {
+                try { cts?.Cancel(); } catch (ObjectDisposedException) { }
+                if (DuplicateStatus != DuplicateCheckStatus.NotChecked)
+                    DuplicateStatus = DuplicateCheckStatus.NotChecked;
+                ClearDuplicateMarkers(LargeFileItems);
+                ApplyLargeFilter();
+            }
+            if (task is null) return;
             try { await task; } catch { }
         }
+    }
+
+    internal void CancelBackgroundWorkOnExit()
+    {
+        CancelActiveScanBatch();
+        InvalidateDuplicateCheck(clearMarkers: false);
+    }
+
+    public async Task CancelBackgroundWorkForExitAsync(TimeSpan timeout)
+    {
+        CancelBackgroundWorkOnExit();
+        Task? task;
+        lock (_duplicateGate) task = _duplicateTask;
+        if (task is null) return;
+        try { await task.WaitAsync(timeout); } catch { }
     }
 
     private void OnLargeFilesCollectionChanged()

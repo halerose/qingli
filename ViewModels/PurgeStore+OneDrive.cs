@@ -104,7 +104,7 @@ public sealed partial class PurgeStore
 
     public bool EvictOneDriveItem(OneDriveFileItem item)
     {
-        if (!CanRunClean || IsDuplicateCheckRunning || !item.CanEvictLocalCopy || !CreateScope().CanDelete(item.FullPath)) return false;
+        if (!CanRunClean || IsDuplicateCheckBusy || !item.CanEvictLocalCopy || !CreateScope().CanDelete(item.FullPath)) return false;
         var ok = OneDriveScanner.EvictLocalCopy(item.FullPath);
         if (ok)
         {
@@ -118,7 +118,7 @@ public sealed partial class PurgeStore
 
     public async Task<int> EvictSelectedOneDriveAsync()
     {
-        if (!CanRunClean || IsDuplicateCheckRunning) return 0;
+        if (!CanRunClean || IsDuplicateCheckBusy) return 0;
         var scope = CreateScope();
         var targets = OneDriveItems.Where(i => i.IsSelected && i.CanEvictLocalCopy && scope.CanDelete(i.FullPath)).ToList();
         if (targets.Count == 0) return 0;
@@ -160,6 +160,7 @@ public sealed partial class PurgeStore
 
     public async Task<CleanOutcome?> CleanSelectedOneDriveAsync()
     {
+        if (IsDuplicateCheckRunning) return null;
         var selected = OneDriveItems.Where(i => i.IsSelected).ToList();
         if (selected.Count == 0) return null;
         var outcome = await RunCleanAsync([], selected.Select(i => (i.Name, i.FullPath)).ToList(), "manual",

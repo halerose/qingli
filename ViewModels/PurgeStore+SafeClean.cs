@@ -176,6 +176,7 @@ public sealed partial class PurgeStore
             || (preparation.CacheStamp is { } cacheStamp && !IsCurrentCleanScan(cacheStamp))
             || (preparation.DevStamp is { } devStamp && !IsCurrentCleanScan(devStamp)))
             return await RejectAsync();
+        using var duplicateSuspension = SuspendDuplicateCheck();
         await CancelAndWaitDuplicateCheckAsync();
         RefreshAutomaticCleanupEstimate();
         var approved = PermanentCleanPlanner.ApproveAll(
@@ -197,6 +198,7 @@ public sealed partial class PurgeStore
             ActiveClean = run;
             _isRefreshingAfterClean = true;
             IsCleaning = true;
+            duplicateSuspension.Dispose();
             NotifyScope();
             try
             {

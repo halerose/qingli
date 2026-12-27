@@ -102,7 +102,7 @@ public sealed partial class PurgeStore
 
     public Task<CleanOutcome?> CleanSelectedLargeFilesAsync()
     {
-        if (IsDuplicateCheckRunning) return Task.FromResult<CleanOutcome?>(null);
+        if (IsDuplicateCheckRunning || LargePhase != ScanPhase.Done) return Task.FromResult<CleanOutcome?>(null);
         DuplicateAndAiScanner.NormalizeDuplicateGroups(LargeFileItems);
         var selected = LargeFileItems.Where(i => i.IsSelected).ToList();
         var duplicateKeepers = DuplicateFileVerifier.ResolveKeepers(
@@ -131,6 +131,7 @@ public sealed partial class PurgeStore
         if (!(homeRequestHeld ? CanRunCleanCore : CanRunClean) || caches.Count + paths.Count == 0) return null;
         bool recycleOnly = CleanupEntryPointPolicy.IsRecycleOnly(origin);
         if ((trigger == "safe" || recycleOnly) && !CanAutoCleanSafeItems) return null;
+        using var duplicateSuspension = SuspendDuplicateCheck();
         await CancelAndWaitDuplicateCheckAsync();
         EnsureScanContext();
         var scope = CreateScope();
@@ -151,6 +152,7 @@ public sealed partial class PurgeStore
             ActiveClean = run;
             _isRefreshingAfterClean = true;
             IsCleaning = true;
+            duplicateSuspension.Dispose();
             NotifyScope();
             try
             {
@@ -299,7 +301,8 @@ public sealed partial class PurgeStore
 
     public bool EvictOneDriveFile(LargeFileItem item)
     {
-        if (!CanRunClean || !item.IsOneDriveSynced || !CreateScope().CanDelete(item.FullPath)) return false;
+        if (!CanRunClean || IsDuplicateCheckBusy || LargePhase != ScanPhase.Done
+            || !item.IsOneDriveSynced || !CreateScope().CanDelete(item.FullPath)) return false;
         var ok = LargeFileScanner.EvictOneDriveLocalCopy(item.FullPath);
         if (ok)
         {

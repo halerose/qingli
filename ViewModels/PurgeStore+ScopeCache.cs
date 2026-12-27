@@ -17,7 +17,6 @@ public sealed partial class PurgeStore
         long Bytes, DateTime LastModified, LargeFileCategory Category, string? SpecialLabel,
         string? SpecialExplanation, bool IsOneDriveSynced, string? NameEn = null,
         string? FolderDisplayEn = null, string? SpecialLabelEn = null, string? SpecialExplanationEn = null,
-        string? DuplicateGroupId = null, bool IsDuplicateKeeper = false, int DuplicateGroupCount = 0,
         string? FolderPath = null);
 
     private static readonly CleanCategory[] NamedCleanSlots =
@@ -59,6 +58,7 @@ public sealed partial class PurgeStore
     {
         try
         {
+            if (LargePhase != ScanPhase.Done) return;
             if (LargeFileItems.Count == 0 && LastScan == null) return;
             var record = new ScanCacheRecord
             {
@@ -68,8 +68,7 @@ public sealed partial class PurgeStore
                 LargeFiles = LargeFileItems.Select(l => new LargeFileCacheDto(l.FullPath, l.NameFr,
                     l.FolderDisplayFr, l.Bytes, l.LastModified, l.Category, l.SpecialLabelFr,
                     l.SpecialExplanationFr, l.IsOneDriveSynced, l.NameEn, l.FolderDisplayEn,
-                    l.SpecialLabelEn, l.SpecialExplanationEn, null,
-                    false, 0, l.FolderPath)).ToList()
+                    l.SpecialLabelEn, l.SpecialExplanationEn, l.FolderPath)).ToList()
             };
             AppData.Save("scan-cache.json", record);
         }
@@ -138,8 +137,18 @@ public sealed partial class PurgeStore
         }
         var phases = new ScopePhases(CachePhase, DevGlobalPhase, DevDeepPhase, LargePhase, OneDrivePhase,
             UninstallPhase, OptimizationPhase, EverythingElsePhase);
-        _scopeCache.TrySave(key, new(CacheItems.ToList(), DevItems.ToList(), LargeFileItems.ToList(),
-            OneDriveItems.ToList(), InstalledApps.ToList(), OrphanLeftovers.ToList(), CliTools.ToList(), EverythingElseFolders.ToList(),
+        var dev = DevItems.Where(item => item.Section == DevSectionKind.GlobalCache
+            ? DevGlobalPhase == ScanPhase.Done
+            : DevDeepPhase == ScanPhase.Done).ToList();
+        _scopeCache.TrySave(key, new(
+            CachePhase == ScanPhase.Done ? CacheItems.ToList() : [],
+            dev,
+            LargePhase == ScanPhase.Done ? LargeFileItems.ToList() : [],
+            OneDrivePhase == ScanPhase.Done ? OneDriveItems.ToList() : [],
+            UninstallPhase == ScanPhase.Done ? InstalledApps.ToList() : [],
+            UninstallPhase == ScanPhase.Done ? OrphanLeftovers.ToList() : [],
+            UninstallPhase == ScanPhase.Done ? CliTools.ToList() : [],
+            EverythingElsePhase == ScanPhase.Done ? EverythingElseFolders.ToList() : [],
             phases, phases.AllDone ? LastScan : null), IsScanning);
     }
 
@@ -155,13 +164,28 @@ public sealed partial class PurgeStore
         SetScanNotice(ScanNotice.None);
         if (HasActiveDrives && _scopeCache.TryGet(key, out var saved))
         {
-            // Load data first, then publish each named slot with a fresh version.
-            Replace(CacheItems, saved.Caches); Replace(DevItems, saved.Dev); Replace(LargeFileItems, saved.Large);
-            ClearDuplicateMarkers(LargeFileItems);
+            // Load only slots that actually completed; a slot interrupted mid-scan
+            // must never be restored as a completed result.
+            if (saved.Phases.AppCaches == ScanPhase.Done) Replace(CacheItems, saved.Caches);
+            var dev = saved.Dev.Where(item => item.Section == DevSectionKind.GlobalCache
+                ? saved.Phases.DevGlobalCaches == ScanPhase.Done
+                : saved.Phases.DevDeep == ScanPhase.Done).ToList();
+            Replace(DevItems, dev);
+            if (saved.Phases.LargeFiles == ScanPhase.Done)
+            {
+                Replace(LargeFileItems, saved.Large);
+                ClearDuplicateMarkers(LargeFileItems);
+            }
             DuplicateStatus = DuplicateCheckStatus.NotChecked;
             _devSelection.Synchronize(DevItems);
-            Replace(OneDriveItems, saved.OneDrive); Replace(InstalledApps, saved.Apps); Replace(OrphanLeftovers, saved.Orphans); Replace(CliTools, saved.Cli);
-            Replace(EverythingElseFolders, saved.Folders);
+            if (saved.Phases.OneDrive == ScanPhase.Done) Replace(OneDriveItems, saved.OneDrive);
+            if (saved.Phases.Uninstaller == ScanPhase.Done)
+            {
+                Replace(InstalledApps, saved.Apps);
+                Replace(OrphanLeftovers, saved.Orphans);
+                Replace(CliTools, saved.Cli);
+            }
+            if (saved.Phases.EverythingElse == ScanPhase.Done) Replace(EverythingElseFolders, saved.Folders);
             foreach (var category in NamedCleanSlots)
             {
                 if (saved.Phases.Get(category) == ScanPhase.Done)

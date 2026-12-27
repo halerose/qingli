@@ -117,6 +117,54 @@ internal static class DuplicateCheckTests
                     CancellationToken.None)));
         }
 
+        // Snapshot files that disappeared, moved or cannot be inspected must fail
+        // instead of being silently skipped and reported as "no duplicates".
+        string movedA = Path.Combine(other, "moved-a.bin");
+        string movedB = Path.Combine(other, "moved-b.bin");
+        Write(movedA, payload);
+        Write(movedB, payload);
+        var movedSnapshotA = Snapshot(movedA, LargeFileCategory.Other);
+        var movedSnapshotB = Snapshot(movedB, LargeFileCategory.Other);
+        File.Move(movedA, movedA + ".renamed");
+        check("A snapshot file moved after the snapshot fails the check instead of reporting no duplicates",
+            Throws<DuplicateCheckException>(() => DuplicateCheck.FindDuplicates(
+                [movedSnapshotA, movedSnapshotB], CancellationToken.None)));
+
+        string deleted = Path.Combine(other, "deleted.bin");
+        Write(deleted, payload);
+        var deletedSnapshot = Snapshot(deleted, LargeFileCategory.Other);
+        File.Delete(deleted);
+        check("A snapshot file deleted after the snapshot fails the check instead of reporting no duplicates",
+            Throws<DuplicateCheckException>(() => DuplicateCheck.FindDuplicates(
+                [deletedSnapshot], CancellationToken.None)));
+
+        string replaced = Path.Combine(other, "replaced-by-directory.bin");
+        Write(replaced, payload);
+        var replacedSnapshot = Snapshot(replaced, LargeFileCategory.Other);
+        File.Delete(replaced);
+        Directory.CreateDirectory(replaced);
+        try
+        {
+            check("A snapshot path that no longer resolves to a file fails the check",
+                Throws<DuplicateCheckException>(() => DuplicateCheck.FindDuplicates(
+                    [replacedSnapshot], CancellationToken.None)));
+        }
+        finally { Directory.Delete(replaced); }
+
+        var invalidSnapshot = new DuplicateCheckFile(Path.Combine(other, "invalid\0name.bin"),
+            payload.Length, DateTime.Now, LargeFileCategory.Other);
+        check("A snapshot entry whose attributes cannot be queried fails the check instead of reporting no duplicates",
+            Throws<DuplicateCheckException>(() => DuplicateCheck.FindDuplicates(
+                [invalidSnapshot], CancellationToken.None)));
+
+        string missingAi = Path.Combine(other, "missing-model.gguf");
+        string existingUnique = Path.Combine(other, "unique-beside-missing-ai.bin");
+        Write(existingUnique, differentPayload);
+        var missingAiSnapshot = new DuplicateCheckFile(missingAi, 4096, DateTime.Now, LargeFileCategory.AiModel);
+        check("Missing AI model snapshot entries remain excluded instead of failing ordinary checks",
+            DuplicateCheck.FindDuplicates(
+                [missingAiSnapshot, Snapshot(existingUnique, LargeFileCategory.Other)], CancellationToken.None).Count == 0);
+
         // Pre-cancelled token throws OperationCanceledException.
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();

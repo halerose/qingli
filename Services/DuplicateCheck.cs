@@ -33,7 +33,7 @@ public static class DuplicateCheck
 #if PURGE_UX_TEST
     internal static long TestBytesRead;
 #endif
-#if PURGE_CONSOLE_TEST
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
     internal static Action? TestChunkRead;
 #endif
 
@@ -49,7 +49,6 @@ public static class DuplicateCheck
         {
             token.ThrowIfCancellationRequested();
             if (file.Category == LargeFileCategory.AiModel) continue;
-            if (!File.Exists(file.Path)) continue;
             VerifySnapshot(file);
             tracked.Add(file);
         }
@@ -155,7 +154,7 @@ public static class DuplicateCheck
 #if PURGE_UX_TEST
                 TestBytesRead += read;
 #endif
-#if PURGE_CONSOLE_TEST
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
                 TestChunkRead?.Invoke();
 #endif
             }
@@ -193,10 +192,19 @@ public static class DuplicateCheck
 
     private static void VerifySnapshot(DuplicateCheckFile file)
     {
-        var info = new FileInfo(file.Path);
-        if (!info.Exists) throw new DuplicateCheckException($"File disappeared: '{file.Path}'.");
-        if (info.Length != file.Bytes || info.LastWriteTimeUtc != file.LastModified.ToUniversalTime())
-            throw new DuplicateCheckException($"File changed since the scan: '{file.Path}'.");
+        try
+        {
+            var info = new FileInfo(file.Path);
+            if (!info.Exists) throw new DuplicateCheckException($"File disappeared or is inaccessible: '{file.Path}'.");
+            if (info.Length != file.Bytes || info.LastWriteTimeUtc != file.LastModified.ToUniversalTime())
+                throw new DuplicateCheckException($"File changed since the scan: '{file.Path}'.");
+        }
+        catch (DuplicateCheckException) { throw; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
+            or ArgumentException or System.Security.SecurityException)
+        {
+            throw new DuplicateCheckException($"Could not inspect '{file.Path}'.", ex);
+        }
     }
 
     private static int ReadFully(Stream stream, byte[] buffer, int offset, int count, CancellationToken token)

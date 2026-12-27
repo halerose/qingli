@@ -8,6 +8,9 @@ namespace PurgeWin.Services;
 public static class OneDriveScanner
 {
     public const long MinimumBytes = 1L * 1024 * 1024; // 1 MB threshold for dedicated OneDrive view
+#if PURGE_UX_TEST
+    internal static Func<string, bool>? TestEvictLocalCopy { get; set; }
+#endif
 
     private const int FILE_ATTRIBUTE_RECALL_ON_OPEN = 0x00040000;
     private const int FILE_ATTRIBUTE_PINNED = 0x00080000;
@@ -162,6 +165,9 @@ public static class OneDriveScanner
         if (full is null || !File.Exists(full)) return false;
         if (DeletionSafetyPolicy.IsProtected(full) || DeletionSafetyPolicy.IsSystemPath(full)) return false;
         if (PathExpander.IsReparsePoint(full) || PathExpander.HasReparsePointAncestor(full)) return false;
+#if PURGE_UX_TEST
+        if (TestEvictLocalCopy is { } testEvict) return testEvict(full);
+#endif
 
         try
         {

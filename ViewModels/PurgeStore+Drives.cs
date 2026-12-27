@@ -168,19 +168,15 @@ public sealed partial class PurgeStore
     public void CancelScan()
     {
         var batch = CancelActiveScanBatch();
+        if (batch is not null) ClearInterruptedSlots(batch);
         _scopeSession.Cancel();
-        if (batch is not null)
-        {
-            ClearInterruptedSlots(batch);
-            if (ReferenceEquals(_scanBatch, batch)) _scanBatch = null;
-        }
         if (CachePhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.AppCaches); CachePhase = ScanPhase.NotScanned; }
         if (DevGlobalPhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.DevGlobalCaches); DevGlobalPhase = ScanPhase.NotScanned; }
         if (DevDeepPhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.DevDeep); DevDeepPhase = ScanPhase.NotScanned; }
         if (LargePhase == ScanPhase.Scanning) { InvalidateDuplicateCheck(clearMarkers: true); ClearCategoryResults(CleanCategory.LargeFiles); LargePhase = ScanPhase.NotScanned; }
         if (OneDrivePhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.OneDrive); OneDrivePhase = ScanPhase.NotScanned; }
         if (UninstallPhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.Uninstaller); UninstallPhase = ScanPhase.NotScanned; }
-        if (OptimizationPhase == ScanPhase.Scanning) OptimizationPhase = ScanPhase.NotScanned;
+        if (OptimizationPhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.Optimization); OptimizationPhase = ScanPhase.NotScanned; }
         if (EverythingElsePhase == ScanPhase.Scanning) { ClearCategoryResults(CleanCategory.EverythingElse); EverythingElsePhase = ScanPhase.NotScanned; }
         _safeEstimate = null;
         SetScanNotice(ScanNotice.Stopped);
