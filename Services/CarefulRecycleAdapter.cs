@@ -220,8 +220,7 @@ public static class CarefulRecycleAdapter
 
         // A file must stay the same length until the Shell takes it. Refuse an
         // existing writer, but allow the Shell to rename the verified file.
-        using var file = verification.IsDirectory ? null : CreateFileW(canonical, GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_DELETE, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+        using var file = verification.IsDirectory ? null : OpenForMeasurement(canonical);
         if (file is not null && (file.IsInvalid || !TryQueryFileId(file, out var id, out _) || id != expected.Identity))
             return Verified(CarefulRecycleResult.Fail(CarefulRecycleError.PathUnverifiable, E_ACCESSDENIED,
                 "Cannot stabilize file size for recycling."));
@@ -230,9 +229,23 @@ public static class CarefulRecycleAdapter
                 CarefulRecycleError.PathUnverifiable, E_FAIL,
                 $"target size could not be verified: {measureDetail}; {RecycleUnavailableDetail}"));
 
-        CarefulRecycleResult? CheckPolicyAndUsage() =>
-            EvaluateRecycleBinGate(canonical, verification.VolumeGuidKey, targetBytes);
-        var gateFailure = CheckPolicyAndUsage();
+        CarefulRecycleResult? RecheckBeforeExecution()
+        {
+            var failure = EvaluateRecycleBinGate(canonical, verification.VolumeGuidKey, targetBytes);
+            if (failure is not null || file is not null) return failure;
+
+            // Directory children cannot stay open across the Shell move. Recheck
+            // writers and size after the final policy probe, without crediting twice.
+            if (!TryMeasureTargetBytes(canonical, null, out var currentBytes, out var detail))
+                return CarefulRecycleResult.Fail(CarefulRecycleError.PathUnverifiable, E_FAIL,
+                    $"directory size could not be rechecked: {detail}; {RecycleUnavailableDetail}");
+            if (currentBytes != targetBytes)
+                return CarefulRecycleResult.Fail(CarefulRecycleError.PathUnverifiable, E_FAIL,
+                    "Directory size changed before recycling.");
+            // The walk may outlive the preceding free-space and policy snapshots.
+            return EvaluateRecycleBinGate(canonical, verification.VolumeGuidKey, currentBytes);
+        }
+        var gateFailure = EvaluateRecycleBinGate(canonical, verification.VolumeGuidKey, targetBytes);
         if (gateFailure is not null) return Verified(gateFailure);
 
         try
@@ -241,14 +254,14 @@ public static class CarefulRecycleAdapter
 #if PURGE_CONSOLE_TEST || PURGE_UX_TEST
             if (TestRecycleOperation is { } testOperation)
             {
-                if (CheckPolicyAndUsage() is { } failure) return Verified(failure);
+                if (RecheckBeforeExecution() is { } failure) return Verified(failure);
                 if (!ValidatePreDeleteTargetPath(canonical, verification.AuthorizedTarget, out var detail))
                     return Verified(CarefulRecycleResult.Fail(CarefulRecycleError.PreDeleteTargetMismatch, E_ACCESSDENIED, detail));
                 result = testOperation(canonical);
             }
             else
 #endif
-                result = RecycleOnSta(canonical, verification.AuthorizedTarget, CheckPolicyAndUsage);
+                result = RecycleOnSta(canonical, verification.AuthorizedTarget, RecheckBeforeExecution);
             return Verified(result) with { MeasuredBytes = result.Success ? targetBytes : 0 };
         }
         catch (Exception e)
@@ -801,6 +814,10 @@ public static class CarefulRecycleAdapter
         }
     }
 
+    private static SafeFileHandle OpenForMeasurement(string path) =>
+        CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, IntPtr.Zero, OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+
     private static bool TryMeasureTargetBytes(string canonicalPath, SafeFileHandle? file, out long bytes, out string detail)
     {
         bytes = 0;
@@ -820,6 +837,8 @@ public static class CarefulRecycleAdapter
             while (pending.Count > 0)
             {
                 var directory = pending.Pop();
+                if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Cannot measure a redirected directory.");
                 foreach (var entry in Directory.EnumerateFileSystemEntries(directory, "*", new EnumerationOptions
                 {
                     AttributesToSkip = 0,
@@ -828,13 +847,18 @@ public static class CarefulRecycleAdapter
                 }))
                 {
                     var entryAttributes = File.GetAttributes(entry);
-                    if ((entryAttributes & FileAttributes.ReparsePoint) != 0) continue;
+                    if ((entryAttributes & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException("Cannot verify a reparse point inside the directory.");
                     if ((entryAttributes & FileAttributes.Directory) != 0)
                     {
                         pending.Push(entry);
                         continue;
                     }
-                    bytes = checked(bytes + new FileInfo(entry).Length);
+                    using var child = OpenForMeasurement(entry);
+                    if (child.IsInvalid || !TryQueryAttributeTag(child, out var attributes, out _) ||
+                        (attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0)
+                        throw new IOException("Cannot verify a child file or exclude active writers.");
+                    bytes = checked(bytes + RandomAccess.GetLength(child));
                 }
             }
             return true;
@@ -934,8 +958,7 @@ public static class CarefulRecycleAdapter
                 if (hr < 0)
                     return CarefulRecycleResult.Fail(CarefulRecycleError.OperationFailed, hr, "DeleteItem failed");
 
-                // DeleteItem only queued the request. Refresh the snapshots after
-                // COM setup without walking the target tree a second time.
+                // DeleteItem only queued the request. Recheck after COM setup.
                 var gateFailure = checkPolicyAndUsage();
                 if (gateFailure is not null) return gateFailure;
                 var performHr = operation.PerformOperations();

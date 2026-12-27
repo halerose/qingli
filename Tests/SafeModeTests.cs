@@ -74,6 +74,70 @@ internal static class SafeModeTests
         }
     }
 
+    private static void CheckDirectoryWriters(Action<string, bool> check, string root, CatalogEntry entry, PathScope scope)
+    {
+        var folder = Path.Combine(root, "writer-test");
+        var nested = Directory.CreateDirectory(Path.Combine(folder, "nested")).FullName;
+        var child = Path.Combine(nested, "data.bin");
+        File.WriteAllBytes(child, new byte[64]);
+        var operation = CarefulRecycleAdapter.TestRecycleOperation!;
+        var usage = CarefulRecycleAdapter.TestRecycleBinUsageProbe;
+        int calls = 0;
+        FileStream OpenWriter() => new(child, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        CarefulRecycleAdapter.TestRecycleOperation = path =>
+        {
+            calls++;
+            using var exclusive = File.Open(child, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return operation(path);
+        };
+        try
+        {
+            foreach (int startAt in new[] { 0, 2 })
+            {
+                int probes = 0;
+                FileStream? writer = startAt == 0 ? OpenWriter() : null;
+                try
+                {
+                    CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ =>
+                    {
+                        if (++probes == startAt) writer = OpenWriter();
+                        return new(true, 0, 0);
+                    };
+                    var result = CarefulRecycleAdapter.Recycle(folder, entry, scope, out var bytes);
+                    check($"Directory child writer at gate {startAt} refuses recycling and credits no bytes",
+                        writer != null && result is { Error: CarefulRecycleError.PathUnverifiable, MeasuredBytes: 0 } &&
+                        bytes == 0 && calls == 0 && File.Exists(child) && writer.Length == 64);
+                }
+                finally { writer?.Dispose(); }
+            }
+            int reads = 0;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ =>
+            {
+                if (++reads == 2) File.WriteAllBytes(child, new byte[128]);
+                return new(true, 0, 0);
+            };
+            var changed = CarefulRecycleAdapter.Recycle(folder, entry, scope);
+            check("Directory size changed before execution cannot receive stale credit",
+                changed is { Error: CarefulRecycleError.PathUnverifiable, MeasuredBytes: 0 } &&
+                calls == 0 && new FileInfo(child).Length == 128);
+            reads = 0;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new(true, ++reads == 3 ? 4096L << 20 : 0, 0);
+            var full = CarefulRecycleAdapter.Recycle(folder, entry, scope);
+            check("Directory traversal cannot outlive the final capacity check",
+                full is { Error: CarefulRecycleError.RecycleBinCapacityExceeded, MeasuredBytes: 0 } &&
+                calls == 0 && File.Exists(child));
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = usage;
+            var stable = CarefulRecycleAdapter.Recycle(folder, entry, scope);
+            check("Directory releases child handles before Shell execution and credits once",
+                stable is { Success: true, MeasuredBytes: 128 } && calls == 1);
+        }
+        finally
+        {
+            CarefulRecycleAdapter.TestRecycleOperation = operation;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = usage;
+        }
+    }
+
     private static void CheckStaQueue(Action<string, bool> check)
     {
         var production = CarefulRecycleAdapter.Worker;
@@ -629,6 +693,7 @@ internal static class SafeModeTests
             };
             var adapterScope = new PathScope([fixtureDir]);
             CheckQueuedTargets(check, fixtureDir, adapterScope);
+            CheckDirectoryWriters(check, fixtureDir, entry, adapterScope);
             var folder = Directory.CreateDirectory(Path.Combine(fixtureDir, "nested")).FullName;
             File.WriteAllBytes(Path.Combine(folder, "a"), new byte[17]);
             File.WriteAllBytes(Path.Combine(folder, "b"), new byte[26]);
@@ -637,8 +702,8 @@ internal static class SafeModeTests
             try
             {
                 var moved = CarefulRecycleAdapter.Recycle(folder, entry, adapterScope, out var bytes);
-                check("Adapter measures a directory once and returns verified bytes",
-                    moved.Success && bytes == 43 && moved.MeasuredBytes == bytes && measurements == 1);
+                check("Adapter measures and rechecks the directory but credits its verified bytes only once",
+                    moved.Success && bytes == 43 && moved.MeasuredBytes == bytes && measurements == 2);
             }
             finally { CarefulRecycleAdapter.TestMeasurementStarted = null; }
             var result = CarefulRecycleAdapter.Recycle(fixtureFile, entry, adapterScope);
