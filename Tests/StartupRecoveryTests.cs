@@ -108,6 +108,34 @@ internal static class StartupRecoveryTests
             check("Legacy rollback metadata without channel or architecture remains usable for stable recovery",
                 legacyCache.GetRollbackInstaller("1.0.3") is not null);
 
+            var exactCache = new UpdateRollbackCache(Path.Combine(root, "exact-updates"));
+            check("Beta candidate and current fixtures sharing beta.N with different +commit are saved",
+                exactCache.Save("candidate", payload, "2.2.0-beta.10+aaaaaaa",
+                    new UpdateAsset("Purge-2.2.0-beta.10+aaaaaaa-win-x64-Setup.exe", 1, bytes.Length, digest),
+                    UpdateChannel.Beta, "x64")
+                && exactCache.Save("current", payload, "2.2.0-beta.10+bbbbbbb",
+                    new UpdateAsset("Purge-2.2.0-beta.10+bbbbbbb-win-x64-Setup.exe", 1, bytes.Length, digest),
+                    UpdateChannel.Beta, "x64"));
+            exactCache.PromoteCandidate("2.2.0", "2.2.0-beta.10+bbbbbbb", "x64");
+            check("Same beta.N with a different +commit candidate is never promoted to current",
+                exactCache.GetVerified("current")?.Metadata.Version == "2.2.0-beta.10+bbbbbbb"
+                && exactCache.GetVerified("candidate")?.Metadata.Version == "2.2.0-beta.10+aaaaaaa");
+            check("Rollback cache identity matching compares the complete canonical version including +commit",
+                !exactCache.CopyVerified("current", "rollback", "2.2.0-beta.10+aaaaaaa", UpdateChannel.Beta, "x64")
+                && exactCache.CopyVerified("current", "rollback", "2.2.0-beta.10+bbbbbbb", UpdateChannel.Beta, "x64"));
+            exactCache.PromoteCandidate("2.2.0", "2.2.0-beta.10+aaaaaaa", "x64");
+            check("Exact matching +commit candidate promotes normally",
+                exactCache.GetVerified("current")?.Metadata.Version == "2.2.0-beta.10+aaaaaaa"
+                && exactCache.GetVerified("candidate") is null);
+
+            var revisionCache = new UpdateRollbackCache(Path.Combine(root, "revision-updates"));
+            check("Stable four-part running version rolls back to a lower three-part package",
+                revisionCache.Save("rollback", payload, "2.2.0", Asset("2.2.0"), UpdateChannel.Stable, "x64")
+                && revisionCache.GetRollbackInstaller("2.2.0.1", UpdateChannel.Stable, "x64") is not null
+                && revisionCache.GetRollbackInstaller("2.2.0.1") is not null
+                && revisionCache.GetRollbackInstaller("2.2.0", UpdateChannel.Stable, "x64") is null
+                && revisionCache.GetRollbackInstaller("2.2.0.1", UpdateChannel.Stable, "x86") is null);
+
             var fixture = new UpdateScenarios { SeedCurrent = true };
             try
             {

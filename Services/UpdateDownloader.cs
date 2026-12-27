@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace PurgeWin.Services;
 
@@ -33,9 +34,38 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
         if (!Path.IsPathFullyQualified(path)
             || !string.Equals(Path.GetFullPath(path), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase))
             return false;
-        if (!UpdateFilePolicy.TryValidateUpdatesFolder(folder, out var root, out _)) return false;
-        if (!UpdateFilePolicy.IsDirectChild(expected, root) || UpdateFilePolicy.IsReparsePointEntry(expected)) return false;
-        return await VerifyFileAsync(expected, asset.Size, asset.Sha256, token);
+        return await VerifyExistingFileAsync(Path.GetFileName(expected), asset.Size, asset.Sha256, token);
+    }
+
+    /// <summary>
+    /// Verifies a cached installer before entering the Ready stage. A cache hit
+    /// must still confirm the bounded SHA256SUMS.txt fetched by the asset ID
+    /// from the same API response and cross-check its digest.
+    /// </summary>
+    public async Task<bool> IsVerifiedForReadyAsync(string path, UpdateInfo info, CancellationToken token)
+    {
+        if (!await IsVerifiedAsync(path, info, token)) return false;
+        var asset = info.Asset ?? throw new UpdateException(UpdateError.Integrity);
+        await VerifyChecksumManifestAsync(asset, info.Channel, token);
+        return true;
+    }
+
+    private async Task<bool> VerifyExistingFileAsync(string fileName, long expectedSize,
+        string expectedSha256, CancellationToken token)
+    {
+        try
+        {
+            if (!UpdateFilePolicy.TryValidateUpdatesFolder(folder, out var root, out _)) return false;
+            using var directory = UpdateDirectory.OpenIfExists(root);
+            if (directory is null) return false;
+            using var handle = directory.OpenExistingFile(fileName);
+            return await VerifyOpenedFileAsync(handle, directory, renameTo: null, requiredIdentity: null,
+                expectedSize, expectedSha256, token);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or UpdateException)
+        {
+            return false;
+        }
     }
 
     public async Task<string> DownloadAsync(UpdateInfo info, Action<long> progress,
@@ -84,9 +114,10 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
                 progress(total);
             }
             verifying();
-            if (!await VerifyFileAsync(partial, asset.Size, expectedSha256, token))
+            using var verified = directory.OpenExistingFile(Path.GetFileName(partial), forRename: true);
+            if (!await VerifyOpenedFileAsync(verified, directory, Path.GetFileName(path), ownedIdentity,
+                    asset.Size, expectedSha256, token))
                 throw new UpdateException(UpdateError.Integrity);
-            File.Move(partial, path, overwrite: true);
             return path;
         }
         finally
@@ -158,16 +189,25 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
         return matched;
     }
 
-    private static async Task<bool> VerifyFileAsync(string path, long expectedSize, string expectedSha256, CancellationToken token)
+    private static async Task<bool> VerifyOpenedFileAsync(SafeFileHandle handle, UpdateDirectory directory,
+        string? renameTo, UpdateFileIdentity? requiredIdentity, long expectedSize, string expectedSha256,
+        CancellationToken token)
     {
         try
         {
-            if (!File.Exists(path) || new FileInfo(path).Length != expectedSize) return false;
-            await using var file = File.OpenRead(path);
-            var digest = await SHA256.HashDataAsync(file, token);
-            return Convert.ToHexString(digest).Equals(expectedSha256, StringComparison.OrdinalIgnoreCase);
+            if (handle.IsInvalid || handle.IsClosed) return false;
+            if (!UpdateFilePolicy.TryCaptureFileIdentity(handle, out var identity)) return false;
+            if (requiredIdentity is { } required && identity != required) return false;
+            if (!NtfsTree.TryQueryStandard(handle, out var standard, out _)) return false;
+            if (standard.Directory || standard.DeletePending || standard.NumberOfLinks != 1
+                || standard.EndOfFile != expectedSize) return false;
+            using var stream = new FileStream(handle, FileAccess.Read, 81920, isAsync: false);
+            var digest = await SHA256.HashDataAsync(stream, token);
+            if (!Convert.ToHexString(digest).Equals(expectedSha256, StringComparison.OrdinalIgnoreCase)) return false;
+            if (renameTo is not null) directory.RenameFile(handle, renameTo);
+            return true;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or UpdateException)
         {
             return false;
         }

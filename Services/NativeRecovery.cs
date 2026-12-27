@@ -36,7 +36,7 @@ internal static class NativeRecovery
                 case 102:
                     var cache = new UpdateRollbackCache(Path.Combine(StartupRecovery.DefaultDataFolder, "Updates"));
                     var assembly = typeof(NativeRecovery).Assembly;
-                    string coreVersion = assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+                    string coreVersion = UpdateVersion.FormatAssemblyVersion(assembly.GetName().Version);
                     string informationalVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
                         ?.InformationalVersion ?? coreVersion;
                     bool betaBuild = ReleaseChannel.IsBetaChannel(informationalVersion, coreVersion);

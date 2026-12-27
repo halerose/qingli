@@ -120,7 +120,7 @@ internal sealed class UpdateRollbackCache(string updatesFolder)
         var metadata = found.Value.Metadata;
         var expected = UpdateVersion.Parse(expectedVersion);
         var actual = UpdateVersion.Parse(metadata.Version);
-        if (actual.CompareTo(expected) != 0) return false;
+        if (!actual.EqualsExactBuild(expected)) return false;
         var channel = ParseStoredChannel(metadata.Channel);
         if (expectedChannel is { } requiredChannel && channel != requiredChannel) return false;
         if (expectedArchitecture is not null
@@ -134,7 +134,7 @@ internal sealed class UpdateRollbackCache(string updatesFolder)
         string architecture = UpdateService.CurrentArchitecture;
         if (UpdateVersion.TryParse(version, out var requested)
             && UpdateVersion.TryParse(UpdateService.CurrentInformationalVersion, out var current)
-            && current.CoreEquals(requested))
+            && current.IsBetaChannelBuild && current.CoreEquals(requested))
             fullVersion = current.Display;
         PromoteCandidate(version, fullVersion, architecture);
     }
@@ -170,7 +170,7 @@ internal sealed class UpdateRollbackCache(string updatesFolder)
             if (expectedChannel == UpdateChannel.Stable && rollback.Channel != UpdateChannel.Stable) return null;
             if (architecture is not null
                 && !string.Equals(metadata.Architecture, architecture, StringComparison.OrdinalIgnoreCase)) return null;
-            return rollback.CompareTo(running) < 0 ? found.Value.Path : null;
+            return rollback.CompareForOrdering(running) < 0 ? found.Value.Path : null;
         }
         catch { return null; }
     }

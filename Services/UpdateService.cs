@@ -26,11 +26,8 @@ public static class UpdateService
 
     public static int CompareVersions(string left, string right) => UpdateRelease.CompareVersions(left, right);
 
-    private static string GetCurrentVersion()
-    {
-        var version = Assembly.GetExecutingAssembly().GetName().Version;
-        return version?.ToString(version.Revision > 0 ? 4 : 3) ?? "0.0.0";
-    }
+    private static string GetCurrentVersion() =>
+        UpdateVersion.FormatAssemblyVersion(Assembly.GetExecutingAssembly().GetName().Version);
 
     private static string GetCurrentInformationalVersion()
     {

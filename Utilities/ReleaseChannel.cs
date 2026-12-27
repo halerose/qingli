@@ -6,7 +6,7 @@ public static class ReleaseChannel
 {
     public static bool IsBetaChannel(string? informationalVersion, string? currentVersion)
     {
-        if (!UpdateVersion.TryParse(informationalVersion, out var build) || !build.IsBeta) return false;
+        if (!UpdateVersion.TryParse(informationalVersion, out var build) || !build.IsBetaChannelBuild) return false;
         if (!UpdateVersion.TryParse(currentVersion, out var current)) return false;
         return build.CoreEquals(current);
     }

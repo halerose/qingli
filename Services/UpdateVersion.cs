@@ -6,10 +6,12 @@ namespace PurgeWin.Services;
 public enum UpdateChannel { Stable, Beta }
 
 /// <summary>
-/// Single source of truth for update version parsing and ordering.
+/// Single source of truth for update version parsing, ordering and exact build identity.
 /// Core numbers are compared first, a final release outranks a beta of the
 /// same core, and beta numbers are ordered numerically (beta.10 > beta.9).
-/// Build metadata after '+' identifies a commit but never affects ordering.
+/// Build metadata after '+' identifies a commit but never affects ordering;
+/// exact build identity comparisons include it. Only three-segment
+/// X.Y.Z-beta.N prereleases are eligible for the dual-source Beta channel.
 /// </summary>
 public readonly struct UpdateVersion : IComparable<UpdateVersion>, IEquatable<UpdateVersion>
 {
@@ -23,10 +25,12 @@ public readonly struct UpdateVersion : IComparable<UpdateVersion>, IEquatable<Up
     public int Minor { get; }
     public int Build { get; }
     public int Revision { get; }
+    public bool HasRevision { get; }
     public int? Beta { get; }
     public string Metadata { get; }
 
     public bool IsBeta => Beta.HasValue;
+    public bool IsBetaChannelBuild => Beta.HasValue && !HasRevision;
     public UpdateChannel Channel => Beta.HasValue ? UpdateChannel.Beta : UpdateChannel.Stable;
     public Version Core => new(Major, Minor, Build, Revision);
     public string CoreText => Revision == 0
@@ -44,12 +48,13 @@ public readonly struct UpdateVersion : IComparable<UpdateVersion>, IEquatable<Up
         }
     }
 
-    private UpdateVersion(int major, int minor, int build, int revision, int? beta, string metadata)
+    private UpdateVersion(int major, int minor, int build, int revision, bool hasRevision, int? beta, string metadata)
     {
         Major = major;
         Minor = minor;
         Build = build;
         Revision = revision;
+        HasRevision = hasRevision;
         Beta = beta;
         Metadata = metadata;
     }
@@ -72,7 +77,8 @@ public readonly struct UpdateVersion : IComparable<UpdateVersion>, IEquatable<Up
             || !TryNumber(match.Groups["build"].Value, out int build)) return false;
         int revision = 0;
         var revisionGroup = match.Groups["revision"];
-        if (revisionGroup.Success && !TryNumber(revisionGroup.Value, out revision)) return false;
+        bool hasRevision = revisionGroup.Success;
+        if (hasRevision && !TryNumber(revisionGroup.Value, out revision)) return false;
         int? beta = null;
         var betaGroup = match.Groups["beta"];
         if (betaGroup.Success)
@@ -81,8 +87,20 @@ public readonly struct UpdateVersion : IComparable<UpdateVersion>, IEquatable<Up
             beta = betaNumber;
         }
         string metadata = match.Groups["metadata"].Success ? match.Groups["metadata"].Value : "";
-        version = new UpdateVersion(major, minor, build, revision, beta, metadata);
+        version = new UpdateVersion(major, minor, build, revision, hasRevision, beta, metadata);
         return true;
+    }
+
+    /// <summary>
+    /// Formats an assembly version without discarding a non-zero fourth
+    /// segment, so stable four-part builds keep their revision for rollback.
+    /// </summary>
+    public static string FormatAssemblyVersion(Version? version)
+    {
+        if (version is null) return "0.0.0";
+        return version.Revision > 0
+            ? FormattableString.Invariant($"{version.Major}.{version.Minor}.{version.Build}.{version.Revision}")
+            : FormattableString.Invariant($"{version.Major}.{version.Minor}.{version.Build}");
     }
 
     private static bool TryNumber(string value, out int number) =>
@@ -91,7 +109,8 @@ public readonly struct UpdateVersion : IComparable<UpdateVersion>, IEquatable<Up
     public bool CoreEquals(UpdateVersion other) =>
         Major == other.Major && Minor == other.Minor && Build == other.Build && Revision == other.Revision;
 
-    public int CompareTo(UpdateVersion other)
+    /// <summary>Compares versions for ordering; '+' build metadata is ignored.</summary>
+    public int CompareForOrdering(UpdateVersion other)
     {
         int comparison = Major.CompareTo(other.Major);
         if (comparison != 0) return comparison;
@@ -107,7 +126,16 @@ public readonly struct UpdateVersion : IComparable<UpdateVersion>, IEquatable<Up
         return Beta.Value.CompareTo(other.Beta.Value);
     }
 
-    public bool Equals(UpdateVersion other) => CompareTo(other) == 0;
+    /// <summary>Compares the complete canonical build identity, including '+' metadata.</summary>
+    public bool EqualsExactBuild(UpdateVersion other) =>
+        Major == other.Major && Minor == other.Minor && Build == other.Build && Revision == other.Revision
+        && Beta == other.Beta && string.Equals(Metadata, other.Metadata, StringComparison.Ordinal);
+
+    public bool EqualsExactBuild(string? value) => TryParse(value, out var other) && EqualsExactBuild(other);
+
+    public int CompareTo(UpdateVersion other) => CompareForOrdering(other);
+
+    public bool Equals(UpdateVersion other) => CompareForOrdering(other) == 0;
 
     public override bool Equals(object? obj) => obj is UpdateVersion other && Equals(other);
 

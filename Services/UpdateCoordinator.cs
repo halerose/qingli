@@ -41,7 +41,7 @@ internal sealed class UpdateCoordinator(UpdateGitHub github, string folder, stri
             if (info == null) { Set(new(anyRelease ? UpdateStage.UpToDate : UpdateStage.NoRelease)); return; }
             if (info.Asset == null) { Set(new(UpdateStage.CheckFailed, Error: UpdateError.NoInstaller)); return; }
             string path = _downloader.GetPath(info);
-            Set(await _downloader.IsVerifiedAsync(path, info, timeout.Token)
+            Set(await _downloader.IsVerifiedForReadyAsync(path, info, timeout.Token)
                 ? new(UpdateStage.Ready, info, info.Asset.Size, info.Asset.Size, path)
                 : new(UpdateStage.Available, info));
         }

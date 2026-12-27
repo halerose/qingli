@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using PurgeWin.Services;
@@ -9,6 +10,7 @@ internal static class BetaUpdateTests
         RunParserTests(check);
         RunFilePolicyTests(check);
         await RunCoordinatorTestsAsync(check);
+        await RunTempFileSwapTestsAsync(check);
     }
 
     private static void RunParserTests(Action<string, bool> check)
@@ -200,6 +202,18 @@ internal static class BetaUpdateTests
         }
         finally { mismatch.Cleanup(); }
 
+        var fourSegment = new UpdateScenarios { Version = "2.2.0", BetaVersion = "2.2.0-beta.12+aaaaaaa" };
+        try
+        {
+            var updater = fourSegment.Create(current: "2.2.0.0",
+                informationalVersion: "2.2.0.0-beta.5+abcdef1");
+            await updater.CheckAsync();
+            check("A four-segment prerelease never opens dual-source Beta queries",
+                !fourSegment.BetaRequested && !fourSegment.MixedListRequested
+                && updater.State.Stage == UpdateStage.UpToDate && updater.State.Info == null);
+        }
+        finally { fourSegment.Cleanup(); }
+
         var isolation = new UpdateScenarios { Version = "2.1.2", BetaVersion = "2.2.0-beta.12+aaaaaaa" };
         try
         {
@@ -291,9 +305,37 @@ internal static class BetaUpdateTests
             int sumsBeforeCheck = download.SumsRequests;
             var cached = download.Create(current: "2.2.0", informationalVersion: "2.2.0-beta.12+aaaaaaa");
             await cached.CheckAsync();
-            check("A cached Beta package of the same full version returns ready without another download",
+            check("A cached Beta package of the same full version still verifies SHA256SUMS before ready",
                 cached.State.Stage == UpdateStage.Ready && cached.State.InstallerPath == secondPath
-                && download.SumsRequests == sumsBeforeCheck);
+                && download.SumsRequests == sumsBeforeCheck + 1 && download.SumsRequestVerified);
+
+            int downloadsBeforeRecheck = download.Downloads;
+            download.BetaSumDigestOverride = new string('e', 64);
+            var conflictCached = download.Create(current: "2.2.0", informationalVersion: "2.2.0-beta.12+aaaaaaa");
+            await conflictCached.CheckAsync();
+            check("A cached Beta package is rejected when SHA256SUMS conflicts with the asset digest",
+                conflictCached.State.Stage == UpdateStage.CheckFailed
+                && conflictCached.State.Error == UpdateError.Integrity && conflictCached.State.Info == null
+                && download.SumsRequests == sumsBeforeCheck + 2
+                && download.Downloads == downloadsBeforeRecheck);
+            download.BetaSumDigestOverride = null;
+
+            download.BetaSumsGone = true;
+            var goneCached = download.Create(current: "2.2.0", informationalVersion: "2.2.0-beta.12+aaaaaaa");
+            await goneCached.CheckAsync();
+            check("A cached Beta package is rejected when the SHA256SUMS asset ID returns 404",
+                goneCached.State.Stage == UpdateStage.CheckFailed
+                && goneCached.State.Error == UpdateError.ReleaseChanged && goneCached.State.Info == null
+                && download.SumsRequests == sumsBeforeCheck + 3
+                && download.Downloads == downloadsBeforeRecheck);
+            download.BetaSumsGone = false;
+
+            var restoredCached = download.Create(current: "2.2.0", informationalVersion: "2.2.0-beta.12+aaaaaaa");
+            await restoredCached.CheckAsync();
+            check("A cached Beta package returns ready again once the manifest matches",
+                restoredCached.State.Stage == UpdateStage.Ready && restoredCached.State.InstallerPath == secondPath
+                && download.SumsRequests == sumsBeforeCheck + 4
+                && download.Downloads == downloadsBeforeRecheck);
         }
         finally { download.Cleanup(); }
 
@@ -384,5 +426,127 @@ internal static class BetaUpdateTests
             check("Cancelled beta download can be retried", updater.State.Stage == UpdateStage.Ready);
         }
         finally { cancelFixture.Cleanup(); }
+    }
+
+    private static async Task RunTempFileSwapTestsAsync(Action<string, bool> check)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "PurgeTempSwap-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(root);
+            byte[] payload = Enumerable.Range(0, 131072).Select(i => (byte)(i % 251)).ToArray();
+            string targetPayload = Path.Combine(root, "payload-target.exe");
+            File.WriteAllBytes(targetPayload, payload);
+
+            async Task<bool> AttemptSwapAsync(string label, Func<string, string, bool> createLink)
+            {
+                string folder = Path.Combine(root, "updates-" + label);
+                var fixture = new UpdateScenarios(folder)
+                {
+                    Version = "2.2.0",
+                    BetaVersion = "2.2.0-beta.12+aaaaaaa"
+                };
+                string? swappedPath = null;
+                try
+                {
+                    var updater = fixture.Create(current: "2.2.0", informationalVersion: "2.2.0-beta.11+bbbbbbb");
+                    await updater.CheckAsync();
+                    bool replaced = false;
+                    updater.StateChanged += state =>
+                    {
+                        if (state.Stage != UpdateStage.Verifying || replaced) return;
+                        var partial = Directory.GetFiles(folder, "*.partial-*")
+                            .FirstOrDefault(file => !ActiveUpdateDownload.IsLeaseFile(Path.GetFileName(file)));
+                        if (partial is null) return;
+                        File.Delete(partial);
+                        if (!createLink(partial, targetPayload)) return;
+                        replaced = true;
+                        swappedPath = partial;
+                    };
+                    await updater.DownloadAsync();
+                    string finalPath = Path.Combine(folder, "Purge-2.2.0-beta.12+aaaaaaa-win-x64-Setup.exe");
+                    check($"Temp file replaced by {label} is rejected before Ready",
+                        replaced && updater.State.Stage == UpdateStage.Error
+                        && updater.State.Error == UpdateError.Integrity
+                        && updater.State.InstallerPath is null && !File.Exists(finalPath)
+                        && File.Exists(targetPayload) && File.ReadAllBytes(targetPayload).SequenceEqual(payload));
+                    return replaced;
+                }
+                finally
+                {
+                    if (swappedPath is not null)
+                    {
+                        try
+                        {
+                            if (File.Exists(swappedPath)) File.Delete(swappedPath);
+                            else if (Directory.Exists(swappedPath)) RemoveJunction(swappedPath);
+                        }
+                        catch { }
+                    }
+                    fixture.Cleanup();
+                }
+            }
+
+            await AttemptSwapAsync("hardlink", TryCreateHardlink);
+
+            string junctionTarget = Directory.CreateDirectory(Path.Combine(root, "junction-target")).FullName;
+            if (!await AttemptSwapAsync("junction", (link, _) => TryCreateJunction(link, junctionTarget)))
+                check("Junction replacement fixture was created for the temp file check", false);
+
+            string probeLink = Path.Combine(root, "symlink-probe.txt");
+            bool symlinkSupported = TryCreateFileSymlink(probeLink, targetPayload);
+            if (symlinkSupported)
+            {
+                try { File.Delete(probeLink); } catch { }
+                if (!await AttemptSwapAsync("symlink", TryCreateFileSymlink))
+                    check("Symlink replacement fixture was created for the temp file check", false);
+            }
+            else
+            {
+                Console.WriteLine(
+                    "NOTE: symlink creation is unavailable in this environment; hardlink swap coverage is used instead.");
+            }
+        }
+        catch (Exception ex)
+        {
+            check("Temp file link replacement fixture should not throw: " + ex.Message, false);
+        }
+        finally
+        {
+            try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    private static bool TryCreateFileSymlink(string linkPath, string targetPath) =>
+        RunCmd($"mklink \"{linkPath}\" \"{targetPath}\"").ExitCode == 0 && File.Exists(linkPath);
+
+    private static bool TryCreateHardlink(string linkPath, string targetPath) =>
+        RunCmd($"mklink /H \"{linkPath}\" \"{targetPath}\"").ExitCode == 0 && File.Exists(linkPath);
+
+    private static bool TryCreateJunction(string linkPath, string targetPath) =>
+        RunCmd($"mklink /J \"{linkPath}\" \"{targetPath}\"").ExitCode == 0 && Directory.Exists(linkPath);
+
+    private static void RemoveJunction(string linkPath)
+    {
+        try
+        {
+            if (Directory.Exists(linkPath)) RunCmd($"rmdir \"{linkPath}\"");
+        }
+        catch { }
+    }
+
+    private static (int ExitCode, string Output) RunCmd(string arguments)
+    {
+        var info = new ProcessStartInfo("cmd.exe", "/c " + arguments)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        using var process = Process.Start(info)!;
+        string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return (process.ExitCode, output);
     }
 }
