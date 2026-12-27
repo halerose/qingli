@@ -22,12 +22,20 @@ internal static class UpdateFilePolicy
     private const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
     private const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400;
 
+    private const string ArchitecturePattern = "(?:x64|x86|arm64)";
+    private const string VersionPattern =
+        @"[0-9]+(?:\.[0-9]+){2,3}(?:-beta\.(?:0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)?";
+
     private static readonly Regex PartialNamePattern = new(
-        @"^Purge-[0-9]+(?:\.[0-9]+){2,3}-win-(?:x64|x86|arm64)-Setup\.exe\.partial-[0-9a-fA-F]{32}\z",
+        $@"^(?:Purge-{VersionPattern}-win-{ArchitecturePattern}-Setup\.exe|PurgeSetup-beta-win-{ArchitecturePattern}\.exe)\.partial-[0-9a-fA-F]{{32}}\z",
         RegexOptions.CultureInvariant);
 
     private static readonly Regex SetupNamePattern = new(
-        @"^Purge-(?<version>[0-9]+(?:\.[0-9]+){2,3})-win-(?:x64|x86|arm64)-Setup\.exe\z",
+        $@"^Purge-(?<version>{VersionPattern})-win-(?<arch>x64|x86|arm64)-Setup\.exe\z",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex BetaSetupNamePattern = new(
+        @"^PurgeSetup-beta-win-(?<arch>x64|x86|arm64)\.exe\z",
         RegexOptions.CultureInvariant);
 
     internal static bool IsPartialUpdateFile(string? fileName)
@@ -40,12 +48,88 @@ internal static class UpdateFilePolicy
     internal static bool TryGetSetupInstallerVersion(string? fileName, out string version)
     {
         version = "";
+        if (!TryParseSetupInstallerVersion(fileName, out var parsed, out _)) return false;
+        version = parsed.Display;
+        return true;
+    }
+
+    internal static bool TryParseSetupInstallerVersion(string? fileName, out UpdateVersion version, out string architecture)
+    {
+        version = default;
+        architecture = "";
         if (string.IsNullOrEmpty(fileName)) return false;
         if (!string.Equals(Path.GetFileName(fileName), fileName, StringComparison.Ordinal)) return false;
         var match = SetupNamePattern.Match(fileName);
-        if (!match.Success) return false;
-        version = match.Groups["version"].Value;
+        if (!match.Success || !UpdateVersion.TryParse(match.Groups["version"].Value, out version)) return false;
+        architecture = match.Groups["arch"].Value;
         return true;
+    }
+
+    internal static bool TryGetSetupArchitecture(string? fileName, out string architecture)
+    {
+        architecture = "";
+        if (string.IsNullOrEmpty(fileName)) return false;
+        if (!string.Equals(Path.GetFileName(fileName), fileName, StringComparison.Ordinal)) return false;
+        var match = SetupNamePattern.Match(fileName);
+        if (!match.Success) match = BetaSetupNamePattern.Match(fileName);
+        if (!match.Success) return false;
+        architecture = match.Groups["arch"].Value;
+        return true;
+    }
+
+    internal static bool IsBetaSetupInstaller(string? fileName, out string architecture)
+    {
+        architecture = "";
+        if (string.IsNullOrEmpty(fileName)) return false;
+        if (!string.Equals(Path.GetFileName(fileName), fileName, StringComparison.Ordinal)) return false;
+        var match = BetaSetupNamePattern.Match(fileName);
+        if (!match.Success) return false;
+        architecture = match.Groups["arch"].Value;
+        return true;
+    }
+
+    internal static bool IsSupportedArchitecture(string? architecture) =>
+        architecture is "x64" or "x86" or "arm64";
+
+    internal static bool TryGetReleaseAssetFileName(UpdateChannel channel, UpdateVersion version,
+        string architecture, out string name)
+    {
+        name = "";
+        if (!IsSupportedArchitecture(architecture)) return false;
+        if (channel == UpdateChannel.Beta)
+        {
+            if (!version.IsBeta) return false;
+            name = $"PurgeSetup-beta-win-{architecture}.exe";
+            return true;
+        }
+        if (version.IsBeta) return false;
+        name = $"Purge-{version.CoreText}-win-{architecture}-Setup.exe";
+        return true;
+    }
+
+    internal static string GetCacheInstallerFileName(UpdateChannel channel, UpdateVersion version, string architecture)
+    {
+        if (channel == UpdateChannel.Beta)
+            return version.IsBeta && IsSupportedArchitecture(architecture)
+                ? $"Purge-{version.Display}-win-{architecture}-Setup.exe" : "";
+        return TryGetReleaseAssetFileName(UpdateChannel.Stable, version, architecture, out var name) ? name : "";
+    }
+
+    internal static bool IsExpectedSetupInstallerName(string? fileName, UpdateChannel channel,
+        UpdateVersion version, string architecture)
+    {
+        if (string.IsNullOrEmpty(fileName)) return false;
+        if (!string.Equals(Path.GetFileName(fileName), fileName, StringComparison.Ordinal)) return false;
+        return TryGetReleaseAssetFileName(channel, version, architecture, out var expected) && fileName == expected;
+    }
+
+    internal static bool IsValidStoredInstallerName(string? fileName, UpdateChannel channel,
+        UpdateVersion version, string architecture)
+    {
+        if (IsExpectedSetupInstallerName(fileName, channel, version, architecture)) return true;
+        if (channel != UpdateChannel.Beta || !version.IsBeta || !IsSupportedArchitecture(architecture)) return false;
+        string cached = GetCacheInstallerFileName(channel, version, architecture);
+        return cached.Length > 0 && fileName == cached;
     }
 
     internal static bool TryNormalizeUpdatesFolder(string? folder, out string root)

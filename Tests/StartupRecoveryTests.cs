@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json.Nodes;
 using PurgeWin.Services;
 
 internal static class StartupRecoveryTests
@@ -57,6 +58,7 @@ internal static class StartupRecoveryTests
             File.WriteAllBytes(payload, bytes);
             string digest = Convert.ToHexString(SHA256.HashData(bytes));
             UpdateAsset Asset(string version) => new($"Purge-{version}-win-x64-Setup.exe", 1, bytes.Length, digest);
+            UpdateAsset BetaAsset() => new("PurgeSetup-beta-win-x64.exe", 1, bytes.Length, digest);
             check("Verified rollback packages can be saved", cache.Save("rollback", payload, "1.0.1", Asset("1.0.1"))
                 && cache.Save("rollback", payload, "1.0.2", Asset("1.0.2")));
             string? previous = cache.GetRollbackInstaller("1.0.3");
@@ -67,6 +69,44 @@ internal static class StartupRecoveryTests
             File.WriteAllBytes(previous!, [4, 3, 2, 1]);
             int launches = 0;
             check("A tampered installer is never launched", !cache.TryLaunchRollback("1.0.3", _ => launches++) && launches == 0);
+
+            check("Beta rollback packages validate full version, channel and architecture",
+                cache.Save("rollback", payload, "2.2.0-beta.10+aaaaaaa", BetaAsset(),
+                    UpdateChannel.Beta, "x64")
+                && cache.Save("rollback", payload, "2.2.0-beta.10+aaaaaaa",
+                    new UpdateAsset("Purge-2.2.0-beta.10+aaaaaaa-win-x64-Setup.exe", 1, bytes.Length, digest),
+                    UpdateChannel.Beta, "x64")
+                && cache.GetRollbackInstaller("2.2.0-beta.11+bbbbbbb", UpdateChannel.Beta, "x64") is not null
+                && cache.GetRollbackInstaller("2.2.0-beta.11+bbbbbbb", UpdateChannel.Beta, "x86") is null
+                && cache.GetRollbackInstaller("2.2.0-beta.10+ccccccc", UpdateChannel.Beta, "x64") is null
+                && cache.GetRollbackInstaller("2.2.0", UpdateChannel.Stable, "x64") is null);
+            check("Stable recovery never falls back to a Beta package",
+                cache.GetRollbackInstaller("2.2.0") is null
+                && !cache.TryLaunchRollback("2.2.0", UpdateChannel.Stable, "x64", _ => launches++));
+
+            string rollbackRoot = Path.Combine(root, "updates", "rollback");
+            string activeId = File.ReadAllText(Path.Combine(rollbackRoot, "active.txt")).Trim();
+            string metadataPath = Path.Combine(rollbackRoot, activeId, "metadata.json");
+            string savedMetadata = File.ReadAllText(metadataPath);
+            File.WriteAllText(metadataPath, savedMetadata.Replace("\"beta\"", "\"stable\"", StringComparison.Ordinal));
+            check("A rollback entry whose stored channel disagrees with its version is rejected",
+                cache.GetVerified("rollback") is null);
+            File.WriteAllText(metadataPath, savedMetadata);
+            check("Restoring valid beta rollback metadata makes the package usable again",
+                cache.GetVerified("rollback") is not null);
+
+            var legacyCache = new UpdateRollbackCache(Path.Combine(root, "legacy-updates"));
+            check("Legacy stable rollback metadata can be written without channel fields",
+                legacyCache.Save("rollback", payload, "1.0.2", Asset("1.0.2")));
+            string legacyDirectory = Path.Combine(root, "legacy-updates", "rollback");
+            string legacyId = File.ReadAllText(Path.Combine(legacyDirectory, "active.txt")).Trim();
+            string legacyMetadataPath = Path.Combine(legacyDirectory, legacyId, "metadata.json");
+            var legacyNode = JsonNode.Parse(File.ReadAllText(legacyMetadataPath))!.AsObject();
+            legacyNode.Remove("Channel");
+            legacyNode.Remove("Architecture");
+            File.WriteAllText(legacyMetadataPath, legacyNode.ToJsonString());
+            check("Legacy rollback metadata without channel or architecture remains usable for stable recovery",
+                legacyCache.GetRollbackInstaller("1.0.3") is not null);
 
             var fixture = new UpdateScenarios { SeedCurrent = true };
             try
@@ -91,6 +131,65 @@ internal static class StartupRecoveryTests
                     && Directory.GetDirectories(Path.Combine(fixture.Folder, "rollback")).Length == 1);
             }
             finally { fixture.Cleanup(); }
+
+            var betaFixture = new UpdateScenarios(Path.Combine(root, "beta-updates"))
+            {
+                Version = "2.1.2",
+                BetaVersion = "2.2.0-beta.11+bbbbbbb"
+            };
+            try
+            {
+                var betaUpdater = betaFixture.Create(current: "2.2.0", informationalVersion: "2.2.0-beta.10+aaaaaaa");
+                await betaUpdater.CheckAsync();
+                check("Beta update is offered from the rolling beta release",
+                    betaUpdater.State.Stage == UpdateStage.Available
+                    && betaUpdater.State.Info?.Channel == UpdateChannel.Beta
+                    && betaUpdater.State.Info?.LatestVersion == "2.2.0-beta.11+bbbbbbb");
+                await betaUpdater.DownloadAsync();
+                check("Beta download is stored under its full version",
+                    betaUpdater.State.Stage == UpdateStage.Ready
+                    && betaUpdater.State.InstallerPath?.EndsWith("Purge-2.2.0-beta.11+bbbbbbb-win-x64-Setup.exe",
+                        StringComparison.Ordinal) == true);
+                check("Beta update can start", await betaUpdater.RestartToInstallAsync(@"C:\Purge Test", 123));
+                var betaCache = new UpdateRollbackCache(betaFixture.Folder);
+                check("First manual Beta never seeds rollback from a v tag",
+                    !betaFixture.SeedRequested && betaCache.GetVerified("candidate") is not null
+                    && betaCache.GetRollbackInstaller("2.2.0-beta.11+bbbbbbb", UpdateChannel.Beta, "x64") is null);
+                betaCache.PromoteCandidate("2.2.0", "2.2.0-beta.11+bbbbbbb", "x64");
+                var promoted = betaCache.GetVerified("current");
+                check("Beta startup promotes the full-version candidate",
+                    promoted is not null && promoted.Value.Metadata.Version == "2.2.0-beta.11+bbbbbbb"
+                    && promoted.Value.Metadata.Channel == "beta" && promoted.Value.Metadata.Architecture == "x64");
+
+                betaFixture.BetaVersion = "2.2.0-beta.12+ccccccc";
+                var nextBeta = betaFixture.Create(current: "2.2.0", informationalVersion: "2.2.0-beta.11+bbbbbbb");
+                await nextBeta.CheckAsync();
+                await nextBeta.DownloadAsync();
+                check("Next Beta update starts", await nextBeta.RestartToInstallAsync(@"C:\Purge Test", 123));
+                check("Next Beta upgrade preserves the previous Beta package in rollback without tag seeding",
+                    !betaFixture.SeedRequested
+                    && betaCache.GetRollbackInstaller("2.2.0-beta.12+ccccccc", UpdateChannel.Beta, "x64")
+                        ?.EndsWith("PurgeSetup-beta-win-x64.exe", StringComparison.Ordinal) == true
+                    && betaCache.GetRollbackInstaller("2.2.0-beta.12+ccccccc", UpdateChannel.Stable, "x64") is null);
+
+                betaCache.PromoteCandidate("2.2.0", "2.2.0-beta.12+ccccccc", "x64");
+                betaFixture.Version = "2.2.0";
+                var switchUpdater = betaFixture.Create(current: "2.2.0", informationalVersion: "2.2.0-beta.12+ccccccc");
+                await switchUpdater.CheckAsync();
+                check("Same-core stable release wins over the running Beta",
+                    switchUpdater.State.Stage == UpdateStage.Available
+                    && switchUpdater.State.Info?.Channel == UpdateChannel.Stable
+                    && switchUpdater.State.Info?.LatestVersion == "2.2.0");
+                await switchUpdater.DownloadAsync();
+                check("Stable switch downloads install and start", await switchUpdater.RestartToInstallAsync(@"C:\Purge Test", 123)
+                    && switchUpdater.State.Info?.Channel == UpdateChannel.Stable);
+                betaCache.PromoteCandidate("2.2.0", "2.2.0", "x64");
+                check("After switching to stable, rollback still holds Beta but stable recovery ignores it",
+                    betaCache.GetVerified("current")?.Metadata.Version == "2.2.0"
+                    && betaCache.GetRollbackInstaller("2.2.0", UpdateChannel.Stable, "x64") is null
+                    && betaCache.GetVerified("rollback")?.Metadata.Channel == "beta");
+            }
+            finally { betaFixture.Cleanup(); }
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }

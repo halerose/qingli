@@ -58,6 +58,7 @@ public sealed partial class MainWindow
         TxtUpdateBannerTitle.Text = text.Title;
         TxtUpdateBannerDesc.Text = text.Detail;
         BtnBannerDownload.Content = text.Action;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BtnBannerDownload, text.Action);
         BtnBannerDownload.IsEnabled = UpdatePresentation.CanAct(state);
         BtnBannerDownload.Visibility = state.IsBusy ? Visibility.Collapsed : Visibility.Visible;
         BtnBannerDismiss.Visibility = state.IsBusy ? Visibility.Collapsed : Visibility.Visible;

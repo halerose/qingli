@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace PurgeWin.Services;
 
@@ -9,27 +10,48 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
     internal static Func<string, string>? TestPartialPathFactory { get; set; }
 #endif
 
-    public async Task<bool> IsVerifiedAsync(string path, UpdateAsset asset, CancellationToken token)
+    public string GetPath(UpdateInfo info)
     {
-        if (!File.Exists(path) || new FileInfo(path).Length != asset.Size) return false;
-        if (!UpdateFilePolicy.TryValidateUpdatesFolder(folder, out var root, out _)) return false;
-        if (!UpdateFilePolicy.IsDirectChild(path, root) || UpdateFilePolicy.IsReparsePointEntry(path)) return false;
-        await using var file = File.OpenRead(path);
-        var digest = await SHA256.HashDataAsync(file, token);
-        return Convert.ToHexString(digest).Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase);
+        var asset = info.Asset ?? throw new UpdateException(UpdateError.Integrity);
+        var version = UpdateVersion.Parse(info.LatestVersion);
+        if (!UpdateFilePolicy.TryGetSetupArchitecture(asset.Name, out var architecture)
+            || !UpdateFilePolicy.IsExpectedSetupInstallerName(asset.Name, info.Channel, version, architecture))
+            throw new UpdateException(UpdateError.Integrity);
+        string name = UpdateFilePolicy.GetCacheInstallerFileName(info.Channel, version, architecture);
+        if (name.Length == 0 || !string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal))
+            throw new UpdateException(UpdateError.Integrity);
+        return Path.Combine(folder, name);
     }
 
-    public string GetPath(UpdateAsset asset) => Path.Combine(folder, Path.GetFileName(asset.Name));
+    public async Task<bool> IsVerifiedAsync(string path, UpdateInfo info, CancellationToken token)
+    {
+        var asset = info.Asset;
+        if (asset is null) return false;
+        string expected;
+        try { expected = GetPath(info); }
+        catch (UpdateException) { return false; }
+        if (!Path.IsPathFullyQualified(path)
+            || !string.Equals(Path.GetFullPath(path), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!UpdateFilePolicy.TryValidateUpdatesFolder(folder, out var root, out _)) return false;
+        if (!UpdateFilePolicy.IsDirectChild(expected, root) || UpdateFilePolicy.IsReparsePointEntry(expected)) return false;
+        return await VerifyFileAsync(expected, asset.Size, asset.Sha256, token);
+    }
 
-    public async Task<string> DownloadAsync(UpdateAsset asset, Action<long> progress,
+    public async Task<string> DownloadAsync(UpdateInfo info, Action<long> progress,
         Action verifying, CancellationToken token)
     {
-        if (asset.Id <= 0 || Path.GetFileName(asset.Name) != asset.Name)
+        var asset = info.Asset ?? throw new UpdateException(UpdateError.Integrity);
+        if (asset.Id <= 0 || Path.GetFileName(asset.Name) != asset.Name
+            || asset.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            || asset.Size <= 0 || asset.Size > UpdateRelease.MaxAssetSize
+            || asset.Sha256 is not { Length: 64 } || !asset.Sha256.All(Uri.IsHexDigit))
             throw new UpdateException(UpdateError.Integrity);
         if (!UpdateFilePolicy.TryValidateUpdatesFolder(folder, out var updatesRoot, out _))
             throw new UpdateException(UpdateError.Integrity);
-        var path = GetPath(asset);
-        if (await IsVerifiedAsync(path, asset, token)) return path;
+        var path = GetPath(info);
+        string expectedSha256 = await VerifyChecksumManifestAsync(asset, info.Channel, token);
+        if (await IsVerifiedAsync(path, info, token)) return path;
         var partial = CreatePartialPath(path);
         using var directory = UpdateDirectory.OpenOrCreate(updatesRoot);
         bool ownedByThisDownload = false;
@@ -58,10 +80,12 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
                     await output.WriteAsync(buffer.AsMemory(0, read), token);
                     if (timer.ElapsedMilliseconds >= 100) { progress(total); timer.Restart(); }
                 }
+                if (total != asset.Size) throw new UpdateException(UpdateError.Integrity);
                 progress(total);
             }
             verifying();
-            if (!await IsVerifiedAsync(partial, asset, token)) throw new UpdateException(UpdateError.Integrity);
+            if (!await VerifyFileAsync(partial, asset.Size, expectedSha256, token))
+                throw new UpdateException(UpdateError.Integrity);
             File.Move(partial, path, overwrite: true);
             return path;
         }
@@ -70,6 +94,82 @@ internal sealed class UpdateDownloader(UpdateGitHub github, string folder)
             // Only the unique temporary file created by this download attempt is removed.
             if (ownedByThisDownload)
                 UpdateFilePolicy.TryDeleteOwnedPartial(partial, ownedIdentity);
+        }
+    }
+
+    private async Task<string> VerifyChecksumManifestAsync(UpdateAsset asset, UpdateChannel channel, CancellationToken token)
+    {
+        if (asset.ChecksumAssetId <= 0)
+        {
+            if (channel == UpdateChannel.Beta) throw new UpdateException(UpdateError.Integrity);
+            return asset.Sha256;
+        }
+        if (asset.ChecksumAssetId == asset.Id || asset.ChecksumSize <= 0
+            || asset.ChecksumSize > UpdateRelease.MaxChecksumManifestSize)
+            throw new UpdateException(UpdateError.Integrity);
+        using var response = await github.OpenAssetAsync(asset.ChecksumAssetId, token);
+        if (response.Content.Headers.ContentLength is { } declared && declared != asset.ChecksumSize)
+            throw new UpdateException(UpdateError.Integrity);
+        await using var stream = await response.Content.ReadAsStreamAsync(token);
+        int limit = checked((int)asset.ChecksumSize);
+        byte[] bytes = new byte[limit];
+        int total = 0;
+        while (total < limit)
+        {
+            int read = await stream.ReadAsync(bytes.AsMemory(total, limit - total), token);
+            if (read == 0) break;
+            total += read;
+        }
+        if (total != limit) throw new UpdateException(UpdateError.Integrity);
+        byte[] extra = new byte[1];
+        if (await stream.ReadAsync(extra, token) != 0) throw new UpdateException(UpdateError.Integrity);
+        if (!string.IsNullOrEmpty(asset.ChecksumSha256))
+        {
+            var digest = Convert.ToHexString(SHA256.HashData(bytes));
+            if (!digest.Equals(asset.ChecksumSha256, StringComparison.OrdinalIgnoreCase))
+                throw new UpdateException(UpdateError.Integrity);
+        }
+        string text;
+        try { text = new UTF8Encoding(false, true).GetString(bytes); }
+        catch (DecoderFallbackException) { throw new UpdateException(UpdateError.Integrity); }
+        return ParseChecksumManifest(text, asset.Name, asset.Sha256);
+    }
+
+    private static string ParseChecksumManifest(string text, string assetName, string digestSha256)
+    {
+        int matches = 0;
+        string matched = "";
+        foreach (var rawLine in text.Split('\n'))
+        {
+            var line = rawLine.EndsWith('\r') ? rawLine[..^1] : rawLine;
+            if (line.Length < 65 || line[64] != ' ') continue;
+            int nameStart = (line.Length > 65 && line[65] is ' ' or '*') ? 66 : 65;
+            if (!string.Equals(line[nameStart..], assetName, StringComparison.Ordinal)) continue;
+            matches++;
+            if (matches > 1) break;
+            bool validHex = true;
+            for (int i = 0; i < 64; i++)
+                if (!Uri.IsHexDigit(line[i])) { validHex = false; break; }
+            matched = validHex ? line[..64].ToLowerInvariant() : "";
+        }
+        if (matches != 1 || matched.Length != 64
+            || !matched.Equals(digestSha256, StringComparison.OrdinalIgnoreCase))
+            throw new UpdateException(UpdateError.Integrity);
+        return matched;
+    }
+
+    private static async Task<bool> VerifyFileAsync(string path, long expectedSize, string expectedSha256, CancellationToken token)
+    {
+        try
+        {
+            if (!File.Exists(path) || new FileInfo(path).Length != expectedSize) return false;
+            await using var file = File.OpenRead(path);
+            var digest = await SHA256.HashDataAsync(file, token);
+            return Convert.ToHexString(digest).Equals(expectedSha256, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
