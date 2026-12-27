@@ -454,6 +454,11 @@ internal static class DevLargeFilesTests
                 && cache.Contains("LargeFileDisplay.LegacySpecialLabelEn(d.SpecialLabel)")
                 && cache.Contains("LargeFileDisplay.RestoreFolderDisplay(d.FolderDisplay, d.FolderDisplayEn, d.FolderPath)")
                 && cache.Contains("string? FolderPath = null);"));
+            check("Large file scanning leaves duplicate detection to the on-demand check",
+                !scanner.Contains("MarkDuplicates")
+                && aiScanner.Contains("DuplicateCheck.FindDuplicates")
+                && cache.Contains("ClearDuplicateMarkers(LargeFileItems)")
+                && cache.Contains("DuplicateStatus = DuplicateCheckStatus.NotChecked"));
         }
         finally
         {

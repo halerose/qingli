@@ -71,6 +71,7 @@ public sealed partial class PurgeStore : ObservableObject
         _filteredDev = new DevFilteredList<DevItem>(NotifyDevSelection);
         CacheItems.CollectionChanged += (_, _) => _safeEstimate = null;
         DevItems.CollectionChanged += (_, _) => _safeEstimate = null;
+        LargeFileItems.CollectionChanged += (_, _) => OnLargeFilesCollectionChanged();
         Settings = AppData.Load<AppSettings>("settings.json");
         History = AppData.Load<HistoryLog>("history.json");
         Settings.ExcludedPaths ??= [];

@@ -68,8 +68,8 @@ public sealed partial class PurgeStore
                 LargeFiles = LargeFileItems.Select(l => new LargeFileCacheDto(l.FullPath, l.NameFr,
                     l.FolderDisplayFr, l.Bytes, l.LastModified, l.Category, l.SpecialLabelFr,
                     l.SpecialExplanationFr, l.IsOneDriveSynced, l.NameEn, l.FolderDisplayEn,
-                    l.SpecialLabelEn, l.SpecialExplanationEn, l.DuplicateGroupId,
-                    l.IsDuplicateKeeper, l.DuplicateGroupCount, l.FolderPath)).ToList()
+                    l.SpecialLabelEn, l.SpecialExplanationEn, null,
+                    false, 0, l.FolderPath)).ToList()
             };
             AppData.Save("scan-cache.json", record);
         }
@@ -109,16 +109,14 @@ public sealed partial class PurgeStore
                             SpecialLabelEn = d.SpecialLabelEn ?? LargeFileDisplay.LegacySpecialLabelEn(d.SpecialLabel),
                             SpecialExplanation = d.SpecialExplanation,
                             SpecialExplanationEn = d.SpecialExplanationEn,
-                            IsOneDriveSynced = d.IsOneDriveSynced,
-                            DuplicateGroupId = d.DuplicateGroupId,
-                            IsDuplicateKeeper = d.IsDuplicateKeeper,
-                            DuplicateGroupCount = d.DuplicateGroupCount
+                            IsOneDriveSynced = d.IsOneDriveSynced
                         };
                     }).ToList();
-                DuplicateAndAiScanner.NormalizeDuplicateGroups(items);
                 if (items.Count == 0) return;
                 LastScan = cache.LastScan;
                 Replace(LargeFileItems, items);
+                ClearDuplicateMarkers(LargeFileItems);
+                DuplicateStatus = DuplicateCheckStatus.NotChecked;
                 var stamp = BeginCleanScan(_scopeSession.Current.Key, CleanCategory.LargeFiles);
                 LargePhase = ScanPhase.Done;
                 PublishCleanScan(stamp, complete: true, cleanable: false);
@@ -159,6 +157,8 @@ public sealed partial class PurgeStore
         {
             // Load data first, then publish each named slot with a fresh version.
             Replace(CacheItems, saved.Caches); Replace(DevItems, saved.Dev); Replace(LargeFileItems, saved.Large);
+            ClearDuplicateMarkers(LargeFileItems);
+            DuplicateStatus = DuplicateCheckStatus.NotChecked;
             _devSelection.Synchronize(DevItems);
             Replace(OneDriveItems, saved.OneDrive); Replace(InstalledApps, saved.Apps); Replace(OrphanLeftovers, saved.Orphans); Replace(CliTools, saved.Cli);
             Replace(EverythingElseFolders, saved.Folders);

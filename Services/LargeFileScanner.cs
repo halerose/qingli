@@ -48,8 +48,6 @@ public static class LargeFileScanner
                 lock (results) results.Add(aiItem);
                 onItem?.Invoke(aiItem);
             }
-
-            DuplicateAndAiScanner.MarkDuplicates(results, token);
         }, token);
 
         return results.OrderByDescending(i => i.Bytes).ToList();

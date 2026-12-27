@@ -102,6 +102,7 @@ public sealed partial class PurgeStore
 
     public Task<CleanOutcome?> CleanSelectedLargeFilesAsync()
     {
+        if (IsDuplicateCheckRunning) return Task.FromResult<CleanOutcome?>(null);
         DuplicateAndAiScanner.NormalizeDuplicateGroups(LargeFileItems);
         var selected = LargeFileItems.Where(i => i.IsSelected).ToList();
         var duplicateKeepers = DuplicateFileVerifier.ResolveKeepers(
@@ -130,6 +131,7 @@ public sealed partial class PurgeStore
         if (!(homeRequestHeld ? CanRunCleanCore : CanRunClean) || caches.Count + paths.Count == 0) return null;
         bool recycleOnly = CleanupEntryPointPolicy.IsRecycleOnly(origin);
         if ((trigger == "safe" || recycleOnly) && !CanAutoCleanSafeItems) return null;
+        await CancelAndWaitDuplicateCheckAsync();
         EnsureScanContext();
         var scope = CreateScope();
         var context = _scopeSession.Current;
@@ -257,6 +259,10 @@ public sealed partial class PurgeStore
                     DuplicateAndAiScanner.NormalizeDuplicateGroups(remaining);
                     if (remaining.Count != LargeFileItems.Count)
                         Replace(LargeFileItems, remaining);
+                    AdvanceLargeFilesVersion();
+                    if (DuplicateStatus == DuplicateCheckStatus.CompletedWithDuplicates
+                        && !remaining.Any(item => item.IsDuplicate))
+                        DuplicateStatus = DuplicateCheckStatus.CompletedNoDuplicates;
                     var remainingOneDrive = OneDriveItems
                         .Where(o => !removed.Contains(o.FullPath) && File.Exists(o.FullPath))
                         .ToList();

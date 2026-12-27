@@ -119,6 +119,7 @@ public sealed partial class PurgeStore
     private void ResetForModeSwitch()
     {
         ActiveClean = null;
+        InvalidateDuplicateCheck(clearMarkers: true);
         ClearSelections();
         ClearScopeSnapshotSelections();
         CurrentFilter = SafetyFilter.Safe;

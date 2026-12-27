@@ -176,6 +176,7 @@ public sealed partial class PurgeStore
             || (preparation.CacheStamp is { } cacheStamp && !IsCurrentCleanScan(cacheStamp))
             || (preparation.DevStamp is { } devStamp && !IsCurrentCleanScan(devStamp)))
             return await RejectAsync();
+        await CancelAndWaitDuplicateCheckAsync();
         RefreshAutomaticCleanupEstimate();
         var approved = PermanentCleanPlanner.ApproveAll(
             plan, ModeRevision, CreateScope(), PermanentPolicy.CategoryVersion, CurrentEdgeIdleState);

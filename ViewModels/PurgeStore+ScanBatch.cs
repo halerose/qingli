@@ -34,6 +34,7 @@ public sealed partial class PurgeStore
         public ScanContext Context { get; }
         public CancellationTokenSource Cancellation { get; }
         public Dictionary<CleanCategory, ScanSlotRun> Slots { get; } = new();
+        public TaskCompletionSource<bool> IdleSignal { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public volatile bool Stopped;
         public Task Runner = Task.CompletedTask;
     }
@@ -188,6 +189,8 @@ public sealed partial class PurgeStore
         var started = await OnUiAsync(() =>
         {
             if (!_scopeSession.IsCurrent(context) || _scanBatch is not null) return false;
+            if (DuplicateStatus == DuplicateCheckStatus.Running || categories.Contains(CleanCategory.LargeFiles))
+                InvalidateDuplicateCheck(clearMarkers: true);
             foreach (var category in categories)
             {
                 var stamp = BeginCleanScan(context.Key, category);
@@ -200,6 +203,7 @@ public sealed partial class PurgeStore
             SetScanNotice(ScanNotice.None);
             ScanLabel = ScanLabelFor(categories[0]);
             _scanBatch = batch;
+            _scanBatchIdle = batch.IdleSignal;
             NotifyScanState();
             return true;
         });
@@ -238,6 +242,7 @@ public sealed partial class PurgeStore
                     _scanBatch = null;
                     ScanLabel = "";
                 }
+                batch.IdleSignal.TrySetResult(true);
                 NotifyScanState();
                 if (_scopeSession.IsCurrent(batch.Context))
                 {
@@ -475,6 +480,7 @@ public sealed partial class PurgeStore
         if (!CanAutoCleanSafeItems || !HasAutomaticCleanupCandidates) return null;
         if (Interlocked.CompareExchange(ref _homeCleanRequest, 1, 0) != 0) return null;
         OnPropertyChanged(nameof(CanSwitchMode));
+        await CancelAndWaitDuplicateCheckAsync();
         var context = _scopeSession.Current;
         var modeRevision = ModeRevision;
         var interrupted = new List<CleanCategory>();

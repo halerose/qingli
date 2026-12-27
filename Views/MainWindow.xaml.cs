@@ -75,6 +75,11 @@ public sealed partial class MainWindow : Window
             _ = RunRefreshPerformanceProbeAsync();
             return;
         }
+        if (Environment.GetCommandLineArgs().Contains("--duplicate-performance-probe"))
+        {
+            _ = RunDuplicatePerformanceProbeAsync();
+            return;
+        }
         if (Environment.GetCommandLineArgs().Contains("--clean-performance-probe"))
         {
             _ = RunCleanPerformanceProbeAsync();
