@@ -44,13 +44,7 @@ public sealed partial class PurgeStore
             $"{SelectedOneDriveCount} sélectionné{(SelectedOneDriveCount > 1 ? "s" : "")} ({ByteFormatter.Format(SelectedOneDriveBytes)})",
             $"{SelectedOneDriveCount} selected ({ByteFormatter.Format(SelectedOneDriveBytes)})");
 
-    public Task ScanOneDriveAsync() => RunScanAsync("OneDrive", CleanCategory.OneDrive, p => OneDrivePhase = p,
-        (c, _) => OneDriveScanner.ScanAsync(c.Scope.Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase), c.Scope.Roots, c.Token),
-        items => Replace(OneDriveItems, items, item => item.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName is nameof(OneDriveFileItem.IsSelected) or nameof(OneDriveFileItem.SyncState))
-                NotifyOneDriveSelection();
-        }));
+    public Task ScanOneDriveAsync() => ScanSingleSlotAsync(CleanCategory.OneDrive);
 
     public void ApplyOneDriveFilter()
     {
@@ -110,7 +104,7 @@ public sealed partial class PurgeStore
 
     public bool EvictOneDriveItem(OneDriveFileItem item)
     {
-        if (!CanRunClean || !item.CanEvictLocalCopy || !CreateScope().CanDelete(item.FullPath)) return false;
+        if (!CanRunClean || IsDuplicateCheckBusy || !item.CanEvictLocalCopy || !CreateScope().CanDelete(item.FullPath)) return false;
         var ok = OneDriveScanner.EvictLocalCopy(item.FullPath);
         if (ok)
         {
@@ -124,7 +118,7 @@ public sealed partial class PurgeStore
 
     public async Task<int> EvictSelectedOneDriveAsync()
     {
-        if (!CanRunClean) return 0;
+        if (!CanRunClean || IsDuplicateCheckBusy) return 0;
         var scope = CreateScope();
         var targets = OneDriveItems.Where(i => i.IsSelected && i.CanEvictLocalCopy && scope.CanDelete(i.FullPath)).ToList();
         if (targets.Count == 0) return 0;
@@ -166,10 +160,12 @@ public sealed partial class PurgeStore
 
     public async Task<CleanOutcome?> CleanSelectedOneDriveAsync()
     {
+        if (IsDuplicateCheckRunning) return null;
         var selected = OneDriveItems.Where(i => i.IsSelected).ToList();
         if (selected.Count == 0) return null;
         var outcome = await RunCleanAsync([], selected.Select(i => (i.Name, i.FullPath)).ToList(), "manual",
-            origin: CleanupOrigin.InteractiveCleanHome);
+            origin: CleanupOrigin.InteractiveCleanHome,
+            targetsStillValid: () => SameItems(OneDriveItems.Where(i => i.IsSelected), selected));
         if (outcome is not null)
         {
             var removed = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);

@@ -214,6 +214,7 @@ public static class DeletionConfirmDialog
         });
 
         var store = PurgeWin.ViewModels.PurgeStore.Shared;
+        var expectedContext = store.CurrentScanContext;
         var modeRevision = store.ModeRevision;
         var mode = store.Mode;
         var categoryVersion = PermanentPolicy.CategoryVersion;
@@ -221,6 +222,7 @@ public static class DeletionConfirmDialog
         bool modeInvalidated = false;
 
         bool StillValid() => !modeInvalidated
+            && ReferenceEquals(store.CurrentScanContext, expectedContext)
             && store.ModeRevision == modeRevision && store.Mode == mode
             && PermanentPolicy.CategoryVersion == categoryVersion
             && (stillValid is null || stillValid());
@@ -304,11 +306,9 @@ public static class DeletionConfirmDialog
         if (closeRunningCheck?.IsChecked == true && runningApps.Apps.Count > 0)
         {
 #if PURGE_UX_TEST
-            return (TestClose is { } close ? await close(runningApps) : await store.WaitForCleaningAppsAsync(runningApps))
-                && StillValid();
-#else
-            return await store.WaitForCleaningAppsAsync(runningApps) && StillValid();
+            if (TestClose is { } close) return await close(runningApps) && StillValid();
 #endif
+            return await store.WaitForCleaningAppsAsync(runningApps, expectedContext, modeRevision) && StillValid();
         }
         return true;
     }

@@ -43,46 +43,59 @@ public sealed partial class PurgeStore
     public async Task<CleanOutcome?> UninstallAppsAndCleanAsync(
         IReadOnlyList<InstalledAppItem> apps, UninstallCleanupPlan reviewedPlan, bool cleanLeftovers = true, bool preferUnattended = true)
     {
-        if (!CanRunClean || apps.Count == 0) return null;
-        var scope = CreateScope();
-        var context = _scopeSession.Current;
-
-        long freedAppBytes = 0;
-        int uninstalledApps = 0;
-        var movedPaths = new List<string>();
-        var failures = new List<CleanFailure>();
-        var uninstalledKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var cleanupCandidates = new List<InstalledAppItem>();
-        bool cleanedMatchingCaches = false;
-        var locatedInstallPaths = new List<string>();
-        var unlocatedAppNames = new List<string>();
-        foreach (var app in apps)
-        {
-            if (VolumeSpaceSampler.CanLocateTargetVolume(app.InstallLocation))
-                locatedInstallPaths.Add(app.InstallLocation!.Trim());
-            else
-                unlocatedAppNames.Add(app.DisplayName);
-        }
-        var samplePaths = locatedInstallPaths
-            .Concat(apps.SelectMany(app => app.Leftovers.Where(l => l.IsExactMatch).Select(l => l.Path)));
-        if (cleanLeftovers)
-            samplePaths = samplePaths.Concat(reviewedPlan.CleanablePaths)
-                .Concat(reviewedPlan.CleanableCaches.SelectMany(cache => cache.Targets));
-        VolumeSpaceSession? volumeSession = null;
-        try { volumeSession = VolumeSpaceSampler.Begin(samplePaths); }
-        catch { }
-        IReadOnlyList<VolumeSpaceDelta> volumes = [];
-
+        if (apps.Count == 0) return null;
+        if (!TryReserveWriteOperation()) return null;
         try
         {
+            var context = _scopeSession.Current;
+            var modeRevision = ModeRevision;
+            var mode = Mode;
+            var listedAtEntry = apps.Where(app => InstalledApps.Contains(app)).ToHashSet();
+
+            long freedAppBytes = 0;
+            int uninstalledApps = 0;
+            var movedPaths = new List<string>();
+            var failures = new List<CleanFailure>();
+            var uninstalledKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var cleanupCandidates = new List<InstalledAppItem>();
+            bool cleanedMatchingCaches = false;
+            var locatedInstallPaths = new List<string>();
+            var unlocatedAppNames = new List<string>();
+            foreach (var app in apps)
+            {
+                if (VolumeSpaceSampler.CanLocateTargetVolume(app.InstallLocation))
+                    locatedInstallPaths.Add(app.InstallLocation!.Trim());
+                else
+                    unlocatedAppNames.Add(app.DisplayName);
+            }
+            var samplePaths = locatedInstallPaths
+                .Concat(apps.SelectMany(app => app.Leftovers.Where(l => l.IsExactMatch).Select(l => l.Path)));
+            if (cleanLeftovers)
+                samplePaths = samplePaths.Concat(reviewedPlan.CleanablePaths)
+                    .Concat(reviewedPlan.CleanableCaches.SelectMany(cache => cache.Targets));
+            VolumeSpaceSession? volumeSession = null;
+            IReadOnlyList<VolumeSpaceDelta> volumes = [];
+
+            // Hold the store write occupancy before the first await and wait
+            // for any running duplicate-check thread to really exit.
+            IsCleaning = true;
+            NotifyScope();
+            using var duplicateSuspension = SuspendDuplicateCheck();
+            await CancelAndWaitDuplicateCheckAsync();
+            if (!IsWriteOperationConditionValid(context, modeRevision)
+                || Mode != mode
+                || (listedAtEntry.Count > 0 && !listedAtEntry.All(app => InstalledApps.Contains(app))))
+                return null;
+
+            var scope = CreateScope();
+            try { volumeSession = VolumeSpaceSampler.Begin(samplePaths); }
+            catch { }
             long cleanedBytes = 0;
             int cleanedCount = 0;
             bool cancelled = false;
             string? currentApp = null;
             try
             {
-                IsCleaning = true;
-                NotifyScope();
                 for (int i = 0; i < apps.Count; i++)
                 {
                     context.Token.ThrowIfCancellationRequested();
@@ -203,12 +216,7 @@ public sealed partial class PurgeStore
         }
         finally
         {
-            try { IsCleaning = false; }
-            finally
-            {
-                try { CleaningLabel = ""; }
-                finally { NotifyScope(); }
-            }
+            ReleaseWriteOperationState(null);
         }
     }
 
