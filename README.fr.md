@@ -151,7 +151,7 @@ dotnet run --project PurgeWin.csproj -p:Platform=x64
 
 ## Récupération au démarrage
 
-Si deux tentatives de démarrage consécutives en 60 secondes n’atteignent pas un démarrage stable, la troisième tentative de démarrage ouvre automatiquement la fenêtre de récupération native ; vous pouvez aussi l’ouvrir depuis le raccourci **Réparer Purge** du menu Démarrer. Un démarrage est considéré comme stable une fois la fenêtre principale restée ouverte 10 secondes, ce qui efface le compteur de tentatives. Depuis la fenêtre de récupération, vous pouvez :
+À chaque tentative de démarrage, Purge ne conserve que les tentatives de démarrage non stabilisées enregistrées au cours des 60 dernières secondes ; si deux de ces tentatives sont déjà enregistrées, cette troisième tentative de démarrage ouvre automatiquement la fenêtre de récupération native (les tentatives antérieures de plus de 60 secondes sont écartées et ne comptent pas dans le seuil) ; vous pouvez aussi l’ouvrir depuis le raccourci **Réparer Purge** du menu Démarrer. Un démarrage est considéré comme stable une fois la fenêtre principale restée ouverte 10 secondes ; un démarrage stable ou une fermeture normale de la fenêtre principale efface le compteur de tentatives enregistré. Depuis la fenêtre de récupération, vous pouvez :
 
 - réinitialiser les paramètres — Purge sauvegarde `settings.json` et démarre en mode de récupération au démarrage (`--safe-mode`) sans visite d’accueil, analyse automatique ni vérification des mises à jour au démarrage ; l’historique des nettoyages est conservé ;
 - réinstaller la version précédente fonctionnelle — lorsqu’un installateur précédent vérifié est en cache hors ligne ; sinon Purge propose d’ouvrir la page de téléchargement de la dernière version stable ;

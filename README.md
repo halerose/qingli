@@ -151,7 +151,7 @@ dotnet run --project PurgeWin.csproj -p:Platform=x64
 
 ## Startup Recovery
 
-If two consecutive startup attempts within 60 seconds do not complete a stable startup, the third startup attempt opens the native recovery window automatically; you can also open it from the Start Menu shortcut **Repair Purge**. A startup counts as stable once the main window stays open for 10 seconds; a stable startup clears the failed-attempt count. From the recovery window you can:
+On each startup attempt, Purge keeps only unstable startup attempts recorded within the last 60 seconds; if two such attempts are already recorded, this third startup attempt opens the native recovery window automatically (attempts older than 60 seconds before the current launch are discarded and do not count toward the threshold); you can also open it from the Start Menu shortcut **Repair Purge**. A startup counts as stable once the main window stays open for 10 seconds; a stable startup or a normal close of the main window clears the recorded attempt count. From the recovery window you can:
 
 - reset settings — Purge backs up `settings.json` and starts in startup recovery mode (`--safe-mode`) without onboarding, automatic scanning or startup update checks; cleanup history is kept;
 - reinstall the previous working version — when a verified previous installer is cached offline, otherwise Purge offers to open the latest stable download page;
