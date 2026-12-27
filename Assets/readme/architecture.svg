@@ -1,18 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg"
-     width="1200" height="310" viewBox="0 0 1200 310"
+     width="1200" height="340" viewBox="0 0 1200 340"
      role="img" aria-labelledby="title desc">
   <title id="title">Purge Safety Architecture Pipeline</title>
-  <desc id="desc">Purge scans the selected disks, checks cleanup targets, and moves ordinary cleanup items to the Recycle Bin by default.</desc>
+  <desc id="desc">Purge scans the selected disks, checks cleanup targets, moves items to the Recycle Bin in Careful mode or permanently deletes allowlisted caches in Safe mode, and can empty the Recycle Bin for the result's volumes from the cleanup result.</desc>
 
-  <rect width="1200" height="310" rx="22" fill="#171615"/>
-  <rect x="1" y="1" width="1198" height="308" rx="21" fill="none" stroke="#302F2D" stroke-width="1.5"/>
+  <rect width="1200" height="340" rx="22" fill="#171615"/>
+  <rect x="1" y="1" width="1198" height="338" rx="21" fill="none" stroke="#302F2D" stroke-width="1.5"/>
 
   <text x="56" y="48" fill="#8A6CF6" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="16" font-weight="700" letter-spacing="1.2">SAFETY-FIRST ARCHITECTURE</text>
   <text x="56" y="82" fill="#ECEAE6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="30" font-weight="700">How Purge checks cleanup targets</text>
 
   <!-- Stage 1 -->
   <g transform="translate(56, 110)">
-    <rect x="0" y="0" width="336" height="164" rx="16" fill="#1E1D1C" stroke="#302F2D" stroke-width="1.5"/>
+    <rect x="0" y="0" width="336" height="194" rx="16" fill="#1E1D1C" stroke="#302F2D" stroke-width="1.5"/>
     <rect x="20" y="20" width="36" height="36" rx="10" fill="#282634"/>
     <text x="38" y="44" text-anchor="middle" fill="#B8A2FF" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="18" font-weight="700">01</text>
     <text x="70" y="45" fill="#ECEAE6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="21" font-weight="700">Multi-Drive Scoped Scan</text>
@@ -22,12 +22,12 @@
   </g>
 
   <!-- Arrow 1 -> 2 -->
-  <path d="M 402 192 L 424 192" stroke="#8A6CF6" stroke-width="2.5" stroke-linecap="round"/>
-  <path d="M 418 186 L 426 192 L 418 198" fill="none" stroke="#8A6CF6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 402 207 L 424 207" stroke="#8A6CF6" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 418 201 L 426 207 L 418 213" fill="none" stroke="#8A6CF6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
 
   <!-- Stage 2 -->
   <g transform="translate(432, 110)">
-    <rect x="0" y="0" width="336" height="164" rx="16" fill="#1E1D1C" stroke="#302F2D" stroke-width="1.5"/>
+    <rect x="0" y="0" width="336" height="194" rx="16" fill="#1E1D1C" stroke="#302F2D" stroke-width="1.5"/>
     <rect x="20" y="20" width="36" height="36" rx="10" fill="#1B2E22"/>
     <text x="38" y="44" text-anchor="middle" fill="#5FD36B" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="18" font-weight="700">02</text>
     <text x="70" y="45" fill="#ECEAE6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="21" font-weight="700">Allowlist &amp; Safety Guard</text>
@@ -37,17 +37,19 @@
   </g>
 
   <!-- Arrow 2 -> 3 -->
-  <path d="M 778 192 L 800 192" stroke="#5FD36B" stroke-width="2.5" stroke-linecap="round"/>
-  <path d="M 794 186 L 802 192 L 794 198" fill="none" stroke="#5FD36B" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 778 207 L 800 207" stroke="#5FD36B" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 794 201 L 802 207 L 794 213" fill="none" stroke="#5FD36B" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
 
   <!-- Stage 3 -->
   <g transform="translate(808, 110)">
-    <rect x="0" y="0" width="336" height="164" rx="16" fill="#1E1D1C" stroke="#302F2D" stroke-width="1.5"/>
+    <rect x="0" y="0" width="336" height="194" rx="16" fill="#1E1D1C" stroke="#302F2D" stroke-width="1.5"/>
     <rect x="20" y="20" width="36" height="36" rx="10" fill="#332910"/>
     <text x="38" y="44" text-anchor="middle" fill="#F2B84B" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="18" font-weight="700">03</text>
-    <text x="70" y="45" fill="#ECEAE6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="21" font-weight="700">Recycle Bin Shell API</text>
-    <text x="20" y="82" fill="#A6A39D" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18">Moves files to the Recycle Bin</text>
-    <text x="20" y="108" fill="#A6A39D" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18">by default. Optional emptying</text>
-    <text x="20" y="134" fill="#A6A39D" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18">permanently removes its contents.</text>
+    <text x="70" y="45" fill="#ECEAE6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="21" font-weight="700">Careful and Safe Modes</text>
+    <text x="20" y="82" fill="#A6A39D" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18">Careful mode moves items to the</text>
+    <text x="20" y="106" fill="#A6A39D" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18">Recycle Bin; Safe mode deletes</text>
+    <text x="20" y="130" fill="#A6A39D" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18">allowlisted caches after explicit</text>
+    <text x="20" y="154" fill="#A6A39D" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18">confirmation. The result page can</text>
+    <text x="20" y="178" fill="#A6A39D" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18">empty the bin for its volumes.</text>
   </g>
 </svg>
