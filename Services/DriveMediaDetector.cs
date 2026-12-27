@@ -52,8 +52,17 @@ internal static class DriveMediaDetector
     {
         // Unknown devices share a serial lane. An empty ID cannot key a persisted preview.
         var fallback = new DriveMedia("unknown", "", DriveMedium.Hdd);
-        if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(root) || root.StartsWith(@"\\"))
-            return fallback;
+        if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(root)) return fallback;
+        string normalized = root.Replace('/', '\\');
+        if (normalized.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            normalized = @"\\" + normalized[8..];
+        if (normalized.StartsWith(@"\\"))
+        {
+            var parts = normalized[2..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2 || parts.Take(2).Any(p => p is "." or ".." or "?" || string.IsNullOrWhiteSpace(p)))
+                return fallback;
+            return fallback with { VolumeId = $@"unc:\\{parts[0]}\{parts[1]}".ToUpperInvariant() };
+        }
         var mount = root.TrimEnd('\\', '/') + "\\";
         if (GetDriveTypeW(mount) is not (2 or 3)) return fallback;
         var name = new StringBuilder(64);

@@ -22,9 +22,12 @@ internal sealed class ScanCacheStore(string directory)
         snapshot.Items.All(i => i is not null && i.Bytes >= 0 && !string.IsNullOrWhiteSpace(i.Path)
             && i.ModifiedUtc.Kind == DateTimeKind.Utc);
 
-    public async Task SaveAsync(ScanSnapshot snapshot, CancellationToken token = default)
+    public async Task SaveAsync(ScanSnapshot snapshot, IReadOnlyCollection<ITreeRead> reads,
+        CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
+        if (reads.Count == 0 || reads.Any(read => !read.Complete))
+            throw new ArgumentException("Every source must have completed.", nameof(reads));
         snapshot = snapshot with { Items = (ScanPreviewItem[])snapshot.Items.Clone() };
         if (!Valid(snapshot)) throw new ArgumentException("Expected a complete UTC snapshot.", nameof(snapshot));
         var partition = Partition(snapshot.Key);

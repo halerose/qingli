@@ -10,7 +10,7 @@ internal static partial class Program
         await SchedulerTests().WaitAsync(TimeSpan.FromSeconds(15));
         await CacheTests();
         TreeTests();
-        Console.WriteLine($"Scan core passed ({IntPtr.Size * 8}-bit)");
+        Console.WriteLine($"4/4 suites passed ({IntPtr.Size * 8}-bit)");
     }
 
     private static void Check(bool value, [CallerArgumentExpression(nameof(value))] string? expression = null)

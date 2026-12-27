@@ -4,21 +4,159 @@ using System.Collections.Concurrent;
 
 internal static partial class Program
 {
+    private static async Task VerifyEntryGate()
+    {
+        var disk = new DriveMedia("0", "A", DriveMedium.Ssd);
+        foreach (bool pause in new[] { true, false })
+        {
+            using var reserved = new ManualResetEventSlim();
+            using var proceed = new ManualResetEventSlim();
+            await using var scheduler = new ScanScheduler(() =>
+            {
+                reserved.Set();
+                proceed.Wait(TimeSpan.FromSeconds(4));
+            });
+            int starts = 0;
+            long gen = scheduler.BeginGeneration();
+            var job = scheduler.ScanDirectoryAsync(disk, gen, start =>
+            {
+                Interlocked.Increment(ref starts);
+                start.Enter();
+            });
+            Check(reserved.Wait(TimeSpan.FromSeconds(3)));
+            if (pause) scheduler.SetPaused(true);
+            else scheduler.BeginGeneration();
+            proceed.Set();
+            if (pause)
+            {
+                Check(SpinWait.SpinUntil(() => scheduler.PendingCount == 1, TimeSpan.FromSeconds(2)));
+                Check(starts == 0 && !job.IsCompleted);
+                scheduler.SetPaused(false);
+                await job;
+                Check(starts == 1);
+            }
+            else
+            {
+                await Expect<OperationCanceledException>(job);
+                Check(starts == 0);
+            }
+        }
+    }
+
+    private static async Task VerifySwitchAndPolicy()
+    {
+        var policies = new ConcurrentDictionary<uint, bool>();
+        await using var scheduler = new ScanScheduler(applyEco: (id, value) =>
+        {
+            policies[id] = value;
+            if (value) throw new System.ComponentModel.Win32Exception(5);
+        });
+        var a = new DriveMedia("0", "A", DriveMedium.Ssd);
+        var b = new DriveMedia("1", "B", DriveMedium.Hdd);
+        var c = new DriveMedia("2", "C", DriveMedium.Hdd);
+        await scheduler.SetCurrentVolume("A");
+        long gen = scheduler.BeginGeneration();
+        using var entered = new CountdownEvent(3);
+        using var first = new ManualResetEventSlim();
+        using var second = new ManualResetEventSlim();
+        using var third = new ManualResetEventSlim();
+        var ids = new ConcurrentBag<uint>();
+        Task Hold(DriveMedia drive, ManualResetEventSlim release) =>
+            scheduler.ScanDirectoryAsync(drive, gen, start =>
+            {
+                var token = start.Enter();
+                ids.Add(ScanThreadPolicy.GetCurrentThreadId());
+                entered.Signal();
+                Check(release.Wait(TimeSpan.FromSeconds(5), token));
+            });
+        var a1 = Hold(a, first);
+        var a2 = Hold(a, second);
+        var oldBackground = Hold(c, third);
+        Check(entered.Wait(TimeSpan.FromSeconds(3)));
+        scheduler.SetHiddenOrIdle(true);
+        Check(ids.All(id => policies[id]));
+        scheduler.SetHiddenOrIdle(false);
+        Check(ids.All(id => !policies[id]));
+
+        var change = scheduler.SetCurrentVolume("B");
+        Check(!change.IsCompleted);
+        var newForeground = scheduler.ScanDirectoryAsync(b, gen, start => start.Enter());
+        var newBackground = scheduler.ScanDirectoryAsync(c, gen, start => start.Enter());
+        first.Set();
+        await a1;
+        Check(!change.IsCompleted && !newForeground.IsCompleted && !newBackground.IsCompleted);
+        third.Set();
+        await oldBackground;
+        await change;
+        await newForeground;
+        Check(!a2.IsCompleted && !newBackground.IsCompleted);
+        second.Set();
+        await Task.WhenAll(a2, newBackground);
+    }
+
+    private static async Task VerifyUnknownDisk()
+    {
+        await using var scheduler = new ScanScheduler();
+        var known = new DriveMedia("0", "A", DriveMedium.Ssd);
+        var network = await DriveMediaDetector.DetectAsync(@"\\server\share", default);
+        var unknown = new DriveMedia("unknown", "D", DriveMedium.Hdd);
+        long gen = scheduler.BeginGeneration();
+        await scheduler.SetCurrentVolume("A");
+        using var ready = new CountdownEvent(2);
+        using var release = new ManualResetEventSlim();
+        int active = 0;
+        Task Hold() => scheduler.ScanDirectoryAsync(known, gen, start =>
+        {
+            var token = start.Enter();
+            Interlocked.Increment(ref active);
+            ready.Signal();
+            Check(release.Wait(TimeSpan.FromSeconds(5), token));
+            Interlocked.Decrement(ref active);
+        });
+        var pair = new[] { Hold(), Hold() };
+        Check(ready.Wait(TimeSpan.FromSeconds(3)));
+        var unrecognized = scheduler.ScanDirectoryAsync(unknown, gen, start =>
+        {
+            start.Enter();
+            Check(Volatile.Read(ref active) == 0);
+        });
+        Check(scheduler.PendingCount == 1);
+        release.Set();
+        await Task.WhenAll(pair.Append(unrecognized));
+        scheduler.SetPaused(true);
+        await scheduler.SetCurrentVolume(network.VolumeId);
+        var order = new ConcurrentQueue<string>();
+        Task Queue(DriveMedia drive) => scheduler.ScanDirectoryAsync(drive, gen, start =>
+        {
+            start.Enter();
+            order.Enqueue(drive.VolumeId);
+        });
+        var background = Queue(known);
+        var foreground = Queue(network);
+        scheduler.SetPaused(false);
+        await Task.WhenAll(background, foreground);
+        Check(order.SequenceEqual([network.VolumeId, "A"]));
+    }
+
     private static async Task SchedulerTests()
     {
+        await VerifyEntryGate();
+        await VerifySwitchAndPolicy();
+        await VerifyUnknownDisk();
         await using var scheduler = new ScanScheduler();
         var ssd = new DriveMedia("0", "A", DriveMedium.Ssd);
         var hdd = new DriveMedia("1", "B", DriveMedium.Hdd);
         var other = hdd with { PhysicalId = "2", VolumeId = "C" };
         long gen = scheduler.BeginGeneration();
-        scheduler.SetCurrentVolume("A");
+        await scheduler.SetCurrentVolume("A");
         scheduler.SetHiddenOrIdle(true);
         scheduler.SetPaused(true);
         var order = new ConcurrentQueue<string>();
         using var release = new ManualResetEventSlim();
         using var ready = new CountdownEvent(3);
-        Task Queue(DriveMedia drive, string label) => scheduler.ScanDirectoryAsync(drive, gen, token =>
+        Task Queue(DriveMedia drive, string label) => scheduler.ScanDirectoryAsync(drive, gen, start =>
         {
+            var token = start.Enter();
             Check(Thread.CurrentThread.Priority == ThreadPriority.BelowNormal);
             order.Enqueue(label);
             if (label is "a" or "b" or "c")
@@ -42,16 +180,17 @@ internal static partial class Program
         await Task.WhenAll(batch[0], batch[2], batch[3]);
         await Task.Delay(80);
         Check(order.Count == 3);
-        scheduler.SetCurrentVolume("C");
+        await scheduler.SetCurrentVolume("C");
         scheduler.SetPaused(false);
         await Task.WhenAll(batch);
 
-        scheduler.SetCurrentVolume("B");
+        await scheduler.SetCurrentVolume("B");
         scheduler.SetHiddenOrIdle(false);
         release.Reset();
         using var entered = new ManualResetEventSlim();
-        var running = scheduler.ScanDirectoryAsync(hdd, gen, token =>
+        var running = scheduler.ScanDirectoryAsync(hdd, gen, start =>
         {
+            var token = start.Enter();
             entered.Set();
             Check(release.Wait(TimeSpan.FromSeconds(5)));
         });
@@ -69,7 +208,7 @@ internal static partial class Program
         await next;
 
         scheduler.SetPaused(true);
-        scheduler.SetCurrentVolume(null);
+        await scheduler.SetCurrentVolume(null);
         var fifo = new[] { Queue(other, "one"), Queue(ssd, "two"), Queue(hdd, "three") };
         scheduler.SetPaused(false);
         await Task.WhenAll(fifo);
@@ -89,8 +228,9 @@ internal static partial class Program
         Check(!order.Contains("stale"));
 
         entered.Reset();
-        var stopping = scheduler.ScanDirectoryAsync(ssd, gen, token =>
+        var stopping = scheduler.ScanDirectoryAsync(ssd, gen, start =>
         {
+            var token = start.Enter();
             entered.Set();
             Check(token.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)));
         });

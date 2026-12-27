@@ -10,14 +10,17 @@ public static class FolderSizing
         ReturnSpecialDirectories = false,
     };
 
-    public static (long Bytes, DateTime LastModified) Measure(string path, CancellationToken token = default)
+    public static (long Bytes, DateTime LastModified) Measure(string path, CancellationToken token = default) =>
+        Measure(path, token, null);
+
+    internal static (long Bytes, DateTime LastModified) Measure(string path, CancellationToken token, Action? incomplete)
     {
         long total = 0;
         var newest = DateTime.MinValue;
         try
         {
             var root = new DirectoryInfo(path);
-            if (!root.Exists) return (0, newest);
+            if (!root.Exists) { incomplete?.Invoke(); return (0, newest); }
             newest = root.LastWriteTime;
             var stack = new Stack<DirectoryInfo>();
             stack.Push(root);
@@ -25,7 +28,8 @@ public static class FolderSizing
             {
                 token.ThrowIfCancellationRequested();
                 var current = stack.Pop();
-                foreach (var entry in PathExpander.Stream(() => current.EnumerateFileSystemInfos("*", FlatOptions), token))
+                foreach (var entry in PathExpander.Stream(() => current.EnumerateFileSystemInfos("*",
+                             incomplete is null ? FlatOptions : StrictOptions), token, _ => incomplete?.Invoke()))
                 {
                     token.ThrowIfCancellationRequested();
                     try
@@ -38,14 +42,17 @@ public static class FolderSizing
                         }
                         else if (entry is DirectoryInfo sub) stack.Push(sub);
                     }
-                    catch { }
+                    catch (OperationCanceledException) { throw; }
+                    catch { incomplete?.Invoke(); }
                 }
             }
         }
         catch (OperationCanceledException) { throw; }
-        catch { /* unreadable folders measure what was read */ }
+        catch { incomplete?.Invoke(); }
         return (total, newest);
     }
+
+    private static readonly EnumerationOptions StrictOptions = new() { IgnoreInaccessible = false };
 
     public static long MeasureEntry(FileSystemInfo info, CancellationToken token = default)
     {
@@ -56,21 +63,30 @@ public static class FolderSizing
 
     /// Children of a "contents" location older than the entry's minimum age.
     public static IEnumerable<FileSystemInfo> AgedChildren(string root, int minAgeHours, Action<string, Exception>? onError = null) =>
-        PlanChildren(root, minAgeHours, onError, () => Enumerate(root, onError is null));
+        AgedChildren(root, minAgeHours, onError, default);
+
+    public static IEnumerable<FileSystemInfo> AgedChildren(string root, int minAgeHours,
+        Action<string, Exception>? onError, CancellationToken token) =>
+        PlanChildren(root, minAgeHours, onError, () => Enumerate(root, onError is null), token);
 
     private static IEnumerable<FileSystemInfo> Enumerate(string root, bool ignoreInaccessible) =>
         new DirectoryInfo(root).EnumerateFileSystemInfos("*", new EnumerationOptions { IgnoreInaccessible = ignoreInaccessible });
 
     internal static IEnumerable<FileSystemInfo> PlanChildren(string root, int minAgeHours,
-        Action<string, Exception>? onError, Func<IEnumerable<FileSystemInfo>> open)
+        Action<string, Exception>? onError, Func<IEnumerable<FileSystemInfo>> open, CancellationToken token = default)
     {
         // Deletion can mutate the very directory being enumerated. Expose no prefix on read failure.
         var plan = new List<FileSystemInfo>();
         bool failed = false;
-        foreach (var child in StreamAgedChildren(root, minAgeHours, default, onError, () => failed = true, open))
+        foreach (var child in StreamAgedChildren(root, minAgeHours, token, onError, () => failed = true, open))
             plan.Add(child);
-        if (!failed)
-            foreach (var child in plan) yield return child;
+        token.ThrowIfCancellationRequested();
+        if (failed) yield break;
+        foreach (var child in plan)
+        {
+            token.ThrowIfCancellationRequested();
+            yield return child;
+        }
     }
 
     internal static IEnumerable<FileSystemInfo> StreamAgedChildren(string root, int minAgeHours,
@@ -78,7 +94,7 @@ public static class FolderSizing
         Func<IEnumerable<FileSystemInfo>>? open = null)
     {
         var cutoff = DateTime.Now.AddHours(-minAgeHours);
-        var children = PathExpander.Stream(open ?? (() => Enumerate(root, onError is null)), token, ex =>
+        var children = PathExpander.Stream(open ?? (() => Enumerate(root, false)), token, ex =>
         {
             incomplete?.Invoke();
             if (ex is not DirectoryNotFoundException) onError?.Invoke(root, ex);
@@ -95,6 +111,7 @@ public static class FolderSizing
             catch (DirectoryNotFoundException) { continue; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                incomplete?.Invoke();
                 onError?.Invoke(child.FullName, ex);
                 continue;
             }

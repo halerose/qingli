@@ -13,8 +13,11 @@ internal readonly record struct CleanupEstimateResult(bool Available, long Cache
 internal static class CleanupEstimate
 {
     internal static (long Bytes, DateTime LastModified, List<CleanupTargetSize> Targets) MeasureCacheTargets(
-        CatalogEntry entry, IEnumerable<string> paths, PathScope scope, CancellationToken token)
+        CatalogEntry entry, IEnumerable<string> paths, PathScope scope, CancellationToken token,
+        Func<string, IEnumerable<FileSystemInfo>>? open = null)
     {
+        bool incomplete = false;
+        void Invalidate() => incomplete = true;
         long bytes = 0;
         var newest = DateTime.MinValue;
         var targets = new List<CleanupTargetSize>();
@@ -23,11 +26,13 @@ internal static class CleanupEstimate
             token.ThrowIfCancellationRequested();
             if (entry.CleanMode == CleanMode.Contents)
             {
-                foreach (var child in FolderSizing.StreamAgedChildren(path, entry.MinAgeHours, token))
+                foreach (var child in FolderSizing.StreamAgedChildren(path, entry.MinAgeHours, token,
+                             incomplete: Invalidate, open: open is null ? null : () => open(path)))
                 {
                     token.ThrowIfCancellationRequested();
                     if (!scope.CanDelete(child.FullName)) continue;
-                    long measured = FolderSizing.MeasureEntry(child, token);
+                    long measured = child is FileInfo file ? file.Length :
+                        FolderSizing.Measure(child.FullName, token, Invalidate).Bytes;
                     bytes += measured;
                     targets.Add(new(child.FullName, measured));
                     if (child.LastWriteTime > newest) newest = child.LastWriteTime;
@@ -35,11 +40,14 @@ internal static class CleanupEstimate
             }
             else
             {
-                var (measured, modified) = FolderSizing.Measure(path, token);
+                var (measured, modified) = FolderSizing.Measure(path, token, Invalidate);
                 bytes += measured;
                 targets.Add(new(path, measured));
                 if (modified > newest) newest = modified;
             }
+            // The caller retains every root for deletion. Reject the entire row on a partial read.
+            token.ThrowIfCancellationRequested();
+            if (incomplete) return (0, DateTime.MinValue, []);
         }
         return (bytes, newest, targets);
     }

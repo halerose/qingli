@@ -2,7 +2,7 @@ namespace PurgeWin.Services;
 
 internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
 {
-    private sealed record Work(DriveMedia Drive, long Generation, Action<CancellationToken> Scan,
+    private sealed record Work(DriveMedia Drive, long Generation, Action<DirectoryStart> Scan,
         CancellationToken Token)
     {
         public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -13,14 +13,20 @@ internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
     private readonly List<Work> running = [];
     private readonly Thread[] workers;
     private CancellationTokenSource lifetime = new();
-    private string? current;
+    private readonly HashSet<uint> threadIds = [];
+    private readonly Action<uint, bool> applyEco;
+    private readonly Action? beforeStart;
+    private string? current, requested;
+    private TaskCompletionSource? switching;
     private long generation;
     private bool paused, eco, closed;
     private Task retirement = Task.CompletedTask;
     private Task? shutdown;
 
-    public ScanScheduler()
+    public ScanScheduler(Action? beforeStart = null, Action<uint, bool>? applyEco = null)
     {
+        this.beforeStart = beforeStart;
+        this.applyEco = applyEco ?? ScanThreadPolicy.SetEco;
         workers = Enumerable.Range(0, 3).Select(i => new Thread(Run)
         {
             IsBackground = true,
@@ -29,6 +35,8 @@ internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
         }).ToArray();
         foreach (var worker in workers) worker.Start();
     }
+
+    internal int PendingCount { get { lock (gate) return pending.Count; } }
 
     public long BeginGeneration()
     {
@@ -56,13 +64,28 @@ internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
         finally { source.Dispose(); }
     }
 
-    public void SetCurrentVolume(string? volumeId)
+    // Freeze dispatch while excess old foreground work drains. Publish the new
+    // foreground only when at most one running directory would become background.
+    public Task SetCurrentVolume(string? volumeId)
     {
         lock (gate)
         {
-            current = volumeId;
-            Monitor.PulseAll(gate);
+            ObjectDisposedException.ThrowIf(closed, this);
+            switching?.TrySetCanceled();
+            requested = volumeId;
+            var change = switching = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            FinishSwitch();
+            return change.Task;
         }
+    }
+
+    private void FinishSwitch()
+    {
+        if (switching is null || running.Count(w => !OnVolume(w, requested)) > 1) return;
+        current = requested;
+        switching.TrySetResult();
+        switching = null;
+        Monitor.PulseAll(gate);
     }
 
     public void SetPaused(bool value)
@@ -76,10 +99,21 @@ internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
 
     public void SetHiddenOrIdle(bool value)
     {
-        lock (gate) eco = value;
+        lock (gate)
+        {
+            eco = value;
+            foreach (uint id in threadIds) ApplyPolicy(id);
+        }
     }
 
-    public async Task ScanDirectoryAsync(DriveMedia drive, long generation, Action<CancellationToken> scan,
+    private void ApplyPolicy(uint id)
+    {
+        try { applyEco(id, eco); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or PlatformNotSupportedException
+            or EntryPointNotFoundException or UnauthorizedAccessException) { }
+    }
+
+    public async Task ScanDirectoryAsync(DriveMedia drive, long generation, Action<DirectoryStart> scan,
         CancellationToken token = default)
     {
         Work work;
@@ -111,14 +145,18 @@ internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
         }
     }
 
-    private bool Foreground(Work work) =>
-        !string.IsNullOrEmpty(current) && StringComparer.OrdinalIgnoreCase.Equals(current, work.Drive.VolumeId);
+    private static bool OnVolume(Work work, string? volume) =>
+        !string.IsNullOrEmpty(volume) && StringComparer.OrdinalIgnoreCase.Equals(volume, work.Drive.VolumeId);
+
+    private bool Foreground(Work work) => OnVolume(work, current);
 
     private bool HasCapacity(Work work)
     {
         int count = 0, limit = work.Drive.Limit;
         foreach (var other in running)
         {
+            // An unidentified device can alias any known disk.
+            if (work.Drive.PhysicalId == "unknown" || other.Drive.PhysicalId == "unknown") return false;
             if (!StringComparer.OrdinalIgnoreCase.Equals(work.Drive.PhysicalId, other.Drive.PhysicalId)) continue;
             count++;
             limit = Math.Min(limit, other.Drive.Limit);
@@ -126,10 +164,9 @@ internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
         return count < limit;
     }
 
-    // Reclassify even in-flight work on a volume change. Never preempt a directory mid-read.
     private Work? Take()
     {
-        if (paused) return null;
+        if (paused || switching is not null) return null;
         var next = pending.Find(w => Foreground(w) && HasCapacity(w));
         if (next is null && running.TrueForAll(Foreground))
         {
@@ -144,50 +181,69 @@ internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
 
     private void Run()
     {
-        bool appliedEco = false;
-        while (true)
+        uint id = ScanThreadPolicy.GetCurrentThreadId();
+        lock (gate)
         {
-            Work? work;
-            lock (gate)
+            threadIds.Add(id);
+            if (eco) ApplyPolicy(id);
+        }
+        try
+        {
+            while (true)
             {
-                while (true)
+                Work? work;
+                lock (gate)
                 {
-                    if (closed) return;
-                    work = Take();
-                    if (work is null)
+                    while ((work = Take()) is null)
                     {
+                        if (closed) return;
                         Monitor.Wait(gate);
+                    }
+                }
+
+                beforeStart?.Invoke();
+                lock (gate)
+                {
+                    if (closed || work.Generation != generation || work.Token.IsCancellationRequested)
+                    {
+                        Complete(work, null);
                         continue;
                     }
-                    if (work.Generation == generation && !work.Token.IsCancellationRequested) break;
-                    running.Remove(work);
-                    work.Completion.TrySetCanceled();
-                }
-                if (appliedEco != eco)
-                {
-                    ScanThreadPolicy.SetEco(eco);
-                    appliedEco = eco;
-                }
-            }
+                    if (paused || switching is not null)
+                    {
+                        running.Remove(work);
+                        pending.Insert(0, work);
+                        FinishSwitch();
+                        Monitor.PulseAll(gate);
+                        continue;
+                    }
 
-            Exception? failure = null;
-            try
-            {
-                work.Token.ThrowIfCancellationRequested();
-                work.Scan(work.Token);
-            }
-            catch (Exception ex) { failure = ex; }
-            lock (gate)
-            {
-                running.Remove(work);
-                if (closed || generation != work.Generation || work.Token.IsCancellationRequested
-                    || failure is OperationCanceledException)
-                    work.Completion.TrySetCanceled();
-                else if (failure != null) work.Completion.TrySetException(failure);
-                else work.Completion.TrySetResult();
-                Monitor.PulseAll(gate);
+                    var start = new DirectoryStart(gate, work.Token);
+                    Exception? failure = null;
+                    try { work.Scan(start); }
+                    catch (Exception ex) { failure = ex; }
+                    finally
+                    {
+                        // Enter releases the monitor inside the callback. Restore it for lock's exit.
+                        if (start.Entered) Monitor.Enter(gate);
+                    }
+                    Complete(work, failure);
+                }
             }
         }
+        finally { lock (gate) threadIds.Remove(id); }
+    }
+
+    private void Complete(Work work, Exception? failure)
+    {
+        running.Remove(work);
+        if (closed || generation != work.Generation || work.Token.IsCancellationRequested
+            || failure is OperationCanceledException)
+            work.Completion.TrySetCanceled();
+        else if (failure != null) work.Completion.TrySetException(failure);
+        else work.Completion.TrySetResult();
+        FinishSwitch();
+        Monitor.PulseAll(gate);
     }
 
     public ValueTask DisposeAsync()
@@ -197,6 +253,8 @@ internal sealed class ScanScheduler : IScanBackend, IAsyncDisposable
             if (shutdown is null)
             {
                 closed = true;
+                switching?.TrySetCanceled();
+                switching = null;
                 Retire();
                 Monitor.PulseAll(gate);
                 shutdown = Task.Run(async () =>

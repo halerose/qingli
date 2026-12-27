@@ -14,6 +14,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="ScanCore/*.cs" />
+    <Compile Include="../Services/CleanupEstimate.cs;../Models/Safety.cs;../Utilities/Loc.cs" />
     <Compile Include="../Services/DriveMediaDetector.cs;../Services/ScanScheduler.cs;../Services/ScanThreadPolicy.cs;../Services/ScanCacheModels.cs;../Services/ScanCacheStore.cs;../Services/IScanBackend.cs;../Services/ITreeSource.cs;../Services/FileSystemTreeSource.cs;../Services/FolderSizing.cs;../Services/PathExpander.cs;../Services/PathScope.cs" Link="Services/%(Filename)%(Extension)" />
   </ItemGroup>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
