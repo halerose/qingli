@@ -368,6 +368,7 @@ public sealed partial class PurgeStore
     internal Task BeginExitShutdownAsync()
     {
         Interlocked.Exchange(ref _exitRequested, 1);
+        VolumeIoGate.Shared.BeginShutdown();
         return CancelBackgroundWorkAndWaitAsync();
     }
 
@@ -376,6 +377,7 @@ public sealed partial class PurgeStore
         CancelActiveScanBatch();
         InvalidateDuplicateCheck(clearMarkers: false);
         await WaitForDuplicateThreadExitAsync().ConfigureAwait(false);
+        await VolumeIoGate.Shared.DrainAsync().ConfigureAwait(false);
     }
 
     private async Task WaitForDuplicateThreadExitAsync()

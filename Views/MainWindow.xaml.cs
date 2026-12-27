@@ -69,6 +69,17 @@ public sealed partial class MainWindow : Window
         InitializeUpdateDetection();
 
 #if PURGE_UX_TEST
+        var probeArgs = Environment.GetCommandLineArgs();
+        if (probeArgs.Any(arg => arg.EndsWith("-probe", StringComparison.OrdinalIgnoreCase))
+            && !probeArgs.Contains("--volume-gate-probe"))
+        {
+            // Legacy probes are single-volume scenarios; pin every path to one
+            // synthetic physical volume unless a probe explicitly simulates disks.
+            VolumeIoGate.TestVolumeResolver = _ =>
+                new VolumeIdentity("test:single-volume", @"\\?\Volume{purge-test}\", 1, @"C:\");
+            store.ResetScopeVolumesCache();
+            store.InvalidateAnalysis();
+        }
         if (Environment.GetCommandLineArgs().Contains("--beta-badge-probe"))
         {
             _ = RunBetaBadgeProbeAsync();

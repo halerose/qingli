@@ -1,0 +1,245 @@
+using PurgeWin.Models;
+using PurgeWin.Services;
+
+internal static class VolumeIoGateTests
+{
+    public static async Task RunAsync(Action<string, bool> check)
+    {
+        await RunGateChecksAsync(check);
+        await RunDuplicateReadLeaseChecksAsync(check);
+        RunLedgerVectorChecks(check);
+    }
+
+    private static VolumeIdentity Vol(string key) => new(key, $"\\\\?\\Volume{{{key}}}", 1, @"C:\");
+
+    private static async Task RunGateChecksAsync(Action<string, bool> check)
+    {
+        var gate = VolumeIoGate.Shared;
+        gate.TestReset();
+        try
+        {
+            var normalizedA = VolumeIdentity.FromPhysical(@"\\?\Volume{abc}\", 42, @"c:\");
+            var normalizedB = VolumeIdentity.FromPhysical(@"\\?\volume{ABC}", 42, @"C:\");
+            var differentSerial = VolumeIdentity.FromPhysical(@"\\?\Volume{abc}\", 43, @"C:\");
+            check("Volume identity keys normalize GUID case, root case and trailing separators",
+                normalizedA.Key == normalizedB.Key && normalizedA.HasPhysicalIdentity
+                && differentSerial.Key != normalizedA.Key);
+            check("Unresolved volume keys normalize root case",
+                VolumeIdentity.FromRoot(@"c:\").Key == VolumeIdentity.FromRoot(@"C:\").Key);
+
+            var c = Vol("vol-c");
+            var d = Vol("vol-d");
+            var read1 = gate.AcquireRead(c);
+            var read2 = gate.AcquireRead(c);
+            check("Active read leases are counted per volume",
+                gate.TestActiveReadCount(c) == 2 && gate.TestActiveReadCount(d) == 0);
+            read1.Dispose();
+            read1.Dispose();
+            check("Read lease disposal is idempotent", gate.TestActiveReadCount(c) == 1);
+
+            var writeC = gate.TryReserveWrite([c]);
+            check("Write reservation preempts only the target volume reads and blocks new reads",
+                writeC is not null && gate.TestIsWriteReserved(c) && !gate.TestIsWriteReserved(d)
+                && read2.Token.IsCancellationRequested);
+            using (var unrelatedRead = gate.AcquireRead(d))
+            {
+                check("An unrelated volume keeps reading while another volume is write-reserved",
+                    gate.TestActiveReadCount(d) == 1 && !unrelatedRead.Token.IsCancellationRequested);
+            }
+            var pendingRead = Task.Run(() => gate.AcquireRead(c));
+            await Task.Delay(80);
+            bool blocked = !pendingRead.IsCompleted && gate.TestActiveReadCount(c) == 1;
+            var drain = writeC!.WaitForReadsDrainedAsync();
+            await Task.Delay(80);
+            bool drainWaits = !drain.IsCompleted;
+            read2.Dispose();
+            await drain.WaitAsync(TimeSpan.FromSeconds(5));
+            writeC.Dispose();
+            var acquired = await pendingRead.WaitAsync(TimeSpan.FromSeconds(5));
+            acquired.Dispose();
+            check("Writes asynchronously wait for in-flight reads, then new reads resume after release",
+                blocked && drainWaits);
+            writeC.Dispose();
+            check("Write disposal is idempotent and releases the volume", !gate.TestIsWriteReserved(c));
+
+            using var cancelWait = new CancellationTokenSource();
+            var held = gate.AcquireRead(c);
+            var writeWait = gate.TryReserveWrite([c]);
+            cancelWait.Cancel();
+            bool canceled = false;
+            try { await writeWait!.WaitForReadsDrainedAsync(cancelWait.Token); }
+            catch (OperationCanceledException) { canceled = true; }
+            writeWait!.Dispose();
+            held.Dispose();
+            check("Cancelling a draining writer releases the reservation without leaking reads",
+                canceled && gate.TestActiveReadCount(c) == 0 && !gate.TestIsWriteReserved(c));
+
+            var a = Vol("vol-a");
+            var b = Vol("vol-b");
+            gate.TestReservationOrder.Clear();
+            var multi = gate.TryReserveWrite([b, a]);
+            check("Multiple volume writes reserve all target volumes in canonical key order",
+                multi is not null && gate.TestReservationOrder.SequenceEqual([a.Key, b.Key])
+                && gate.TestIsWriteReserved(a) && gate.TestIsWriteReserved(b));
+            bool conflictRejected = gate.TryReserveWrite([c, a]) is null && !gate.TestIsWriteReserved(c);
+            multi!.Dispose();
+            check("A conflicting multi-volume reservation fails all-or-nothing without partial locks", conflictRejected);
+
+            using var ownerWrite = gate.TryReserveWrite([a])!;
+            var ownerReadBlocked = Task.Run(() =>
+            {
+                using var wait = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+                try { using var lease = gate.AcquireRead(a, wait.Token); return false; }
+                catch (OperationCanceledException) { return true; }
+            });
+            using (ownerWrite.EnterOwnership())
+            {
+                using var ownedRead = gate.AcquireRead(a);
+                check("The write owner can still read its own locked volume without counting a conflicting read",
+                    gate.TestActiveReadCount(a) == 0 && !ownedRead.Token.IsCancellationRequested);
+            }
+            check("A new reader still waits while the volume write lock remains held",
+                await ownerReadBlocked.WaitAsync(TimeSpan.FromSeconds(5)));
+            ownerWrite.Dispose();
+
+            var reverseAttempts = await Task.WhenAll(
+                Task.Run(() => gate.TryReserveWrite([a, b]) is { } first
+                    ? (lease: first, other: gate.TryReserveWrite([b, a]))
+                    : (lease: (VolumeWriteLease?)null, other: (VolumeWriteLease?)null)),
+                Task.Run(() => gate.TryReserveWrite([b, a]) is { } first
+                    ? (lease: first, other: gate.TryReserveWrite([a, b]))
+                    : (lease: (VolumeWriteLease?)null, other: (VolumeWriteLease?)null)));
+            var winners = reverseAttempts.Where(pair => pair.lease is not null).Select(pair => pair.lease!).ToArray();
+            check("Concurrent reverse-order multi-volume writes never deadlock and only one wins",
+                winners.Length == 1 && reverseAttempts.All(pair => pair.other is null));
+            winners[0].Dispose();
+
+            var shutdownRead = gate.AcquireRead(c);
+            var shutdownWrite = gate.TryReserveWrite([d]);
+            gate.BeginShutdown();
+            bool newReadRejected = false;
+            try { using var denied = gate.AcquireRead(c); }
+            catch (OperationCanceledException) { newReadRejected = true; }
+            var shutdownDrain = gate.DrainAsync();
+            await Task.Delay(80);
+            bool drainHolds = !shutdownDrain.IsCompleted && shutdownRead.Token.IsCancellationRequested;
+            shutdownRead.Dispose();
+            shutdownWrite!.Dispose();
+            await shutdownDrain.WaitAsync(TimeSpan.FromSeconds(5));
+            check("Shutdown stops new reads, cancels in-flight read tokens and drains reads and writes",
+                newReadRejected && drainHolds);
+        }
+        finally
+        {
+            gate.TestReset();
+        }
+    }
+
+    private static async Task RunDuplicateReadLeaseChecksAsync(Action<string, bool> check)
+    {
+        var gate = VolumeIoGate.Shared;
+        gate.TestReset();
+        var root = Directory.CreateTempSubdirectory("Purge-gate-dup-");
+        var previousResolver = VolumeIoGate.TestVolumeResolver;
+        try
+        {
+            var fakeVolume = Vol("dup-volume");
+            VolumeIoGate.TestVolumeResolver = path => path.StartsWith(root.FullName, StringComparison.OrdinalIgnoreCase)
+                ? fakeVolume
+                : null;
+            string first = Path.Combine(root.FullName, "first.bin");
+            string second = Path.Combine(root.FullName, "second.bin");
+            var payload = new byte[256 * 1024];
+            new Random(91).NextBytes(payload);
+            File.WriteAllBytes(first, payload);
+            File.WriteAllBytes(second, payload);
+            var snapshot = new[]
+            {
+                new DuplicateCheckFile(first, payload.Length, new FileInfo(first).LastWriteTime, LargeFileCategory.Other),
+                new DuplicateCheckFile(second, payload.Length, new FileInfo(second).LastWriteTime, LargeFileCategory.Other),
+            };
+            var entered = new ManualResetEventSlim(false);
+            var release = new ManualResetEventSlim(false);
+            int hits = 0;
+            DuplicateCheck.TestChunkRead = () =>
+            {
+                if (Interlocked.Increment(ref hits) == 1)
+                {
+                    entered.Set();
+                    release.Wait();
+                }
+            };
+            var duplicateTask = Task.Run(() => DuplicateCheck.FindDuplicates(snapshot, CancellationToken.None));
+            bool reached = entered.Wait(TimeSpan.FromSeconds(10));
+            bool leaseHeld = gate.TestActiveReadCount(first) == 1;
+            var write = gate.TryReserveWrite([fakeVolume]);
+            bool preempted = write is not null && gate.TestIsWriteReserved(first);
+            var drain = write!.WaitForReadsDrainedAsync();
+            await Task.Delay(120);
+            bool drainWaitsForStream = !drain.IsCompleted && gate.TestActiveReadCount(first) == 1;
+            release.Set();
+            Exception? failure = null;
+            try { await duplicateTask.WaitAsync(TimeSpan.FromSeconds(10)); }
+            catch (Exception ex) { failure = ex; }
+            await drain.WaitAsync(TimeSpan.FromSeconds(5));
+            bool leaseReleased = gate.TestActiveReadCount(first) == 0;
+            bool streamClosed = false;
+            try
+            {
+                using var exclusive = new FileStream(first, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                streamClosed = true;
+            }
+            catch (IOException) { }
+            write.Dispose();
+            check("DuplicateCheck hash streams hold a target-volume read lease until the stream closes",
+                reached && leaseHeld);
+            check("A volume write preempts an in-flight hash read and waits until the hash stream closes",
+                preempted && drainWaitsForStream && failure is OperationCanceledException
+                && leaseReleased && streamClosed);
+            check("DuplicateCheck retries cleanly after a write-preempted hash is cancelled",
+                DuplicateCheck.FindDuplicates(snapshot, CancellationToken.None) is { Count: 1 } retry
+                && retry[0].Paths.Count == 2);
+        }
+        finally
+        {
+            DuplicateCheck.TestChunkRead = null;
+            gate.TestReset();
+            VolumeIoGate.TestVolumeResolver = previousResolver;
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    private static void RunLedgerVectorChecks(Action<string, bool> check)
+    {
+        var ledger = new CleanStateLedger();
+        var volumes = new[] { "vol-c", "vol-d" };
+        ledger.SetActiveScope("ALL", volumes);
+        var cacheC = ledger.BeginScan("ALL", "vol-c", CleanCategory.AppCaches);
+        var cacheD = ledger.BeginScan("ALL", "vol-d", CleanCategory.AppCaches);
+        check("An incomplete per-volume scan vector is rejected",
+            !ledger.TryGetCompletedVector("ALL", volumes, [CleanCategory.AppCaches], out var incomplete)
+            && !incomplete.Complete);
+        ledger.TryPublish(cacheC, complete: true, cleanable: true);
+        ledger.TryPublish(cacheD, complete: true, cleanable: true);
+        check("Per-volume completed stamps form a complete scan vector",
+            ledger.TryGetCompletedVector("ALL", volumes, [CleanCategory.AppCaches], out var complete)
+            && complete.Complete && complete.Entries.Count == 2
+            && complete.Entries.All(entry => entry.Category == CleanCategory.AppCaches)
+            && complete.Entries.Select(entry => entry.VolumeKey).SequenceEqual(volumes));
+        var frozen = complete;
+        var nextC = ledger.BeginScan("ALL", "vol-c", CleanCategory.AppCaches);
+        var nextComplete = ledger.TryGetCompletedVector("ALL", volumes, [CleanCategory.AppCaches], out var changed);
+        check("A new scan version on one volume invalidates the frozen vector",
+            !nextComplete && !changed.Complete && !frozen.SameAs(changed));
+        ledger.TryPublish(nextC, complete: true, cleanable: true);
+        ledger.InvalidateVolumes(["vol-c"], [CleanCategory.AppCaches]);
+        check("Invalidating one target volume hides the aggregate until that volume is republished",
+            ledger.Get(CleanCategory.AppCaches, "vol-d").CanAutoClean
+            && ledger.Get(CleanCategory.AppCaches, "vol-c").Availability == CleanAvailability.None
+            && !ledger.Get(CleanCategory.AppCaches).CanView);
+        var freshC = ledger.BeginScan("ALL", "vol-c", CleanCategory.AppCaches);
+        ledger.TryPublish(freshC, complete: true, cleanable: true);
+        check("Republishing the invalidated volume restores the aggregate without touching the other volume",
+            ledger.IsCurrent(cacheD) && ledger.Get(CleanCategory.AppCaches).CanAutoClean);
+    }
+}

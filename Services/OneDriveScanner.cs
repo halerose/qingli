@@ -89,10 +89,12 @@ public static class OneDriveScanner
 
         await Task.Run(() =>
         {
+            using var reads = VolumeIoGate.Shared.AcquireReads(roots, token);
+            var readToken = reads.Token;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var root in roots)
             {
-                WalkRoot(root, root, excluded, scope, 0, 7, seen, results, token);
+                WalkRoot(root, root, excluded, scope, 0, 7, seen, results, readToken);
             }
         }, token);
 

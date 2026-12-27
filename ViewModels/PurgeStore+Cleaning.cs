@@ -23,6 +23,7 @@ public sealed partial class PurgeStore
     {
         var run = new CleanProgress(0);
         if (!TryReserveWriteOperation()) return false;
+        using var ownership = EnterWriteOwnership();
         try
         {
             run.SetStage(CleanStage.WaitingForApps);
@@ -184,7 +185,18 @@ public sealed partial class PurgeStore
         if (!(homeRequestHeld ? CanRunCleanCore : CanRunClean)) return null;
         if ((trigger == "safe" || recycleOnly) && !CanAutoCleanSafeItems) return null;
         var run = new CleanProgress(0);
-        if (!TryReserveWriteOperation(homeRequestHeld)) return null;
+        var targetPaths = new List<string>();
+        foreach (var item in caches)
+        {
+            targetPaths.AddRange(item.Paths);
+            if (item.CleanupTargets is { } targets)
+                targetPaths.AddRange(targets.Select(target => target.Path));
+        }
+        targetPaths.AddRange(paths.Select(pair => pair.Path));
+        if (temporary is not null)
+            targetPaths.AddRange(temporary.Targets.Select(target => target.Path));
+        if (!TryReserveWriteOperation(homeRequestHeld, targetPaths)) return null;
+        IDisposable? writeOwnership = EnterWriteOwnership();
 
         bool cleaningReleased = false;
         bool releasedNotified = false;
@@ -209,6 +221,13 @@ public sealed partial class PurgeStore
 
             using var duplicateSuspension = SuspendDuplicateCheck();
             await CancelAndWaitDuplicateCheckAsync();
+            if (!IsWriteOperationConditionValid(context, modeRevision, homeRequestHeld)
+                || Mode != mode
+                || ((trigger == "safe" || recycleOnly) && !CanAutoCleanSafeItems)
+                || !(targetsStillValid?.Invoke() ?? true))
+                return null;
+            try { await WaitForWriteLeasesDrainedAsync(context.Token); }
+            catch (OperationCanceledException) { return null; }
             if (!IsWriteOperationConditionValid(context, modeRevision, homeRequestHeld)
                 || Mode != mode
                 || ((trigger == "safe" || recycleOnly) && !CanAutoCleanSafeItems)
@@ -268,6 +287,8 @@ public sealed partial class PurgeStore
             // The write gate is released before the refresh scans, which stay
             // blocked from any new clean by ActiveClean and the refresh lock.
             cleaningReleased = true;
+            writeOwnership?.Dispose();
+            writeOwnership = null;
             ReleaseWriteOperation();
             IsCleaning = false;
             CleaningLabel = "";
@@ -281,6 +302,7 @@ public sealed partial class PurgeStore
         }
         finally
         {
+            writeOwnership?.Dispose();
             ReleaseWriteOperationState(run, cleaningReleased, releasedNotified);
         }
     }

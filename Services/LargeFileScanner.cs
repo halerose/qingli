@@ -24,6 +24,8 @@ public static class LargeFileScanner
         var scope = new PathScope(activeDrives, excluded);
         await Task.Run(() =>
         {
+            using var reads = VolumeIoGate.Shared.AcquireReads(scope.Roots, token);
+            var readToken = reads.Token;
             bool OnActiveDrive(string p) =>
                 scope.CanDelete(p);
 
@@ -33,16 +35,17 @@ public static class LargeFileScanner
 
             foreach (var (rootPath, labelFr, labelEn, maxDepth) in roots)
             {
+                readToken.ThrowIfCancellationRequested();
                 if (!Directory.Exists(rootPath) || !scope.Allows(rootPath)) continue;
                 WalkFolder(rootPath, labelFr, labelEn, oneDriveRoot, excluded, 0, maxDepth, seenFiles, item =>
                 {
                     if (!scope.CanDelete(item.FullPath)) return;
                     lock (results) results.Add(item);
                     onItem?.Invoke(item);
-                }, token);
+                }, readToken);
             }
 
-            foreach (var aiItem in DuplicateAndAiScanner.ScanAiModels(excluded, token, scope))
+            foreach (var aiItem in DuplicateAndAiScanner.ScanAiModels(excluded, readToken, scope))
             {
                 if (!OnActiveDrive(aiItem.FullPath) || !seenFiles.Add(aiItem.FullPath)) continue;
                 lock (results) results.Add(aiItem);

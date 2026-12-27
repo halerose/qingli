@@ -177,7 +177,9 @@ public sealed partial class PurgeStore
             || (preparation.DevStamp is { } devStamp && !IsCurrentCleanScan(devStamp)))
             return await RejectAsync();
         var run = new CleanProgress(0);
-        if (!TryReserveWriteOperation(homeRequestHeld)) return await RejectAsync();
+        if (!TryReserveWriteOperation(homeRequestHeld, targetPaths: plan.Targets.Select(target => target.TargetPath)))
+            return await RejectAsync();
+        IDisposable? writeOwnership = EnterWriteOwnership();
 
         bool cleaningReleased = false;
         bool releasedNotified = false;
@@ -209,6 +211,20 @@ public sealed partial class PurgeStore
                     || (preparation.DevStamp is { } verifyDevStamp && !IsCurrentCleanScan(verifyDevStamp));
                 if (!rejected)
                 {
+                    try { await WaitForWriteLeasesDrainedAsync(context.Token); }
+                    catch (OperationCanceledException) { rejected = true; }
+                    if (!rejected)
+                        rejected = !IsWriteOperationConditionValid(context, modeRevision, homeRequestHeld)
+                            || Mode != CleanupMode.Safe
+                            || ModeRevision != plan.ModeRevision
+                            || PermanentPolicy.CategoryVersion != plan.CategoryVersion
+                            || !ReferenceEquals(CurrentScanContext, preparation.Context)
+                            || (preparation.RequiresAutoCleanGate && !CanAutoCleanSafeItems)
+                            || (preparation.CacheStamp is { } verifyCacheStamp2 && !IsCurrentCleanScan(verifyCacheStamp2))
+                            || (preparation.DevStamp is { } verifyDevStamp2 && !IsCurrentCleanScan(verifyDevStamp2));
+                }
+                if (!rejected)
+                {
                     RefreshAutomaticCleanupEstimate();
                     approved = PermanentCleanPlanner.ApproveAll(
                         plan, ModeRevision, CreateScope(), PermanentPolicy.CategoryVersion, CurrentEdgeIdleState);
@@ -217,6 +233,8 @@ public sealed partial class PurgeStore
             }
             if (rejected || approved is null)
             {
+                writeOwnership?.Dispose();
+                writeOwnership = null;
                 ReleaseWriteOperationState(run);
                 stateReleased = true;
                 return await RejectAsync();
@@ -263,6 +281,8 @@ public sealed partial class PurgeStore
             // Release the write gate before the refresh scans; ActiveClean and
             // the refresh lock still block any new clean or mode switch.
             cleaningReleased = true;
+            writeOwnership?.Dispose();
+            writeOwnership = null;
             ReleaseWriteOperation();
             IsCleaning = false;
             CleaningLabel = "";
@@ -278,6 +298,7 @@ public sealed partial class PurgeStore
         }
         finally
         {
+            writeOwnership?.Dispose();
             if (!stateReleased) ReleaseWriteOperationState(run, cleaningReleased, releasedNotified);
         }
     }

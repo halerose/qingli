@@ -24,10 +24,12 @@ public static partial class UninstallScanner
         return await Task.Run(() =>
         {
             var scope = new PathScope(activeDrives ?? PathScope.AvailableRoots(), excluded);
-            var apps = ScanInstalledApps(excluded, token, scope, allDrives);
-            var owners = ReadProtectionIndex(token);
-            var orphans = owners is null ? [] : ScanOrphanLeftovers(owners, excluded, token);
-            var cli = ScanCliTools(excluded, token);
+            using var reads = VolumeIoGate.Shared.AcquireReads(scope.Roots, token);
+            var readToken = reads.Token;
+            var apps = ScanInstalledApps(excluded, readToken, scope, allDrives);
+            var owners = ReadProtectionIndex(readToken, scope);
+            var orphans = owners is null ? [] : ScanOrphanLeftovers(owners, excluded, readToken, scope);
+            var cli = ScanCliTools(excluded, readToken, scope);
             return (apps, orphans.Where(o => scope.CanDelete(o.FullPath)).ToList(), cli.Where(c => scope.CanDelete(c.Path)).ToList());
         }, token);
     }
@@ -38,8 +40,12 @@ public static partial class UninstallScanner
         var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var roamingApp = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 
-        var localDirs = SafeTopDirs(localApp).Where(d => scope.CanDelete(d.FullName)).ToList();
-        var roamingDirs = SafeTopDirs(roamingApp).Where(d => scope.CanDelete(d.FullName)).ToList();
+        var localDirs = scope.Allows(localApp)
+            ? SafeTopDirs(localApp).Where(d => scope.CanDelete(d.FullName)).ToList()
+            : [];
+        var roamingDirs = scope.Allows(roamingApp)
+            ? SafeTopDirs(roamingApp).Where(d => scope.CanDelete(d.FullName)).ToList()
+            : [];
 
         foreach (var (hive, view) in RegistryRoots)
         {
@@ -148,7 +154,7 @@ public static partial class UninstallScanner
     }
 
     private static List<OrphanLeftoverItem> ScanOrphanLeftovers(
-        IReadOnlyList<UninstallPlanApp> installedApps, ISet<string> excluded, CancellationToken token)
+        IReadOnlyList<UninstallPlanApp> installedApps, ISet<string> excluded, CancellationToken token, PathScope scope)
     {
         var orphans = new List<OrphanLeftoverItem>();
         var claimedPaths = installedApps.SelectMany(a => a.Leftovers.Select(l => l.Path).Append(a.InstallLocation ?? ""))
@@ -158,6 +164,7 @@ public static partial class UninstallScanner
 
         foreach (var (root, kind) in new[] { (localApp, "AppData\\Local"), (roamingApp, "AppData\\Roaming") })
         {
+            if (!scope.Allows(root)) continue;
             foreach (var dir in SafeTopDirs(root))
             {
                 token.ThrowIfCancellationRequested();
@@ -182,7 +189,7 @@ public static partial class UninstallScanner
         return orphans.OrderByDescending(o => o.Bytes).ToList();
     }
 
-    private static List<CliToolItem> ScanCliTools(ISet<string> excluded, CancellationToken token)
+    private static List<CliToolItem> ScanCliTools(ISet<string> excluded, CancellationToken token, PathScope scope)
     {
         var tools = new List<CliToolItem>();
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -198,7 +205,7 @@ public static partial class UninstallScanner
 
         foreach (var (root, manager, cmdPrefix) in roots)
         {
-            if (!Directory.Exists(root)) continue;
+            if (!scope.Allows(root) || !Directory.Exists(root)) continue;
             foreach (var dir in SafeTopDirs(root))
             {
                 token.ThrowIfCancellationRequested();

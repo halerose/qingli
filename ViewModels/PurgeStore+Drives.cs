@@ -7,6 +7,59 @@ namespace PurgeWin.ViewModels;
 
 public sealed partial class PurgeStore
 {
+    private readonly object _scopeVolumeSync = new();
+    private ScanContext? _scopeVolumeContext;
+    private IReadOnlyList<ScopeVolume> _scopeVolumes = [];
+    private readonly Dictionary<string, string> _lastDriveVolumeKeys = new(StringComparer.OrdinalIgnoreCase);
+
+    internal sealed record ScopeVolume(VolumeIdentity Identity, IReadOnlyList<string> Roots, PathScope Scope)
+    {
+        public string Key => Identity.Key;
+    }
+
+    internal IReadOnlyList<ScopeVolume> GetScopeVolumes(ScanContext context)
+    {
+        lock (_scopeVolumeSync)
+        {
+            if (ReferenceEquals(_scopeVolumeContext, context)) return _scopeVolumes;
+            var resolved = ResolveScopeVolumes(context);
+            _scopeVolumeContext = context;
+            _scopeVolumes = resolved;
+            return resolved;
+        }
+    }
+
+    internal IReadOnlyList<string> GetScopeVolumeKeys(ScanContext context) =>
+        GetScopeVolumes(context).Select(volume => volume.Key).ToArray();
+
+    internal void ResetScopeVolumesCache()
+    {
+        lock (_scopeVolumeSync)
+        {
+            _scopeVolumeContext = null;
+            _scopeVolumes = [];
+        }
+        _lastDriveVolumeKeys.Clear();
+    }
+
+    private static IReadOnlyList<ScopeVolume> ResolveScopeVolumes(ScanContext context)
+    {
+        if (context.Scope.Roots.Count == 0) return [];
+        var groups = new Dictionary<string, (VolumeIdentity Identity, List<string> Roots)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in context.Scope.Roots)
+        {
+            var identity = VolumeIoGate.Shared.Resolve(root);
+            if (!groups.TryGetValue(identity.Key, out var group))
+                groups[identity.Key] = group = (identity, []);
+            group.Roots.Add(root);
+        }
+        return groups.Values
+            .OrderBy(group => group.Identity.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new ScopeVolume(group.Identity, group.Roots.ToArray(),
+                new PathScope(group.Roots, context.Scope.Excluded)))
+            .ToArray();
+    }
+
     public IReadOnlyList<string> ActiveDriveRoots => Drives.Where(d => !d.IsAllDrives && d.IsAvailable
         && (IsAllDrives || d.Key.Equals(Settings.SelectedDrive, StringComparison.OrdinalIgnoreCase))).Select(d => d.Key).ToArray();
     public bool IsAllDrives => Settings.SelectedDrive == DriveVolumeItem.AllDrivesKey;
@@ -92,6 +145,7 @@ public sealed partial class PurgeStore
         ClearSelections();
         Settings.SelectedDrive = key;
         _scopeSession.Change(key, CreateScope());
+        ResetScopeVolumesCache();
         ActivateCleanScope(key);
         RestoreScopeSnapshot(key);
         RefreshDisk();
@@ -104,6 +158,7 @@ public sealed partial class PurgeStore
 
     public void RefreshDisk()
     {
+        VolumeIoGate.Shared.InvalidateVolumeCache();
         var items = new List<DriveVolumeItem>();
         foreach (var drive in DriveInfo.GetDrives())
         {
@@ -136,17 +191,28 @@ public sealed partial class PurgeStore
         DiskFree = active.FreeBytes;
         OnPropertyChanged(nameof(DiskUsed));
         var roots = ActiveDriveRoots;
-        if (_scopeSession.Current.Generation > 0 && !_scopeSession.Current.Scope.Roots.SequenceEqual(roots, StringComparer.OrdinalIgnoreCase))
+        var freshVolumeKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in roots)
+            freshVolumeKeys[root] = VolumeIoGate.Shared.ResolveFresh(root).Key;
+        bool volumesChanged = _lastDriveVolumeKeys.Count > 0 && roots.Any(root =>
+            _lastDriveVolumeKeys.TryGetValue(root, out var previous)
+            && !string.Equals(previous, freshVolumeKeys[root], StringComparison.OrdinalIgnoreCase));
+        bool rootsChanged = _scopeSession.Current.Generation > 0
+            && !_scopeSession.Current.Scope.Roots.SequenceEqual(roots, StringComparer.OrdinalIgnoreCase);
+        if (rootsChanged || volumesChanged)
         {
             CancelActiveScanBatch();
             InvalidateDuplicateCheck(clearMarkers: true);
             _scopeCache.Clear();
             InvalidateCleanScope();
             _scopeSession.Change(Settings.SelectedDrive, CreateScope());
+            ResetScopeVolumesCache();
             ActivateCleanScope(Settings.SelectedDrive);
             RestoreScopeSnapshot(Settings.SelectedDrive);
             StartScopeScanIfAllowed();
         }
+        _lastDriveVolumeKeys.Clear();
+        foreach (var pair in freshVolumeKeys) _lastDriveVolumeKeys[pair.Key] = pair.Value;
         DriveCatalogVersion++;
         OnPropertyChanged(nameof(DriveCatalogVersion));
         NotifyScope();
@@ -166,6 +232,7 @@ public sealed partial class PurgeStore
         _scopeCache.Remove(Settings.SelectedDrive);
         InvalidateCleanScope();
         _scopeSession.Change(Settings.SelectedDrive, CreateScope());
+        ResetScopeVolumesCache();
         ActivateCleanScope(Settings.SelectedDrive);
         RestoreScopeSnapshot(Settings.SelectedDrive);
         RefreshDisk();
@@ -207,6 +274,7 @@ public sealed partial class PurgeStore
         _scopeCache.Clear();
         InvalidateCleanScope();
         _scopeSession.Change(Settings.SelectedDrive, CreateScope());
+        ResetScopeVolumesCache();
         ActivateCleanScope(Settings.SelectedDrive);
         RestoreScopeSnapshot(Settings.SelectedDrive);
         NotifyScope();

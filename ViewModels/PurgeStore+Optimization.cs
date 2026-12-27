@@ -96,6 +96,7 @@ public sealed partial class PurgeStore
     public async Task RunSingleMaintenanceAsync(MaintenanceTaskItem task)
     {
         if (!TryReserveWriteOperation()) return;
+        using var writeOwnership = EnterWriteOwnership();
         try
         {
             var context = _scopeSession.Current;
@@ -105,6 +106,11 @@ public sealed partial class PurgeStore
             NotifyScope();
             using var duplicateSuspension = SuspendDuplicateCheck();
             await CancelAndWaitDuplicateCheckAsync();
+            if (!IsWriteOperationConditionValid(context, modeRevision)
+                || !MaintenanceTasks.Contains(task))
+                return;
+            try { await WaitForWriteLeasesDrainedAsync(context.Token); }
+            catch (OperationCanceledException) { return; }
             if (!IsWriteOperationConditionValid(context, modeRevision)
                 || !MaintenanceTasks.Contains(task))
                 return;
@@ -124,6 +130,7 @@ public sealed partial class PurgeStore
     {
         var picked = MaintenanceTasks.Where(t => t.IsSelected).ToList();
         if (picked.Count == 0 || !TryReserveWriteOperation()) return;
+        using var writeOwnership = EnterWriteOwnership();
         long totalFreed = 0;
         int okCount = 0;
         var completed = new List<string>();
@@ -135,6 +142,11 @@ public sealed partial class PurgeStore
             NotifyScope();
             using var duplicateSuspension = SuspendDuplicateCheck();
             await CancelAndWaitDuplicateCheckAsync();
+            if (!IsWriteOperationConditionValid(context, modeRevision)
+                || !picked.All(task => task.IsSelected && MaintenanceTasks.Contains(task)))
+                return;
+            try { await WaitForWriteLeasesDrainedAsync(context.Token); }
+            catch (OperationCanceledException) { return; }
             if (!IsWriteOperationConditionValid(context, modeRevision)
                 || !picked.All(task => task.IsSelected && MaintenanceTasks.Contains(task)))
                 return;

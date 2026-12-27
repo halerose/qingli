@@ -117,13 +117,16 @@ public static class DuplicateCheck
         token.ThrowIfCancellationRequested();
         try
         {
+            using var readLease = VolumeIoGate.Shared.AcquireRead(VolumeIoGate.Shared.Resolve(file.Path), token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, readLease.Token);
+            var readToken = linked.Token;
             using var stream = OpenVerified(file);
             var buffer = new byte[SampleBytes * 2];
-            int read = ReadFully(stream, buffer, 0, SampleBytes, token);
+            int read = ReadFully(stream, buffer, 0, SampleBytes, readToken);
             if (stream.Length > SampleBytes)
             {
                 stream.Seek(-Math.Min(SampleBytes, stream.Length), SeekOrigin.End);
-                read += ReadFully(stream, buffer, SampleBytes, SampleBytes, token);
+                read += ReadFully(stream, buffer, SampleBytes, SampleBytes, readToken);
             }
             VerifyUnchanged(file, stream);
             return Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, read)));
@@ -141,6 +144,9 @@ public static class DuplicateCheck
         token.ThrowIfCancellationRequested();
         try
         {
+            using var readLease = VolumeIoGate.Shared.AcquireRead(VolumeIoGate.Shared.Resolve(file.Path), token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, readLease.Token);
+            var readToken = linked.Token;
             using var stream = OpenVerified(file);
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = new byte[BufferBytes];
@@ -148,7 +154,7 @@ public static class DuplicateCheck
             int read;
             while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
             {
-                token.ThrowIfCancellationRequested();
+                readToken.ThrowIfCancellationRequested();
                 sha.AppendData(buffer, 0, read);
                 total += read;
 #if PURGE_UX_TEST

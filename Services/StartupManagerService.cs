@@ -26,6 +26,14 @@ public static class StartupManagerService
     public static Task<List<StartupAppItem>> ScanAsync(CancellationToken token = default) =>
         Task.Run(async () =>
         {
+            var startupRoots = new List<string>
+            {
+                Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\",
+                Environment.GetFolderPath(Environment.SpecialFolder.Startup),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup),
+            };
+            using var reads = VolumeIoGate.Shared.AcquireReads(startupRoots, token);
+            token = reads.Token;
             var items = new List<StartupAppItem>();
             bool admin = IsElevated;
 

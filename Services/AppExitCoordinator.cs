@@ -85,6 +85,7 @@ internal static class AppExitCoordinator
         }
         TestExitSink = null;
         PurgeStore.Shared.TestResetExitRequest();
+        VolumeIoGate.Shared.TestResetShutdown();
     }
 #endif
 }

@@ -21,7 +21,11 @@ public static class DevScanner
             lock (list) list.Add(item);
             onItem?.Invoke(item);
         }
-        await Task.Run(() => ScanGlobalCaches(Emit, excluded, token, scope), token);
+        await Task.Run(() =>
+        {
+            using var reads = VolumeIoGate.Shared.AcquireReads(scope.Roots, token);
+            ScanGlobalCaches(Emit, excluded, reads.Token, scope);
+        }, token);
         if (!globalCachesOnly)
             await ScanDeepCoreAsync(Emit, excluded, staleDays, customRoots, activeDrives, token, scope);
         return list.OrderByDescending(i => i.Bytes).ToList();
@@ -50,9 +54,21 @@ public static class DevScanner
     {
         var tasks = new[]
         {
-            Task.Run(() => ScanAndroidAvds(emit, excluded, token, scope), token),
-            Task.Run(() => ScanProjects(emit, excluded, staleDays, customRoots, activeDrives, token, scope), token),
-            Task.Run(() => ScanOrphanWorktrees(emit, excluded, token, scope), token),
+            Task.Run(() =>
+            {
+                using var reads = VolumeIoGate.Shared.AcquireReads(scope.Roots, token);
+                ScanAndroidAvds(emit, excluded, reads.Token, scope);
+            }, token),
+            Task.Run(() =>
+            {
+                using var reads = VolumeIoGate.Shared.AcquireReads(scope.Roots, token);
+                ScanProjects(emit, excluded, staleDays, customRoots, activeDrives, reads.Token, scope);
+            }, token),
+            Task.Run(() =>
+            {
+                using var reads = VolumeIoGate.Shared.AcquireReads(scope.Roots, token);
+                ScanOrphanWorktrees(emit, excluded, reads.Token, scope);
+            }, token),
         };
         await Task.WhenAll(tasks);
     }

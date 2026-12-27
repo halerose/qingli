@@ -323,6 +323,7 @@ Check("Installer targets existing folder with correct scope", plan.ArgumentList.
 Check("Installer waits for parent and requests relaunch", plan.ArgumentList.Contains("/PURGEPID=123") && plan.ArgumentList.Contains("/PURGEUPDATE=1"));
 Check("Update never reboots Windows or force-closes applications", plan.ArgumentList.Contains("/NORESTART") && plan.ArgumentList.Contains("/NOCLOSEAPPLICATIONS"));
 await ScopeTests.Run(Check);
+await VolumeIoGateTests.RunAsync(Check);
 CleanStateTests.Run(Check);
 CacheLayerTests.Run(Check);
 PermanentPolicyTests.Run(Check);

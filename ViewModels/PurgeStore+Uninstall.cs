@@ -44,7 +44,16 @@ public sealed partial class PurgeStore
         IReadOnlyList<InstalledAppItem> apps, UninstallCleanupPlan reviewedPlan, bool cleanLeftovers = true, bool preferUnattended = true)
     {
         if (apps.Count == 0) return null;
-        if (!TryReserveWriteOperation()) return null;
+        var uninstallTargetPaths = apps
+            .SelectMany(app => new[] { app.InstallLocation }
+                .Concat(app.Leftovers.Select(leftover => leftover.Path)))
+            .Concat(reviewedPlan.CleanablePaths)
+            .Concat(reviewedPlan.CleanableCaches.SelectMany(cache => cache.Targets))
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(path => path!)
+            .ToList();
+        if (!TryReserveWriteOperation(targetPaths: uninstallTargetPaths)) return null;
+        using var writeOwnership = EnterWriteOwnership();
         try
         {
             var context = _scopeSession.Current;
@@ -82,6 +91,12 @@ public sealed partial class PurgeStore
             NotifyScope();
             using var duplicateSuspension = SuspendDuplicateCheck();
             await CancelAndWaitDuplicateCheckAsync();
+            if (!IsWriteOperationConditionValid(context, modeRevision)
+                || Mode != mode
+                || (listedAtEntry.Count > 0 && !listedAtEntry.All(app => InstalledApps.Contains(app))))
+                return null;
+            try { await WaitForWriteLeasesDrainedAsync(context.Token); }
+            catch (OperationCanceledException) { return null; }
             if (!IsWriteOperationConditionValid(context, modeRevision)
                 || Mode != mode
                 || (listedAtEntry.Count > 0 && !listedAtEntry.All(app => InstalledApps.Contains(app))))
