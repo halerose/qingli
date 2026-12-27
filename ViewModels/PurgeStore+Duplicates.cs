@@ -15,10 +15,13 @@ public sealed partial class PurgeStore
     private long _duplicateRunId;
     private CancellationTokenSource? _duplicateCts;
     private Task? _duplicateTask;
+    private Thread? _duplicateThread;
     private int _duplicateCheckSuspended;
+    private int _exitRequested;
     private TaskCompletionSource<bool> _scanBatchIdle = new(TaskCreationOptions.RunContinuationsAsynchronously);
 #if PURGE_UX_TEST
     internal Func<CancellationToken, Task>? TestDuplicateCheckGate { get; set; }
+    internal Action? TestBeforeDuplicateThreadStart { get; set; }
     internal bool TestHasExitingDuplicateTask
     {
         get { lock (_duplicateGate) return _duplicateTask is not null; }
@@ -40,6 +43,7 @@ public sealed partial class PurgeStore
     public bool CanStartDuplicateCheck => !IsCleaning && ActiveClean is null && HasActiveDrives
         && HasValidScanContext && Volatile.Read(ref _homeCleanRequest) == 0
         && Volatile.Read(ref _duplicateCheckSuspended) == 0
+        && !IsWriteOperationActive && Volatile.Read(ref _exitRequested) == 0
         && !LargeCleanConfirming
         && LargePhase == ScanPhase.Done && CanViewCleanCategory(CleanCategory.LargeFiles)
         && DuplicateStatus != DuplicateCheckStatus.Running;
@@ -97,7 +101,8 @@ public sealed partial class PurgeStore
         bool currentRun;
         lock (_duplicateGate)
         {
-            aborted = runId != _duplicateRunId || cts.IsCancellationRequested || !_scopeSession.IsCurrent(context);
+            aborted = runId != _duplicateRunId || cts.IsCancellationRequested || !_scopeSession.IsCurrent(context)
+                || Volatile.Read(ref _exitRequested) != 0;
             currentRun = runId == _duplicateRunId;
             if (aborted)
             {
@@ -154,29 +159,49 @@ public sealed partial class PurgeStore
         try
         {
             var completion = new TaskCompletionSource<IReadOnlyList<DuplicateGroup>>(TaskCreationOptions.RunContinuationsAsynchronously);
-            thread = new Thread(() =>
+            bool start;
+            lock (_operationGate)
             {
-                try
+                lock (_duplicateGate)
                 {
-                    waitForIdle.GetAwaiter().GetResult();
-                    token.ThrowIfCancellationRequested();
+                    start = runId == _duplicateRunId
+                        && !token.IsCancellationRequested
+                        && Volatile.Read(ref _exitRequested) == 0
+                        && !_writeOperationActive
+                        && Volatile.Read(ref _duplicateCheckSuspended) == 0;
+                    if (start)
+                    {
+                        thread = new Thread(() =>
+                        {
+                            try
+                            {
+                                waitForIdle.GetAwaiter().GetResult();
+                                token.ThrowIfCancellationRequested();
 #if PURGE_UX_TEST
-                    if (TestDuplicateCheckGate is { } gate) gate(token).GetAwaiter().GetResult();
+                                if (TestDuplicateCheckGate is { } gate) gate(token).GetAwaiter().GetResult();
 #endif
-                    token.ThrowIfCancellationRequested();
-                    var groups = DuplicateCheck.FindDuplicates(snapshot, token);
-                    token.ThrowIfCancellationRequested();
-                    completion.TrySetResult(groups);
+                                token.ThrowIfCancellationRequested();
+                                var groups = DuplicateCheck.FindDuplicates(snapshot, token);
+                                token.ThrowIfCancellationRequested();
+                                completion.TrySetResult(groups);
+                            }
+                            catch (OperationCanceledException ex) { completion.TrySetCanceled(ex.CancellationToken); }
+                            catch (Exception ex) { completion.TrySetException(ex); }
+                        })
+                        {
+                            IsBackground = true,
+                            Priority = ThreadPriority.BelowNormal,
+                            Name = "Purge duplicate check",
+                        };
+#if PURGE_UX_TEST
+                        TestBeforeDuplicateThreadStart?.Invoke();
+#endif
+                        thread.Start();
+                        _duplicateThread = thread;
+                    }
                 }
-                catch (OperationCanceledException ex) { completion.TrySetCanceled(ex.CancellationToken); }
-                catch (Exception ex) { completion.TrySetException(ex); }
-            })
-            {
-                IsBackground = true,
-                Priority = ThreadPriority.BelowNormal,
-                Name = "Purge duplicate check",
-            };
-            thread.Start();
+            }
+            if (!start) completion.TrySetCanceled(token);
             try
             {
                 var groups = await completion.Task;
@@ -214,13 +239,28 @@ public sealed partial class PurgeStore
         }
         catch (Exception ex)
         {
+            // Thread creation or start failed: surface Failed and release the
+            // task references in finally so the UI can never stick on Running.
             App.LogCrash("Duplicate check", ex);
+            try
+            {
+                await OnUiAsync(() =>
+                {
+                    if (runId == _duplicateRunId) DuplicateStatus = DuplicateCheckStatus.Failed;
+                    return true;
+                });
+            }
+            catch (Exception) { }
         }
         finally
         {
-            if (thread is not null && thread.IsAlive) thread.Join();
+            if (thread is not null && thread.IsAlive)
+            {
+                try { thread.Join(); } catch (ThreadStateException) { }
+            }
             lock (_duplicateGate)
             {
+                if (ReferenceEquals(_duplicateThread, thread)) _duplicateThread = null;
                 if (ReferenceEquals(_duplicateCts, cts)) _duplicateCts = null;
                 if (ReferenceEquals(_duplicateTask, exit.Task)) _duplicateTask = null;
             }
@@ -324,20 +364,33 @@ public sealed partial class PurgeStore
         }
     }
 
-    internal void CancelBackgroundWorkOnExit()
+    internal Task BeginExitShutdownAsync()
+    {
+        Interlocked.Exchange(ref _exitRequested, 1);
+        return CancelBackgroundWorkAndWaitAsync();
+    }
+
+    internal async Task CancelBackgroundWorkAndWaitAsync()
     {
         CancelActiveScanBatch();
         InvalidateDuplicateCheck(clearMarkers: false);
+        await WaitForDuplicateThreadExitAsync().ConfigureAwait(false);
     }
 
-    public async Task CancelBackgroundWorkForExitAsync(TimeSpan timeout)
+    private async Task WaitForDuplicateThreadExitAsync()
     {
-        CancelBackgroundWorkOnExit();
-        Task? task;
-        lock (_duplicateGate) task = _duplicateTask;
-        if (task is null) return;
-        try { await task.WaitAsync(timeout); } catch { }
+        Thread? thread;
+        lock (_duplicateGate) thread = _duplicateThread;
+        if (thread is null || !thread.IsAlive) return;
+        await Task.Run(() =>
+        {
+            try { thread.Join(); } catch (ThreadStateException) { }
+        }).ConfigureAwait(false);
     }
+
+#if PURGE_UX_TEST
+    internal void TestResetExitRequest() => Volatile.Write(ref _exitRequested, 0);
+#endif
 
     private void OnLargeFilesCollectionChanged()
     {
@@ -354,7 +407,7 @@ public sealed partial class PurgeStore
         {
             var signal = _scanBatchIdle;
             if (!IsScanning) return;
-            await signal.Task.WaitAsync(token);
+            await signal.Task.WaitAsync(token).ConfigureAwait(false);
         }
     }
 }

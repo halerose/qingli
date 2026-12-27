@@ -312,7 +312,7 @@ public sealed partial class PurgeStore : ObservableObject
                 CliTools.Clear();
                 break;
             case CleanCategory.EverythingElse: EverythingElseFolders.Clear(); break;
-            case CleanCategory.Optimization: StartupItems.Clear(); break;
+            case CleanCategory.Optimization: ClearStartupItems(); break;
         }
     }
 

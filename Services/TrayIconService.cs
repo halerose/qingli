@@ -109,12 +109,7 @@ public sealed class TrayIconService : IDisposable
     {
         IsExiting = true;
         Dispose();
-        var store = PurgeStore.Shared;
-        Observe(async () =>
-        {
-            await store.CancelBackgroundWorkForExitAsync(TimeSpan.FromSeconds(2));
-            Microsoft.UI.Xaml.Application.Current.Exit();
-        }, "Exit");
+        Observe(() => AppExitCoordinator.ExitAsync(), "Exit");
     }
 
     private void ShowContextMenu()

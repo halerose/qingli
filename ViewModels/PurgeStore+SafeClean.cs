@@ -176,30 +176,59 @@ public sealed partial class PurgeStore
             || (preparation.CacheStamp is { } cacheStamp && !IsCurrentCleanScan(cacheStamp))
             || (preparation.DevStamp is { } devStamp && !IsCurrentCleanScan(devStamp)))
             return await RejectAsync();
-        using var duplicateSuspension = SuspendDuplicateCheck();
-        await CancelAndWaitDuplicateCheckAsync();
-        RefreshAutomaticCleanupEstimate();
-        var approved = PermanentCleanPlanner.ApproveAll(
-            plan, ModeRevision, CreateScope(), PermanentPolicy.CategoryVersion, CurrentEdgeIdleState);
-        if (approved is null || approved.Count == 0) return await RejectAsync();
-        var context = preparation.Context;
-        var trigger = plan.Origin == CleanupOrigin.InteractiveCleanHome ? "safe" : "manual";
-        bool hasCacheTargets = approved.Any(target => target.Target.Source == PermanentSource.CacheCatalog);
-        var devPaths = approved.Where(target => target.Target.Source == PermanentSource.DevCatalog)
-            .Select(target => (target.Target.DisplayTitle, target.Target.TargetPath)).ToList();
-        var targetPaths = approved.Select(target => target.Target.TargetPath).ToArray();
         var run = new CleanProgress(0);
-        CleanOutcome outcome;
-        IReadOnlyList<VolumeSpaceDelta> volumes = [];
+        if (!TryReserveWriteOperation(homeRequestHeld)) return await RejectAsync();
+
         bool cleaningReleased = false;
         bool releasedNotified = false;
+        bool stateReleased = false;
         try
         {
+            var context = preparation.Context;
+            var modeRevision = ModeRevision;
+
+            // Mark the store busy before the first await: a second clean,
+            // uninstall, maintenance or scan can never enter while waiting.
             ActiveClean = run;
             _isRefreshingAfterClean = true;
             IsCleaning = true;
-            duplicateSuspension.Dispose();
             NotifyScope();
+
+            IReadOnlyList<PermanentApprovedTarget>? approved = null;
+            bool rejected;
+            using (var duplicateSuspension = SuspendDuplicateCheck())
+            {
+                await CancelAndWaitDuplicateCheckAsync();
+                rejected = !IsWriteOperationConditionValid(context, modeRevision, homeRequestHeld)
+                    || Mode != CleanupMode.Safe
+                    || ModeRevision != plan.ModeRevision
+                    || PermanentPolicy.CategoryVersion != plan.CategoryVersion
+                    || !ReferenceEquals(CurrentScanContext, preparation.Context)
+                    || (preparation.RequiresAutoCleanGate && !CanAutoCleanSafeItems)
+                    || (preparation.CacheStamp is { } verifyCacheStamp && !IsCurrentCleanScan(verifyCacheStamp))
+                    || (preparation.DevStamp is { } verifyDevStamp && !IsCurrentCleanScan(verifyDevStamp));
+                if (!rejected)
+                {
+                    RefreshAutomaticCleanupEstimate();
+                    approved = PermanentCleanPlanner.ApproveAll(
+                        plan, ModeRevision, CreateScope(), PermanentPolicy.CategoryVersion, CurrentEdgeIdleState);
+                    rejected = approved is null || approved.Count == 0;
+                }
+            }
+            if (rejected || approved is null)
+            {
+                ReleaseWriteOperationState(run);
+                stateReleased = true;
+                return await RejectAsync();
+            }
+
+            var trigger = plan.Origin == CleanupOrigin.InteractiveCleanHome ? "safe" : "manual";
+            bool hasCacheTargets = approved.Any(target => target.Target.Source == PermanentSource.CacheCatalog);
+            var devPaths = approved.Where(target => target.Target.Source == PermanentSource.DevCatalog)
+                .Select(target => (target.Target.DisplayTitle, target.Target.TargetPath)).ToList();
+            var targetPaths = approved.Select(target => target.Target.TargetPath).ToArray();
+            CleanOutcome outcome;
+            IReadOnlyList<VolumeSpaceDelta> volumes = [];
             try
             {
                 VolumeSpaceSession? volumeSession = null;
@@ -231,7 +260,10 @@ public sealed partial class PurgeStore
                 return null;
             }
 
+            // Release the write gate before the refresh scans; ActiveClean and
+            // the refresh lock still block any new clean or mode switch.
             cleaningReleased = true;
+            ReleaseWriteOperation();
             IsCleaning = false;
             CleaningLabel = "";
             NotifyScope();
@@ -246,7 +278,7 @@ public sealed partial class PurgeStore
         }
         finally
         {
-            ReleaseCleanState(run, cleaningReleased, releasedNotified);
+            if (!stateReleased) ReleaseWriteOperationState(run, cleaningReleased, releasedNotified);
         }
     }
 }

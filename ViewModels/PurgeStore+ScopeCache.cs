@@ -51,7 +51,8 @@ public sealed partial class PurgeStore
 
     private sealed record ScopeSnapshot(List<CacheItem> Caches, List<DevItem> Dev,
         List<LargeFileItem> Large, List<OneDriveFileItem> OneDrive, List<InstalledAppItem> Apps, List<OrphanLeftoverItem> Orphans,
-        List<CliToolItem> Cli, List<EverythingElseFolder> Folders, ScopePhases Phases, DateTime? LastScan);
+        List<CliToolItem> Cli, List<EverythingElseFolder> Folders, List<StartupAppItem>? Startup,
+        ScopePhases Phases, DateTime? LastScan);
     private readonly ScopeSnapshotCache<ScopeSnapshot> _scopeCache = new();
 
     public void SaveScanCache()
@@ -149,6 +150,7 @@ public sealed partial class PurgeStore
             UninstallPhase == ScanPhase.Done ? OrphanLeftovers.ToList() : [],
             UninstallPhase == ScanPhase.Done ? CliTools.ToList() : [],
             EverythingElsePhase == ScanPhase.Done ? EverythingElseFolders.ToList() : [],
+            OptimizationPhase == ScanPhase.Done ? StartupItems.ToList() : [],
             phases, phases.AllDone ? LastScan : null), IsScanning);
     }
 
@@ -158,37 +160,59 @@ public sealed partial class PurgeStore
         _devSelection.Clear();
         CacheItems.Clear(); DevItems.Clear(); LargeFileItems.Clear(); OneDriveItems.Clear(); InstalledApps.Clear();
         OrphanLeftovers.Clear(); CliTools.Clear(); EverythingElseFolders.Clear();
+        ClearStartupItems();
         CachePhase = DevGlobalPhase = DevDeepPhase = LargePhase = OneDrivePhase = UninstallPhase = OptimizationPhase = EverythingElsePhase = ScanPhase.NotScanned;
         LastScan = null;
         ScanLabel = "";
         SetScanNotice(ScanNotice.None);
         if (HasActiveDrives && _scopeCache.TryGet(key, out var saved))
         {
-            // Load only slots that actually completed; a slot interrupted mid-scan
-            // must never be restored as a completed result.
-            if (saved.Phases.AppCaches == ScanPhase.Done) Replace(CacheItems, saved.Caches);
+            // Load only slots that actually completed and whose snapshot data
+            // is present; a slot interrupted mid-scan or a legacy snapshot
+            // missing its data must never be restored as a completed result.
+            bool cacheDone = saved.Phases.AppCaches == ScanPhase.Done;
+            bool devGlobalDone = saved.Phases.DevGlobalCaches == ScanPhase.Done;
+            bool devDeepDone = saved.Phases.DevDeep == ScanPhase.Done;
+            bool largeDone = saved.Phases.LargeFiles == ScanPhase.Done;
+            bool oneDriveDone = saved.Phases.OneDrive == ScanPhase.Done;
+            bool uninstallDone = saved.Phases.Uninstaller == ScanPhase.Done;
+            bool optimizationDone = saved.Phases.Optimization == ScanPhase.Done && saved.Startup is not null;
+            bool everythingDone = saved.Phases.EverythingElse == ScanPhase.Done;
+
+            if (cacheDone) Replace(CacheItems, saved.Caches);
             var dev = saved.Dev.Where(item => item.Section == DevSectionKind.GlobalCache
-                ? saved.Phases.DevGlobalCaches == ScanPhase.Done
-                : saved.Phases.DevDeep == ScanPhase.Done).ToList();
+                ? devGlobalDone
+                : devDeepDone).ToList();
             Replace(DevItems, dev);
-            if (saved.Phases.LargeFiles == ScanPhase.Done)
+            if (largeDone)
             {
                 Replace(LargeFileItems, saved.Large);
                 ClearDuplicateMarkers(LargeFileItems);
             }
             DuplicateStatus = DuplicateCheckStatus.NotChecked;
             _devSelection.Synchronize(DevItems);
-            if (saved.Phases.OneDrive == ScanPhase.Done) Replace(OneDriveItems, saved.OneDrive);
-            if (saved.Phases.Uninstaller == ScanPhase.Done)
+            if (oneDriveDone) Replace(OneDriveItems, saved.OneDrive);
+            if (uninstallDone)
             {
                 Replace(InstalledApps, saved.Apps);
                 Replace(OrphanLeftovers, saved.Orphans);
                 Replace(CliTools, saved.Cli);
             }
-            if (saved.Phases.EverythingElse == ScanPhase.Done) Replace(EverythingElseFolders, saved.Folders);
+            if (optimizationDone)
+                Replace(StartupItems, saved.Startup!, item => item.PropertyChanged += OnStartupItemPropertyChanged);
+            if (everythingDone) Replace(EverythingElseFolders, saved.Folders);
+            var restored = new ScopePhases(
+                cacheDone ? ScanPhase.Done : ScanPhase.NotScanned,
+                devGlobalDone ? ScanPhase.Done : ScanPhase.NotScanned,
+                devDeepDone ? ScanPhase.Done : ScanPhase.NotScanned,
+                largeDone ? ScanPhase.Done : ScanPhase.NotScanned,
+                oneDriveDone ? ScanPhase.Done : ScanPhase.NotScanned,
+                uninstallDone ? ScanPhase.Done : ScanPhase.NotScanned,
+                optimizationDone ? ScanPhase.Done : ScanPhase.NotScanned,
+                everythingDone ? ScanPhase.Done : ScanPhase.NotScanned);
             foreach (var category in NamedCleanSlots)
             {
-                if (saved.Phases.Get(category) == ScanPhase.Done)
+                if (restored.Get(category) == ScanPhase.Done)
                 {
                     var stamp = BeginCleanScan(key, category);
                     SetSlotPhase(category, ScanPhase.Done);
@@ -199,8 +223,9 @@ public sealed partial class PurgeStore
                     SetSlotPhase(category, ScanPhase.NotScanned);
                 }
             }
-            LastScan = NamedCleanSlots.All(category => saved.Phases.Get(category) == ScanPhase.Done) ? saved.LastScan : null;
+            LastScan = NamedCleanSlots.All(category => restored.Get(category) == ScanPhase.Done) ? saved.LastScan : null;
             ClearSelections();
+            NotifyOptimizationChanged();
         }
         RefreshAllFilteredViews();
         RefreshAutomaticCleanupEstimate();
@@ -250,6 +275,27 @@ public sealed partial class PurgeStore
 
 #if PURGE_UX_TEST
     internal void TestCaptureCurrentScopeSnapshot() => SaveScopeSnapshot();
+
+    internal void TestCaptureLegacyScopeSnapshotWithoutStartup(string? key = null)
+    {
+        key ??= _scopeSession.Current.Key;
+        var phases = new ScopePhases(CachePhase, DevGlobalPhase, DevDeepPhase, LargePhase, OneDrivePhase,
+            UninstallPhase, OptimizationPhase, EverythingElsePhase);
+        var dev = DevItems.Where(item => item.Section == DevSectionKind.GlobalCache
+            ? DevGlobalPhase == ScanPhase.Done
+            : DevDeepPhase == ScanPhase.Done).ToList();
+        _scopeCache.TrySave(key, new(
+            CachePhase == ScanPhase.Done ? CacheItems.ToList() : [],
+            dev,
+            LargePhase == ScanPhase.Done ? LargeFileItems.ToList() : [],
+            OneDrivePhase == ScanPhase.Done ? OneDriveItems.ToList() : [],
+            UninstallPhase == ScanPhase.Done ? InstalledApps.ToList() : [],
+            UninstallPhase == ScanPhase.Done ? OrphanLeftovers.ToList() : [],
+            UninstallPhase == ScanPhase.Done ? CliTools.ToList() : [],
+            EverythingElsePhase == ScanPhase.Done ? EverythingElseFolders.ToList() : [],
+            null,
+            phases, phases.AllDone ? LastScan : null), IsScanning);
+    }
 
     internal bool TestAnyScopeSnapshotHasSelection()
     {

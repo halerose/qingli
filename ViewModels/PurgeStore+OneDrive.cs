@@ -164,7 +164,8 @@ public sealed partial class PurgeStore
         var selected = OneDriveItems.Where(i => i.IsSelected).ToList();
         if (selected.Count == 0) return null;
         var outcome = await RunCleanAsync([], selected.Select(i => (i.Name, i.FullPath)).ToList(), "manual",
-            origin: CleanupOrigin.InteractiveCleanHome);
+            origin: CleanupOrigin.InteractiveCleanHome,
+            targetsStillValid: () => SameItems(OneDriveItems.Where(i => i.IsSelected), selected));
         if (outcome is not null)
         {
             var removed = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);

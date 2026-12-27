@@ -40,7 +40,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             Controls.LiquidMotion.PrepareForWindowClose();
-            PurgeStore.Shared.CancelBackgroundWorkOnExit();
+            AppExitCoordinator.OnWindowClosed();
         };
         ConfigureWindow();
         Controls.LiquidMenu.Connect(NavMore, MoreMenu, MoreOptimizationItem);

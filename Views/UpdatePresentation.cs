@@ -57,7 +57,7 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
         if (state.Stage == UpdateStage.Ready)
         {
             if (await updater.RestartToInstallAsync(AppContext.BaseDirectory, Environment.ProcessId,
-                () => !PurgeStore.Shared.IsCleaning)) Microsoft.UI.Xaml.Application.Current.Exit();
+                () => !PurgeStore.Shared.IsCleaning)) await AppExitCoordinator.ExitAsync();
         }
         else if (state.Info?.Asset != null) await updater.DownloadAsync();
         else await updater.CheckAsync();

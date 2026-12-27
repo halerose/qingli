@@ -69,7 +69,6 @@ public sealed partial class PurgeStore
     }
 
     private ScanBatch? _scanBatch;
-    private readonly object _pendingScanGate = new();
     private PendingScanRequest? _pendingScan;
     private int _homeCleanRequest;
 #if PURGE_UX_TEST
@@ -83,7 +82,7 @@ public sealed partial class PurgeStore
     internal Func<ScanContext, CancellationToken, Task<List<EverythingElseFolder>>>? TestEverythingElseScan { get; set; }
     internal bool TestHasPendingScan
     {
-        get { lock (_pendingScanGate) return _pendingScan is not null; }
+        get { lock (_operationGate) return _pendingScan is not null; }
     }
     internal bool TestHasScanBatch => _scanBatch is not null;
     internal Task TestStartScanBatchAsync(params CleanCategory[] categories)
@@ -222,134 +221,209 @@ public sealed partial class PurgeStore
         Replace(DevItems, merged);
     }
 
-    private PendingScanRequest EnqueuePendingScan(ScanContext context, IReadOnlyList<CleanCategory> categories,
-        bool allowDuringHomeRequest, bool saveScanCache)
+    private PendingScanRequest EnqueuePendingScanLocked(ScanContext context, IReadOnlyList<CleanCategory> categories,
+        bool allowDuringHomeRequest, bool saveScanCache, out PendingScanRequest? replaced)
     {
-        PendingScanRequest? replaced = null;
-        PendingScanRequest request;
-        lock (_pendingScanGate)
+        replaced = null;
+        if (_pendingScan is { } existing && ReferenceEquals(existing.Context, context))
         {
-            if (_pendingScan is { } existing && ReferenceEquals(existing.Context, context))
-            {
-                foreach (var category in categories)
-                    if (!existing.Categories.Contains(category)) existing.Categories.Add(category);
-                existing.AllowDuringHomeRequest |= allowDuringHomeRequest;
-                existing.SaveScanCache |= saveScanCache;
-                request = existing;
-            }
-            else
-            {
-                replaced = _pendingScan;
-                request = new PendingScanRequest(context, categories, allowDuringHomeRequest, saveScanCache);
-                _pendingScan = request;
-            }
+            foreach (var category in categories)
+                if (!existing.Categories.Contains(category)) existing.Categories.Add(category);
+            existing.AllowDuringHomeRequest |= allowDuringHomeRequest;
+            existing.SaveScanCache |= saveScanCache;
+            return existing;
         }
-        replaced?.Completion.TrySetResult(false);
+        replaced = _pendingScan;
+        var request = new PendingScanRequest(context, categories, allowDuringHomeRequest, saveScanCache);
+        _pendingScan = request;
         return request;
     }
-
-    private static void CompletePending(PendingScanRequest? request, bool result) =>
-        request?.Completion.TrySetResult(result);
 
     private async Task StartScanBatchAsync(ScanContext context, IReadOnlyList<CleanCategory> categories,
         bool allowDuringHomeRequest = false, bool saveScanCache = true)
     {
-        PendingScanRequest? completion = null;
         var categoryList = categories.Distinct().ToList();
-        while (true)
-        {
-            if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0)
-            {
-                CompletePending(completion, false);
-                return;
-            }
-            if (categoryList.Count == 0 || IsCleaning || !HasActiveDrives || !_scopeSession.IsCurrent(context))
-            {
-                CompletePending(completion, false);
-                return;
-            }
+        if (categoryList.Count == 0) return;
+        if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0) return;
+        if (IsCleaning || !HasActiveDrives || !_scopeSession.IsCurrent(context)) return;
 
-            var existing = _scanBatch;
-            if (existing is not null)
+        PendingScanRequest request;
+        PendingScanRequest? discarded = null;
+        object? pump = null;
+        lock (_operationGate)
+        {
+            if (_writeOperationActive || IsCleaning || !HasActiveDrives || !_scopeSession.IsCurrent(context)) return;
+            if (Volatile.Read(ref _exitRequested) != 0) return;
+            if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0) return;
+            request = EnqueuePendingScanLocked(context, categoryList, allowDuringHomeRequest, saveScanCache, out discarded);
+            if (!_scanOperationActive)
             {
-                if (!existing.IsStopped)
+                _scanOperationActive = true;
+                pump = new object();
+                _activeScanPump = pump;
+                _scanPumpIdle = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+        discarded?.Completion.TrySetResult(false);
+
+        if (pump is null)
+        {
+            await request.Completion.Task;
+            return;
+        }
+        await DrainPendingScansAsync(pump);
+    }
+
+    private PendingScanRequest? EndScanPumpLocked(object pump)
+    {
+        if (!ReferenceEquals(_activeScanPump, pump)) return null;
+        _activeScanPump = null;
+        _scanOperationActive = false;
+        _scanPumpIdle.TrySetResult(true);
+        var leftover = _pendingScan;
+        _pendingScan = null;
+        return leftover;
+    }
+
+    private bool IsPendingScanAdmissible(PendingScanRequest request)
+    {
+        if (request.Categories.Count == 0) return false;
+        if (IsScanning || IsCleaning || !HasActiveDrives || !_scopeSession.IsCurrent(request.Context)) return false;
+        if (!request.AllowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0) return false;
+        return !IsWriteOperationActive;
+    }
+
+    private void RemovePendingScan(PendingScanRequest request)
+    {
+        lock (_operationGate)
+        {
+            if (ReferenceEquals(_pendingScan, request)) _pendingScan = null;
+        }
+        request.Completion.TrySetResult(false);
+    }
+
+    private async Task DrainPendingScansAsync(object pump)
+    {
+        try
+        {
+            while (true)
+            {
+                PendingScanRequest? request;
+                PendingScanRequest? leftover = null;
+                lock (_operationGate)
                 {
-                    CompletePending(completion, false);
+                    request = _pendingScan;
+                    if (request is null) leftover = EndScanPumpLocked(pump);
+                }
+                leftover?.Completion.TrySetResult(false);
+                if (request is null) return;
+                await RunPendingScanAsync(request);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("Scan batch", ex);
+        }
+        finally
+        {
+            PendingScanRequest? leftover;
+            lock (_operationGate) leftover = EndScanPumpLocked(pump);
+            leftover?.Completion.TrySetResult(false);
+        }
+    }
+
+    private async Task RunPendingScanAsync(PendingScanRequest request)
+    {
+        try
+        {
+            using var suspension = SuspendDuplicateCheck();
+            while (true)
+            {
+                if (!IsPendingScanAdmissible(request))
+                {
+                    RemovePendingScan(request);
                     return;
                 }
-                completion = EnqueuePendingScan(context, categoryList, allowDuringHomeRequest, saveScanCache);
-                await completion.Completion.Task;
-                return;
-            }
-            if (IsScanning)
-            {
-                CompletePending(completion, false);
-                return;
-            }
-
-            var batch = new ScanBatch(context, CancellationTokenSource.CreateLinkedTokenSource(context.Token));
-            bool started;
-            using (SuspendDuplicateCheck())
-            {
-                if (categoryList.Contains(CleanCategory.LargeFiles) || DuplicateStatus == DuplicateCheckStatus.Running)
+                if (request.Categories.Contains(CleanCategory.LargeFiles) || DuplicateStatus == DuplicateCheckStatus.Running)
                     InvalidateDuplicateCheck(clearMarkers: true);
                 await CancelAndWaitDuplicateCheckAsync();
-                started = await OnUiAsync(() =>
+                if (!IsPendingScanAdmissible(request))
                 {
-                    if (!_scopeSession.IsCurrent(context) || _scanBatch is not null || IsCleaning || !HasActiveDrives)
-                        return false;
-                    if (DuplicateStatus == DuplicateCheckStatus.Running || HasExitingDuplicateCheck)
-                        return false;
-                    foreach (var category in categoryList)
+                    RemovePendingScan(request);
+                    return;
+                }
+
+                var batch = new ScanBatch(request.Context, CancellationTokenSource.CreateLinkedTokenSource(request.Context.Token));
+                bool superseded = false;
+                bool started = await OnUiAsync(() =>
+                {
+                    List<CleanCategory> claimed;
+                    lock (_operationGate)
                     {
-                        var stamp = BeginCleanScan(context.Key, category);
-                        batch.Slots[category] = new ScanSlotRun(batch, category, context, stamp, saveScanCache);
+                        if (!ReferenceEquals(_pendingScan, request))
+                        {
+                            superseded = true;
+                            return false;
+                        }
+                        if (_scanBatch is not null || _writeOperationActive || IsScanning || IsCleaning
+                            || !HasActiveDrives || !_scopeSession.IsCurrent(request.Context)
+                            || (!request.AllowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0))
+                            return false;
+                        if (DuplicateStatus == DuplicateCheckStatus.Running || HasExitingDuplicateCheck)
+                            return false;
+                        claimed = [.. request.Categories];
+                        _pendingScan = null;
+                    }
+                    foreach (var category in claimed)
+                    {
+                        var stamp = BeginCleanScan(request.Context.Key, category);
+                        batch.Slots[category] = new ScanSlotRun(batch, category, request.Context, stamp, request.SaveScanCache);
                         ClearCategoryResults(category);
                         SetSlotPhase(category, ScanPhase.Scanning);
                     }
-                    _scopeCache.Remove(context.Key);
+                    _scopeCache.Remove(request.Context.Key);
                     _safeEstimate = null;
                     SetScanNotice(ScanNotice.None);
-                    ScanLabel = ScanLabelFor(categoryList[0]);
-                    _scanBatch = batch;
+                    ScanLabel = ScanLabelFor(claimed[0]);
+                    lock (_operationGate) _scanBatch = batch;
                     _scanBatchIdle = batch.IdleSignal;
                     batch.Runner = RunScanBatchAsync(batch);
                     NotifyScanState();
                     return true;
                 });
-            }
-            if (!started)
-            {
-                batch.Cancellation.Dispose();
-                var duplicateRaced = _scopeSession.IsCurrent(context) && _scanBatch is null
-                    && !IsCleaning && HasActiveDrives
-                    && (DuplicateStatus == DuplicateCheckStatus.Running || HasExitingDuplicateCheck);
-                if (duplicateRaced) continue;
-                CompletePending(completion, false);
+                if (!started)
+                {
+                    batch.Cancellation.Dispose();
+                    if (superseded)
+                    {
+                        request.Completion.TrySetResult(false);
+                        return;
+                    }
+                    bool stillPending;
+                    lock (_operationGate) stillPending = ReferenceEquals(_pendingScan, request);
+                    if (!stillPending)
+                    {
+                        request.Completion.TrySetResult(false);
+                        return;
+                    }
+                    if (!IsPendingScanAdmissible(request))
+                    {
+                        RemovePendingScan(request);
+                        return;
+                    }
+                    // A duplicate check raced in before the batch started: wait for its exit again.
+                    continue;
+                }
+                suspension.Dispose();
+                await batch.Runner;
+                request.Completion.TrySetResult(true);
                 return;
             }
-            await batch.Runner;
-            CompletePending(completion, true);
-            completion = null;
-
-            PendingScanRequest? next;
-            lock (_pendingScanGate)
-            {
-                next = _pendingScan;
-                _pendingScan = null;
-            }
-            if (next is null) return;
-            if (!_scopeSession.IsCurrent(next.Context) || IsCleaning || !HasActiveDrives
-                || (!next.AllowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0))
-            {
-                next.Completion.TrySetResult(false);
-                return;
-            }
-            context = next.Context;
-            categoryList = next.Categories;
-            allowDuringHomeRequest = next.AllowDuringHomeRequest;
-            saveScanCache = next.SaveScanCache;
-            completion = next;
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("Scan batch", ex);
+            RemovePendingScan(request);
         }
     }
 
@@ -376,11 +450,13 @@ public sealed partial class PurgeStore
                 await OnUiAsync(() =>
                 {
                     ClearInterruptedSlots(batch);
-                    if (ReferenceEquals(_scanBatch, batch))
+                    bool cleared;
+                    lock (_operationGate)
                     {
-                        _scanBatch = null;
-                        ScanLabel = "";
+                        cleared = ReferenceEquals(_scanBatch, batch);
+                        if (cleared) _scanBatch = null;
                     }
+                    if (cleared) ScanLabel = "";
                     batch.IdleSignal.TrySetResult(true);
                     NotifyScanState();
                     if (_scopeSession.IsCurrent(batch.Context))
@@ -555,7 +631,7 @@ public sealed partial class PurgeStore
 #endif
                     var published = await PublishSlotSuccessAsync(batch, slot, () =>
                     {
-                        Replace(StartupItems, items, item => item.PropertyChanged += (_, _) => NotifyOptimizationChanged());
+                        Replace(StartupItems, items, item => item.PropertyChanged += OnStartupItemPropertyChanged);
                         ApplyOptimizationFilter();
                         NotifyOptimizationChanged();
                     });
@@ -653,7 +729,7 @@ public sealed partial class PurgeStore
 
     internal async Task<HomeCleanLease?> AcquireHomeCleanAsync()
     {
-        if (IsCleaning || ActiveClean is not null || !HasActiveDrives) return null;
+        if (IsCleaning || ActiveClean is not null || IsWriteOperationActive || !HasActiveDrives) return null;
         if (!HasValidScanContext) return null;
         if (!CanAutoCleanSafeItems || !HasAutomaticCleanupCandidates) return null;
         if (Interlocked.CompareExchange(ref _homeCleanRequest, 1, 0) != 0) return null;
@@ -679,6 +755,7 @@ public sealed partial class PurgeStore
                     if (GetSlotPhase(slot.Category) != ScanPhase.Done) interrupted.Add(slot.Category);
                 await OnUiAsync(() => { ClearInterruptedSlots(batch); return true; });
             }
+            await WaitForScanPumpIdleAsync();
             if (!_scopeSession.IsCurrent(context) || ModeRevision != modeRevision
                 || !IsCurrentCleanScan(cacheStamp) || !IsCurrentCleanScan(devStamp)
                 || !CanAutoCleanSafeItems || !HasAutomaticCleanupCandidates)
