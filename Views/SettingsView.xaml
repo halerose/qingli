@@ -87,7 +87,7 @@
                 <TextBlock x:Name="TxtLangTitle" Text="Langue de l'interface" Style="{StaticResource RowTitleText}" TextWrapping="Wrap"/>
                 <TextBlock x:Name="TxtLangSub" Text="Basculer instantanément entre le français et l'anglais" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
               </StackPanel>
-              <ComboBox x:Name="CmbLang" Grid.Column="1" SelectedValuePath="Tag" SelectionChanged="CmbLang_SelectionChanged"
+              <ComboBox x:Name="CmbLang" Grid.Column="1" SelectedValuePath="Tag"
                         Height="30" CornerRadius="{StaticResource RadiusMd}" FontSize="13" VerticalAlignment="Center">
                 <ComboBoxItem Tag="fr" Content="Français"/>
                 <ComboBoxItem Tag="en" Content="English"/>
@@ -126,7 +126,7 @@
                 <TextBlock x:Name="TxtScheduleTitle" Text="Nettoyage automatique sécurisé" Style="{StaticResource RowTitleText}" TextWrapping="Wrap"/>
                 <TextBlock x:Name="TxtScheduleSub" Text="Nettoie uniquement les caches marqués « Sûr » vers la Corbeille" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
               </StackPanel>
-              <ComboBox x:Name="CmbSchedule" Grid.Column="1" SelectionChanged="CmbSchedule_SelectionChanged"
+              <ComboBox x:Name="CmbSchedule" Grid.Column="1"
                         Height="30" CornerRadius="{StaticResource RadiusMd}" FontSize="13" VerticalAlignment="Center">
                 <ComboBoxItem x:Name="SchedOffItem" Content="Désactivé"/>
                 <ComboBoxItem x:Name="SchedWeeklyItem" Content="Chaque semaine"/>
@@ -146,7 +146,7 @@
                 <TextBlock x:Name="TxtStaleTitle" Text="Ancienneté des artefacts de projets" Style="{StaticResource RowTitleText}" TextWrapping="Wrap"/>
                 <TextBlock x:Name="TxtStaleSub" Text="Filtrer node_modules, target et .next selon leur dernière modification" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
               </StackPanel>
-              <ComboBox x:Name="CmbStale" Grid.Column="1" SelectionChanged="CmbStale_SelectionChanged"
+              <ComboBox x:Name="CmbStale" Grid.Column="1"
                         Height="30" CornerRadius="{StaticResource RadiusMd}" FontSize="13" VerticalAlignment="Center">
                 <ComboBoxItem x:Name="StaleAllItem" Content="Tous les projets"/>
                 <ComboBoxItem x:Name="Stale30Item" Content="&gt; 30 jours"/>

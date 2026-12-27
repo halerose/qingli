@@ -20,29 +20,28 @@ internal sealed class UpdateCoordinator(UpdateGitHub github, string folder, stri
     public async Task CheckAsync()
     {
         if (!await _operation.WaitAsync(0)) return;
-        var previous = State;
         try
         {
-            if (previous.Stage is UpdateStage.Installing or UpdateStage.Ready) return;
+            if (State.Stage is UpdateStage.Installing or UpdateStage.Ready) return;
             Set(new(UpdateStage.Checking));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var json = await github.GetLatestReleaseAsync(timeout.Token);
             if (json == null) { Set(new(UpdateStage.NoRelease)); return; }
             var info = UpdateRelease.Parse(json, currentVersion, architecture);
             if (info == null) { Set(new(UpdateStage.UpToDate)); return; }
-            if (info.Asset == null) { Set(new(UpdateStage.Error, info, Error: UpdateError.NoInstaller)); return; }
+            if (info.Asset == null) { Set(new(UpdateStage.CheckFailed, Error: UpdateError.NoInstaller)); return; }
             string path = _downloader.GetPath(info.Asset);
             Set(await _downloader.IsVerifiedAsync(path, info.Asset, timeout.Token)
                 ? new(UpdateStage.Ready, info, info.Asset.Size, info.Asset.Size, path)
                 : new(UpdateStage.Available, info));
         }
-        catch (UpdateException e) { Set(new(UpdateStage.Error, Error: e.Error)); }
-        catch (System.Text.Json.JsonException) { Set(new(UpdateStage.Error, Error: UpdateError.Release)); }
+        catch (UpdateException e) { Set(new(UpdateStage.CheckFailed, Error: e.Error)); }
+        catch (System.Text.Json.JsonException) { Set(new(UpdateStage.CheckFailed, Error: UpdateError.Release)); }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException)
         {
-            Set(new(UpdateStage.Error, previous.Info, Error: UpdateError.Network));
+            Set(new(UpdateStage.CheckFailed, Error: UpdateError.Network));
         }
-        catch (Exception) { Set(new(UpdateStage.Error, Error: UpdateError.Release)); }
+        catch (Exception) { Set(new(UpdateStage.CheckFailed, Error: UpdateError.Release)); }
         finally { _operation.Release(); }
     }
 

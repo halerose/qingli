@@ -46,8 +46,15 @@ public static class SystemIntegration
         catch { return false; }
     }
 
+#if PURGE_UX_TEST
+    internal static Func<string, bool>? TestApplyScheduledCleaningProbe { get; set; }
+#endif
+
     public static bool ApplyScheduledCleaning(string frequency)
     {
+#if PURGE_UX_TEST
+        if (TestApplyScheduledCleaningProbe is { } probe) return probe(frequency);
+#endif
         try
         {
             if (string.IsNullOrEmpty(frequency) || frequency == "off")

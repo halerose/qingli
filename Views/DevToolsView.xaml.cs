@@ -29,10 +29,13 @@ public sealed partial class DevToolsView : UserControl
     private PurgeStore Store => PurgeStore.Shared;
     private bool _isUpdatingSelectAll;
     private bool _confirmingClean;
+    private readonly ComboBoxCoordinator _sortCombo;
 
     public DevToolsView()
     {
         InitializeComponent();
+        _sortCombo = new ComboBoxCoordinator(SortCombo);
+        _sortCombo.SelectionCommitted += OnSortCommitted;
         DevListView.ItemsSource = Store.FilteredDevRows;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -152,10 +155,7 @@ public sealed partial class DevToolsView : UserControl
         _isUpdatingSelectAll = false;
         SelectionSummary.Text = Store.SelectedDevSummaryText;
         SortLabel.Text = Loc.T("Trier par :", "Sort by:");
-        AutomationProperties.SetName(SortCombo, Loc.T("Trier par :", "Sort by:"));
-        SortLargestItem.Content = Loc.T("Plus volumineux", "Largest");
-        SortNameItem.Content = Loc.T("Nom", "Name");
-        SortDateItem.Content = Loc.T("Date de modification", "Date Modified");
+        _sortCombo.Refresh(UpdateSortCombo, SyncUi);
 
         bool filterComplete = Store.IsDevFilterComplete;
         EmptyTitle.Text = filterComplete
@@ -246,15 +246,31 @@ public sealed partial class DevToolsView : UserControl
         Store.SelectAllDev(SelectAllCheck.IsChecked == true);
     }
 
-    private void OnSortChanged(object sender, SelectionChangedEventArgs e)
+    private void UpdateSortCombo()
     {
-        if (SortCombo is null) return;
-        Store.DevSort = SortCombo.SelectedIndex switch
+        ComboBoxText.SetAutomationName(SortCombo, Loc.T("Trier par :", "Sort by:"));
+        ComboBoxText.Set(SortLargestItem, Loc.T("Plus volumineux", "Largest"));
+        ComboBoxText.Set(SortNameItem, Loc.T("Nom", "Name"));
+        ComboBoxText.Set(SortDateItem, Loc.T("Date de modification", "Date Modified"));
+        int sortIndex = Store.DevSort switch
+        {
+            SortOrder.Name => 1,
+            SortOrder.DateModified => 2,
+            _ => 0
+        };
+        if (SortCombo.SelectedIndex != sortIndex) SortCombo.SelectedIndex = sortIndex;
+    }
+
+    private void OnSortCommitted()
+    {
+        var sort = SortCombo.SelectedIndex switch
         {
             1 => SortOrder.Name,
             2 => SortOrder.DateModified,
             _ => SortOrder.Largest,
         };
+        if (Store.DevSort == sort) return;
+        Store.DevSort = sort;
         Store.ApplyDevFilter();
     }
 

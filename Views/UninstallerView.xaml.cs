@@ -17,11 +17,14 @@ public sealed partial class UninstallerView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
     private bool _subscribed;
+    private readonly ComboBoxCoordinator _sortCombo;
     private readonly HashSet<Border> _hoveredCardBorders = [];
 
     public UninstallerView()
     {
         InitializeComponent();
+        _sortCombo = new ComboBoxCoordinator(SortCombo);
+        _sortCombo.SelectionCommitted += OnSortCommitted;
         AppsGridView.ItemsSource = Store.FilteredInstalledApps;
         AppsListView.ItemsSource = Store.FilteredInstalledApps;
         LeftoversListView.ItemsSource = Store.FilteredOrphanLeftovers;
@@ -29,7 +32,6 @@ public sealed partial class UninstallerView : UserControl
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         ActualThemeChanged += (_, _) => { if (IsLoaded) OnThemeChanged(); };
-        SyncUi();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -75,6 +77,7 @@ public sealed partial class UninstallerView : UserControl
     private void OnLanguageChanged()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(OnLanguageChanged); return; }
+        if (!IsLoaded) return;
         foreach (var app in Store.InstalledApps) app.RefreshLocalizedText();
         foreach (var orphan in Store.OrphanLeftovers) orphan.RefreshLocalizedText();
         foreach (var cli in Store.CliTools) cli.RefreshLocalizedText();
@@ -84,6 +87,7 @@ public sealed partial class UninstallerView : UserControl
     private void OnThemeChanged()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(OnThemeChanged); return; }
+        if (!IsLoaded) return;
         foreach (var app in Store.InstalledApps) app.RefreshTheme();
         foreach (var orphan in Store.OrphanLeftovers) orphan.RefreshTheme();
         foreach (var cli in Store.CliTools) cli.RefreshTheme();
@@ -107,6 +111,7 @@ public sealed partial class UninstallerView : UserControl
     private void SyncUi()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(SyncUi); return; }
+        if (!IsLoaded) return;
         PageTitle.Text = Loc.T("Désinstalleur", "Uninstaller");
         SubtitleText.Text = Store.UninstallSubtitle;
         TxtSafeModeNotice.Text = Store.Mode == CleanupMode.Safe ? CleanupModeText.RecycleOnlyPageNotice() : "";
@@ -158,7 +163,6 @@ public sealed partial class UninstallerView : UserControl
         SearchBox.PlaceholderText = searchLabel;
         AutomationProperties.SetName(SearchBox, searchLabel);
         AutomationProperties.SetName(SelectAllCheck, SelectAllCheck.Content?.ToString() ?? "");
-        AutomationProperties.SetName(SortCombo, Loc.T("Trier par :", "Sort by:"));
         AutomationProperties.SetName(ScanBtn, ScanBtn.Content?.ToString() ?? "");
         AutomationProperties.SetName(CleanSelectedBtn, CleanSelectedBtn.Content?.ToString() ?? "");
         AutomationProperties.SetName(TabAppsBtn, TabAppsBtn.Content?.ToString() ?? "");
@@ -166,9 +170,7 @@ public sealed partial class UninstallerView : UserControl
         AutomationProperties.SetName(TabCliBtn, TabCliBtn.Content?.ToString() ?? "");
 
         SelectionSummary.Text = Store.SelectedUninstallSummaryText;
-        SortLargestItem.Content = Loc.T("Taille (décroissante)", "Size (largest first)");
-        SortSmallestItem.Content = Loc.T("Taille (croissante)", "Size (smallest first)");
-        SortNameAZItem.Content = Loc.T("Nom (A à Z)", "Name (A to Z)");
+        _sortCombo.Refresh(UpdateSortCombo, SyncUi);
         string gridViewLabel = Loc.T("Affichage en grille", "Grid view");
         string listViewLabel = Loc.T("Affichage en liste", "List view");
         ToolTipService.SetToolTip(ViewGridBtn, gridViewLabel);
@@ -258,13 +260,28 @@ public sealed partial class UninstallerView : UserControl
     private void OnViewGridClick(object sender, RoutedEventArgs e) { Store.IsUninstallGridView = true; SyncUi(); }
     private void OnViewListClick(object sender, RoutedEventArgs e) { Store.IsUninstallGridView = false; SyncUi(); }
 
-    private void OnSortChanged(object sender, SelectionChangedEventArgs e)
+    private void UpdateSortCombo()
     {
-        if (SortCombo?.SelectedItem is ComboBoxItem item && Enum.TryParse<AppSortOption>(item.Tag?.ToString(), out var sort))
+        ComboBoxText.SetAutomationName(SortCombo, Loc.T("Trier par :", "Sort by:"));
+        ComboBoxText.Set(SortLargestItem, Loc.T("Taille (décroissante)", "Size (largest first)"));
+        ComboBoxText.Set(SortSmallestItem, Loc.T("Taille (croissante)", "Size (smallest first)"));
+        ComboBoxText.Set(SortNameAZItem, Loc.T("Nom (A à Z)", "Name (A to Z)"));
+        int sortIndex = Store.UninstallSortOption switch
         {
-            Store.UninstallSortOption = sort;
-            Store.ApplyUninstallFilter();
-        }
+            AppSortOption.Smallest => 1,
+            AppSortOption.NameAZ => 2,
+            _ => 0
+        };
+        if (SortCombo.SelectedIndex != sortIndex) SortCombo.SelectedIndex = sortIndex;
+    }
+
+    private void OnSortCommitted()
+    {
+        if (SortCombo.SelectedItem is not ComboBoxItem item
+            || !Enum.TryParse<AppSortOption>(item.Tag?.ToString(), out var sort)) return;
+        if (Store.UninstallSortOption == sort) return;
+        Store.UninstallSortOption = sort;
+        Store.ApplyUninstallFilter();
     }
 
     private void OnAppGridItemClick(object sender, ItemClickEventArgs e)

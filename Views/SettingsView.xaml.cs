@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using PurgeWin.Controls;
 using PurgeWin.Services;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
@@ -12,13 +13,47 @@ public sealed partial class SettingsView : UserControl
 {
     public static event Action? ReplayOnboardingRequested;
     private bool _loading = true;
+    private bool _scheduleApplying;
+    private readonly ComboBoxCoordinator _langCombo;
+    private readonly ComboBoxCoordinator _scheduleCombo;
+    private readonly ComboBoxCoordinator _staleCombo;
 
     public SettingsView()
     {
         InitializeComponent();
-        Loc.LanguageChanged += SyncTexts;
-        ThemeBrushes.ThemeChanged += UpdateThemeCardBorders;
-        Loaded += (_, _) => LoadSettings();
+        _langCombo = new ComboBoxCoordinator(CmbLang);
+        _scheduleCombo = new ComboBoxCoordinator(CmbSchedule);
+        _staleCombo = new ComboBoxCoordinator(CmbStale);
+        _langCombo.SelectionCommitted += OnLanguageCommitted;
+        _scheduleCombo.SelectionCommitted += OnScheduleCommitted;
+        _staleCombo.SelectionCommitted += OnStaleCommitted;
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        Loc.LanguageChanged -= OnLanguageChanged;
+        Loc.LanguageChanged += OnLanguageChanged;
+        ThemeBrushes.ThemeChanged -= OnThemeChanged;
+        ThemeBrushes.ThemeChanged += OnThemeChanged;
+        LoadSettings();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        Loc.LanguageChanged -= OnLanguageChanged;
+        ThemeBrushes.ThemeChanged -= OnThemeChanged;
+    }
+
+    private void OnLanguageChanged()
+    {
+        if (IsLoaded) SyncTexts();
+    }
+
+    private void OnThemeChanged()
+    {
+        if (IsLoaded) UpdateThemeCardBorders();
     }
 
     private void LoadSettings()
@@ -27,16 +62,14 @@ public sealed partial class SettingsView : UserControl
         var settings = PurgeStore.Shared.Settings;
         var history = PurgeStore.Shared.History;
 
-        CmbLang.SelectedValue = Loc.CurrentLanguage;
+        _langCombo.Refresh(() => CmbLang.SelectedValue = Loc.CurrentLanguage, SyncTexts);
         TglStartup.IsOn = SystemIntegration.IsLaunchAtStartupEnabled();
-        CmbSchedule.SelectedIndex = settings.ScheduledFrequency switch
-        {
-            "weekly" => 1, "monthly" => 2, "quarterly" => 3, _ => 0
-        };
-        CmbStale.SelectedIndex = settings.StaleProjectDays switch
+        CmbSchedule.IsEnabled = !_scheduleApplying;
+        if (!_scheduleApplying) RevertScheduleSelection();
+        _staleCombo.Refresh(() => CmbStale.SelectedIndex = settings.StaleProjectDays switch
         {
             30 => 1, 90 => 2, 180 => 3, _ => 0
-        };
+        }, SyncTexts);
         TglAutoUpdate.IsOn = settings.AutoCheckUpdates;
         _loading = false;
 
@@ -122,29 +155,18 @@ public sealed partial class SettingsView : UserControl
         TxtThemeDark.Text = Loc.T("Sombre", "Dark");
         TxtLangTitle.Text = Loc.T("Langue de l'interface", "Interface Language");
         TxtLangSub.Text = Loc.T("Choisissez la langue de l'interface.", "Choose the interface language.", "选择界面语言。");
-        bool wasLoading = _loading;
-        _loading = true;
-        CmbLang.SelectedValue = Loc.CurrentLanguage;
-        _loading = wasLoading;
+        _langCombo.Refresh(UpdateLanguageCombo, SyncTexts);
 
         TxtSecAutomation.Text = Loc.T("Automatisation & Projets", "Automation & Projects");
         TxtStartupTitle.Text = Loc.T("Lancer au démarrage de Windows", "Launch at Windows Startup");
         TxtStartupSub.Text = Loc.T("Démarre Purge automatiquement à l'ouverture de session", "Starts Purge automatically when you sign in");
         TxtScheduleTitle.Text = Loc.T("Nettoyage automatique sécurisé", "Scheduled Safe Cleaning");
         TxtScheduleSub.Text = Loc.T("Nettoie uniquement les caches marqués « Sûr » vers la Corbeille", "Cleans only items marked 'Safe' into the Recycle Bin");
-        SchedOffItem.Content = Loc.T("Désactivé", "Off");
-        SchedWeeklyItem.Content = Loc.T("Chaque semaine", "Weekly");
-        SchedMonthlyItem.Content = Loc.T("Chaque mois", "Monthly");
-        SchedQuarterlyItem.Content = Loc.T("Chaque trimestre", "Quarterly");
-        RefreshComboSelection(CmbSchedule);
+        _scheduleCombo.Refresh(UpdateScheduleCombo, SyncTexts);
 
         TxtStaleTitle.Text = Loc.T("Ancienneté des artefacts de projets", "Project Build Artifact Age");
         TxtStaleSub.Text = Loc.T("Filtrer node_modules, target et .next selon leur dernière modification", "Filter node_modules, target, and .next by last modified date");
-        StaleAllItem.Content = Loc.T("Tous les projets", "All projects");
-        Stale30Item.Content = Loc.T("> 30 jours", "> 30 days");
-        Stale90Item.Content = Loc.T("> 90 jours", "> 90 days");
-        Stale180Item.Content = Loc.T("> 180 jours", "> 180 days");
-        RefreshComboSelection(CmbStale);
+        _staleCombo.Refresh(UpdateStaleCombo, SyncTexts);
         TxtAutoUpdateTitle.Text = Loc.T("Vérifier les mises à jour au démarrage", "Check for updates on startup");
         TxtAutoUpdateSub.Text = Loc.T("Recherche discrètement si une nouvelle version est disponible sur GitHub", "Silently checks if a newer version is available on GitHub");
         TxtCustomRootsTitle.Text = Loc.T("Dossiers de projets personnalisés", "Custom Project Folders");
@@ -166,15 +188,28 @@ public sealed partial class SettingsView : UserControl
         BtnSelfUninstall.Content = Loc.T("Désinstaller Purge...", "Uninstall Purge...");
     }
 
-    private void RefreshComboSelection(ComboBox cmb)
+    private void UpdateLanguageCombo()
     {
-        if (cmb is null) return;
-        bool prev = _loading;
-        _loading = true;
-        int idx = cmb.SelectedIndex;
-        cmb.SelectedIndex = -1;
-        cmb.SelectedIndex = idx;
-        _loading = prev;
+        if (!Equals(CmbLang.SelectedValue, Loc.CurrentLanguage))
+            CmbLang.SelectedValue = Loc.CurrentLanguage;
+    }
+
+    private void UpdateScheduleCombo()
+    {
+        bool changed = ComboBoxText.Set(SchedOffItem, Loc.T("Désactivé", "Off"));
+        changed |= ComboBoxText.Set(SchedWeeklyItem, Loc.T("Chaque semaine", "Weekly"));
+        changed |= ComboBoxText.Set(SchedMonthlyItem, Loc.T("Chaque mois", "Monthly"));
+        changed |= ComboBoxText.Set(SchedQuarterlyItem, Loc.T("Chaque trimestre", "Quarterly"));
+        if (changed) _scheduleCombo.Reselect();
+    }
+
+    private void UpdateStaleCombo()
+    {
+        bool changed = ComboBoxText.Set(StaleAllItem, Loc.T("Tous les projets", "All projects"));
+        changed |= ComboBoxText.Set(Stale30Item, Loc.T("> 30 jours", "> 30 days"));
+        changed |= ComboBoxText.Set(Stale90Item, Loc.T("> 90 jours", "> 90 days"));
+        changed |= ComboBoxText.Set(Stale180Item, Loc.T("> 180 jours", "> 180 days"));
+        if (changed) _staleCombo.Reselect();
     }
 
     private void OnThemeCardClick(object sender, RoutedEventArgs e)
@@ -186,9 +221,10 @@ public sealed partial class SettingsView : UserControl
         }
     }
 
-    private void CmbLang_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void OnLanguageCommitted()
     {
-        if (_loading || CmbLang?.SelectedItem is not ComboBoxItem { Tag: string language }) return;
+        if (CmbLang.SelectedItem is not ComboBoxItem { Tag: string language }) return;
+        if (Loc.CurrentLanguage == language) return;
         PurgeStore.Shared.SetLanguage(language);
     }
 
@@ -203,26 +239,71 @@ public sealed partial class SettingsView : UserControl
             "Could not update Windows startup registration."));
     }
 
-    private async void CmbSchedule_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void OnScheduleCommitted() => _ = ApplyScheduledSelectionAsync();
+
+    private async Task ApplyScheduledSelectionAsync()
     {
-        if (_loading || CmbSchedule is null) return;
-        var freq = CmbSchedule.SelectedIndex switch { 1 => "weekly", 2 => "monthly", 3 => "quarterly", _ => "off" };
-        var previous = PurgeStore.Shared.Settings.ScheduledFrequency;
-        CmbSchedule.IsEnabled = false;
+        if (_scheduleApplying) return;
+        _scheduleApplying = true;
         try
         {
-            if (await Task.Run(() => SystemIntegration.ApplyScheduledCleaning(freq)))
+            while (true)
             {
-                PurgeStore.Shared.Settings.ScheduledFrequency = freq;
-                PurgeStore.Shared.SaveSettings();
+                string frequency = ScheduledFrequencyForIndex(CmbSchedule.SelectedIndex);
+                if (frequency == PurgeStore.Shared.Settings.ScheduledFrequency) return;
+                CmbSchedule.IsEnabled = false;
+                bool applied = await Task.Run(() => SystemIntegration.ApplyScheduledCleaning(frequency));
+                if (!IsLoaded)
+                {
+                    if (applied)
+                    {
+                        PurgeStore.Shared.Settings.ScheduledFrequency = frequency;
+                        PurgeStore.Shared.SaveSettings();
+                    }
+                    return;
+                }
+                if (applied)
+                {
+                    PurgeStore.Shared.Settings.ScheduledFrequency = frequency;
+                    PurgeStore.Shared.SaveSettings();
+                    if (ScheduledFrequencyForIndex(CmbSchedule.SelectedIndex) == frequency) return;
+                    continue;
+                }
+                if (ScheduledFrequencyForIndex(CmbSchedule.SelectedIndex) != frequency) continue;
+                RevertScheduleSelection();
+                await ShowIntegrationFailureAsync(Loc.T("Windows n'a pas pu enregistrer la tâche planifiée. Le réglage précédent a été conservé.",
+                    "Windows could not register the scheduled task. The previous setting was kept."));
                 return;
             }
-            _loading = true;
-            CmbSchedule.SelectedIndex = previous switch { "weekly" => 1, "monthly" => 2, "quarterly" => 3, _ => 0 };
-            _loading = false;
-            await ShowIntegrationFailureAsync(Loc.T("Windows n'a pas pu enregistrer la tâche planifiée. Le réglage précédent a été conservé.",
-                "Windows could not register the scheduled task. The previous setting was kept."));
         }
-        finally { CmbSchedule.IsEnabled = true; }
+        finally
+        {
+            _scheduleApplying = false;
+            if (IsLoaded) CmbSchedule.IsEnabled = true;
+        }
+    }
+
+    private static string ScheduledFrequencyForIndex(int index) => index switch
+    {
+        1 => "weekly", 2 => "monthly", 3 => "quarterly", _ => "off"
+    };
+
+    private static int ScheduledIndexForFrequency(string? frequency) => frequency switch
+    {
+        "weekly" => 1, "monthly" => 2, "quarterly" => 3, _ => 0
+    };
+
+    private void RevertScheduleSelection() =>
+        _scheduleCombo.Refresh(
+            () => CmbSchedule.SelectedIndex = ScheduledIndexForFrequency(PurgeStore.Shared.Settings.ScheduledFrequency),
+            RevertScheduleSelection);
+
+    private void OnStaleCommitted()
+    {
+        int days = CmbStale.SelectedIndex switch { 1 => 30, 2 => 90, 3 => 180, _ => 0 };
+        if (PurgeStore.Shared.Settings.StaleProjectDays == days) return;
+        PurgeStore.Shared.Settings.StaleProjectDays = days;
+        PurgeStore.Shared.SaveSettings();
+        PurgeStore.Shared.InvalidateAnalysis();
     }
 }

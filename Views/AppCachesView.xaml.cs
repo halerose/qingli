@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using PurgeWin.Controls;
 using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.Theme;
@@ -35,10 +36,13 @@ public sealed partial class AppCachesView : UserControl
 
     private bool _isUpdatingSelectAll;
     private bool _confirmingClean;
+    private readonly ComboBoxCoordinator _sortCombo;
 
     public AppCachesView()
     {
         InitializeComponent();
+        _sortCombo = new ComboBoxCoordinator(CmbSort);
+        _sortCombo.SelectionCommitted += OnSortCommitted;
         ItemsList.ItemsSource = PurgeStore.Shared.FilteredCacheItems;
         ActualThemeChanged += (_, _) => { if (IsLoaded) UpdateUI(); };
         Loaded += OnLoaded;
@@ -75,6 +79,7 @@ public sealed partial class AppCachesView : UserControl
     private void UpdateUI()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(UpdateUI); return; }
+        if (!IsLoaded) return;
         var store = PurgeStore.Shared;
         var filter = store.CurrentFilter;
         var isManual = filter == SafetyFilter.ManualOnly;
@@ -155,10 +160,7 @@ public sealed partial class AppCachesView : UserControl
         ChkSelectAll.Content = Loc.T("Tout sélectionner", "Select All");
         TxtSelectionSummary.Text = store.SelectedSummaryText;
         TxtSelectionSummary.Visibility = isManual ? Visibility.Collapsed : Visibility.Visible;
-        SortLargestItem.Content = Loc.T("Plus volumineux", "Largest");
-        SortNameItem.Content = Loc.T("Nom", "Name");
-        SortDateItem.Content = Loc.T("Date de modification", "Date Modified");
-        AutomationProperties.SetName(CmbSort, Loc.T("Trier par :", "Sort by:"));
+        _sortCombo.Refresh(UpdateSortCombo, UpdateUI);
 
         _isUpdatingSelectAll = true;
         ChkSelectAll.IsChecked = store.IsAllSelected;
@@ -243,15 +245,30 @@ public sealed partial class AppCachesView : UserControl
         PurgeStore.Shared.SelectAll(ChkSelectAll.IsChecked == true);
     }
 
-    private void CmbSort_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void UpdateSortCombo()
     {
-        if (CmbSort is null) return;
+        ComboBoxText.Set(SortLargestItem, Loc.T("Plus volumineux", "Largest"));
+        ComboBoxText.Set(SortNameItem, Loc.T("Nom", "Name"));
+        ComboBoxText.Set(SortDateItem, Loc.T("Date de modification", "Date Modified"));
+        ComboBoxText.SetAutomationName(CmbSort, Loc.T("Trier par :", "Sort by:"));
+        int sortIndex = PurgeStore.Shared.CurrentSort switch
+        {
+            SortOrder.Name => 1,
+            SortOrder.DateModified => 2,
+            _ => 0
+        };
+        if (CmbSort.SelectedIndex != sortIndex) CmbSort.SelectedIndex = sortIndex;
+    }
+
+    private void OnSortCommitted()
+    {
         var sort = CmbSort.SelectedIndex switch
         {
             1 => SortOrder.Name,
             2 => SortOrder.DateModified,
             _ => SortOrder.Largest
         };
+        if (PurgeStore.Shared.CurrentSort == sort) return;
         PurgeStore.Shared.SetSort(sort);
     }
 

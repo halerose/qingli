@@ -44,24 +44,20 @@ public static class UpdateService
         var files = new List<string>();
         try
         {
-            if (!Directory.Exists(updatesFolder)) return files;
-            foreach (var file in Directory.EnumerateFiles(updatesFolder))
+            if (!UpdateFilePolicy.TryValidateUpdatesFolder(updatesFolder, out var root, out _)) return files;
+            if (!Directory.Exists(root)) return files;
+            foreach (var file in Directory.EnumerateFiles(root))
             {
-                if (ActiveUpdateDownload.IsActive(file)) continue;
+                if (!UpdateFilePolicy.IsDirectChild(file, root)) continue;
+                if (UpdateFilePolicy.IsReparsePointEntry(file)) continue;
                 var name = Path.GetFileName(file);
-                bool stalePartial = name.Contains(".partial-", StringComparison.OrdinalIgnoreCase);
-                bool installedSetup = false;
-                if (name.StartsWith("Purge-", StringComparison.OrdinalIgnoreCase)
-                    && name.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase))
-                {
-                    var parts = name.Split('-');
-                    if (parts.Length >= 2)
-                    {
-                        try { installedSetup = CompareVersions(parts[1], currentVersion) <= 0; }
-                        catch { }
-                    }
-                }
-                if (stalePartial || installedSetup) files.Add(file);
+                if (ActiveUpdateDownload.IsLeaseFile(name)) continue;
+                bool stalePartial = UpdateFilePolicy.IsPartialUpdateFile(name);
+                bool installedSetup = UpdateFilePolicy.TryGetSetupInstallerVersion(name, out var setupVersion)
+                    && IsStaleSetupVersion(setupVersion, currentVersion);
+                if (!stalePartial && !installedSetup) continue;
+                if (ActiveUpdateDownload.IsActive(file)) continue;
+                files.Add(file);
             }
         }
         catch { }
@@ -81,8 +77,12 @@ public static class UpdateService
         int recycled = 0;
         try
         {
-            var root = PathScope.Normalize(updatesFolder);
-            if (root is null || !Directory.Exists(root)) return new(0, 0, failures);
+            if (!UpdateFilePolicy.TryValidateUpdatesFolder(updatesFolder, out var root, out var reparsePoint))
+            {
+                if (reparsePoint) failures.Add(CarefulRecycleError.ReparsePoint);
+                return new(0, 0, failures);
+            }
+            if (!Directory.Exists(root)) return new(0, 0, failures);
             var entry = new CatalogEntry
             {
                 Key = "update-installers",
@@ -94,6 +94,8 @@ public static class UpdateService
             var scope = new PathScope([root]);
             foreach (var file in FindStaleInstallerFiles(root, currentVersion))
             {
+                if (!UpdateFilePolicy.IsDirectChild(file, root) || UpdateFilePolicy.IsReparsePointEntry(file)) continue;
+                if (ActiveUpdateDownload.IsLeaseFile(Path.GetFileName(file))) continue;
                 if (ActiveUpdateDownload.IsActive(file)) continue;
                 long length = 0;
                 try { length = new FileInfo(file).Length; }
@@ -112,6 +114,12 @@ public static class UpdateService
         }
         catch { }
         return new(freed, recycled, failures);
+    }
+
+    private static bool IsStaleSetupVersion(string setupVersion, string currentVersion)
+    {
+        try { return CompareVersions(setupVersion, currentVersion) <= 0; }
+        catch { return false; }
     }
 
     public static long PurgeStaleInstallers(string updatesFolder, string currentVersion) =>
