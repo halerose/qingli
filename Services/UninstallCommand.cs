@@ -27,17 +27,37 @@ public static class UninstallCommand
         }
         else
         {
-            // Some registry entries contain unquoted paths with spaces.
-            // Prefer the first executable suffix at a token boundary.
-            var suffix = Regex.Match(input, @"\.(exe|com|cmd|bat)(?=\s|$)", IgnoreCase);
-            int end = suffix.Success ? suffix.Index + suffix.Length : input.IndexOfAny([' ', '\t']);
-            if (end < 0) end = input.Length;
+            int end = UnquotedExecutableEnd(input);
             file = input[..end];
             args = input[end..].TrimStart();
         }
 
         if (string.IsNullOrWhiteSpace(file)) throw new ArgumentException("Missing uninstall executable.", nameof(command));
         return new ProcessStartInfo(file, args) { UseShellExecute = true };
+    }
+
+    private static int UnquotedExecutableEnd(string input)
+    {
+        var suffix = Regex.Match(input, @"\.(exe|com|cmd|bat)(?=\s|$)", IgnoreCase);
+        if (!suffix.Success)
+        {
+            int space = input.IndexOfAny([' ', '\t']);
+            return space < 0 ? input.Length : space;
+        }
+
+        // A directory such as "Vendor.com Suite" can look like a COM program.
+        // Extend only along the same path, never into switches or another rooted argument.
+        int end = suffix.Index + suffix.Length;
+        while (suffix.Value.Equals(".com", StringComparison.OrdinalIgnoreCase))
+        {
+            var next = suffix.NextMatch();
+            if (!next.Success) break;
+            string continuation = input[end..next.Index];
+            if (!continuation.Contains('\\') || Regex.IsMatch(continuation, @"[:=""<>|?*]|\s[-/\\]")) break;
+            suffix = next;
+            end = suffix.Index + suffix.Length;
+        }
+        return end;
     }
 
     /// <summary>Builds a ProcessStartInfo that prefers silent/unattended flags when supported
@@ -104,7 +124,7 @@ public static class UninstallCommand
     }
 
     private const RegexOptions IgnoreCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-    private static readonly Regex TokenPattern = new(@"(?:[^\s""\\]|\\.|\\$|""(?:[^""\\]|\\.)*"")+",
+    private static readonly Regex TokenPattern = new(@"(?:[^\s""\\]|\\[""\\]?|""(?:[^""\\]|\\.)*"")+",
         RegexOptions.NonBacktracking);
 
     private static string[]? Tokens(string args)

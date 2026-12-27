@@ -29,6 +29,18 @@ internal static class OptimizationAndUninstallTests
             Flags(@"Uninstall.exe /S _?=C:\App") == @"/S _?=C:\App" &&
             Flags("Uninstall.exe \"/S\"") == "\"/S\" /S" &&
             Flags("Uninstall.exe \"/S\" _?=C:\\App") == "\"/S\" /S _?=C:\\App");
+        check("NSIS trailing backslash leaves the next raw argument independent",
+            Flags(@"Uninstall.exe /CUSTOM=C:\Temp\ _?=C:\App") == @"/CUSTOM=C:\Temp\ /S _?=C:\App" &&
+            Flags(@"Uninstall.exe /CUSTOM=C:\Temp\ /S _?=C:\App") == @"/CUSTOM=C:\Temp\ /S _?=C:\App" &&
+            Flags(@"Uninstall.exe /CUSTOM=C:\Temp\ ""/S"" _?=C:\App") == @"/CUSTOM=C:\Temp\ ""/S"" /S _?=C:\App");
+        check("Quiet executable paths retain directory names containing COM suffixes",
+            new[] { @"C:\Vendor.com Suite\quiet.exe", @"C:\Program Files\Vendor.COM Tools\Bin\quiet.exe",
+                @"C:\Vendor.com Suite\quiet.com", @"C:\Vendor.com Suite\More.com Tools\quiet.exe" }
+            .All(path =>
+            {
+                var command = UninstallCommand.CreateUnattendedStartInfo("fallback.exe", path + " /S");
+                return command.FileName == path && command.Arguments == "/S";
+            }));
         var quietCom = UninstallCommand.CreateUnattendedStartInfo("fallback.exe", @"C:\Tools\quiet.com /S");
         check("Quiet COM programs take priority without rewriting",
             quietCom.FileName == @"C:\Tools\quiet.com" && quietCom.Arguments == "/S" &&
