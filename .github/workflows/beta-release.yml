@@ -12,6 +12,9 @@ concurrency:
 permissions:
   contents: write
 
+env:
+  PURGE_BETA_BASE_VERSION: '2.2.0'
+
 jobs:
   build:
     if: github.ref == 'refs/heads/beta'
@@ -50,10 +53,10 @@ jobs:
           }
           dotnet --info
 
-      - name: Read the project and Beta versions
+      - name: Read the Beta base version
         run: |
-          $version = ([xml](Get-Content -Raw PurgeWin.csproj)).Project.PropertyGroup.Version | Select-Object -First 1
-          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid project version: $version" }
+          $version = $env:PURGE_BETA_BASE_VERSION
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid Beta base version: $version" }
           $shortSha = $env:GITHUB_SHA.Substring(0, 7)
           "PURGE_VERSION=$version" >> $env:GITHUB_ENV
           "PURGE_BETA_VERSION=$version-beta.$($env:GITHUB_RUN_NUMBER)+$shortSha" >> $env:GITHUB_ENV
@@ -68,7 +71,7 @@ jobs:
       - name: Publish Beta (${{ matrix.rid }})
         shell: pwsh
         run: |
-          dotnet publish PurgeWin.csproj -c Release -r ${{ matrix.rid }} -p:Platform=${{ matrix.arch }} "-p:InformationalVersion=$env:PURGE_BETA_VERSION" -p:IncludeSourceRevisionInInformationalVersion=false --self-contained true --no-restore -o "artifacts/${{ matrix.rid }}"
+          dotnet publish PurgeWin.csproj -c Release -r ${{ matrix.rid }} -p:Platform=${{ matrix.arch }} "-p:Version=$env:PURGE_VERSION" "-p:InformationalVersion=$env:PURGE_BETA_VERSION" -p:IncludeSourceRevisionInInformationalVersion=false --self-contained true --no-restore -o "artifacts/${{ matrix.rid }}"
           if ($LASTEXITCODE -ne 0) { throw 'Publish failed' }
           foreach ($file in @('Purge.exe', 'Purge.dll', 'Purge.pri', 'Microsoft.UI.Xaml.dll', 'Resources/windows-cache-catalog.json')) {
             if (!(Test-Path -LiteralPath "artifacts/${{ matrix.rid }}/$file" -PathType Leaf)) { throw "Missing publish file: $file" }
@@ -128,14 +131,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=$(python3 -c "import xml.etree.ElementTree as ET; print(ET.parse('PurgeWin.csproj').findtext('./PropertyGroup/Version'))")
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid project version' >&2; exit 1; }
+          version="$PURGE_BETA_BASE_VERSION"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid Beta base version' >&2; exit 1; }
           beta_version="$version-beta.$GITHUB_RUN_NUMBER+${GITHUB_SHA:0:7}"
           echo "BETA_VERSION=$beta_version" >> "$GITHUB_ENV"
           {
-            printf '# Purge Beta %s\n\n' "$beta_version"
+            printf '# Purge %s\n\n' "$beta_version"
             printf -- '- 提交：%s\n- 构建时间（UTC）：%s\n' "$GITHUB_SHA" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-            printf '%s\n\n' '- 请下载与 Windows 架构对应的 beta 安装包，并使用 SHA256SUMS.txt 核对文件。测试版会覆盖现有 Purge，应用内更新仍只检查正式版。'
+            printf '%s\n\n' '- 请下载与 Windows 架构对应的 beta 安装包，并使用 SHA256SUMS.txt 核对文件。测试版会覆盖现有 Purge；测试版可在应用内检查并安装新的测试版，正式版发布后可在应用内转为正式版。'
             cat docs/releases/next.md
           } > beta-release-notes.md
           cd beta-artifacts

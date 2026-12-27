@@ -562,6 +562,50 @@ public sealed class NtfsTree : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Renames the exact file pinned by <paramref name="handle"/> to the fully
+    /// qualified <paramref name="targetPath"/> derived from the pinned
+    /// directory handle. The handle must have DELETE access; the source never
+    /// resolves the file by path.
+    /// </summary>
+    internal static bool TryRenameFile(SafeFileHandle handle, string targetPath, bool replaceIfExists,
+        out int win32Error)
+    {
+        win32Error = 0;
+        if (string.IsNullOrEmpty(targetPath) || targetPath.IndexOf('\0') >= 0)
+        {
+            win32Error = NtfsNative.ERROR_INVALID_DATA;
+            return false;
+        }
+        byte[] nameBytes = Encoding.Unicode.GetBytes(targetPath);
+        int rootOffset = Marshal.OffsetOf<NtfsNative.FileRenameInfoHeader>(
+            nameof(NtfsNative.FileRenameInfoHeader.RootDirectory)).ToInt32();
+        int lengthOffset = Marshal.OffsetOf<NtfsNative.FileRenameInfoHeader>(
+            nameof(NtfsNative.FileRenameInfoHeader.FileNameLength)).ToInt32();
+        int nameOffset = lengthOffset + sizeof(uint);
+        byte[] buffer = new byte[nameOffset + nameBytes.Length + sizeof(char)];
+        var pin = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+        try
+        {
+            IntPtr address = pin.AddrOfPinnedObject();
+            Marshal.WriteInt32(address, 0, replaceIfExists ? 1 : 0);
+            Marshal.WriteIntPtr(address, rootOffset, IntPtr.Zero);
+            Marshal.WriteInt32(address, lengthOffset, nameBytes.Length);
+            Marshal.Copy(nameBytes, 0, address + nameOffset, nameBytes.Length);
+            if (!NtfsNative.SetFileInformationByHandleRaw(
+                    handle, NtfsNative.FileRenameInfoClass, address, (uint)buffer.Length))
+            {
+                win32Error = Marshal.GetLastWin32Error();
+                return false;
+            }
+            return true;
+        }
+        finally
+        {
+            pin.Free();
+        }
+    }
+
     internal static NtfsPathError MapOpenStatus(int status) => status switch
     {
         NtfsNative.STATUS_SHARING_VIOLATION or NtfsNative.STATUS_FILE_LOCK_CONFLICT => NtfsPathError.SharingViolation,
@@ -785,6 +829,7 @@ public sealed class NtfsTree : IDisposable
 internal static class NtfsNative
 {
     internal const uint FILE_LIST_DIRECTORY = 0x0001;
+    internal const uint FILE_READ_DATA = 0x0001;
     internal const uint FILE_TRAVERSE = 0x0020;
     internal const uint FILE_READ_ATTRIBUTES = 0x0080;
     internal const uint DELETE = 0x00010000;
@@ -829,6 +874,7 @@ internal static class NtfsNative
 
     internal const int FileBasicInfoClass = 0;
     internal const int FileStandardInfoClass = 1;
+    internal const int FileRenameInfoClass = 3;
     internal const int FileDispositionInfoClass = 4;
     internal const int FileIdInfoClass = 18;
     internal const int FileIdExtdDirectoryInfo = 19;
@@ -913,6 +959,14 @@ internal static class NtfsNative
         public ulong FileIdHigh;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FileRenameInfoHeader
+    {
+        public uint Flags;
+        public IntPtr RootDirectory;
+        public uint FileNameLength;
+    }
+
     [DllImport("ntdll.dll")]
     internal static extern int NtCreateFile(
         ref IntPtr fileHandle,
@@ -946,6 +1000,10 @@ internal static class NtfsNative
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern bool SetFileInformationByHandle(
         SafeFileHandle hFile, int fileInformationClass, ref byte lpFileInformation, uint dwBufferSize);
+
+    [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
+    internal static extern bool SetFileInformationByHandleRaw(
+        SafeFileHandle hFile, int fileInformationClass, IntPtr lpFileInformation, uint dwBufferSize);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     internal static extern uint GetFinalPathNameByHandleW(

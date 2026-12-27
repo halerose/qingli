@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Animation;
 using PurgeWin.Services;
@@ -83,6 +84,7 @@ public sealed partial class AboutView : UserControl
         BtnCheckUpdate.Visibility = showCheck ? Visibility.Visible : Visibility.Collapsed;
         BtnDownloadUpdate.Visibility = showUpdateAction ? Visibility.Visible : Visibility.Collapsed;
         BtnDownloadUpdate.Content = text.Action;
+        AutomationProperties.SetName(BtnDownloadUpdate, text.Action);
         BtnDownloadUpdate.IsEnabled = UpdatePresentation.CanAct(state);
         AboutDownloadStatus.Update(state);
     }

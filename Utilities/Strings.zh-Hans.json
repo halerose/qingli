@@ -655,6 +655,8 @@
   "Documents": "文档",
   "Pictures": "图片",
   "Music": "音乐",
+  "Switch to stable": "转正式版",
+  "The update release changed. Check for updates again.": "更新版本已变化，请重新检查。",
   "Not checked": "未查重",
   "Find duplicates": "开始查重",
   "Scanning": "扫描中",

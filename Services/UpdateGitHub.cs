@@ -8,20 +8,22 @@ internal sealed class UpdateGitHub(HttpClient http)
     internal async Task<string?> GetLatestReleaseAsync(CancellationToken token)
     {
         using var response = await GetAsync(UpdateRelease.Endpoint, "application/vnd.github+json", token);
-        if (response.StatusCode == HttpStatusCode.NotFound)
-        {
-            // GitHub returns 404 both for an inaccessible repository and for a missing stable release.
-            using var releases = await GetAsync(UpdateRelease.ReleaseListEndpoint, "application/vnd.github+json", token);
-            releases.EnsureSuccessStatusCode();
-            return null;
-        }
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync(token);
+    }
+
+    internal async Task<string?> GetBetaReleaseAsync(CancellationToken token)
+    {
+        using var response = await GetAsync(UpdateRelease.BetaEndpoint, "application/vnd.github+json", token);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadAsStringAsync(token);
     }
 
     internal async Task<string?> GetReleaseByTagAsync(string version, CancellationToken token)
     {
-        if (!Version.TryParse(version, out _)) return null;
+        if (!UpdateVersion.TryParse(version, out var parsed) || parsed.IsBeta) return null;
         using var response = await GetAsync($"https://api.github.com/repos/halerose/qingli/releases/tags/v{version}",
             "application/vnd.github+json", token);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
@@ -37,7 +39,12 @@ internal sealed class UpdateGitHub(HttpClient http)
         Uri? location;
         using (response)
         {
-            if (response.StatusCode != HttpStatusCode.Found) response.EnsureSuccessStatusCode();
+            if (IsGone(response.StatusCode)) throw new UpdateException(UpdateError.ReleaseChanged);
+            if (response.StatusCode != HttpStatusCode.Found)
+            {
+                response.EnsureSuccessStatusCode();
+                throw new UpdateException(UpdateError.Download);
+            }
             location = response.Headers.Location;
         }
         if (location is not { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0 }
@@ -48,9 +55,14 @@ internal sealed class UpdateGitHub(HttpClient http)
         // Follow GitHub's signed asset URL with a fresh request.
         var download = await http.GetAsync(location, HttpCompletionOption.ResponseHeadersRead, token);
         if (download.IsSuccessStatusCode) return download;
+        var status = download.StatusCode;
         download.Dispose();
+        if (IsGone(status)) throw new UpdateException(UpdateError.ReleaseChanged);
         throw new UpdateException(UpdateError.Download);
     }
+
+    private static bool IsGone(HttpStatusCode status) =>
+        status is HttpStatusCode.NotFound or HttpStatusCode.Gone;
 
     private async Task<HttpResponseMessage> GetAsync(string url, string mediaType, CancellationToken token)
     {

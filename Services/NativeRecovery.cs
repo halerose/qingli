@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using PurgeWin.Utilities;
@@ -34,8 +35,15 @@ internal static class NativeRecovery
                     break;
                 case 102:
                     var cache = new UpdateRollbackCache(Path.Combine(StartupRecovery.DefaultDataFolder, "Updates"));
-                    string version = typeof(NativeRecovery).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+                    var assembly = typeof(NativeRecovery).Assembly;
+                    string coreVersion = UpdateVersion.FormatAssemblyVersion(assembly.GetName().Version);
+                    string informationalVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+                        ?.InformationalVersion ?? coreVersion;
+                    bool betaBuild = ReleaseChannel.IsBetaChannel(informationalVersion, coreVersion);
+                    string version = betaBuild ? informationalVersion : coreVersion;
+                    string architecture = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
                     if (!cache.TryLaunchRollback(version,
+                        betaBuild ? UpdateChannel.Beta : UpdateChannel.Stable, architecture,
                         installer => UpdateInstaller.Start(installer, AppContext.BaseDirectory, Environment.ProcessId)))
                     {
                         if (MessageBox(IntPtr.Zero,
