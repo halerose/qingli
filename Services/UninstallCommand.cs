@@ -10,7 +10,9 @@ public enum UninstallExit { Unknown, VerifyRegistration, Cancelled, Busy, Reboot
 /// without introducing an extra cmd.exe /c shell interpretation.</summary>
 public static class UninstallCommand
 {
-    public static ProcessStartInfo CreateStartInfo(string command)
+    public static ProcessStartInfo CreateStartInfo(string command) => CreateStartInfo(command, File.Exists);
+
+    internal static ProcessStartInfo CreateStartInfo(string command, Func<string, bool> fileExists)
     {
         if (string.IsNullOrWhiteSpace(command)) throw new ArgumentException("No registered uninstaller.", nameof(command));
         var input = command.Trim();
@@ -27,8 +29,7 @@ public static class UninstallCommand
         }
         else
         {
-            int end = UnquotedExecutableEnd(input);
-            file = input[..end];
+            (file, int end) = ResolveUnquotedExecutable(input, fileExists);
             args = input[end..].TrimStart();
         }
 
@@ -36,7 +37,26 @@ public static class UninstallCommand
         return new ProcessStartInfo(file, args) { UseShellExecute = true };
     }
 
-    private static int UnquotedExecutableEnd(string input)
+    private static (string File, int End) ResolveUnquotedExecutable(string input, Func<string, bool> fileExists)
+    {
+        // Follow CreateProcessW's left-to-right order for ambiguous unquoted paths.
+        // Probe explicit paths here; leave PATH lookup for bare names to the launcher.
+        for (int end = 1; end <= input.Length; end++)
+        {
+            if (end < input.Length && input[end] is not (' ' or '\t')) continue;
+            if (char.IsWhiteSpace(input[end - 1])) continue;
+            string candidate = input[..end];
+            if (!Path.HasExtension(candidate) && !candidate.EndsWith('.')) candidate += ".exe";
+            if (Regex.IsMatch(candidate, @"\.(exe|com|cmd|bat)\z", IgnoreCase) &&
+                IsValidExecutablePath(candidate) && fileExists(candidate))
+                return (candidate, end);
+        }
+
+        int boundary = OfflineExecutableEnd(input);
+        return (input[..boundary], boundary);
+    }
+
+    private static int OfflineExecutableEnd(string input)
     {
         var suffix = Regex.Match(input, @"\.(exe|com|cmd|bat)(?=\s|$)", IgnoreCase);
         if (!suffix.Success)
@@ -45,19 +65,31 @@ public static class UninstallCommand
             return space < 0 ? input.Length : space;
         }
 
-        // A directory such as "Vendor.com Suite" can look like a COM program.
-        // Extend only along the same path, never into switches or another rooted argument.
+        // With no disk match, prefer a spaced .com directory over an indistinguishable
+        // relative path argument. A standalone hyphen can be part of the directory name.
         int end = suffix.Index + suffix.Length;
         while (suffix.Value.Equals(".com", StringComparison.OrdinalIgnoreCase))
         {
             var next = suffix.NextMatch();
             if (!next.Success) break;
             string continuation = input[end..next.Index];
-            if (!continuation.Contains('\\') || Regex.IsMatch(continuation, @"[:=""<>|?*]|\s[-/\\]")) break;
+            if (!continuation.Contains('\\') || Regex.IsMatch(continuation, @"[:=""<>|?*]|\s[/\\]|\s-\S")) break;
             suffix = next;
             end = suffix.Index + suffix.Length;
         }
         return end;
+    }
+
+    private static bool IsValidExecutablePath(string path)
+    {
+        // Validate the UNC server and share too. Only the leading separators or
+        // a drive root may be skipped, so duplicate separators leave empty parts.
+        bool unc = path.StartsWith(@"\\", StringComparison.Ordinal);
+        int start = unc ? 2 : Regex.IsMatch(path, @"^[A-Za-z]:[\\/]") ? 3 : 0;
+        var parts = path[start..].Split('\\', '/');
+        var invalid = Path.GetInvalidFileNameChars();
+        return (!unc || parts.Length >= 3) &&
+            parts.All(part => !string.IsNullOrWhiteSpace(part) && part.IndexOfAny(invalid) < 0);
     }
 
     /// <summary>Builds a ProcessStartInfo that prefers silent/unattended flags when supported
@@ -72,8 +104,7 @@ public static class UninstallCommand
             {
                 var quiet = CreateStartInfo(quietUninstallString);
                 var name = Path.GetFileName(quiet.FileName);
-                if (quiet.FileName.IndexOfAny(Path.GetInvalidPathChars()) < 0 &&
-                    name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
+                if (IsValidExecutablePath(quiet.FileName) &&
                     (Regex.IsMatch(name, @"^.+\.(exe|com|cmd|bat)\z", IgnoreCase) || GetKind(quiet) == UninstallKind.Msi) &&
                     !quiet.Arguments.Contains('\0') && Tokens(quiet.Arguments) is not null)
                     return quiet;

@@ -45,6 +45,50 @@ internal static class OptimizationAndUninstallTests
         check("Quiet COM programs take priority without rewriting",
             quietCom.FileName == @"C:\Tools\quiet.com" && quietCom.Arguments == "/S" &&
             Flags("fallback.exe", @"C:\Program Files\quiet.com /remove app.exe") == "/remove app.exe");
+        const string com = @"C:\Tools\quiet.com";
+        const string relative = @"data\helper.exe";
+        const string ambiguous = com + " " + relative;
+        const string suite = @"C:\Vendor.com - Suite\quiet.exe";
+        check("Existing unquoted programs win in left-to-right order, even when both paths exist",
+            UninstallCommand.CreateStartInfo(ambiguous, path => path == com || path == ambiguous)
+                is { FileName: com, Arguments: relative } &&
+            UninstallCommand.CreateStartInfo(ambiguous, path => path == ambiguous)
+                is { FileName: ambiguous, Arguments: "" } &&
+            UninstallCommand.CreateStartInfo(suite + " /S", path => path == suite)
+                is { FileName: suite, Arguments: "/S" } &&
+            UninstallCommand.CreateStartInfo(@"C:\Program Files\quiet.com /S", path => path == @"C:\Program.exe")
+                is { FileName: @"C:\Program.exe", Arguments: @"Files\quiet.com /S" });
+        check("Offline parsing prefers spaced COM directories and stops at switches",
+            UninstallCommand.CreateStartInfo(ambiguous, _ => false) is { FileName: ambiguous, Arguments: "" } &&
+            UninstallCommand.CreateStartInfo(suite + " /S", _ => false) is { FileName: suite, Arguments: "/S" } &&
+            UninstallCommand.CreateStartInfo(com + " /S", _ => false) is { FileName: com, Arguments: "/S" } &&
+            UninstallCommand.CreateStartInfo(@"C:\Program Files\quiet.com /remove app.exe", _ => false)
+                is { FileName: @"C:\Program Files\quiet.com", Arguments: "/remove app.exe" });
+        var probeDir = Directory.CreateTempSubdirectory("Purge-Uninstall-");
+        try
+        {
+            string shortFile = Path.Combine(probeDir.FullName, "quiet.com");
+            string longFile = shortFile + " " + relative;
+            Directory.CreateDirectory(Path.GetDirectoryName(longFile)!);
+            File.WriteAllText(longFile, "");
+            var before = UninstallCommand.CreateUnattendedStartInfo("fallback.exe", longFile);
+            File.WriteAllText(shortFile, "");
+            var after = UninstallCommand.CreateUnattendedStartInfo("fallback.exe", longFile);
+            check("Disk presence distinguishes a COM program argument from a spaced directory",
+                before.FileName == longFile && before.Arguments == "" &&
+                after.FileName == shortFile && after.Arguments == relative);
+        }
+        finally { probeDir.Delete(recursive: true); }
+
+        check("Invalid quiet directory segments fall back to the normal NSIS command",
+            new[] { @"C:\bad?\quiet.exe", @"C:\bad*\quiet.exe", @"C:\bad<\quiet.exe", @"C:\bad>\quiet.exe",
+                @"C:\bad|\quiet.exe", @"C:\bad:\quiet.exe", @"C:\bad""\quiet.exe", @"C:\bad\\quiet.exe",
+                @"C:\   \quiet.exe", @"\\server\share\bad?\quiet.exe", @"\\server\\quiet.exe", @"C:\bad?.exe" }
+            .All(path => UninstallCommand.CreateUnattendedStartInfo("Uninstall.exe", path + " /S")
+                is { FileName: "Uninstall.exe", Arguments: "/S" }) &&
+            Flags("Uninstall.exe", @"""\\server\share\valid folder\quiet.exe"" /custom") == "/custom" &&
+            Flags("unins01.exe", @"C:\bad?\quiet.exe /S") == "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" &&
+            Flags("msiexec /I{ABC}", @"C:\bad?\quiet.exe /S") == "/X{ABC} /passive /norestart");
         var onlyQuiet = UninstallCommand.CreateUnattendedStartInfo("  ", @"C:\Tools\uninst.exe /custom", false);
         check("Interactive mode can use the only valid registration unchanged",
             onlyQuiet.FileName == @"C:\Tools\uninst.exe" && onlyQuiet.Arguments == "/custom");
