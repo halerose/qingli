@@ -114,6 +114,34 @@ internal static class VolumeIoGateTests
                 winners.Length == 1 && reverseAttempts.All(pair => pair.other is null));
             winners[0].Dispose();
 
+            using (var stale = gate.TryReserveWrite([a])!)
+            using (stale.EnterOwnership())
+            {
+                stale.Dispose();
+                using var next = gate.TryReserveWrite([a])!;
+                using var timeout = new CancellationTokenSource(100);
+                bool refused = false;
+                try { using var read = await gate.AcquireReadAsync(a, timeout.Token); }
+                catch (OperationCanceledException) { refused = true; }
+                check("A stale ownership context cannot bypass a later writer", refused);
+            }
+            using (var read = gate.AcquireRead(a))
+            using (read.Token.Register(() => throw new InvalidOperationException()))
+            using (var writer = gate.TryReserveWrite([a]))
+                check("A throwing cancellation callback cannot strand a writer", writer is not null);
+            using (var writerB = gate.TryReserveWrite([b]))
+            {
+                VolumeIoGate.TestVolumeResolver = path => path == "A" ? a : b;
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var waiting = Task.Run(() => gate.AcquireReads(["A", "B"], timeout.Token));
+                await Task.Delay(100);
+                check("Waiting for a multi-volume read holds no partial lease",
+                    !waiting.IsCompleted && gate.TestActiveReadCount(a) == 0);
+                writerB!.Dispose();
+                using var reads = await waiting;
+                VolumeIoGate.TestVolumeResolver = null;
+            }
+
             var shutdownRead = gate.AcquireRead(c);
             var shutdownWrite = gate.TryReserveWrite([d]);
             gate.BeginShutdown();
@@ -199,6 +227,19 @@ internal static class VolumeIoGateTests
             check("DuplicateCheck retries cleanly after a write-preempted hash is cancelled",
                 DuplicateCheck.FindDuplicates(snapshot, CancellationToken.None) is { Count: 1 } retry
                 && retry[0].Paths.Count == 2);
+
+            var mutexName = @"Local\PurgeTestWriteGate-" + Guid.NewGuid().ToString("N");
+            using (var collision = new EventWaitHandle(false, EventResetMode.ManualReset, mutexName))
+            using (var invalid = new CrossProcessCleanLease(mutexName))
+                check("A conflicting named object prevents cleaning", !invalid.Acquired);
+            using (var firstHolder = new CrossProcessCleanLease(mutexName))
+            {
+                using var contested = new CrossProcessCleanLease(mutexName);
+                check("A cross-process clean lease is exclusive while held",
+                    firstHolder.Acquired && !contested.Acquired);
+            }
+            using (var afterRelease = new CrossProcessCleanLease(mutexName))
+                check("A cross-process clean lease is available again after release", afterRelease.Acquired);
         }
         finally
         {

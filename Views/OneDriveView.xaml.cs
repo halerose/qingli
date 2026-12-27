@@ -73,7 +73,7 @@ public sealed partial class OneDriveView : UserControl
             ? Loc.Format($"Libérer ({ByteFormatter.Format(Store.SelectedOneDriveLocalBytes)})",
                     $"Free up ({ByteFormatter.Format(Store.SelectedOneDriveLocalBytes)})")
             : Loc.T("Libérer l'espace local", "Free up local space");
-        EvictSelectedBtn.IsEnabled = Store.SelectedOneDriveLocalCount > 0 && !Store.IsScanning && !Store.IsCleaning;
+        EvictSelectedBtn.IsEnabled = Store.CanEvictSelectedOneDrive();
 
         CleanSelectedBtn.IsBusy = Store.IsCleaning;
         CleanSelectedBtn.Content = Store.IsCleaning
@@ -82,7 +82,7 @@ public sealed partial class OneDriveView : UserControl
                 ? Loc.Format($"Corbeille ({ByteFormatter.Format(Store.SelectedOneDriveBytes)})",
                         $"Move to Trash ({ByteFormatter.Format(Store.SelectedOneDriveBytes)})")
                 : Loc.T("Envoyer à la Corbeille", "Move to Recycle Bin");
-        CleanSelectedBtn.IsEnabled = Store.SelectedOneDriveCount > 0 && !Store.IsScanning && !Store.IsCleaning;
+        CleanSelectedBtn.IsEnabled = Store.CanCleanSelectedOneDrive();
 
         var totalCount = Store.OneDriveItems.Count;
         var localCount = Store.OneDriveLocalCount;
@@ -186,10 +186,12 @@ public sealed partial class OneDriveView : UserControl
         if (selected.Count == 0) return;
         var candidates = selected.Select(i =>
             new DeletionConfirmDialog.Candidate(i.Name, i.FullPath, i.Bytes, SafetyLevel.Medium)).ToList();
-        using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.OneDriveItems.Where(i => i.IsSelected)));
+        var targetPaths = selected.Select(item => item.FullPath).ToList();
+        using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.OneDriveItems.Where(i => i.IsSelected)),
+            targetPaths, [CleanCategory.OneDrive]);
         guard.Watch(Store.OneDriveItems, selections: true);
         if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid) && guard.IsValid())
-            await Store.CleanSelectedOneDriveAsync();
+            await Store.CleanSelectedOneDriveAsync(guard.Expected);
     }
 
     private void OnFilterCardClick(object sender, RoutedEventArgs e)
@@ -238,10 +240,10 @@ public sealed partial class OneDriveView : UserControl
         Store.ApplyOneDriveFilter();
     }
 
-    private void OnEvictItemClick(object sender, RoutedEventArgs e)
+    private async void OnEvictItemClick(object sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: OneDriveFileItem item })
-            Store.EvictOneDriveItem(item);
+            await Store.EvictOneDriveItemAsync(item);
     }
 
     private void OnRevealClick(object sender, RoutedEventArgs e)

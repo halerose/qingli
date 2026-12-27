@@ -86,6 +86,7 @@ public sealed partial class PurgeStore : ObservableObject
         _scopeSession.Change(Settings.SelectedDrive, CreateScope());
         ActivateCleanScope(Settings.SelectedDrive);
         LoadScanCache();
+        InitializeSelectionTracking();
     }
 
     private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _pendingUi = new();

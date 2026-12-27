@@ -75,28 +75,91 @@ public sealed partial class PurgeStore
         NotifyOptimizationChanged();
     }
 
-    internal async Task<StartupChangeResult> ToggleStartupAppAsync(StartupAppItem item, bool enabled)
+    internal static List<string> MaintenanceTargetPaths(string taskId)
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        switch (taskId)
+        {
+            case MaintenanceRunner.ThumbnailsId:
+                return [Path.Combine(local, "Microsoft", "Windows", "Explorer")];
+            case MaintenanceRunner.StoreCacheId:
+                return [Path.Combine(local, "Packages", "Microsoft.WindowsStore_8wekyb3d8bbwe", "LocalCache")];
+            case MaintenanceRunner.StaleUpdatersId:
+            {
+                var paths = new List<string> { Path.Combine(AppData.Folder, "Updates") };
+                try { paths.AddRange(PathExpander.Expand("%LOCALAPPDATA%\\*-updater\\pending")); }
+                catch { }
+                return paths;
+            }
+            default:
+                return [];
+        }
+    }
+
+    internal async Task<StartupChangeResult> ToggleStartupAppAsync(StartupAppItem item, bool enabled,
+        ConfirmationSnapshot? snapshot = null)
     {
         if (item.IsEnabled == enabled) return StartupChangeResult.Applied;
         if (IsChangingStartup || OptimizationPhase == ScanPhase.Scanning) return StartupChangeResult.Cancelled;
-
+        var startupPaths = new List<string>();
+        if (!string.IsNullOrWhiteSpace(item.ExecutablePath) && File.Exists(item.ExecutablePath))
+            startupPaths.Add(item.ExecutablePath);
+        else if (!item.IsPackagedTask && !string.IsNullOrWhiteSpace(item.RevealPath) && File.Exists(item.RevealPath))
+            startupPaths.Add(item.RevealPath!);
+        var request = new AdmissionWriteRequest
+        {
+            TargetPaths = startupPaths,
+            TargetValues = [item.Id, item.ValueName, item.SourceKind.ToString(), item.ExecutablePath ?? item.Command],
+            RequiredCategories = [],
+            RescanCategories = [],
+            Snapshot = snapshot,
+            TrackSelection = snapshot?.TrackSelection ?? false,
+            WaitDuplicateCheck = true,
+            RescanInterrupted = true,
+        };
+        if (!TryBeginWriteAdmission(request, out var admission) || admission is null)
+            return StartupChangeResult.Cancelled;
+        IDisposable? ownership = null;
         IsChangingStartup = true;
         try
         {
+            ownership = admission.EnterOwnership();
+            if (!await PrepareWriteAdmissionAsync(admission, CurrentScanContext.Token))
+                return StartupChangeResult.Cancelled;
+            if (!ValidateWriteAdmissionNow(admission)) return StartupChangeResult.Cancelled;
+            admission.BeginWrite();
             var result = await StartupManagerService.SetStartupEnabledAsync(item, enabled);
             if (result == StartupChangeResult.Applied) item.IsEnabled = enabled;
+            ownership?.Dispose();
+            ownership = null;
+            admission.Dispose();
+            try { await admission.LocalRescanTask; } catch { }
             return result;
         }
         finally
         {
+            ownership?.Dispose();
+            admission.Dispose();
             IsChangingStartup = false;
+            ReleaseWriteOperationState(null, optimizationChanged: true);
         }
     }
 
-    public async Task RunSingleMaintenanceAsync(MaintenanceTaskItem task)
+    public async Task RunSingleMaintenanceAsync(MaintenanceTaskItem task, ConfirmationSnapshot? snapshot = null)
     {
-        if (!TryReserveWriteOperation()) return;
-        using var writeOwnership = EnterWriteOwnership();
+        var request = new AdmissionWriteRequest
+        {
+            TargetPaths = MaintenanceTargetPaths(task.Id),
+            TargetValues = [task.Id],
+            RequiredCategories = [],
+            RescanCategories = [],
+            Snapshot = snapshot,
+            TrackSelection = snapshot?.TrackSelection ?? false,
+            WaitDuplicateCheck = true,
+            RescanInterrupted = true,
+        };
+        if (!TryBeginWriteAdmission(request, out var admission) || admission is null) return;
+        IDisposable? ownership = null;
         try
         {
             var context = _scopeSession.Current;
@@ -104,33 +167,50 @@ public sealed partial class PurgeStore
             IsCleaning = true;
             CleaningLabel = task.Title;
             NotifyScope();
-            using var duplicateSuspension = SuspendDuplicateCheck();
-            await CancelAndWaitDuplicateCheckAsync();
+            ownership = admission.EnterOwnership();
+            if (!await PrepareWriteAdmissionAsync(admission, context.Token)) return;
             if (!IsWriteOperationConditionValid(context, modeRevision)
-                || !MaintenanceTasks.Contains(task))
+                || !MaintenanceTasks.Contains(task)
+                || !ValidateWriteAdmissionNow(admission))
                 return;
-            try { await WaitForWriteLeasesDrainedAsync(context.Token); }
-            catch (OperationCanceledException) { return; }
-            if (!IsWriteOperationConditionValid(context, modeRevision)
-                || !MaintenanceTasks.Contains(task))
-                return;
+            admission.BeginWrite();
             var (freed, _) = await MaintenanceRunner.RunTaskAsync(task);
+            if (!ValidateWriteAdmissionNow(admission)) { /* write already ran; record what we have */ }
             if (freed > 0)
                 RecordOutcome(new CleanOutcome(freed, 1, [task.Title], [], IsMaintenance: true,
                     Action: CleanAction.Maintenance, MovedEstimatedBytes: freed), "optimization");
             RefreshDisk();
+            ownership?.Dispose();
+            ownership = null;
+            admission.Dispose();
+            try { await admission.LocalRescanTask; } catch { }
         }
         finally
         {
+            ownership?.Dispose();
+            admission.Dispose();
             ReleaseWriteOperationState(null, optimizationChanged: true);
         }
     }
 
-    public async Task RunSelectedMaintenanceAsync()
+    public async Task RunSelectedMaintenanceAsync(ConfirmationSnapshot? snapshot = null)
     {
         var picked = MaintenanceTasks.Where(t => t.IsSelected).ToList();
-        if (picked.Count == 0 || !TryReserveWriteOperation()) return;
-        using var writeOwnership = EnterWriteOwnership();
+        if (picked.Count == 0) return;
+        var targetPaths = picked.SelectMany(task => MaintenanceTargetPaths(task.Id)).ToList();
+        var request = new AdmissionWriteRequest
+        {
+            TargetPaths = targetPaths,
+            TargetValues = picked.Select(task => task.Id).ToList(),
+            RequiredCategories = [],
+            RescanCategories = [],
+            Snapshot = snapshot,
+            TrackSelection = snapshot?.TrackSelection ?? false,
+            WaitDuplicateCheck = true,
+            RescanInterrupted = true,
+        };
+        if (!TryBeginWriteAdmission(request, out var admission) || admission is null) return;
+        IDisposable? ownership = null;
         long totalFreed = 0;
         int okCount = 0;
         var completed = new List<string>();
@@ -140,18 +220,16 @@ public sealed partial class PurgeStore
             var modeRevision = ModeRevision;
             IsCleaning = true;
             NotifyScope();
-            using var duplicateSuspension = SuspendDuplicateCheck();
-            await CancelAndWaitDuplicateCheckAsync();
+            ownership = admission.EnterOwnership();
+            if (!await PrepareWriteAdmissionAsync(admission, context.Token)) return;
             if (!IsWriteOperationConditionValid(context, modeRevision)
-                || !picked.All(task => task.IsSelected && MaintenanceTasks.Contains(task)))
+                || !picked.All(task => task.IsSelected && MaintenanceTasks.Contains(task))
+                || !ValidateWriteAdmissionNow(admission))
                 return;
-            try { await WaitForWriteLeasesDrainedAsync(context.Token); }
-            catch (OperationCanceledException) { return; }
-            if (!IsWriteOperationConditionValid(context, modeRevision)
-                || !picked.All(task => task.IsSelected && MaintenanceTasks.Contains(task)))
-                return;
+            admission.BeginWrite();
             for (int i = 0; i < picked.Count; i++)
             {
+                if (!ValidateWriteAdmissionNow(admission)) break;
                 var task = picked[i];
                 CleaningLabel = $"{task.Title} ({i + 1}/{picked.Count})…";
                 var (freed, ok) = await MaintenanceRunner.RunTaskAsync(task);
@@ -162,9 +240,15 @@ public sealed partial class PurgeStore
                 RecordOutcome(new CleanOutcome(totalFreed, okCount, completed, [], IsMaintenance: true,
                     Action: CleanAction.Maintenance, MovedEstimatedBytes: totalFreed), "optimization");
             RefreshDisk();
+            ownership?.Dispose();
+            ownership = null;
+            admission.Dispose();
+            try { await admission.LocalRescanTask; } catch { }
         }
         finally
         {
+            ownership?.Dispose();
+            admission.Dispose();
             ReleaseWriteOperationState(null, optimizationChanged: true);
         }
     }

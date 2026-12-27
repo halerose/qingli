@@ -31,7 +31,12 @@ public sealed class ScanVersionVector : IEquatable<ScanVersionVector>
 
     public bool SameAs(ScanVersionVector? other)
     {
-        if (other is null || Complete != other.Complete || Entries.Count != other.Entries.Count) return false;
+        if (other is null || Complete != other.Complete || Entries.Count != other.Entries.Count
+            || VolumeKeys.Count != other.VolumeKeys.Count || Categories.Count != other.Categories.Count) return false;
+        for (int i = 0; i < VolumeKeys.Count; i++)
+            if (!string.Equals(VolumeKeys[i], other.VolumeKeys[i], StringComparison.OrdinalIgnoreCase)) return false;
+        for (int i = 0; i < Categories.Count; i++)
+            if (Categories[i] != other.Categories[i]) return false;
         for (int i = 0; i < Entries.Count; i++)
         {
             var left = Entries[i];
@@ -48,6 +53,8 @@ public sealed class ScanVersionVector : IEquatable<ScanVersionVector>
     {
         var hash = new HashCode();
         hash.Add(Complete);
+        foreach (var volume in VolumeKeys) hash.Add(StringComparer.OrdinalIgnoreCase.GetHashCode(volume));
+        foreach (var category in Categories) hash.Add(category);
         foreach (var entry in Entries)
             hash.Add(HashCode.Combine(
                 StringComparer.OrdinalIgnoreCase.GetHashCode(entry.VolumeKey), entry.Category, entry.Version));

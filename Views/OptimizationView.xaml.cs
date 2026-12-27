@@ -140,7 +140,7 @@ public sealed partial class OptimizationView : UserControl
             : selTasks > 0
                 ? Loc.Format($"Exécuter la maintenance ({selTasks})", $"Run maintenance ({selTasks})")
                 : Loc.T("Exécuter la maintenance", "Run maintenance");
-        RunMaintenanceBtn.IsEnabled = !isStartup && !Store.IsCleaning && !Store.IsScanning && selTasks > 0;
+        RunMaintenanceBtn.IsEnabled = !isStartup && selTasks > 0 && Store.CanRunSelectedMaintenance();
 
         TabStartupBtn.Content = $"{Loc.T("Applications au démarrage", "Startup Apps")} ({Store.StartupItems.Count})";
         TabMaintenanceBtn.Content = $"{Loc.T("Maintenance système", "System Maintenance")} ({Store.MaintenanceTasks.Count})";
@@ -231,6 +231,12 @@ public sealed partial class OptimizationView : UserControl
             || item.IsEnabled == toggle.IsOn)
             return;
         _startupChangeFailed = false;
+        if (!Store.CanToggleStartup(item))
+        {
+            SyncStartupToggle(toggle);
+            SyncUi();
+            return;
+        }
         var enabled = toggle.IsOn;
         SyncStartupToggle(toggle);
         var result = await Store.ToggleStartupAppAsync(item, enabled);
@@ -289,7 +295,7 @@ public sealed partial class OptimizationView : UserControl
 
     private async void OnRunSingleTaskClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: MaintenanceTaskItem task })
+        if (sender is FrameworkElement { DataContext: MaintenanceTaskItem task } && Store.CanRunMaintenanceTask(task))
             await Store.RunSingleMaintenanceAsync(task);
     }
 

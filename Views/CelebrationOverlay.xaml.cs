@@ -87,7 +87,7 @@ public sealed partial class CelebrationOverlay : UserControl
         BtnEmptyRecycleBin.Content = emptyLabel;
         AutomationProperties.SetName(BtnEmptyRecycleBin, emptyLabel);
         BtnEmptyRecycleBin.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
-        BtnEmptyRecycleBin.IsEnabled = showEmpty && !store.IsCleaning && !store.IsScanning;
+        BtnEmptyRecycleBin.IsEnabled = showEmpty && store.CanOpenResultTrash(outcome);
         RecoveryPanel.Visibility = showRecovery ? Visibility.Visible : Visibility.Collapsed;
         TxtFailureSummary.Text = CleanResultText.Summary(outcome.Failures, skipped, failed, outcome.Action);
         TxtFailureSummary.Visibility = TxtFailureSummary.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -120,6 +120,7 @@ public sealed partial class CelebrationOverlay : UserControl
         {
             store.RefreshDisk();
             if (!ReferenceEquals(store.LastCleanOutcome, outcome) || store.Mode != CleanupMode.Careful) return;
+            var confirmation = store.CaptureConfirmationSnapshot();
             var stamps = CleanResultCta.ResultStamps(outcome);
             if (stamps.Count == 0) return;
             var identityFailures = CleanResultCta.VerifyResultVolumes(outcome);
@@ -157,7 +158,7 @@ public sealed partial class CelebrationOverlay : UserControl
                 App.LogCrash("Result Recycle Bin confirmation", ex);
                 return;
             }
-            if (choice != ContentDialogResult.Primary) return;
+            if (choice != ContentDialogResult.Primary || !confirmation.Matches(store.CaptureConfirmationSnapshot())) return;
             if (!ReferenceEquals(store.LastCleanOutcome, outcome) || store.Mode != CleanupMode.Careful) return;
             var result = await store.EmptyResultRecycleBinAsync(outcome, roots);
             if (result is null) return;

@@ -70,11 +70,9 @@ public sealed partial class MainWindow : Window
 
 #if PURGE_UX_TEST
         var probeArgs = Environment.GetCommandLineArgs();
-        if (probeArgs.Any(arg => arg.EndsWith("-probe", StringComparison.OrdinalIgnoreCase))
-            && !probeArgs.Contains("--volume-gate-probe"))
+        if (probeArgs.Contains("--clean-progress-probe"))
         {
-            // Legacy probes are single-volume scenarios; pin every path to one
-            // synthetic physical volume unless a probe explicitly simulates disks.
+            // This fixture uses several temporary roots on the same test disk.
             VolumeIoGate.TestVolumeResolver = _ =>
                 new VolumeIdentity("test:single-volume", @"\\?\Volume{purge-test}\", 1, @"C:\");
             store.ResetScopeVolumesCache();
@@ -123,6 +121,11 @@ public sealed partial class MainWindow : Window
         if (Environment.GetCommandLineArgs().Contains("--scope-probe"))
         {
             _ = ScopeIntegrationProbe.RunAsync(this);
+            return;
+        }
+        if (Environment.GetCommandLineArgs().Contains("--volume-gate-probe"))
+        {
+            _ = VolumeGateProbe.RunAsync(this);
             return;
         }
 #endif

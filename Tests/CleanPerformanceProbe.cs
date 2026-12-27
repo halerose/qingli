@@ -37,6 +37,7 @@ public sealed partial class MainWindow
                 store.CacheItems.Clear();
                 store.CacheItems.Add(new CacheItem { Entry = entries[0], Paths = entries[0].Paths, Bytes = 102400,
                     LastModified = DateTime.Now, IsSelected = true });
+                store.TestPublishCleanSlot(CleanCategory.AppCaches);
                 store.ShowCelebration = false;
                 var sw = new Stopwatch();
                 long first = -1, measuring = 0, measureStart = 0, shell = 0, empty = 0, refreshing = -1, visible = -1;

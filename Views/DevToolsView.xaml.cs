@@ -99,7 +99,7 @@ public sealed partial class DevToolsView : UserControl
                 : Loc.T("Nettoyer la sélection", "Clean Selected");
         }
         CleanSelectedBtn.IsEnabled = !_confirmingClean && Store.IsDevFilterComplete
-            && Store.SelectedDevCount > 0 && !Store.IsScanning && !Store.IsCleaning;
+            && Store.SelectedDevCount > 0 && Store.CanCleanSelectedDev();
 
         var safeMode = Store.Mode == CleanupMode.Safe;
         string TabLabel(string name, int count, long bytes) => safeMode
@@ -185,9 +185,13 @@ public sealed partial class DevToolsView : UserControl
             SyncUi();
             try
             {
-                using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.SelectedDevItems));
+                var safeCategories = PurgeStore.AdmissionDevCategories(selected);
+                var safeTargets = PurgeStore.SafeAdmissionTargetPaths([], selected);
+                using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.SelectedDevItems),
+                    safeTargets, safeCategories);
                 guard.Watch(Store.FilteredDevItems, selections: true);
-                var session = await Store.PrepareSafePermanentAsync([], selected, CleanupOrigin.InteractiveDevTools);
+                var session = await Store.PrepareSafePermanentAsync([], selected, CleanupOrigin.InteractiveDevTools,
+                    snapshot: guard.Expected);
                 if (!guard.IsValid() || session is null) return;
                 if (!session.Plan.HasTargets)
                 {
@@ -196,7 +200,8 @@ public sealed partial class DevToolsView : UserControl
                 }
                 if (await DeletionConfirmDialog.ConfirmPermanentAsync(XamlRoot, session.Plan, guard.IsValid)
                     && guard.IsValid())
-                    await Store.ExecuteSafePermanentAsync(session, () => DeletionConfirmDialog.ShowApprovalRejectedAsync(XamlRoot));
+                    await Store.ExecuteSafePermanentAsync(session, () => DeletionConfirmDialog.ShowApprovalRejectedAsync(XamlRoot),
+                        snapshot: guard.Expected);
             }
             finally
             {
@@ -207,14 +212,17 @@ public sealed partial class DevToolsView : UserControl
         }
         var candidates = selected.Select(i =>
             new DeletionConfirmDialog.Candidate(i.Title, i.Subtitle, i.Bytes, i.Level, i.Id)).ToList();
-        using var carefulGuard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.SelectedDevItems));
+        var categories = PurgeStore.AdmissionDevCategories(selected);
+        var targetPaths = selected.SelectMany(item => item.Paths).ToList();
+        using var carefulGuard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.SelectedDevItems),
+            targetPaths, categories);
         carefulGuard.Watch(Store.FilteredDevItems, selections: true);
         _confirmingClean = true;
         SyncUi();
         try
         {
             if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, carefulGuard.IsValid) && carefulGuard.IsValid())
-                await Store.CleanSelectedDevAsync();
+                await Store.CleanSelectedDevAsync(carefulGuard.Expected);
         }
         finally
         {

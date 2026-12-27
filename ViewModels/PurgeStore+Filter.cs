@@ -545,6 +545,7 @@ public sealed partial class PurgeStore
 
     public void NotifySelection()
     {
+        EnsureSelectionFingerprint();
         if (_refreshingRestrictions) return;
         OnPropertyChanged(nameof(SelectedCount));
         OnPropertyChanged(nameof(SelectedBytes));
@@ -556,16 +557,19 @@ public sealed partial class PurgeStore
     {
         if (_refreshingRestrictions) return;
         UpdateDevSelectAllState();
+        EnsureSelectionFingerprint();
         OnPropertyChanged(string.Empty);
     }
 
     public void NotifyLargeSelection()
     {
+        EnsureSelectionFingerprint();
         OnPropertyChanged(string.Empty);
     }
 
     public void NotifyUninstallSelection()
     {
+        EnsureSelectionFingerprint();
         OnPropertyChanged(nameof(SelectedUninstallCount));
         OnPropertyChanged(nameof(SelectedUninstallBytes));
         OnPropertyChanged(nameof(SelectedUninstallSummaryText));

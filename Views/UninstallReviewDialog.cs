@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using PurgeWin.Models;
+using PurgeWin.Services;
 using PurgeWin.Theme;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
@@ -24,8 +25,8 @@ public static class UninstallReviewDialog
     public static async Task<bool> ShowBatchAsync(
         XamlRoot xamlRoot, IReadOnlyList<InstalledAppItem> apps, PurgeStore store)
     {
-        if (_reviewOpen || xamlRoot is null || apps.Count == 0 || store.IsScanning || store.IsCleaning
-            || store.IsDuplicateCheckBusy) return false;
+        if (_reviewOpen || xamlRoot is null || apps.Count == 0 || !store.CanOpenUninstallReview(apps))
+            return false;
         // Preparing the protection index is asynchronous, before the modal dialog owns input.
         _reviewOpen = true;
         try { return await ReviewAsync(xamlRoot, apps, store); }
@@ -35,11 +36,28 @@ public static class UninstallReviewDialog
     private static async Task<bool> ReviewAsync(
         XamlRoot xamlRoot, IReadOnlyList<InstalledAppItem> apps, PurgeStore store)
     {
-        using var guard = new ConfirmationGuard(store, () => !store.IsScanning && !store.IsCleaning && !store.IsDuplicateCheckBusy);
+        using var guard = new ConfirmationGuard(store, () => store.CanOpenUninstallReview(apps)
+            && apps.All(app => store.InstalledApps.Any(current =>
+                string.Equals(current.Key, app.Key, StringComparison.OrdinalIgnoreCase))));
         guard.Watch(store.InstalledApps, selections: true);
         var selectedPlans = apps.Select(app => app.ToPlanApp(willUninstall: app.CanUninstall)).ToList();
         var cleanupPlan = await store.BuildUninstallCleanupPlanAsync(apps);
         if (!guard.IsValid()) return false;
+        var reviewTargets = PurgeStore.UninstallAdmissionTargetPaths(apps, cleanupPlan);
+        var reviewCategories = new List<CleanCategory> { CleanCategory.Uninstaller };
+        if (cleanupPlan.CleanableCaches.Count > 0) reviewCategories.Add(CleanCategory.AppCaches);
+        var frozenVolumes = PurgeStore.IsExternalUninstallBatch(apps) ? store.ScopeVolumeIdentities() : null;
+        using var reviewGuard = frozenVolumes is not null
+            ? new ConfirmationGuard(store, () => store.CanOpenUninstallReview(apps, cleanupPlan)
+                && apps.All(app => store.InstalledApps.Any(current =>
+                    string.Equals(current.Key, app.Key, StringComparison.OrdinalIgnoreCase))),
+                frozenVolumes, reviewCategories, reviewTargets)
+            : new ConfirmationGuard(store, () => store.CanOpenUninstallReview(apps, cleanupPlan)
+                && apps.All(app => store.InstalledApps.Any(current =>
+                    string.Equals(current.Key, app.Key, StringComparison.OrdinalIgnoreCase))),
+                reviewTargets, reviewCategories);
+        reviewGuard.Watch(store.InstalledApps, selections: true);
+        if (!reviewGuard.IsValid()) return false;
         var entries = apps.Select((app, index) => (App: app, Plan: cleanupPlan.Apps[index])).ToList();
         long totalBytes = apps.Sum(a => a.TotalBytes);
         int plannedItemCount = cleanupPlan.CleanableExactLeftoverCount
@@ -394,12 +412,13 @@ public static class UninstallReviewDialog
             showing = false;
             store.ModeSwitched -= OnModeSwitched;
         }
-        if (result != ContentDialogResult.Primary || !guard.IsValid()) return false;
+        if (result != ContentDialogResult.Primary || !guard.IsValid() || !reviewGuard.IsValid()) return false;
 
         await store.UninstallAppsAndCleanAsync(
             apps, cleanupPlan,
             cleanLeftovers: cleanLeftoversCheck.IsChecked == true,
-            preferUnattended: silentCheck.IsChecked == true);
+            preferUnattended: silentCheck.IsChecked == true,
+            snapshot: reviewGuard.Expected);
         return true;
     }
 }

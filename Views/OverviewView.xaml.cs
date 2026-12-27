@@ -228,11 +228,13 @@ public sealed partial class OverviewView : UserControl
         {
             using var lease = await Store.AcquireHomeCleanAsync();
             if (lease is null) return;
+            var targetPaths = Store.HomeAutomaticTargetPaths();
             using var guard = new ConfirmationGuard(Store, () =>
-                Store.CanAutoCleanSafeItems && Store.HasAutomaticCleanupCandidates);
+                Store.CanAutoCleanSafeItems && Store.HasAutomaticCleanupCandidates,
+                targetPaths, [CleanCategory.AppCaches, CleanCategory.DevGlobalCaches], trackSelection: false);
             guard.Watch(Store.CacheItems, selections: true);
             guard.Watch(Store.DevItems, selections: true);
-            var session = await Store.PrepareSafeHomeAsync(lease);
+            var session = await Store.PrepareSafeHomeAsync(lease, guard.Expected);
             if (!guard.IsValid() || session is null) return;
             if (!session.Plan.HasTargets)
             {
@@ -241,7 +243,8 @@ public sealed partial class OverviewView : UserControl
             }
             if (await DeletionConfirmDialog.ConfirmPermanentAsync(XamlRoot, session.Plan, guard.IsValid)
                 && guard.IsValid())
-                await Store.ExecuteSafePermanentAsync(session, () => DeletionConfirmDialog.ShowApprovalRejectedAsync(XamlRoot), lease);
+                await Store.ExecuteSafePermanentAsync(session, () => DeletionConfirmDialog.ShowApprovalRejectedAsync(XamlRoot),
+                    lease, guard.Expected);
         }
         finally
         {

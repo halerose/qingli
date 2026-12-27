@@ -17,6 +17,7 @@ public sealed partial class PurgeStore
     private Task? _duplicateTask;
     private Thread? _duplicateThread;
     private int _duplicateCheckSuspended;
+    private int _startingDuplicateCheck;
     private int _exitRequested;
     private TaskCompletionSource<bool> _scanBatchIdle = new(TaskCreationOptions.RunContinuationsAsynchronously);
 #if PURGE_UX_TEST
@@ -69,7 +70,17 @@ public sealed partial class PurgeStore
 
     internal IDisposable SuspendDuplicateCheck() => new DuplicateSuspension(this);
 
-    public async Task StartDuplicateCheckAsync()
+    public Task StartDuplicateCheckAsync()
+    {
+        // Snapshotting and clearing markers can synchronously notify UI listeners.
+        // Claim the entrance before those callbacks can start a second check.
+        if (Interlocked.CompareExchange(ref _startingDuplicateCheck, 1, 0) != 0)
+            return Task.CompletedTask;
+        try { return StartDuplicateCheckCoreAsync(); }
+        finally { Volatile.Write(ref _startingDuplicateCheck, 0); }
+    }
+
+    private async Task StartDuplicateCheckCoreAsync()
     {
         if (!CanStartDuplicateCheck) return;
         var context = _scopeSession.Current;
@@ -383,12 +394,61 @@ public sealed partial class PurgeStore
     private async Task WaitForDuplicateThreadExitAsync()
     {
         Thread? thread;
-        lock (_duplicateGate) thread = _duplicateThread;
-        if (thread is null || !thread.IsAlive) return;
-        await Task.Run(() =>
+        Task? task;
+        lock (_duplicateGate)
         {
-            try { thread.Join(); } catch (ThreadStateException) { }
-        }).ConfigureAwait(false);
+            thread = _duplicateThread;
+            task = _duplicateTask;
+        }
+        if (thread is not null && thread.IsAlive)
+        {
+            await Task.Run(() =>
+            {
+                try { thread.Join(); } catch (ThreadStateException) { }
+            }).ConfigureAwait(false);
+            lock (_duplicateGate)
+            {
+                if (ReferenceEquals(_duplicateThread, thread)) _duplicateThread = null;
+            }
+        }
+        if (task is not null)
+        {
+            if (VolumeIoGate.Shared.IsShuttingDown)
+            {
+                lock (_duplicateGate)
+                {
+                    if (ReferenceEquals(_duplicateTask, task)) _duplicateTask = null;
+                }
+            }
+            else
+            {
+                try { await task.ConfigureAwait(false); } catch { }
+            }
+        }
+    }
+
+    internal bool BeginCancelDuplicateCheckForWrite()
+    {
+        CancellationTokenSource? cts = null;
+        bool active;
+        lock (_duplicateGate)
+        {
+            active = DuplicateStatus == DuplicateCheckStatus.Running
+                || _duplicateTask is not null || _duplicateThread is not null;
+            if (active)
+            {
+                _duplicateRunId++;
+                cts = _duplicateCts;
+                _duplicateCts = null;
+            }
+        }
+        if (!active) return false;
+        try { cts?.Cancel(); } catch (ObjectDisposedException) { }
+        if (DuplicateStatus != DuplicateCheckStatus.NotChecked)
+            DuplicateStatus = DuplicateCheckStatus.NotChecked;
+        ClearDuplicateMarkers(LargeFileItems);
+        ApplyLargeFilter();
+        return true;
     }
 
 #if PURGE_UX_TEST

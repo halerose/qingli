@@ -1153,7 +1153,11 @@ public sealed partial class MainWindow
     {
         var store = PurgeStore.Shared;
         var results = new List<string>();
-        void Check(bool passed, string label) => results.Add((passed ? "PASS " : "FAIL ") + label);
+        void Check(bool passed, string label)
+        {
+            results.Add((passed ? "PASS " : "FAIL ") + label);
+            File.AppendAllLines(Path.Combine(AppData.Folder, "clean-progress-probe.txt"), [results[^1]]);
+        }
         try
         {
             await Task.Delay(300);
@@ -2307,11 +2311,13 @@ public sealed partial class MainWindow
             Paths = [root.FullName], Bytes = 9, LastModified = old, IsSelected = true,
         };
         CleanOutcome? priorOutcome = store.LastCleanOutcome;
+        var priorCachePhase = store.CachePhase;
         string? moved = null;
         try
         {
             foreach (var cache in store.CacheItems) cache.IsSelected = false;
             store.CacheItems.Add(item);
+            store.TestPublishCleanSlot(CleanCategory.AppCaches);
             DeletionConfirmDialog.TestFindRunning = _ => new RunningAppDetector.Snapshot();
             DeletionConfirmDialog.TestShow = async dialog =>
             {
@@ -2358,6 +2364,7 @@ public sealed partial class MainWindow
             store.DismissCelebration();
             store.LastCleanOutcome = priorOutcome;
             store.CacheItems.Remove(item);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, priorCachePhase);
             store.SelectedTab = AppTab.Overview;
             root.Delete(true);
         }
@@ -2390,12 +2397,17 @@ public sealed partial class MainWindow
         int dialogs = 0, closes = 0;
         string[] seenKeys = [];
         bool hasExitOption = false;
+        var originalPhases = new[] { store.CachePhase, store.DevGlobalPhase, store.DevDeepPhase, store.LargePhase,
+            store.OneDrivePhase, store.UninstallPhase, store.OptimizationPhase, store.EverythingElsePhase };
         try
         {
             store.CacheItems.Add(cache); store.DevItems.Add(dev);
             store.LargeFileItems.Add(large); store.OneDriveItems.Add(cloud);
+            store.TestPublishCleanSlot(CleanCategory.AppCaches);
             store.TestPublishCleanSlot(CleanCategory.DevGlobalCaches);
             store.TestPublishCleanSlot(CleanCategory.DevDeep);
+            store.TestPublishCleanSlot(CleanCategory.LargeFiles);
+            store.TestPublishCleanSlot(CleanCategory.OneDrive);
             store.RefreshAllFilteredViews();
             DeletionConfirmDialog.TestFindRunning = keys =>
             {
@@ -2443,6 +2455,18 @@ public sealed partial class MainWindow
             DeletionConfirmDialog.TestClose = null;
             store.CacheItems.Remove(cache); store.DevItems.Remove(dev);
             store.LargeFileItems.Remove(large); store.OneDriveItems.Remove(cloud);
+            foreach (var category in new[] { CleanCategory.AppCaches, CleanCategory.DevGlobalCaches,
+                         CleanCategory.DevDeep, CleanCategory.LargeFiles, CleanCategory.OneDrive,
+                         CleanCategory.Uninstaller, CleanCategory.Optimization, CleanCategory.EverythingElse })
+                store.TestSetSlotPhase(category, ScanPhase.NotScanned);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, originalPhases[0]);
+            store.TestSetSlotPhase(CleanCategory.DevGlobalCaches, originalPhases[1]);
+            store.TestSetSlotPhase(CleanCategory.DevDeep, originalPhases[2]);
+            store.TestSetSlotPhase(CleanCategory.LargeFiles, originalPhases[3]);
+            store.TestSetSlotPhase(CleanCategory.OneDrive, originalPhases[4]);
+            store.TestSetSlotPhase(CleanCategory.Uninstaller, originalPhases[5]);
+            store.TestSetSlotPhase(CleanCategory.Optimization, originalPhases[6]);
+            store.TestSetSlotPhase(CleanCategory.EverythingElse, originalPhases[7]);
             store.SelectedTab = AppTab.Overview;
         }
     }
@@ -2594,6 +2618,7 @@ public sealed partial class MainWindow
         var originalTheme = RootGrid.RequestedTheme;
         var originalLanguage = Loc.CurrentLanguage;
         var originalSize = AppWindow.Size;
+        var priorCachePhase = store.CachePhase;
         CacheItem Item(string key, string path, long bytes) => new()
         {
             Entry = CacheCatalog.Entries.Single(entry => entry.Key == key), Paths = [path], Bytes = bytes, LastModified = DateTime.Now
@@ -2642,6 +2667,7 @@ public sealed partial class MainWindow
             RootGrid.RequestedTheme = ElementTheme.Light;
             store.CacheItems.Clear();
             foreach (var item in new[] { safe, manual, checkFirst }) store.CacheItems.Add(item);
+            store.TestPublishCleanSlot(CleanCategory.AppCaches);
             store.SetFilter(SafetyFilter.Safe);
 
             void Invoke(Button button)
@@ -3043,6 +3069,7 @@ public sealed partial class MainWindow
             RootGrid.RequestedTheme = originalTheme;
             store.CacheItems.Clear();
             foreach (var item in original) store.CacheItems.Add(item);
+            store.TestSetSlotPhase(CleanCategory.AppCaches, priorCachePhase);
             store.SetFilter(originalFilter);
             store.SetLanguage(originalLanguage);
             store.SelectedTab = AppTab.Overview;
@@ -4834,6 +4861,7 @@ public sealed partial class MainWindow
                 Paths = [], Bytes = 1024, LastModified = DateTime.Now,
                 CleanupTargets = [new(@"C:\fixture-cancel", 1024)]
             };
+            store.TestPublishCleanSlot(CleanCategory.AppCaches);
             var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             CancellationToken observed = default;
             store.TestPermanentBuildGate = async token =>
@@ -5353,6 +5381,7 @@ public sealed partial class MainWindow
         var originalSettings = AppData.Load<AppSettings>("settings.json");
         var originalLastScan = store.LastScan;
         var originalSkip = store.TestSkipScopeScan;
+        var originalUninstallScan = store.TestUninstallScan;
         var priorOutcome = store.LastCleanOutcome;
         var priorCelebration = store.ShowCelebration;
         try
@@ -5361,6 +5390,9 @@ public sealed partial class MainWindow
             Loc.SetLanguage("zh");
             for (int i = 0; i < 100 && (store.IsScanning || store.IsCleaning || store.ActiveClean is not null); i++)
                 await Task.Delay(25);
+            store.TestUninstallScan = (_, _) => Task.FromResult(
+                (new List<InstalledAppItem>(), new List<OrphanLeftoverItem>(), new List<CliToolItem>()));
+            store.TestPublishCleanSlot(CleanCategory.Uninstaller);
             var plan = UninstallLeftoverRules.PlanCleanup([], [], []).Freeze();
             var noPathApp = new InstalledAppItem
             {
@@ -5427,6 +5459,7 @@ public sealed partial class MainWindow
         finally
         {
             store.TestSkipScopeScan = originalSkip;
+            store.TestUninstallScan = originalUninstallScan;
             store.DismissCelebration();
             store.LastCleanOutcome = priorOutcome;
             store.ShowCelebration = priorCelebration;
@@ -6086,12 +6119,13 @@ public sealed partial class MainWindow
             int blockedEvictCalls = 0;
             OneDriveScanner.TestEvictLocalCopy = _ => { blockedEvictCalls++; return true; };
             var blockedClean = await store.CleanSelectedLargeFilesAsync();
+            bool blockedEvict = !await store.EvictOneDriveFileAsync(new LargeFileItem
+            {
+                FullPath = dupA, Name = "x", FolderDisplay = folder, Bytes = 1,
+                LastModified = DateTime.Now, Category = LargeFileCategory.Other, IsOneDriveSynced = true
+            });
             check(blockedClean is null && store.IsDuplicateCheckRunning
-                && !store.EvictOneDriveFile(new LargeFileItem
-                {
-                    FullPath = dupA, Name = "x", FolderDisplay = folder, Bytes = 1,
-                    LastModified = DateTime.Now, Category = LargeFileCategory.Other, IsOneDriveSynced = true
-                }) && blockedEvictCalls == 0,
+                && blockedEvict && blockedEvictCalls == 0,
                 "Large-file cleanup and cloud release are blocked while the duplicate check is running");
             store.CancelDuplicateCheck();
             await blockTask;
@@ -6918,16 +6952,18 @@ public sealed partial class MainWindow
             var evictOldTask = store.StartDuplicateCheckAsync();
             if (!readEntered.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Duplicate read gate was not reached for eviction.");
             bool evictRunningBlocked = store.IsDuplicateCheckRunning
-                && !store.EvictOneDriveFile(SyncedLarge()) && !store.EvictOneDriveItem(SyncedCloud())
+                && !await store.EvictOneDriveFileAsync(SyncedLarge()) && !await store.EvictOneDriveItemAsync(SyncedCloud())
                 && evictCalls == 0;
             store.CancelDuplicateCheck();
             bool evictExitingBlocked = !store.IsDuplicateCheckRunning && store.IsDuplicateCheckBusy
-                && !store.EvictOneDriveFile(SyncedLarge()) && !store.EvictOneDriveItem(SyncedCloud())
+                && !await store.EvictOneDriveFileAsync(SyncedLarge()) && !await store.EvictOneDriveItemAsync(SyncedCloud())
                 && evictCalls == 0;
             readGate.Set();
             await evictOldTask;
-            bool evictAllowed = store.EvictOneDriveFile(SyncedLarge()) && evictCalls == 1
-                && store.EvictOneDriveItem(SyncedCloud()) && evictCalls == 2;
+            store.TestOneDriveScan = (_, _) => Task.FromResult(new List<OneDriveFileItem>());
+            store.TestPublishCleanSlot(CleanCategory.OneDrive);
+            bool evictAllowed = await store.EvictOneDriveFileAsync(SyncedLarge()) && evictCalls == 1
+                && await store.EvictOneDriveItemAsync(SyncedCloud()) && evictCalls == 2;
             check(evictRunningBlocked && evictExitingBlocked && evictAllowed,
                 "Store cloud-release entries reject valid synced targets while a duplicate check runs or its thread is exiting");
 
@@ -7562,6 +7598,7 @@ public sealed partial class MainWindow
                 if (store.IsDuplicateCheckBusy || store.TestHasExitingDuplicateTask) uninstallAfterExit = false;
                 return true;
             };
+            store.TestPublishCleanSlot(CleanCategory.Uninstaller);
             var uninstallPlan = UninstallLeftoverRules.PlanCleanup([], [], []).Freeze();
             var uninstallApp = new InstalledAppItem
             {

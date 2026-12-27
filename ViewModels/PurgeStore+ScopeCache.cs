@@ -280,6 +280,7 @@ public sealed partial class PurgeStore
         IsAllSelected = false;
         IsAllDevSelected = false;
         IsAllOneDriveSelected = false;
+        EnsureSelectionFingerprint();
     }
 
     private void ClearScopeSnapshotSelections()

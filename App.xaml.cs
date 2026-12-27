@@ -79,12 +79,16 @@ public partial class App : Application
         {
             if (cliArgs.Any(a => string.Equals(a, "--uninstall-cleanup", StringComparison.OrdinalIgnoreCase)))
             {
+                using var crossProcess = VolumeIoGate.TryEnterCrossProcessClean();
+                if (crossProcess is null) { Environment.Exit(0); return; }
                 SystemIntegration.UninstallPurge(removeAppData: false);
                 Environment.Exit(0);
                 return;
             }
             if (cliArgs.Any(a => string.Equals(a, "--scheduled-clean", StringComparison.OrdinalIgnoreCase)))
             {
+                // RunHeadlessScheduledCleanAsync acquires the cross-process clean
+                // gate and returns without writing when another clean is active.
                 await SystemIntegration.RunHeadlessScheduledCleanAsync();
                 Environment.Exit(0);
                 return;

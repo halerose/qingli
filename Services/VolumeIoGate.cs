@@ -8,10 +8,12 @@ public readonly record struct VolumeIdentity(string Key, string VolumeGuid, uint
 
     public static VolumeIdentity FromPhysical(string volumeGuid, uint serialNumber, string rootPath)
     {
-        var normalizedGuid = VolumeSpaceSampler.NormalizeVolumeGuid(volumeGuid).ToUpperInvariant();
+        var normalizedGuid = VolumeSpaceSampler.NormalizeVolumeGuid(volumeGuid);
+        if (string.IsNullOrWhiteSpace(normalizedGuid)) normalizedGuid = (volumeGuid ?? "").Trim();
+        normalizedGuid = normalizedGuid.ToUpperInvariant();
         var root = VolumeSpaceSampler.NormalizeMountPoint(rootPath) ?? VolumeSpaceSampler.NormalizeRoot(rootPath) ?? (rootPath ?? "").Trim();
         var key = $"vol|{normalizedGuid}|{serialNumber.ToString(CultureInfo.InvariantCulture)}";
-        return new(key, volumeGuid.Trim(), serialNumber, root);
+        return new(key, (volumeGuid ?? "").Trim(), serialNumber, root);
     }
 
     public static VolumeIdentity FromRoot(string rootPath)
@@ -111,7 +113,7 @@ public sealed class VolumeIoGate
 {
     public static VolumeIoGate Shared { get; } = new();
 
-    private static readonly AsyncLocal<string[]?> CurrentWriteOwnership = new();
+    private readonly AsyncLocal<VolumeWriteLease[]?> _writeOwnership = new();
 
     private readonly object _sync = new();
     private readonly Dictionary<string, VolumeState> _states = new(StringComparer.OrdinalIgnoreCase);
@@ -172,11 +174,9 @@ public sealed class VolumeIoGate
         if (normalizedPath is not null)
         {
             var pathRoot = Path.GetPathRoot(normalizedPath);
-            if (pathRoot is { Length: 3 } && char.IsAsciiLetter(pathRoot[0]) && pathRoot[1] == ':' && pathRoot[2] is '\\' or '/')
-                mount = $"{char.ToUpperInvariant(pathRoot[0])}:\\";
-            else
-                mount = VolumeSpaceSampler.NormalizeMountPoint(VolumeSpaceSampler.ResolveMountPointPath(normalizedPath))
-                    ?? VolumeSpaceSampler.NormalizeRoot(pathRoot ?? "");
+            // A directory mounted under C:\ may actually belong to a different volume.
+            mount = VolumeSpaceSampler.NormalizeMountPoint(VolumeSpaceSampler.ResolveMountPointPath(normalizedPath))
+                ?? VolumeSpaceSampler.NormalizeRoot(pathRoot ?? "");
         }
         if (string.IsNullOrWhiteSpace(mount))
             return VolumeIdentity.FromRoot("unsupported:" + (path ?? "").Trim());
@@ -283,7 +283,26 @@ public sealed class VolumeIoGate
         var leases = new List<VolumeReadLease>(volumes.Count);
         try
         {
-            foreach (var volume in volumes) leases.Add(AcquireRead(volume, token));
+            // Never hold a partial set while waiting for another volume. A writer
+            // can reserve both volumes between two independent read acquisitions.
+            while (true)
+            {
+                Task wait;
+                lock (_sync)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (_shutdown) throw new OperationCanceledException(token);
+                    var blocked = volumes.Select(volume => GetOrCreateStateLocked(volume.Key))
+                        .FirstOrDefault(state => state.Writer is { } writer && !OwnsWriter(writer));
+                    if (blocked is null)
+                    {
+                        foreach (var volume in volumes) leases.Add(AcquireRead(volume, token));
+                        break;
+                    }
+                    wait = blocked.ReadersGate.Task;
+                }
+                wait.Wait(token);
+            }
             CancellationTokenSource? linked = null;
             if (leases.Count > 0 || token.CanBeCanceled)
             {
@@ -339,7 +358,7 @@ public sealed class VolumeIoGate
         }
         foreach (var source in cancelled)
         {
-            try { source.Cancel(); } catch (ObjectDisposedException) { }
+            CancelReaders(source);
             Interlocked.Increment(ref _preemptions);
         }
         if (cancelled.Count > 0) NotifyStateChanged();
@@ -362,24 +381,24 @@ public sealed class VolumeIoGate
         get { lock (_sync) return _shutdown; }
     }
 
-    private bool OwnsWriteVolume(string key)
+    private static void CancelReaders(CancellationTokenSource source)
     {
-        var owned = CurrentWriteOwnership.Value;
-        if (owned is null || owned.Length == 0) return false;
-        foreach (var volumeKey in owned)
-            if (string.Equals(volumeKey, key, StringComparison.OrdinalIgnoreCase)) return true;
-        return false;
+        try { source.Cancel(); }
+        catch (ObjectDisposedException) { }
+        catch (AggregateException) { } // Faulty callbacks must not strand a reservation.
     }
+
+    private bool OwnsWriter(VolumeWriteLease writer) =>
+        !writer.IsDisposed && _writeOwnership.Value?.Contains(writer) == true;
+
+    private bool OwnsWriteVolume(string key) =>
+        _states.TryGetValue(key, out var state) && state.Writer is { } writer && OwnsWriter(writer);
 
     internal IDisposable EnterOwnership(VolumeWriteLease lease)
     {
-        var previous = CurrentWriteOwnership.Value;
-        var owned = new List<string>();
-        if (previous is not null) owned.AddRange(previous);
-        foreach (var key in lease.VolumeKeys)
-            if (!owned.Contains(key, StringComparer.OrdinalIgnoreCase)) owned.Add(key);
-        CurrentWriteOwnership.Value = owned.ToArray();
-        return new OwnershipScope(() => CurrentWriteOwnership.Value = previous);
+        var previous = _writeOwnership.Value;
+        _writeOwnership.Value = [.. previous ?? [], lease];
+        return new OwnershipScope(() => _writeOwnership.Value = previous);
     }
 
     private sealed class OwnershipScope : IDisposable
@@ -481,8 +500,18 @@ public sealed class VolumeIoGate
         }
         foreach (var gate in gates) gate.TrySetResult(true);
         foreach (var source in cancels)
-            try { source.Cancel(); } catch (ObjectDisposedException) { }
+            CancelReaders(source);
         NotifyStateChanged();
+    }
+
+    public const string CrossProcessCleanMutexName = @"Global\PurgeWin-CrossProcess-WriteGate";
+
+    public static CrossProcessCleanLease? TryEnterCrossProcessClean()
+    {
+        var lease = new CrossProcessCleanLease(CrossProcessCleanMutexName);
+        if (lease.Acquired) return lease;
+        lease.Dispose();
+        return null;
     }
 
     public async Task DrainAsync(CancellationToken token = default)
@@ -606,7 +635,74 @@ public sealed class VolumeIoGate
             _changeSignal = CreateSignal();
             previous.TrySetResult(true);
         }
-        CurrentWriteOwnership.Value = null;
+        _writeOwnership.Value = null;
     }
 #endif
+}
+
+public sealed class CrossProcessCleanLease : IDisposable
+{
+    private readonly Thread _thread;
+    private readonly ManualResetEventSlim _entered = new(false);
+    private readonly ManualResetEventSlim _stop = new(false);
+    private bool _acquired;
+    private int _disposed;
+
+    public bool Acquired => _acquired;
+
+    public CrossProcessCleanLease(string name)
+    {
+        _thread = new Thread(() =>
+        {
+            Mutex? mutex = null;
+            bool hold = false;
+            try
+            {
+                mutex = new Mutex(false, name);
+                try
+                {
+                    hold = mutex.WaitOne(0, false);
+                }
+                catch (AbandonedMutexException)
+                {
+                    hold = true;
+                }
+            }
+            catch (Exception)
+            {
+                // Access denied or a conflicting kernel object cannot prove exclusion.
+                hold = false;
+            }
+            _acquired = hold;
+            _entered.Set();
+            if (!hold)
+            {
+                mutex?.Dispose();
+                return;
+            }
+            _stop.Wait();
+            if (mutex is not null)
+            {
+                try { mutex.ReleaseMutex(); }
+                catch { }
+                mutex.Dispose();
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "Purge cross-process clean gate",
+        };
+        _thread.Start();
+        _entered.Wait();
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _stop.Set();
+        try { _thread.Join(); }
+        catch { }
+        _entered.Dispose();
+        _stop.Dispose();
+    }
 }

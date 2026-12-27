@@ -47,7 +47,10 @@ public sealed partial class PurgeStore
         public bool SaveScanCache { get; }
         public bool ScopeWide { get; }
         public volatile bool Running = true;
+        public volatile bool Canceled;
         public bool Finalized;
+        public TaskCompletionSource<bool> Completion { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private sealed class ScanBatch
@@ -64,6 +67,9 @@ public sealed partial class PurgeStore
         public CancellationToken Token { get; }
         public Dictionary<SlotKey, ScanSlotRun> Slots { get; } = new(SlotKeyComparer.Instance);
         public List<ScanSlotRun> OrderedSlots { get; } = [];
+        public bool AcceptingRescans = true;
+        public List<Task> Rescans { get; } = [];
+        public readonly SemaphoreSlim BackgroundSlots = new(2);
         public TaskCompletionSource<bool> IdleSignal { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public volatile bool Stopped;
         public bool IsStopped => Stopped || Token.IsCancellationRequested;
@@ -162,27 +168,28 @@ public sealed partial class PurgeStore
         private int _disposed;
 
         internal HomeCleanLease(PurgeStore store, ScanContext context, long modeRevision,
-            ScanVersionStamp cacheStamp, ScanVersionStamp devStamp, IReadOnlyList<CleanCategory> interrupted)
+            ConfirmationSnapshot snapshot, IReadOnlyList<string> volumeKeys,
+            IReadOnlyList<CleanCategory> interrupted)
         {
             _store = store;
             Context = context;
             ModeRevision = modeRevision;
-            CacheStamp = cacheStamp;
-            DevStamp = devStamp;
+            Snapshot = snapshot;
+            VolumeKeys = volumeKeys;
             Interrupted = interrupted;
         }
 
         public ScanContext Context { get; }
         public long ModeRevision { get; }
-        public ScanVersionStamp CacheStamp { get; }
-        public ScanVersionStamp DevStamp { get; }
+        public ConfirmationSnapshot Snapshot { get; }
+        public IReadOnlyList<string> VolumeKeys { get; }
         public IReadOnlyList<CleanCategory> Interrupted { get; }
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             _store.EndHomeCleanRequest();
-            _ = _store.ResumeInterruptedScanAsync(Context, Interrupted);
+            _ = _store.ResumeInterruptedScanAsync(Context, Interrupted, VolumeKeys);
         }
     }
 
@@ -401,7 +408,6 @@ public sealed partial class PurgeStore
                 _scanOperationActive = true;
                 pump = new object();
                 _activeScanPump = pump;
-                _scanPumpIdle = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             }
             request = EnqueuePendingScanLocked(context, categoryList, allowDuringHomeRequest,
                 saveScanCache, volumeFilter, out discarded);
@@ -421,7 +427,6 @@ public sealed partial class PurgeStore
         if (!ReferenceEquals(_activeScanPump, pump)) return null;
         _activeScanPump = null;
         _scanOperationActive = false;
-        _scanPumpIdle.TrySetResult(true);
         var leftover = _pendingScan;
         _pendingScan = null;
         return leftover;
@@ -522,17 +527,18 @@ public sealed partial class PurgeStore
                         _pendingScan = null;
                     }
                     EnsureVolumeContributionsSeeded();
+                    var activeScopeVolumes = GetScopeVolumes(request.Context);
+                    bool fullScope = volumes.Count == activeScopeVolumes.Count;
                     foreach (var category in claimed)
                     {
                         if (category == CleanCategory.Optimization)
                         {
-                            var scopeVolumes = GetScopeVolumes(request.Context);
+                            var scopeVolumes = activeScopeVolumes;
                             var stamps = new List<ScanVersionStamp>();
                             foreach (var scopeVolume in scopeVolumes)
                             {
                                 var stamp = BeginCleanScan(request.Context.Key, scopeVolume.Key, category);
                                 stamps.Add(stamp);
-                                ClearVolumeCategoryResults(scopeVolume.Key, category);
                             }
                             if (stamps.Count == 0)
                             {
@@ -551,15 +557,10 @@ public sealed partial class PurgeStore
                         }
                         else
                         {
+                            if (fullScope) ClearCategoryResults(category);
                             foreach (var volume in volumes)
                             {
-                                var stamp = BeginCleanScan(request.Context.Key, volume.Key, category);
-                                var slot = new ScanSlotRun(batch, volume, category, request.Context, [stamp],
-                                    CancellationTokenSource.CreateLinkedTokenSource(batch.Token), request.SaveScanCache, scopeWide: false);
-                                batch.Slots[new SlotKey(volume.Key, category)] = slot;
-                                batch.OrderedSlots.Add(slot);
-                                ClearVolumeCategoryResults(volume.Key, category);
-                                SetVolumePhase(volume.Key, category, ScanPhase.Scanning);
+                                AddVolumeSlot(batch, volume, category, request.SaveScanCache, fullScope);
                             }
                         }
                         UpdateAggregatePhase(category);
@@ -610,34 +611,75 @@ public sealed partial class PurgeStore
         }
     }
 
+    private ScanSlotRun AddVolumeSlot(ScanBatch batch, ScopeVolume volume, CleanCategory category,
+        bool saveScanCache, bool fullScope)
+    {
+        var stamp = BeginCleanScan(batch.Context.Key, volume.Key, category);
+        var slot = new ScanSlotRun(batch, volume, category, batch.Context, [stamp],
+            CancellationTokenSource.CreateLinkedTokenSource(batch.Token), saveScanCache, scopeWide: false);
+        batch.Slots[new SlotKey(volume.Key, category)] = slot;
+        batch.OrderedSlots.Add(slot);
+        if (!fullScope) ClearVolumeCategoryResults(volume.Key, category);
+        SetVolumePhase(volume.Key, category, ScanPhase.Scanning);
+        return slot;
+    }
+
+    // A local refresh must not queue behind an unrelated disk's entire scan.
+    // Both registration and closing the batch to new slots run on the UI thread.
+    private Task? TryRefreshInActiveBatch(ScanContext context, IReadOnlyList<string> keys,
+        IReadOnlyList<CleanCategory> categories, bool saveScanCache)
+    {
+        if (_scanBatch is not { AcceptingRescans: true, IsStopped: false } batch
+            || !ReferenceEquals(batch.Context, context) || categories.Contains(CleanCategory.Optimization))
+            return null;
+        var volumes = GetAdmissibleVolumes(context, keys);
+        if (volumes.Count == 0) return null;
+        var slots = new List<ScanSlotRun>();
+        foreach (var category in categories)
+        {
+            foreach (var volume in volumes)
+                slots.Add(AddVolumeSlot(batch, volume, category, saveScanCache, fullScope: false));
+            UpdateAggregatePhase(category);
+        }
+        NotifyScanState();
+        var refresh = RunSlotsAsync(batch, slots);
+        batch.Rescans.Add(refresh);
+        return refresh;
+    }
+
+    private async Task RunSlotsAsync(ScanBatch batch, IReadOnlyList<ScanSlotRun> slots)
+    {
+        await Task.WhenAll(slots.Where(slot => FastCategories.Contains(slot.Category))
+            .Select(slot => RunSlotAsync(batch, slot)));
+        var remaining = NonFastCategories.SelectMany(category => slots.Where(slot => slot.Category == category));
+        await Task.WhenAll(remaining.Select(async slot =>
+        {
+            bool acquired = false;
+            try
+            {
+                try
+                {
+                    await batch.BackgroundSlots.WaitAsync(slot.Token).ConfigureAwait(false);
+                    acquired = true;
+                }
+                catch (OperationCanceledException) { }
+                // Even cancelled slots must finish their accounting and signal completion.
+                await RunSlotAsync(batch, slot).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (acquired) batch.BackgroundSlots.Release();
+            }
+        }));
+    }
+
     private async Task RunScanBatchAsync(ScanBatch batch)
     {
         try
         {
-            var fast = batch.OrderedSlots.Where(slot => FastCategories.Contains(slot.Category)).ToList();
-            if (fast.Count > 0)
-                await Task.WhenAll(fast.Select(slot => RunSlotAsync(batch, slot)));
-            var remaining = NonFastCategories
-                .SelectMany(category => batch.OrderedSlots.Where(slot => slot.Category == category))
-                .ToList();
-            if (remaining.Count > 0)
-            {
-                using var semaphore = new SemaphoreSlim(2);
-                var tasks = remaining.Select(async slot =>
-                {
-                    await semaphore.WaitAsync().ConfigureAwait(false);
-                    try
-                    {
-                        if (batch.IsStopped || slot.Token.IsCancellationRequested) return;
-                        await RunSlotAsync(batch, slot).ConfigureAwait(false);
-                    }
-                    finally
-                    {
-                        semaphore.Release();
-                    }
-                }).ToArray();
-                await Task.WhenAll(tasks);
-            }
+            await RunSlotsAsync(batch, batch.OrderedSlots.ToArray());
+            batch.AcceptingRescans = false;
+            await Task.WhenAll(batch.Rescans);
         }
         finally
         {
@@ -645,9 +687,11 @@ public sealed partial class PurgeStore
             {
                 await OnUiAsync(() =>
                 {
+                    batch.AcceptingRescans = false;
                     ClearInterruptedSlots(batch);
                     foreach (var slot in batch.Slots.Values)
                     {
+                        slot.Completion.TrySetResult(true);
                         try { slot.Cancellation.Dispose(); } catch { }
                     }
                     bool cleared;
@@ -861,7 +905,7 @@ public sealed partial class PurgeStore
 
             var published = await OnUiAsync(() =>
             {
-                if (!slot.Running || batch.IsStopped || slot.Finalized
+                if (!slot.Running || slot.Canceled || batch.IsStopped || slot.Finalized
                     || !_scopeSession.IsCurrent(batch.Context) || !SlotStampsCurrent(slot))
                     return false;
                 slot.Running = false;
@@ -957,6 +1001,7 @@ public sealed partial class PurgeStore
             {
                 slot.Running = false;
             }
+            slot.Completion.TrySetResult(true);
             try { slot.Cancellation.Dispose(); } catch { }
         }
     }
@@ -1011,21 +1056,20 @@ public sealed partial class PurgeStore
 
     private void ClearInterruptedSlots(ScanBatch batch)
     {
-        var categories = new HashSet<CleanCategory>();
         foreach (var slot in batch.Slots.Values)
         {
-            if (slot.Finalized) continue;
+            if (slot.Finalized)
+            {
+                slot.Completion.TrySetResult(true);
+                continue;
+            }
             slot.Running = false;
             slot.Finalized = true;
-            categories.Add(slot.Category);
+            slot.Completion.TrySetResult(true);
             if (!_scopeSession.IsCurrent(batch.Context) || !SlotStampsCurrent(slot)) continue;
             PublishSlotStamps(slot, complete: false, cleanable: false);
             ClearSlotCategoryResults(slot);
             SetSlotPhaseForSlot(slot, ScanPhase.NotScanned);
-        }
-        if (_scopeSession.IsCurrent(batch.Context))
-        {
-            foreach (var category in categories) UpdateAggregatePhase(category);
         }
     }
 
@@ -1038,25 +1082,29 @@ public sealed partial class PurgeStore
     }
 
     internal IReadOnlyList<(string VolumeKey, CleanCategory Category)> CancelScanSlotsForVolumes(
-        IReadOnlyCollection<string> volumeKeys)
+        IReadOnlyCollection<string> volumeKeys) =>
+        CancelVolumeSlotsCore(volumeKeys).Select(slot => (slot.Volume!.Key, slot.Category)).ToArray();
+
+    private List<ScanSlotRun> CancelVolumeSlotsCore(IReadOnlyCollection<string> volumeKeys)
     {
         var filter = new HashSet<string>(volumeKeys, StringComparer.OrdinalIgnoreCase);
         var batch = _scanBatch;
         if (batch is null || filter.Count == 0) return [];
-        var cancelled = new List<(string, CleanCategory)>();
+        var slots = new List<ScanSlotRun>();
         var sources = new List<CancellationTokenSource>();
         foreach (var slot in batch.OrderedSlots)
         {
             if (slot.ScopeWide || slot.Volume is null || slot.Finalized) continue;
             if (!filter.Contains(slot.Volume.Key)) continue;
-            cancelled.Add((slot.Volume.Key, slot.Category));
+            slot.Canceled = true;
+            slots.Add(slot);
             sources.Add(slot.Cancellation);
         }
         foreach (var source in sources)
         {
             try { source.Cancel(); } catch (ObjectDisposedException) { }
         }
-        return cancelled;
+        return slots;
     }
 
     internal async Task<HomeCleanLease?> AcquireHomeCleanAsync()
@@ -1066,10 +1114,15 @@ public sealed partial class PurgeStore
         if (!CanAutoCleanSafeItems || !HasAutomaticCleanupCandidates) return null;
         var context = CurrentScanContext;
         var modeRevision = ModeRevision;
-        if (!TryGetCurrentCleanStamp(CleanCategory.AppCaches, out var cacheStamp)
-            || !TryGetCurrentCleanStamp(CleanCategory.DevGlobalCaches, out var devStamp)) return null;
+        var categories = new[] { CleanCategory.AppCaches, CleanCategory.DevGlobalCaches };
+        var targetPaths = HomeAutomaticTargetPaths();
+        var snapshot = CaptureAdmissionSnapshot(targetPaths, null, categories, null, trackSelection: false);
+        if (!ValidateConfirmationSnapshot(snapshot, targetPaths, categories)) return null;
+        var targetVolumeKeys = ResolveAdmissionVolumes(targetPaths, null, false, fresh: true)
+            .Select(volume => volume.Key).ToArray();
+        if (targetVolumeKeys.Length == 0) targetVolumeKeys = GetScopeVolumeKeys(context).ToArray();
         bool StillCurrent() => _scopeSession.IsCurrent(context) && ModeRevision == modeRevision
-            && IsCurrentCleanScan(cacheStamp) && IsCurrentCleanScan(devStamp);
+            && ValidateConfirmationSnapshot(snapshot, HomeAutomaticTargetPaths(), categories);
 
         if (Interlocked.CompareExchange(ref _homeCleanRequest, 1, 0) != 0) return null;
         var interrupted = new List<CleanCategory>();
@@ -1082,29 +1135,33 @@ public sealed partial class PurgeStore
                 EndHomeCleanRequest();
                 return null;
             }
-            // Only slots reading the volumes involved in the home cleanup conflict.
-            var targetVolumes = GetScopeVolumeKeys(context);
+            // Only slots reading the volumes involved in home cleanup conflict;
+            // unrelated disks continue scanning and publishing normally.
             var batch = _scanBatch;
             if (batch is not null)
             {
-                var involved = new HashSet<string>(targetVolumes, StringComparer.OrdinalIgnoreCase);
-                batch.RequestStop();
-                try { await batch.Runner; } catch { }
-                foreach (var slot in batch.Slots.Values)
-                    if (!slot.ScopeWide && slot.Volume is not null && involved.Contains(slot.Volume.Key)
-                        && GetVolumePhase(slot.Volume.Key, slot.Category) != ScanPhase.Done
-                        && !interrupted.Contains(slot.Category))
-                        interrupted.Add(slot.Category);
-                await OnUiAsync(() => { ClearInterruptedSlots(batch); return true; });
+                var targetSlots = CancelVolumeSlotsCore(targetVolumeKeys);
+                if (targetSlots.Count > 0)
+                {
+                    try { await Task.WhenAll(targetSlots.Select(slot => slot.Completion.Task)); } catch { }
+                    foreach (var slot in targetSlots)
+                        if (slot.Volume is not null
+                            && GetVolumePhase(slot.Volume.Key, slot.Category) != ScanPhase.Done
+                            && !interrupted.Contains(slot.Category))
+                            interrupted.Add(slot.Category);
+                    if (batch.OrderedSlots.All(slot => slot.Finalized || targetSlots.Contains(slot)))
+                    {
+                        try { await batch.Runner; } catch { }
+                    }
+                }
             }
-            await WaitForScanPumpIdleAsync();
             if (!StillCurrent() || !CanAutoCleanSafeItems || !HasAutomaticCleanupCandidates)
             {
                 EndHomeCleanRequest();
-                await ResumeInterruptedScanAsync(context, interrupted);
+                await ResumeInterruptedScanAsync(context, interrupted, targetVolumeKeys);
                 return null;
             }
-            return new HomeCleanLease(this, context, modeRevision, cacheStamp, devStamp, interrupted);
+            return new HomeCleanLease(this, context, modeRevision, snapshot, targetVolumeKeys, interrupted);
         }
         catch
         {
@@ -1119,7 +1176,8 @@ public sealed partial class PurgeStore
         OnPropertyChanged(nameof(CanSwitchMode));
     }
 
-    private async Task ResumeInterruptedScanAsync(ScanContext context, IReadOnlyList<CleanCategory> interrupted)
+    private async Task ResumeInterruptedScanAsync(ScanContext context, IReadOnlyList<CleanCategory> interrupted,
+        IReadOnlyList<string>? volumeKeys = null)
     {
         if (interrupted.Count == 0) return;
         if (!_scopeSession.IsCurrent(context)) return;
@@ -1127,7 +1185,8 @@ public sealed partial class PurgeStore
         if (Volatile.Read(ref _homeCleanRequest) != 0) return;
         var pending = interrupted.Where(category => GetSlotPhase(category) != ScanPhase.Done).ToList();
         if (pending.Count == 0) return;
-        await StartScanBatchAsync(context, pending, allowDuringHomeRequest: false);
+        await StartScanBatchAsync(context, pending, allowDuringHomeRequest: false, saveScanCache: true,
+            volumeFilter: volumeKeys);
     }
 
     // ---- Per-volume result publication ----
@@ -1591,7 +1650,7 @@ public sealed partial class PurgeStore
             if (batch is null) return;
             OnUi(() =>
             {
-                if (!slot.Running || slot.Batch.IsStopped || slot.Finalized
+                if (!slot.Running || slot.Canceled || slot.Batch.IsStopped || slot.Finalized
                     || !_scopeSession.IsCurrent(slot.Context) || !SlotStampsCurrent(slot)) return;
                 foreach (var entry in batch)
                 {

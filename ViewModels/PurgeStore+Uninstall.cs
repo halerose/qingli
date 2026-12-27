@@ -40,20 +40,44 @@ public sealed partial class PurgeStore
         OnPropertyChanged(nameof(IsAllUninstallSelected));
     }
 
-    public async Task<CleanOutcome?> UninstallAppsAndCleanAsync(
-        IReadOnlyList<InstalledAppItem> apps, UninstallCleanupPlan reviewedPlan, bool cleanLeftovers = true, bool preferUnattended = true)
-    {
-        if (apps.Count == 0) return null;
-        var uninstallTargetPaths = apps
-            .SelectMany(app => new[] { app.InstallLocation }
+    internal static bool IsExternalUninstallBatch(IEnumerable<InstalledAppItem> apps) =>
+        apps.Any(app => app.CanUninstall
+            && (!string.IsNullOrWhiteSpace(app.UninstallString) || !string.IsNullOrWhiteSpace(app.QuietUninstallString)));
+
+    internal static List<string> UninstallAdmissionTargetPaths(IEnumerable<InstalledAppItem> apps,
+        UninstallCleanupPlan reviewedPlan) =>
+        apps.SelectMany(app => new[] { app.InstallLocation }
                 .Concat(app.Leftovers.Select(leftover => leftover.Path)))
             .Concat(reviewedPlan.CleanablePaths)
             .Concat(reviewedPlan.CleanableCaches.SelectMany(cache => cache.Targets))
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Select(path => path!)
             .ToList();
-        if (!TryReserveWriteOperation(targetPaths: uninstallTargetPaths)) return null;
-        using var writeOwnership = EnterWriteOwnership();
+
+    public async Task<CleanOutcome?> UninstallAppsAndCleanAsync(
+        IReadOnlyList<InstalledAppItem> apps, UninstallCleanupPlan reviewedPlan, bool cleanLeftovers = true,
+        bool preferUnattended = true, ConfirmationSnapshot? snapshot = null)
+    {
+        if (apps.Count == 0) return null;
+        var uninstallTargetPaths = UninstallAdmissionTargetPaths(apps, reviewedPlan);
+        bool launchesExternal = IsExternalUninstallBatch(apps);
+        var requiredCategories = new List<CleanCategory> { CleanCategory.Uninstaller };
+        if (cleanLeftovers && reviewedPlan.CleanableCaches.Count > 0)
+            requiredCategories.Add(CleanCategory.AppCaches);
+        var rescanCategories = requiredCategories.ToArray();
+        var request = new AdmissionWriteRequest
+        {
+            TargetPaths = uninstallTargetPaths,
+            RequiredCategories = requiredCategories,
+            RescanCategories = rescanCategories,
+            Snapshot = snapshot,
+            TrackSelection = snapshot?.TrackSelection ?? true,
+            UnknownWriteSet = launchesExternal,
+            WaitDuplicateCheck = true,
+            RescanInterrupted = true,
+        };
+        if (!TryBeginWriteAdmission(request, out var admission) || admission is null) return null;
+        IDisposable? ownership = null;
         try
         {
             var context = _scopeSession.Current;
@@ -67,7 +91,6 @@ public sealed partial class PurgeStore
             var failures = new List<CleanFailure>();
             var uninstalledKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var cleanupCandidates = new List<InstalledAppItem>();
-            bool cleanedMatchingCaches = false;
             var locatedInstallPaths = new List<string>();
             var unlocatedAppNames = new List<string>();
             foreach (var app in apps)
@@ -84,36 +107,35 @@ public sealed partial class PurgeStore
                     .Concat(reviewedPlan.CleanableCaches.SelectMany(cache => cache.Targets));
             VolumeSpaceSession? volumeSession = null;
             IReadOnlyList<VolumeSpaceDelta> volumes = [];
+            bool cancelled = false;
+            string? currentApp = null;
+            long cleanedBytes = 0;
+            int cleanedCount = 0;
 
-            // Hold the store write occupancy before the first await and wait
-            // for any running duplicate-check thread to really exit.
             IsCleaning = true;
             NotifyScope();
-            using var duplicateSuspension = SuspendDuplicateCheck();
-            await CancelAndWaitDuplicateCheckAsync();
+            ownership = admission.EnterOwnership();
+            if (!await PrepareWriteAdmissionAsync(admission, context.Token)) return null;
             if (!IsWriteOperationConditionValid(context, modeRevision)
                 || Mode != mode
-                || (listedAtEntry.Count > 0 && !listedAtEntry.All(app => InstalledApps.Contains(app))))
-                return null;
-            try { await WaitForWriteLeasesDrainedAsync(context.Token); }
-            catch (OperationCanceledException) { return null; }
-            if (!IsWriteOperationConditionValid(context, modeRevision)
-                || Mode != mode
-                || (listedAtEntry.Count > 0 && !listedAtEntry.All(app => InstalledApps.Contains(app))))
+                || (listedAtEntry.Count > 0 && !listedAtEntry.All(app => InstalledApps.Contains(app)))
+                || !ValidateWriteAdmissionNow(admission))
                 return null;
 
             var scope = CreateScope();
             try { volumeSession = VolumeSpaceSampler.Begin(samplePaths); }
             catch { }
-            long cleanedBytes = 0;
-            int cleanedCount = 0;
-            bool cancelled = false;
-            string? currentApp = null;
             try
             {
+                admission.BeginWrite();
                 for (int i = 0; i < apps.Count; i++)
                 {
                     context.Token.ThrowIfCancellationRequested();
+                    if (!ValidateWriteAdmissionNow(admission))
+                    {
+                        cancelled = true;
+                        break;
+                    }
                     var app = apps[i];
                     currentApp = app.DisplayName;
                     CleaningLabel = Loc.Format(
@@ -124,6 +146,7 @@ public sealed partial class PurgeStore
                     if (app.CanUninstall && (!string.IsNullOrWhiteSpace(app.UninstallString) || !string.IsNullOrWhiteSpace(app.QuietUninstallString)))
                     {
                         appRemoved = await Task.Run(() => RunSingleUninstallAsync(app, preferUnattended));
+                        if (!ValidateWriteAdmissionNow(admission)) cancelled = true;
                     }
 
                     if (appRemoved)
@@ -139,50 +162,57 @@ public sealed partial class PurgeStore
                         failures.Add(new CleanFailure(app.DisplayName,
                             Loc.T("Désinstallation annulée ou non terminée", "Uninstallation cancelled or incomplete")));
                     }
+                    if (cancelled) break;
                 }
 
                 currentApp = null;
-                if (cleanLeftovers && cleanupCandidates.Count > 0)
+                if (!cancelled && cleanLeftovers && cleanupCandidates.Count > 0 && ValidateWriteAdmissionNow(admission))
                 {
                     var cleanupPlan = await Task.Run(() => UninstallLeftoverRules.Revalidate(
                         reviewedPlan, uninstalledKeys, UninstallScanner.ReadProtectionIndex(),
                         path => CanCleanUninstallPath(scope, path)));
-                    var titlesByKey = cleanupCandidates
-                        .GroupBy(app => app.Key, StringComparer.OrdinalIgnoreCase)
-                        .ToDictionary(group => group.Key, group => group.First().DisplayName, StringComparer.OrdinalIgnoreCase);
-
-                    var targets = new List<FileDeleter.PlannedTarget>();
-                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var (cache, entry, path) in cleanupPlan.CacheExecutionTargets(CacheCatalog.Entries))
+                    if (!ValidateWriteAdmissionNow(admission))
                     {
-                        if (!seen.Add(path)) continue;
-                        var item = new CacheItem
+                        cancelled = true;
+                    }
+                    else
+                    {
+                        var titlesByKey = cleanupCandidates
+                            .GroupBy(app => app.Key, StringComparer.OrdinalIgnoreCase)
+                            .ToDictionary(group => group.Key, group => group.First().DisplayName, StringComparer.OrdinalIgnoreCase);
+
+                        var targets = new List<FileDeleter.PlannedTarget>();
+                        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var (cache, entry, path) in cleanupPlan.CacheExecutionTargets(CacheCatalog.Entries))
                         {
-                            Entry = entry, Paths = cache.Paths, Bytes = cache.Bytes, LastModified = DateTime.MinValue,
-                        };
-                        FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
-                        targets.Add(new(cache.Title, path, item, info, cleanupPlan.Identities[path]));
-                    }
-                    cleanedMatchingCaches = targets.Count > 0;
-                    foreach (var appPlan in cleanupPlan.Apps)
-                    {
-                        foreach (var path in appPlan.CleanableExactLeftovers.Select(l => l.Path).Append(appPlan.CleanableInstallLocation))
-                            if (path is not null && seen.Add(path))
-                                targets.Add(new(titlesByKey[appPlan.AppKey], path, null, null, cleanupPlan.Identities[path]));
-                    }
+                            if (!seen.Add(path)) continue;
+                            var item = new CacheItem
+                            {
+                                Entry = entry, Paths = cache.Paths, Bytes = cache.Bytes, LastModified = DateTime.MinValue,
+                            };
+                            FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+                            targets.Add(new(cache.Title, path, item, info, cleanupPlan.Identities[path]));
+                        }
+                        foreach (var appPlan in cleanupPlan.Apps)
+                        {
+                            foreach (var path in appPlan.CleanableExactLeftovers.Select(l => l.Path).Append(appPlan.CleanableInstallLocation))
+                                if (path is not null && seen.Add(path))
+                                    targets.Add(new(titlesByKey[appPlan.AppKey], path, null, null, cleanupPlan.Identities[path]));
+                        }
 
-                    if (targets.Count > 0)
-                    {
-                        CleaningLabel = Loc.T(
-                            "Nettoyage automatique des caches et données résiduelles…",
-                            "Automatically cleaning caches and leftover data…");
-                        var cleaned = await FileDeleter.ExecutePlanAsync(new(targets, [], false, CarefulRecycle: true), scope,
-                            new CleanProgress(targets.Count), token: context.Token);
-                        cancelled = cleaned.Cancelled;
-                        cleanedBytes = cleaned.FreedBytes;
-                        cleanedCount = cleaned.MovedCount;
-                        movedPaths.AddRange(cleaned.MovedPaths);
-                        failures.AddRange(cleaned.Failures);
+                        if (targets.Count > 0 && ValidateWriteAdmissionNow(admission))
+                        {
+                            CleaningLabel = Loc.T(
+                                "Nettoyage automatique des caches et données résiduelles…",
+                                "Automatically cleaning caches and leftover data…");
+                            var cleaned = await FileDeleter.ExecutePlanAsync(new(targets, [], false, CarefulRecycle: true), scope,
+                                new CleanProgress(targets.Count), token: context.Token);
+                            cancelled = cleaned.Cancelled || !ValidateWriteAdmissionNow(admission);
+                            cleanedBytes = cleaned.FreedBytes;
+                            cleanedCount = cleaned.MovedCount;
+                            movedPaths.AddRange(cleaned.MovedPaths);
+                            failures.AddRange(cleaned.Failures);
+                        }
                     }
                 }
             }
@@ -218,10 +248,15 @@ public sealed partial class PurgeStore
                 NotifyTotals();
             });
 
+            // Invalidate the involved volumes and release the write gate before
+            // the local rescan; the old code rescanned while still cleaning and
+            // was blocked by its own write admission.
+            ownership?.Dispose();
+            ownership = null;
+            admission.Dispose();
+            try { await admission.LocalRescanTask; } catch { }
             if (_scopeSession.IsCurrent(context))
             {
-                await ScanUninstallerAsync();
-                if (cleanedMatchingCaches) await ScanAppCachesAsync();
                 RefreshDisk();
                 SaveScopeSnapshot();
                 SaveScanCache();
@@ -231,6 +266,8 @@ public sealed partial class PurgeStore
         }
         finally
         {
+            ownership?.Dispose();
+            admission.Dispose();
             ReleaseWriteOperationState(null);
         }
     }
