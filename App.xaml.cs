@@ -79,7 +79,7 @@ public partial class App : Application
         {
             if (cliArgs.Any(a => string.Equals(a, "--uninstall-cleanup", StringComparison.OrdinalIgnoreCase)))
             {
-                using var crossProcess = VolumeIoGate.TryEnterCrossProcessClean();
+                using var crossProcess = VolumeIoGate.TryEnterHeadless(Path.Combine(AppData.Folder, "scan-cache.json"));
                 if (crossProcess is null) { Environment.Exit(0); return; }
                 SystemIntegration.UninstallPurge(removeAppData: false);
                 Environment.Exit(0);
@@ -94,6 +94,14 @@ public partial class App : Application
                 return;
             }
 
+#if !PURGE_UX_TEST
+            // Do not load cached results while a scheduled writer is active.
+            for (int attempt = 0; !VolumeIoGate.RegisterInteractive(); attempt++)
+            {
+                if (attempt >= 120) throw new IOException("Cannot establish the scan session.");
+                await Task.Delay(500);
+            }
+#endif
             CurrentWindow = new MainWindow();
             CurrentWindow.Activate();
             if (Program.Recovery is { } recovery)

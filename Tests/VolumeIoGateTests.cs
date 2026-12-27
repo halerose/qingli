@@ -5,6 +5,32 @@ internal static class VolumeIoGateTests
 {
     public static async Task RunAsync(Action<string, bool> check)
     {
+        var name = @"Local\Purge-test-" + Guid.NewGuid().ToString("N");
+        var expansions = new List<string>();
+        PathExpander.TestBeforeExpansion = expansions.Add;
+        try
+        {
+            var scope = new PathScope([@"D:\"]);
+            _ = PathExpander.ExpandInScope(@"C:\Users\*\Cache", scope);
+            _ = PathExpander.ExpandInScope(@"D:\Users\*\Cache", scope);
+            check("Out-of-volume wildcard is filtered before directory expansion",
+                expansions.Count == 1 && PathScope.IsWithin(expansions[0], @"D:\"));
+        }
+        finally { PathExpander.TestBeforeExpansion = null; }
+        var cache = Path.GetTempFileName();
+        try
+        {
+            using (var gui = VolumeIoGate.RegisterSession(name))
+            using (var read = new VolumeIoGate().AcquireRead(Vol("C")))
+            using (var denied = VolumeIoGate.TryEnterHeadless(cache, name))
+                check("A different scheduled process cannot write through a GUI scan",
+                    gui is not null && denied is null && File.Exists(cache));
+            using var writer = VolumeIoGate.TryEnterHeadless(cache, name);
+            using var blocked = VolumeIoGate.RegisterSession(name);
+            check("Scheduled writer invalidates persisted scans and blocks GUI registration",
+                writer is not null && blocked is null && !File.Exists(cache));
+        }
+        finally { File.Delete(cache); }
         await RunGateChecksAsync(check);
         await RunDuplicateReadLeaseChecksAsync(check);
         RunLedgerVectorChecks(check);

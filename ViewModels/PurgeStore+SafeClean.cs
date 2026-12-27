@@ -43,6 +43,7 @@ public sealed partial class PurgeStore
         _ = devStamp;
         if (Mode != CleanupMode.Safe || !(homeRequestHeld ? CanRunCleanCore : CanRunClean)) return null;
         if (requireAutoCleanGate && !CanAutoCleanSafeItems) return null;
+        if (snapshot is null && !homeRequestHeld) EnsureScanContext();
         if (!CleanupEntryPointPolicy.IsInteractiveOrigin(origin)) return null;
         RefreshAutomaticCleanupEstimate();
         var cacheList = caches.ToList();
@@ -65,7 +66,6 @@ public sealed partial class PurgeStore
             categories, null, trackSelection: false);
         if (!ValidateConfirmationSnapshot(effectiveSnapshot, admissionTargetPaths, categories)) return null;
         if (token.IsCancellationRequested) return null;
-        if (CurrentScanContext.Token.IsCancellationRequested) EnsureScanContext();
         var context = _scopeSession.Current;
         var scope = CreateScope();
         var modeRevision = ModeRevision;
@@ -227,13 +227,9 @@ public sealed partial class PurgeStore
             IsCleaning = true;
             NotifyScope();
 
-            if (!await PrepareWriteAdmissionAsync(admission, context.Token))
-            {
-                stateReleased = true;
-                return await RejectAsync();
-            }
+            bool prepared = await PrepareWriteAdmissionAsync(admission, context.Token);
             IReadOnlyList<PermanentApprovedTarget>? approved = null;
-            bool rejected = !IsWriteOperationConditionValid(context, modeRevision, homeRequestHeld)
+            bool rejected = !prepared || !IsWriteOperationConditionValid(context, modeRevision, homeRequestHeld)
                 || Mode != CleanupMode.Safe
                 || ModeRevision != plan.ModeRevision
                 || PermanentPolicy.CategoryVersion != plan.CategoryVersion
@@ -253,6 +249,8 @@ public sealed partial class PurgeStore
                 writeOwnership?.Dispose();
                 writeOwnership = null;
                 admission.Dispose();
+                if (ReferenceEquals(context, CurrentScanContext) && Volatile.Read(ref _exitRequested) == 0)
+                    EnsureScanContext();
                 ReleaseWriteOperationState(run);
                 stateReleased = true;
                 return await RejectAsync();
@@ -289,6 +287,7 @@ public sealed partial class PurgeStore
                     Cancelled = outcome.Cancelled || context.Token.IsCancellationRequested,
                 };
                 run.SetStage(CleanStage.Refreshing);
+                CommitMovedRows(outcome);
                 RecordOutcome(outcome, trigger, showCelebration: false, refreshDisk: false);
                 if (!context.Token.IsCancellationRequested) ClearSelections();
             }

@@ -35,7 +35,7 @@ public sealed partial class PurgeStore
         get
         {
             lock (_duplicateGate)
-                return DuplicateStatus == DuplicateCheckStatus.Running || _duplicateTask is not null;
+                return DuplicateStatus == DuplicateCheckStatus.Running || _duplicateTask is not null || _duplicateThread is not null;
         }
     }
     public bool HasDuplicateResult => DuplicateStatus is DuplicateCheckStatus.CompletedWithDuplicates
@@ -100,6 +100,8 @@ public sealed partial class PurgeStore
             runId = ++_duplicateRunId;
             previousCts = _duplicateCts;
             previousTask = _duplicateTask;
+            _duplicateVolumeKeys = VolumeIoGate.Shared.ResolveMany(snapshot.Select(file => file.Path))
+                .Select(volume => volume.Key).ToArray();
             _duplicateCts = cts;
         }
         DuplicateStatus = DuplicateCheckStatus.Running;
@@ -274,10 +276,11 @@ public sealed partial class PurgeStore
             {
                 if (ReferenceEquals(_duplicateThread, thread)) _duplicateThread = null;
                 if (ReferenceEquals(_duplicateCts, cts)) _duplicateCts = null;
+                exit.TrySetResult(true);
                 if (ReferenceEquals(_duplicateTask, exit.Task)) _duplicateTask = null;
             }
             cts.Dispose();
-            exit.TrySetResult(true);
+
         }
     }
 
@@ -412,19 +415,16 @@ public sealed partial class PurgeStore
             }
         }
         if (task is not null)
-        {
-            if (VolumeIoGate.Shared.IsShuttingDown)
-            {
-                lock (_duplicateGate)
-                {
-                    if (ReferenceEquals(_duplicateTask, task)) _duplicateTask = null;
-                }
-            }
-            else
-            {
-                try { await task.ConfigureAwait(false); } catch { }
-            }
-        }
+            try { await task.ConfigureAwait(false); } catch { }
+    }
+
+    private string[] _duplicateVolumeKeys = [];
+
+    private bool DuplicateOverlaps(IEnumerable<string> keys)
+    {
+        lock (_duplicateGate)
+            return IsDuplicateCheckBusy && (_duplicateVolumeKeys.Length == 0 || !keys.Any()
+                || keys.Intersect(_duplicateVolumeKeys, StringComparer.OrdinalIgnoreCase).Any());
     }
 
     internal bool BeginCancelDuplicateCheckForWrite()
@@ -433,8 +433,7 @@ public sealed partial class PurgeStore
         bool active;
         lock (_duplicateGate)
         {
-            active = DuplicateStatus == DuplicateCheckStatus.Running
-                || _duplicateTask is not null || _duplicateThread is not null;
+            active = DuplicateStatus == DuplicateCheckStatus.Running;
             if (active)
             {
                 _duplicateRunId++;

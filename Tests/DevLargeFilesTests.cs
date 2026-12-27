@@ -206,7 +206,7 @@ internal static class DevLargeFilesTests
         var view = File.ReadAllText(Path.Combine(root, "Views", "DevToolsView.xaml.cs"));
         var xaml = File.ReadAllText(Path.Combine(root, "Views", "DevToolsView.xaml"));
         check("Dev selection summary and clean action only count the current tab's visible items and Safe-mode cleanable bytes",
-            filter.Contains("FilteredDevItems.Where(i => i.IsSelected && IsDevSectionComplete(i.Section))")
+            filter.Contains("FilteredDevItems.Where(i => i.IsSelected && IsDevItemComplete(i))")
             && filter.Contains("CleanableDevBytes(item, intent)")
             && cleaning.Contains("var selected = SelectedDevItems.ToList();"));
         check("Dev select-all state recalculates from the visible tab on every selection change",

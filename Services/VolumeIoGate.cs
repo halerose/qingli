@@ -506,10 +506,61 @@ public sealed class VolumeIoGate
 
     public const string CrossProcessCleanMutexName = @"Global\PurgeWin-CrossProcess-WriteGate";
 
-    public static CrossProcessCleanLease? TryEnterCrossProcessClean()
+    // Registration and writer admission share the same mutex. A live GUI
+    // keeps a named handle until process exit, including between scans when
+    // its completed results can still be used for a confirmation.
+    private const int MaxSessions = 32;
+    private static EventWaitHandle? _interactive;
+
+    internal static EventWaitHandle? RegisterSession(string name)
     {
-        var lease = new CrossProcessCleanLease(CrossProcessCleanMutexName);
-        if (lease.Acquired) return lease;
+        using var guard = new CrossProcessCleanLease(name);
+        if (!guard.Acquired) return null;
+        try
+        {
+            for (int i = 0; i < MaxSessions; i++)
+            {
+                var marker = new EventWaitHandle(false, EventResetMode.ManualReset, $"{name}-GUI-{i}", out bool created);
+                if (created) return marker;
+                marker.Dispose();
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    internal static bool RegisterInteractive() =>
+        (_interactive ??= RegisterSession(CrossProcessCleanMutexName)) is not null;
+
+    public static CrossProcessCleanLease? TryEnterCrossProcessClean() =>
+        TryEnterWriter(CrossProcessCleanMutexName, _interactive is null ? 0 : 1, null);
+
+    internal static CrossProcessCleanLease? TryEnterHeadless(string cachePath, string name = CrossProcessCleanMutexName) =>
+        TryEnterWriter(name, 0, cachePath);
+
+    private static CrossProcessCleanLease? TryEnterWriter(string name, int allowedSessions, string? cachePath)
+    {
+        var lease = new CrossProcessCleanLease(name);
+        try
+        {
+            if (lease.Acquired)
+            {
+                int sessions = 0;
+                for (int i = 0; i < MaxSessions; i++)
+                {
+                    if (!EventWaitHandle.TryOpenExisting($"{name}-GUI-{i}", out var marker)) continue;
+                    marker.Dispose();
+                    sessions++;
+                }
+                if (sessions == allowedSessions)
+                {
+                    // Invalidate before the first mutation, including on a crash mid-write.
+                    if (cachePath is not null) File.Delete(cachePath);
+                    return lease;
+                }
+            }
+        }
+        catch (Exception) { /* Failed identity/access checks must not admit a writer. */ }
         lease.Dispose();
         return null;
     }

@@ -78,10 +78,11 @@ internal static class VolumeGateProbe
             {
                 FullPath = path, Name = Path.GetFileName(path),
                 FolderDisplay = Path.GetDirectoryName(path) ?? "", FolderPath = Path.GetDirectoryName(path),
-                Bytes = bytes, LastModified = DateTime.Now, Category = LargeFileCategory.Other,
+                Bytes = bytes, LastModified = File.GetLastWriteTime(path), Category = LargeFileCategory.Other,
             };
             var cFresh = Large(cPath, 222);
             var cStale = Large(cPath, 111);
+            File.WriteAllBytes(dPath, new byte[333]);
             var dItem = Large(dPath, 333);
 
             store.TestPublishCleanSlot(CleanCategory.AppCaches);
@@ -202,6 +203,153 @@ internal static class VolumeGateProbe
             results["Write completed and removed the target fixture"] =
                 outcome is { MovedCount: 1 } && !Directory.Exists(cacheDir);
             metrics["final"] = $"outcome={(outcome is null ? "null" : $"{outcome.MovedCount}/{outcome.Failures.Count}")};cCalls={cCalls};dCalls={dCalls};appRescans={appRescanVolumes.Count};stale={staleRejected};fresh={freshLocalRescan};d={dPreserved};views={viewsCurrent}";
+            var limit = TimeSpan.FromSeconds(15);
+            static TaskCompletionSource<bool> Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finishLarge = Signal();
+            store.TestLargeFilesScan = async (_, ctx, token) =>
+            {
+                if (ctx.Scope.Roots.Any(root => Under(root, rootC))) return [cFresh];
+                await finishLarge.Task.WaitAsync(limit, token);
+                return [dItem];
+            };
+            var partial = store.ScanLargeFilesAsync();
+            for (int i = 0; i < 200 && !store.LargeFileItems.Contains(cFresh); i++) await Task.Delay(20);
+            cFresh.IsSelected = true;
+            store.NotifySelection();
+            bool enabled = store.CanCleanSelectedLargeFiles() && !partial.IsCompleted;
+            FileDeleter.TestMoveDetailed = path =>
+            {
+                if (path == cPath) File.Delete(cPath);
+                return new(0, false, false);
+            };
+            var moved = await store.CleanSelectedLargeFilesAsync().WaitAsync(limit);
+            finishLarge.TrySetResult(true);
+            await partial.WaitAsync(limit);
+            results["C is actionable before D finishes and late D cannot resurrect C"] =
+                enabled && moved?.MovedCount == 1 && !File.Exists(cPath)
+                && store.LargeFileItems.All(item => item.FullPath != cPath) && store.LargeFileItems.Contains(dItem);
+
+            foreach (var conflict in new[] { false, true })
+            {
+                var entered = Signal();
+                var resume = Signal();
+                CancellationToken observed = default;
+                store.TestDuplicateCheckGate = async token =>
+                {
+                    observed = token;
+                    entered.TrySetResult(true);
+                    await resume.Task.WaitAsync(limit, token);
+                };
+                var duplicate = store.StartDuplicateCheckAsync();
+                await entered.Task.WaitAsync(limit);
+                var wrote = await store.TestWriteAsync(conflict ? dPath : cPath, Task.CompletedTask).WaitAsync(limit);
+                bool preempted = observed.IsCancellationRequested;
+                resume.TrySetResult(true);
+                await duplicate.WaitAsync(limit);
+                results[$"D duplicate preemption matches volume conflict {conflict}"] =
+                    wrote && preempted == conflict && (conflict || store.HasDuplicateResult);
+            }
+            store.TestDuplicateCheckGate = null;
+
+            var system = VolumeIoGate.Shared.Resolve(Environment.SystemDirectory);
+            using (var metadata = StartupManagerService.AcquireScanReads(default))
+            using (var writer = VolumeIoGate.Shared.TryReserveWrite([system]))
+            {
+                var drained = writer!.WaitForReadsDrainedAsync(default);
+                bool blocked = metadata.Token.IsCancellationRequested && !drained.IsCompleted;
+                metadata.Dispose();
+                await drained.WaitAsync(limit);
+                results["Startup metadata read on the system drive is preempted and drained"] = blocked;
+            }
+
+            var releaseWrite = Signal();
+            var held = store.TestWriteAsync(cPath, releaseWrite.Task);
+            var counts = new ConcurrentDictionary<string, int>();
+            void Count(string category, ScanContext ctx) =>
+                counts.AddOrUpdate(category + (ctx.Scope.Roots.Any(root => Under(root, rootC)) ? "C" : "D"), 1, (_, n) => n + 1);
+            store.TestAppCachesScan = (ctx, _) => { Count("cache", ctx); return Task.FromResult(new List<CacheItem>()); };
+            store.TestDevDeepScan = (ctx, _) => { Count("deep", ctx); return Task.FromResult(new List<DevItem>()); };
+            store.TestOptimizationScan = (ctx, _) => { Count("startup", ctx); return Task.FromResult(new List<StartupAppItem>()); };
+            store.TestDevGlobalScan = (ctx, _) => { Count("global", ctx); return Task.FromResult(new List<DevItem>()); };
+            store.TestLargeFilesScan = (_, ctx, _) => { Count("large", ctx); return Task.FromResult(new List<LargeFileItem>()); };
+            store.TestOneDriveScan = (ctx, _) => { Count("cloud", ctx); return Task.FromResult(new List<OneDriveFileItem>()); };
+            store.TestEverythingElseScan = (ctx, _) => { Count("folders", ctx); return Task.FromResult(new List<EverythingElseFolder>()); };
+            store.TestUninstallScan = (ctx, _) =>
+            {
+                Count("apps", ctx);
+                return Task.FromResult((new List<InstalledAppItem>(), new List<OrphanLeftoverItem>(), new List<CliToolItem>()));
+            };
+            await store.ScanEverythingAsync().WaitAsync(limit);
+            bool deferred = counts.Count == 7 && counts.ContainsKey("cacheD") && counts.ContainsKey("deepD");
+            releaseWrite.TrySetResult(true);
+            results["Blocked scan requests replay every C category and scope-wide startup"] =
+                await held.WaitAsync(limit) && deferred && counts.Count == 15 && counts.Values.All(n => n == 1);
+            metrics["deferred"] = counts.ToArray();
+
+            int starts = 0;
+            var firstStartup = Signal();
+            store.TestOptimizationScan = async (_, token) =>
+            {
+                if (Interlocked.Increment(ref starts) == 1)
+                {
+                    firstStartup.TrySetResult(true);
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+                return [];
+            };
+            var startup = store.TestStartScanBatchAsync(CleanCategory.Optimization);
+            await firstStartup.Task.WaitAsync(limit);
+            var resumed = await store.TestWriteAsync(cPath, Task.CompletedTask).WaitAsync(limit);
+            await startup.WaitAsync(limit);
+            results["Interrupted scope-wide startup resumes after write"] =
+                resumed && starts == 2 && store.OptimizationPhase == ScanPhase.Done;
+
+            bool removeD = false;
+            store.TestAppCachesScan = (ctx, _) =>
+            {
+                bool isC = ctx.Scope.Roots.Any(root => Under(root, rootC));
+                string path = isC ? cacheDir : dPath;
+                long bytes = isC ? 2048 : 4096;
+                return Task.FromResult<List<CacheItem>>(!isC && removeD ? [] :
+                    [new() { Entry = entry, Paths = [path], Bytes = bytes, LastModified = DateTime.Now,
+                        CleanupTargets = [new(path, bytes)] }]);
+            };
+            await store.ScanAppCachesAsync();
+            store.TestCaptureCurrentScopeSnapshot();
+            store.TestRestoreCurrentScopeSnapshot();
+            bool combined = store.CacheItems.Sum(item => item.Bytes) == 6144;
+            removeD = true;
+            await store.TestScanVolumeAsync(volD.Key, CleanCategory.AppCaches);
+            results["Restored multi-volume cache replaces only D contribution"] =
+                combined && store.CacheItems.Sum(item => item.Bytes) == 2048
+                && store.CacheItems.SelectMany(item => item.Paths).SequenceEqual([cacheDir]);
+
+            store.TestCaptureCurrentScopeSnapshot();
+            volD = new VolumeIdentity("replacement-d", @"\\?\Volume{replacement-d}\", 7777, rootD);
+            store.ResetScopeVolumesCache();
+            store.ActivateCleanScope(store.CurrentScanContext.Key);
+            store.TestRestoreCurrentScopeSnapshot();
+            bool rejected = store.CacheItems.Count == 0 && store.LargeFileItems.Count == 0
+                && !store.CanViewCleanCategory(CleanCategory.AppCaches);
+            await store.ScanEverythingAsync(force: false).WaitAsync(limit);
+            results["Physical replacement rejects stale rows and requires a fresh scan"] =
+                rejected && store.CanViewCleanCategory(CleanCategory.AppCaches);
+
+            foreach (bool tray in new[] { false, true })
+            {
+                AppExitCoordinator.TestReset();
+                int exits = 0;
+                AppExitCoordinator.TestExitSink = () => exits++;
+                using var write = VolumeIoGate.Shared.TryReserveWrite([volC]);
+                var shutdown = tray ? AppExitCoordinator.ExitAsync() : AppExitCoordinator.OnWindowClosedAsync();
+                bool waited = SynchronizationContext.Current is not null && !shutdown.IsCompleted;
+                await Task.Yield();
+                write?.Dispose();
+                await shutdown.WaitAsync(limit);
+                results[$"UI continuation releases pending write during {(tray ? "tray exit" : "window close")}"] =
+                    waited && write is not null && !VolumeIoGate.Shared.TestHasActiveWrites && exits == (tray ? 1 : 0);
+                AppExitCoordinator.TestReset();
+            }
         }
         catch (Exception ex)
         {
@@ -213,6 +361,13 @@ internal static class VolumeGateProbe
             try { dGate.TrySetResult(true); } catch { }
             finishD.TrySetResult(true);
             try { moveGate.Set(); } catch { }
+            store.TestUninstallScan = null;
+            store.TestEverythingElseScan = null;
+            store.TestDevGlobalScan = null;
+            store.TestOneDriveScan = null;
+            store.TestOptimizationScan = null;
+            store.TestDuplicateCheckGate = null;
+            store.TestDevDeepScan = null;
             store.TestLargeFilesScan = originalLargeScan;
             store.TestAppCachesScan = originalAppScan;
             store.TestSkipScopeScan = originalSkip;

@@ -23,16 +23,23 @@ public static class StartupManagerService
         }
     }
 
+    // A registry command or a shortcut can point at any local executable.
+    // Reserve every local drive type accepted by StartupScanPath before resolving it.
+    internal static string[] ScanRoots() => DriveInfo.GetDrives()
+        .Where(drive => drive.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.CDRom or DriveType.Ram)
+        .Select(drive => drive.Name)
+        .Append(Environment.SystemDirectory)
+        .Append(Environment.GetFolderPath(Environment.SpecialFolder.Startup, Environment.SpecialFolderOption.DoNotVerify))
+        .Append(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup, Environment.SpecialFolderOption.DoNotVerify))
+        .Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
+
+    internal static VolumeReadSet AcquireScanReads(CancellationToken token) =>
+        VolumeIoGate.Shared.AcquireReads(ScanRoots(), token);
+
     public static Task<List<StartupAppItem>> ScanAsync(CancellationToken token = default) =>
         Task.Run(async () =>
         {
-            var startupRoots = new List<string>
-            {
-                Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\",
-                Environment.GetFolderPath(Environment.SpecialFolder.Startup),
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup),
-            };
-            using var reads = VolumeIoGate.Shared.AcquireReads(startupRoots, token);
+            using var reads = AcquireScanReads(token);
             token = reads.Token;
             var items = new List<StartupAppItem>();
             bool admin = IsElevated;

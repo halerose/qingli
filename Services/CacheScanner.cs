@@ -33,7 +33,7 @@ public static class CacheScanner
 
     private static CacheItem? Measure(CatalogEntry entry, PathScope scope, CancellationToken token)
     {
-        var paths = entry.Paths.SelectMany(PathExpander.Expand)
+        var paths = entry.Paths.SelectMany(template => PathExpander.ExpandInScope(template, scope))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             // A Folder-mode match that is a protected root is never offered;
             // Contents roots (like %TEMP%) stay, only their children move.

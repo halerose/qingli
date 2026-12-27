@@ -48,7 +48,7 @@ public sealed partial class PurgeStore
         var groups = new Dictionary<string, (VolumeIdentity Identity, List<string> Roots)>(StringComparer.OrdinalIgnoreCase);
         foreach (var root in context.Scope.Roots)
         {
-            var identity = VolumeIoGate.Shared.Resolve(root);
+            var identity = VolumeIoGate.Shared.ResolveFresh(root);
             if (!groups.TryGetValue(identity.Key, out var group))
                 groups[identity.Key] = group = (identity, []);
             group.Roots.Add(root);

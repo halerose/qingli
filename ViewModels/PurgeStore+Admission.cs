@@ -299,6 +299,22 @@ public sealed partial class PurgeStore
         return left.All(rightSet.Contains);
     }
 
+#if PURGE_UX_TEST
+    internal async Task<bool> TestWriteAsync(string path, Task finish)
+    {
+        if (!TryBeginWriteAdmission(new() { TargetPaths = [path], TrackSelection = false }, out var admission)
+            || admission is null) return false;
+        using (admission)
+        {
+            if (!await PrepareWriteAdmissionAsync(admission, CurrentScanContext.Token)) return false;
+            admission.BeginWrite();
+            await finish;
+        }
+        await admission.LocalRescanTask;
+        return true;
+    }
+#endif
+
     internal sealed class AdmissionWriteRequest
     {
         internal IReadOnlyList<string> TargetPaths { get; init; } = [];
@@ -479,7 +495,8 @@ public sealed partial class PurgeStore
             }
             if (aborted) return false;
 
-            if (request.WaitDuplicateCheck) BeginCancelDuplicateCheckForWrite();
+            bool waitDuplicate = request.WaitDuplicateCheck && DuplicateOverlaps(gateLease.VolumeKeys);
+            if (waitDuplicate) BeginCancelDuplicateCheckForWrite();
             var interrupted = request.RescanInterrupted && gateLease.VolumeKeys.Count > 0
                 ? CancelScanSlotsForVolumes(gateLease.VolumeKeys)
                 : Array.Empty<(string VolumeKey, CleanCategory Category)>();
@@ -489,7 +506,7 @@ public sealed partial class PurgeStore
             admission = new CleanWriteAdmission(this, gateLease, cross, snapshot, leaseVolumes,
                 involvedVolumes, targetPaths, targetValues, captureExplicit, request.UnknownWriteSet,
                 request.TrackSelection, requiredCategories, rescanCategories, interrupted,
-                request.VolumesStillMatch, request.WaitDuplicateCheck, request.AllowDuringHomeRequest,
+                request.VolumesStillMatch, waitDuplicate, request.AllowDuringHomeRequest,
                 request.RescanSaveScanCache);
             succeeded = true;
             return true;
@@ -547,14 +564,7 @@ public sealed partial class PurgeStore
         {
             ready = false;
         }
-        if (!ready)
-        {
-            // Release the write reservation without depending on the caller's
-            // UI continuation so a synchronous window-close drain can finish.
-            try { admission.Dispose(); } catch { }
-            return false;
-        }
-        return true;
+        return ready;
     }
 
     internal bool ValidateWriteAdmissionNow(CleanWriteAdmission admission)
@@ -575,6 +585,7 @@ public sealed partial class PurgeStore
 
     private void ReleaseWriteAdmission(CleanWriteAdmission admission)
     {
+        SlotKey[] deferred = [];
         var invalidate = admission.HasBegun;
         var volumeKeys = admission.VolumeKeys;
         var rescanCategories = admission.RescanCategories;
@@ -595,6 +606,10 @@ public sealed partial class PurgeStore
             {
                 if (ReferenceEquals(_writeLease, admission.GateLease))
                 {
+                    if (ReferenceEquals(CurrentScanContext, _deferredContext))
+                        deferred = _deferredSlots.ToArray();
+                    _deferredSlots.Clear();
+                    _deferredContext = null;
                     _writeLease = null;
                     _writeOperationActive = false;
                 }
@@ -602,14 +617,20 @@ public sealed partial class PurgeStore
         }
         if (Volatile.Read(ref _exitRequested) != 0) return;
         // A rejected confirmation must also restart any scans already interrupted.
-        var affected = admission.Interrupted.AsEnumerable();
+        var affected = admission.Interrupted.Concat(deferred.Select(s => (s.VolumeKey, s.Category)));
         if (invalidate)
             affected = affected.Concat(volumeKeys.SelectMany(key =>
                 rescanCategories.Select(category => (VolumeKey: key, Category: category))));
-        var groups = affected.GroupBy(pair => pair.VolumeKey, StringComparer.OrdinalIgnoreCase);
-        admission.LocalRescanTask = Task.WhenAll(groups.Select(group =>
+        var distinct = affected.Distinct().ToArray();
+        var groups = distinct.Where(pair => pair.Category != CleanCategory.Optimization)
+            .GroupBy(pair => pair.VolumeKey, StringComparer.OrdinalIgnoreCase);
+        var tasks = groups.Select(group =>
             ScheduleLocalRescanAfterWrite([group.Key], group.Select(pair => pair.Category).Distinct().ToArray(),
-                admission.AllowDuringHomeRequest, admission.RescanSaveScanCache)));
+                admission.AllowDuringHomeRequest, admission.RescanSaveScanCache)).ToList();
+        if (distinct.Any(pair => pair.Category == CleanCategory.Optimization))
+            tasks.Add(ScheduleLocalRescanAfterWrite(GetScopeVolumeKeys(CurrentScanContext),
+                [CleanCategory.Optimization], admission.AllowDuringHomeRequest, admission.RescanSaveScanCache));
+        admission.LocalRescanTask = Task.WhenAll(tasks);
     }
 
     private void RemoveCachedSnapshotsForVolumes(IReadOnlyCollection<string> volumeKeys)
@@ -645,11 +666,10 @@ public sealed partial class PurgeStore
             || IsWriteOperationActive || Volatile.Read(ref _exitRequested) != 0)
             return false;
         if (requireDuplicateStable && IsDuplicateCheckBusy) return false;
-        EnsureScanContext();
         var context = CurrentScanContext;
         if (context.Token.IsCancellationRequested) return false;
         var categories = requiredCategories.Distinct().OrderBy(category => (int)category).ToArray();
-        var volumes = ResolveAdmissionVolumes(targetPaths ?? [], extraVolumes, false, fresh: true);
+        var volumes = ResolveAdmissionVolumes(targetPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), extraVolumes, false, fresh: false);
         if (categories.Length == 0) return true;
         if (volumes.Count == 0) return false;
         return TryGetCompletedScanVector(context.Key, volumes.Select(volume => volume.Key), categories, out var vector)
@@ -670,7 +690,6 @@ public sealed partial class PurgeStore
 
     internal bool CanCleanSelectedDev()
     {
-        if (!IsDevFilterComplete) return false;
         var selected = SelectedDevItems.ToList();
         if (selected.Count == 0) return false;
         var categories = AdmissionDevCategories(selected);
@@ -683,7 +702,7 @@ public sealed partial class PurgeStore
 
     internal bool CanCleanSelectedLargeFiles()
     {
-        if (LargePhase != ScanPhase.Done || IsDuplicateCheckBusy) return false;
+        if (IsDuplicateCheckBusy) return false;
         var selected = LargeFileItems.Where(item => item.IsSelected).ToList();
         return selected.Count > 0
             && CanAdmitWrite(selected.Select(item => item.FullPath).ToList(),
@@ -692,7 +711,7 @@ public sealed partial class PurgeStore
 
     internal bool CanEvictLargeFile(LargeFileItem item)
     {
-        if (LargePhase != ScanPhase.Done || !item.IsOneDriveSynced || !CreateScope().CanDelete(item.FullPath)
+        if (!item.IsOneDriveSynced || !CreateScope().CanDelete(item.FullPath)
             || IsDuplicateCheckBusy) return false;
         return CanAdmitWrite([item.FullPath], [CleanCategory.LargeFiles], requireDuplicateStable: true);
     }

@@ -79,7 +79,7 @@ public static class SystemIntegration
     {
         // Skip cleanly when another clean process already owns the cross-process
         // write gate instead of racing it for the same disks.
-        using var crossProcess = VolumeIoGate.TryEnterCrossProcessClean();
+        using var crossProcess = VolumeIoGate.TryEnterHeadless(Path.Combine(AppData.Folder, "scan-cache.json"));
         if (crossProcess is null) return;
         var settings = AppData.Load<AppSettings>("settings.json");
         Loc.SetLanguage(settings.Language);

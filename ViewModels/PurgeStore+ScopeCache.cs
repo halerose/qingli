@@ -7,6 +7,7 @@ public sealed partial class PurgeStore
 {
     public sealed class ScanCacheRecord
     {
+        public string[] VolumeBindings { get; set; } = [];
         public int SchemaVersion { get; set; }
         public DateTime? LastScan { get; set; }
         public string ScopeKey { get; set; } = "";
@@ -52,7 +53,32 @@ public sealed partial class PurgeStore
     private sealed record ScopeSnapshot(List<CacheItem> Caches, List<DevItem> Dev,
         List<LargeFileItem> Large, List<OneDriveFileItem> OneDrive, List<InstalledAppItem> Apps, List<OrphanLeftoverItem> Orphans,
         List<CliToolItem> Cli, List<EverythingElseFolder> Folders, List<StartupAppItem>? Startup,
-        ScopePhases Phases, DateTime? LastScan, IReadOnlyList<string> VolumeKeys);
+        ScopePhases Phases, DateTime? LastScan, IReadOnlyList<string> VolumeKeys,
+        string[] VolumeBindings, Dictionary<string, List<CacheItem>>? CacheParts = null,
+        Dictionary<string, List<DevItem>>? GlobalParts = null, Dictionary<string, List<DevItem>>? DeepParts = null);
+
+    private string[] ScopeBindings()
+    {
+        var volumes = GetScopeVolumes(CurrentScanContext);
+        if (volumes.Any(v => !v.Identity.HasPhysicalIdentity)) return [];
+        return volumes.SelectMany(v => v.Roots.Select(root => root + "|" + v.Key))
+            .Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private bool MatchesLiveVolumes(string[]? bindings)
+    {
+        if (bindings is not { Length: > 0 } ||
+            !bindings.SequenceEqual(ScopeBindings(), StringComparer.OrdinalIgnoreCase)) return false;
+        return GetScopeVolumes(CurrentScanContext).All(v => v.Roots.All(root =>
+        {
+            var live = VolumeIoGate.Shared.ResolveFresh(root);
+            return live.HasPhysicalIdentity && StringComparer.OrdinalIgnoreCase.Equals(live.Key, v.Key);
+        }));
+    }
+
+    private static Dictionary<string, List<T>> CopyParts<T>(Dictionary<string, List<T>> source) =>
+        source.ToDictionary(pair => pair.Key, pair => pair.Value.ToList(), StringComparer.OrdinalIgnoreCase);
+
     private readonly ScopeSnapshotCache<ScopeSnapshot> _scopeCache = new();
 
     public void SaveScanCache()
@@ -65,6 +91,7 @@ public sealed partial class PurgeStore
             {
                 LastScan = LastScan,
                 SchemaVersion = 2,
+                VolumeBindings = ScopeBindings(),
                 ScopeKey = _scopeSession.Current.Key,
                 LargeFiles = LargeFileItems.Select(l => new LargeFileCacheDto(l.FullPath, l.NameFr,
                     l.FolderDisplayFr, l.Bytes, l.LastModified, l.Category, l.SpecialLabelFr,
@@ -84,7 +111,7 @@ public sealed partial class PurgeStore
             if (HasActiveDrives && cache?.SchemaVersion == 2 && cache.LastScan != null
                 && string.Equals(cache.ScopeKey, _scopeSession.Current.Key, StringComparison.OrdinalIgnoreCase)
                 && (DateTime.Now - cache.LastScan.Value) < TimeSpan.FromHours(24)
-                && cache.LargeFiles.Count > 0)
+                && cache.LargeFiles.Count > 0 && MatchesLiveVolumes(cache.VolumeBindings))
             {
                 var scope = CreateScope();
                 // Cached entries may have been deleted, excluded or moved since
@@ -150,6 +177,7 @@ public sealed partial class PurgeStore
             ? DevGlobalPhase == ScanPhase.Done
             : DevDeepPhase == ScanPhase.Done).ToList();
         var volumeKeys = GetScopeVolumeKeys(_scopeSession.Current);
+        if (!IsScanning) EnsureVolumeContributionsSeeded();
         _scopeCache.TrySave(key, new(
             CachePhase == ScanPhase.Done ? CacheItems.ToList() : [],
             dev,
@@ -160,7 +188,10 @@ public sealed partial class PurgeStore
             UninstallPhase == ScanPhase.Done ? CliTools.ToList() : [],
             EverythingElsePhase == ScanPhase.Done ? EverythingElseFolders.ToList() : [],
             OptimizationPhase == ScanPhase.Done ? StartupItems.ToList() : [],
-            phases, phases.AllDone ? LastScan : null, volumeKeys), IsScanning);
+            phases, phases.AllDone ? LastScan : null, volumeKeys, ScopeBindings(),
+            !IsScanning && CachePhase == ScanPhase.Done ? CopyParts(_volumeCacheResults) : null,
+            !IsScanning && DevGlobalPhase == ScanPhase.Done ? CopyParts(_volumeDevGlobalResults) : null,
+            !IsScanning && DevDeepPhase == ScanPhase.Done ? CopyParts(_volumeDevDeepResults) : null), IsScanning);
     }
 
     private void RestoreScopeSnapshot(string key)
@@ -188,7 +219,8 @@ public sealed partial class PurgeStore
         SetScanNotice(ScanNotice.None);
         var volumes = GetScopeVolumeKeys(_scopeSession.Current);
         if (volumes.Count == 0) volumes = [key];
-        if (HasActiveDrives && _scopeCache.TryGet(key, out var saved))
+        if (HasActiveDrives && _scopeCache.TryGet(key, out var saved)
+            && MatchesLiveVolumes(saved.VolumeBindings))
         {
             // Load only slots that actually completed and whose snapshot data
             // is present; a slot interrupted mid-scan or a legacy snapshot
@@ -224,6 +256,24 @@ public sealed partial class PurgeStore
             if (optimizationDone)
                 Replace(StartupItems, saved.Startup!, item => item.PropertyChanged += OnStartupItemPropertyChanged);
             if (everythingDone) Replace(EverythingElseFolders, saved.Folders);
+            EnsureVolumeContributionsSeeded();
+            static void RestoreParts<T>(Dictionary<string, List<T>> target, Dictionary<string, List<T>>? parts)
+            {
+                if (parts is null) return;
+                target.Clear();
+                foreach (var pair in parts)
+                {
+                    foreach (var item in pair.Value)
+                    {
+                        if (item is CacheItem cache) cache.IsSelected = false;
+                        if (item is DevItem devItem) devItem.IsSelected = false;
+                    }
+                    target[pair.Key] = pair.Value.ToList();
+                }
+            }
+            RestoreParts(_volumeCacheResults, saved.CacheParts);
+            RestoreParts(_volumeDevGlobalResults, saved.GlobalParts);
+            RestoreParts(_volumeDevDeepResults, saved.DeepParts);
             var restored = new ScopePhases(
                 cacheDone ? ScanPhase.Done : ScanPhase.NotScanned,
                 devGlobalDone ? ScanPhase.Done : ScanPhase.NotScanned,
@@ -302,6 +352,7 @@ public sealed partial class PurgeStore
     }
 
 #if PURGE_UX_TEST
+    internal void TestRestoreCurrentScopeSnapshot() => RestoreScopeSnapshot(CurrentScanContext.Key);
     internal void TestCaptureCurrentScopeSnapshot() => SaveScopeSnapshot();
 
     internal void TestCaptureLegacyScopeSnapshotWithoutStartup(string? key = null)
@@ -322,7 +373,7 @@ public sealed partial class PurgeStore
             UninstallPhase == ScanPhase.Done ? CliTools.ToList() : [],
             EverythingElsePhase == ScanPhase.Done ? EverythingElseFolders.ToList() : [],
             null,
-            phases, phases.AllDone ? LastScan : null, GetScopeVolumeKeys(_scopeSession.Current)), IsScanning);
+            phases, phases.AllDone ? LastScan : null, GetScopeVolumeKeys(_scopeSession.Current), ScopeBindings()), IsScanning);
     }
 
     internal bool TestAnyScopeSnapshotHasSelection()

@@ -147,12 +147,13 @@ public sealed partial class PurgeStore
 
     public async Task RunSingleMaintenanceAsync(MaintenanceTaskItem task, ConfirmationSnapshot? snapshot = null)
     {
+        var targetPaths = MaintenanceTargetPaths(task.Id);
         var request = new AdmissionWriteRequest
         {
-            TargetPaths = MaintenanceTargetPaths(task.Id),
+            TargetPaths = targetPaths,
             TargetValues = [task.Id],
             RequiredCategories = [],
-            RescanCategories = [],
+            RescanCategories = targetPaths.Count == 0 ? [] : [CleanCategory.AppCaches, CleanCategory.LargeFiles],
             Snapshot = snapshot,
             TrackSelection = snapshot?.TrackSelection ?? false,
             WaitDuplicateCheck = true,
@@ -203,7 +204,7 @@ public sealed partial class PurgeStore
             TargetPaths = targetPaths,
             TargetValues = picked.Select(task => task.Id).ToList(),
             RequiredCategories = [],
-            RescanCategories = [],
+            RescanCategories = targetPaths.Count == 0 ? [] : [CleanCategory.AppCaches, CleanCategory.LargeFiles],
             Snapshot = snapshot,
             TrackSelection = snapshot?.TrackSelection ?? false,
             WaitDuplicateCheck = true,

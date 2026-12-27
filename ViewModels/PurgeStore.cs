@@ -279,7 +279,7 @@ public sealed partial class PurgeStore : ObservableObject
 
     public async Task ScanEverythingAsync(bool force = true)
     {
-        if (Volatile.Read(ref _homeCleanRequest) != 0) return;
+        if (Volatile.Read(ref _homeCleanRequest) != 0 && !IsWriteOperationActive) return;
         if (!HasActiveDrives) return;
         if (!force && IsCacheFresh()) return;
         EnsureScanContext();
@@ -301,7 +301,7 @@ public sealed partial class PurgeStore : ObservableObject
 
     private async Task ScanAppCachesAsync(bool saveScanCache, bool allowDuringHomeRequest)
     {
-        if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0) return;
+        if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0 && !IsWriteOperationActive) return;
         if (!HasActiveDrives) return;
         EnsureScanContext();
         await StartScanBatchAsync(_scopeSession.Current, [CleanCategory.AppCaches], allowDuringHomeRequest, saveScanCache);
@@ -309,7 +309,7 @@ public sealed partial class PurgeStore : ObservableObject
 
     public async Task ScanDevToolsAsync()
     {
-        if (Volatile.Read(ref _homeCleanRequest) != 0) return;
+        if (Volatile.Read(ref _homeCleanRequest) != 0 && !IsWriteOperationActive) return;
         if (!HasActiveDrives) return;
         EnsureScanContext();
         await StartScanBatchAsync(_scopeSession.Current, [CleanCategory.DevGlobalCaches, CleanCategory.DevDeep]);
@@ -323,7 +323,7 @@ public sealed partial class PurgeStore : ObservableObject
 
     private async Task ScanSingleSlotAsync(CleanCategory category, bool allowDuringHomeRequest = false, bool saveScanCache = true)
     {
-        if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0) return;
+        if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0 && !IsWriteOperationActive) return;
         if (!HasActiveDrives) return;
         EnsureScanContext();
         await StartScanBatchAsync(_scopeSession.Current, [category], allowDuringHomeRequest, saveScanCache);

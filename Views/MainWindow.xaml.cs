@@ -37,10 +37,11 @@ public sealed partial class MainWindow : Window
         BadgePrerelease.Visibility = ReleaseChannel.IsPrereleaseVersion(informationalVersion) ? Visibility.Visible : Visibility.Collapsed;
         RootGrid.Loaded += OnMotionSettingsLoaded;
         RootGrid.Unloaded += OnMotionSettingsUnloaded;
-        Closed += (_, _) =>
+        DispatcherQueue.ShutdownStarting += AppExitCoordinator.OnDispatcherShutdown;
+        Closed += async (_, _) =>
         {
             Controls.LiquidMotion.PrepareForWindowClose();
-            AppExitCoordinator.OnWindowClosed();
+            await AppExitCoordinator.OnWindowClosedAsync();
         };
         ConfigureWindow();
         Controls.LiquidMenu.Connect(NavMore, MoreMenu, MoreOptimizationItem);

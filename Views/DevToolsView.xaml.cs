@@ -98,7 +98,7 @@ public sealed partial class DevToolsView : UserControl
                 ? Loc.Format($"Nettoyer ({ByteFormatter.Format(Store.SelectedDevBytes)})", $"Clean ({ByteFormatter.Format(Store.SelectedDevBytes)})")
                 : Loc.T("Nettoyer la sélection", "Clean Selected");
         }
-        CleanSelectedBtn.IsEnabled = !_confirmingClean && Store.IsDevFilterComplete
+        CleanSelectedBtn.IsEnabled = !_confirmingClean
             && Store.SelectedDevCount > 0 && Store.CanCleanSelectedDev();
 
         var safeMode = Store.Mode == CleanupMode.Safe;
@@ -176,7 +176,6 @@ public sealed partial class DevToolsView : UserControl
 
     private async void OnCleanSelectedClick(object sender, RoutedEventArgs e)
     {
-        if (!Store.IsDevFilterComplete) return;
         var selected = Store.SelectedDevItems.ToList();
         if (_confirmingClean || selected.Count == 0) return;
         if (Store.Mode == CleanupMode.Safe)

@@ -1153,11 +1153,7 @@ public sealed partial class MainWindow
     {
         var store = PurgeStore.Shared;
         var results = new List<string>();
-        void Check(bool passed, string label)
-        {
-            results.Add((passed ? "PASS " : "FAIL ") + label);
-            File.AppendAllLines(Path.Combine(AppData.Folder, "clean-progress-probe.txt"), [results[^1]]);
-        }
+        void Check(bool passed, string label) => results.Add((passed ? "PASS " : "FAIL ") + label);
         try
         {
             await Task.Delay(300);
@@ -4031,6 +4027,22 @@ public sealed partial class MainWindow
             check(store.TrySwitchMode(CleanupMode.Safe), "Fixture re-enters Safe mode for the real confirmation");
             await Task.Delay(140);
             CacheCatalog.TestEntries = [];
+            foreach (bool cancel in new[] { false, true })
+            {
+                var preparation = await store.PrepareSafePermanentAsync(
+                    [sandboxChromeItem, sandboxTempItem], [], CleanupOrigin.InteractiveAppCaches);
+                if (preparation is null) throw new InvalidOperationException("Missing admission fixture");
+                using var barrier = VolumeIoGate.Shared.AcquireRead(VolumeIoGate.Shared.Resolve(sandboxFile));
+                var pendingWrite = store.ExecuteSafePermanentAsync(preparation);
+                bool occupied = store.IsCleaning && store.ActiveClean is not null && !pendingWrite.IsCompleted;
+                if (cancel) store.CancelScan();
+                else store.TestPublishCleanSlot(CleanCategory.AppCaches);
+                barrier.Dispose();
+                var rejected = await pendingWrite.WaitAsync(TimeSpan.FromSeconds(5));
+                check(occupied && rejected is null && !store.IsCleaning && store.ActiveClean is null
+                    && store.CanSwitchMode && File.Exists(sandboxFile),
+                    $"Safe admission releases busy state on {(cancel ? "cancellation" : "revision change")} before retry");
+            }
             store.PropertyChanged += cleanObserver;
             using (var guard = new ConfirmationGuard(store, () => !store.IsScanning && !store.IsCleaning && store.HasActiveDrives))
             {
@@ -6200,12 +6212,8 @@ public sealed partial class MainWindow
             store.DuplicateStatus = DuplicateCheckStatus.CompletedNoDuplicates;
             store.LoadScanCache();
             check(oldText.Contains("DuplicateGroupId") && oldText.Contains("DuplicateGroupCount")
-                && store.LargeFileItems.Count == 1
-                && store.LargeFileItems[0].DuplicateGroupId is null
-                && !store.LargeFileItems[0].IsDuplicateKeeper
-                && store.LargeFileItems[0].DuplicateGroupCount == 0
-                && store.DuplicateStatus == DuplicateCheckStatus.NotChecked,
-                "Old schema 2 cache files with legacy duplicate keys still load and reset to NotChecked");
+                && store.LargeFileItems.Count == 0,
+                "Legacy cache files without physical volume bindings cannot restore rows");
 
             if (!File.Exists(dupB)) File.WriteAllBytes(dupB, payload);
             File.SetLastWriteTimeUtc(dupB, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
@@ -7235,8 +7243,8 @@ public sealed partial class MainWindow
 
             // A legacy snapshot without startup data must be rescanned, never marked Done with an empty list.
             store.TestSkipScopeScan = true;
-            store.TestCaptureLegacyScopeSnapshotWithoutStartup(DriveVolumeItem.AllDrivesKey);
-            store.SetDrive(DriveVolumeItem.AllDrivesKey);
+            store.TestCaptureLegacyScopeSnapshotWithoutStartup();
+            store.TestRestoreCurrentScopeSnapshot();
             await Task.Delay(120);
             bool legacyConservative = store.OptimizationPhase == ScanPhase.NotScanned
                 && store.StartupItems.Count == 0 && store.FilteredStartupItems.Count == 0
@@ -7509,12 +7517,16 @@ public sealed partial class MainWindow
                 && !store.IsCleaning && store.ActiveClean is null
                 && !store.IsDuplicateCheckBusy && !store.TestHasExitingDuplicateTask;
             check(cleanGateOk,
-                "Two quick cleans and a concurrent scan during a blocked duplicate check: only the first clean executes and the rest are rejected"
+                "Two quick cleans and a concurrent scan during a blocked duplicate check: only the first clean executes and scans wait for release"
                 + (cleanGateOk ? "" :
                     $" [waiting={clean1Waiting};rejected={restRejected};ops={quickOps};afterExit={quickAfterExit};" +
                     $"outcome={(cleanOutcome is null ? "null" : $"{cleanOutcome.MovedCount}/{cleanOutcome.Failures.Count}")};" +
                     $"cleaning={store.IsCleaning};active={store.ActiveClean is not null};dupBusy={store.IsDuplicateCheckBusy}]"));
 
+            // The deferred full scan above replaced the large-file fixture.
+            check(store.LargePhase == ScanPhase.Done && store.LargeFileItems.Count == 0,
+                "Full scan queued during a write replays the large-file request after release");
+            ResetLargeFiles();
             // 1b. Cancelling the scan context while the clean waits invalidates the clean.
             ResetQuickFixtures();
             quickOps = 0;
@@ -7752,7 +7764,7 @@ public sealed partial class MainWindow
                 + (exitWaited && exitCompletedOnce ? "" :
                     $" [taskDone={exitTask.IsCompleted};calls={exitCalls};busy={store.IsDuplicateCheckBusy};exiting={store.TestHasExitingDuplicateTask}]"));
 
-            // 5. Direct window close synchronously waits for a blocked duplicate thread.
+            // 5. Direct window close asynchronously waits for a blocked duplicate thread.
             AppExitCoordinator.TestReset();
             RestoreDupFiles();
             ArmReadGate();
@@ -7760,7 +7772,7 @@ public sealed partial class MainWindow
             WaitReadEntered("window close");
             var releaseLater = Task.Run(async () => { await Task.Delay(250); readGate.Set(); });
             var closeWatch = System.Diagnostics.Stopwatch.StartNew();
-            AppExitCoordinator.OnWindowClosed();
+            await AppExitCoordinator.OnWindowClosedAsync().WaitAsync(TimeSpan.FromSeconds(10));
             closeWatch.Stop();
             await releaseLater;
             await closeDupTask.WaitAsync(TimeSpan.FromSeconds(10));

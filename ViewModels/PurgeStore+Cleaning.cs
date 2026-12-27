@@ -216,7 +216,6 @@ public sealed partial class PurgeStore
     public Task<CleanOutcome?> CleanSelectedDevAsync(ConfirmationSnapshot? snapshot = null)
     {
         if (Mode == CleanupMode.Safe) return Task.FromResult<CleanOutcome?>(null);
-        if (!IsDevFilterComplete) return Task.FromResult<CleanOutcome?>(null);
         var selected = SelectedDevItems.ToList();
         if (selected.Count == 0) return Task.FromResult<CleanOutcome?>(null);
         var categories = AdmissionDevCategories(selected);
@@ -226,13 +225,13 @@ public sealed partial class PurgeStore
         var targetPaths = selected.SelectMany(i => i.Paths).ToList();
         return RunCleanAsync([], selected.SelectMany(i => i.Paths.Select(path => (i.Title, path))).ToList(),
             "manual", gitWorktrees: worktrees, origin: CleanupOrigin.InteractiveDevTools,
-            targetsStillValid: () => IsDevFilterComplete && SameItems(SelectedDevItems, selected),
+            targetsStillValid: () => SameItems(SelectedDevItems, selected),
             requiredCategories: categories, rescanCategories: categories, snapshot: snapshot, targetValues: targetPaths);
     }
 
     public Task<CleanOutcome?> CleanSelectedLargeFilesAsync(ConfirmationSnapshot? snapshot = null)
     {
-        if (IsDuplicateCheckRunning || LargePhase != ScanPhase.Done) return Task.FromResult<CleanOutcome?>(null);
+        if (IsDuplicateCheckRunning) return Task.FromResult<CleanOutcome?>(null);
         DuplicateAndAiScanner.NormalizeDuplicateGroups(LargeFileItems);
         var selected = LargeFileItems.Where(i => i.IsSelected).ToList();
         var duplicateKeepers = DuplicateFileVerifier.ResolveKeepers(
@@ -240,8 +239,7 @@ public sealed partial class PurgeStore
         var targetPaths = selected.Select(i => i.FullPath).ToList();
         return RunCleanAsync([], selected.Select(i => (i.Name, i.FullPath)).ToList(), "manual",
             duplicateKeepers, origin: CleanupOrigin.InteractiveCleanHome,
-            targetsStillValid: () => LargePhase == ScanPhase.Done
-                && SameItems(LargeFileItems.Where(i => i.IsSelected), selected),
+            targetsStillValid: () => SameItems(LargeFileItems.Where(i => i.IsSelected), selected),
             requiredCategories: [CleanCategory.LargeFiles], rescanCategories: [],
             snapshot: snapshot, targetValues: targetPaths);
     }
@@ -416,6 +414,7 @@ public sealed partial class PurgeStore
                     Cancelled = context.Token.IsCancellationRequested,
                 };
                 run.SetStage(CleanStage.Refreshing);
+                CommitMovedRows(outcome);
                 RecordOutcome(outcome, trigger, showCelebration: false, refreshDisk: false);
                 if (!context.Token.IsCancellationRequested) ClearSelections();
                 var movedPaths = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -487,6 +486,45 @@ public sealed partial class PurgeStore
         ReleaseCleanState(run, cleaningReleased, releasedNotified, optimizationChanged);
     }
 
+    private void CommitMovedRows(CleanOutcome outcome)
+    {
+        var moved = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (moved.Count == 0) return;
+        bool Removed(string path)
+        {
+            for (string? current = path; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
+                if (moved.Contains(current)) return true;
+            return false;
+        }
+
+        // Reconcile the source buckets before a late sibling slot can republish them.
+        void Reconcile(string key, CleanCategory category, int removed)
+        {
+            if (removed == 0 || GetVolumePhase(key, category) != ScanPhase.Done) return;
+            // An exact removal replaces the previous completed result, invalidating
+            // outstanding confirmations without rescanning every surviving file.
+            var stamp = BeginCleanScan(CurrentScanContext.Key, key, category);
+            PublishCleanScan(stamp, complete: true, cleanable: false);
+        }
+        foreach (var (key, bucket) in _volumeLargeResults)
+            Reconcile(key, CleanCategory.LargeFiles, bucket.RemoveAll(item => Removed(item.FullPath)));
+        foreach (var (key, bucket) in _volumeOneDriveResults)
+            Reconcile(key, CleanCategory.OneDrive, bucket.RemoveAll(item => Removed(item.FullPath)));
+        var remaining = LargeFileItems.Where(item => !Removed(item.FullPath)).ToList();
+        if (remaining.Count != LargeFileItems.Count)
+        {
+            DuplicateAndAiScanner.NormalizeDuplicateGroups(remaining);
+            Replace(LargeFileItems, remaining);
+            AdvanceLargeFilesVersion();
+            if (DuplicateStatus == DuplicateCheckStatus.CompletedWithDuplicates && !remaining.Any(item => item.IsDuplicate))
+                DuplicateStatus = DuplicateCheckStatus.CompletedNoDuplicates;
+        }
+        var cloud = OneDriveItems.Where(item => !Removed(item.FullPath)).ToList();
+        if (cloud.Count != OneDriveItems.Count) Replace(OneDriveItems, cloud);
+        RefreshAllFilteredViews();
+        NotifyTotals();
+    }
+
     private async Task RefreshAfterCleanAsync(ScanContext context, List<CacheItem> caches,
         List<(string Title, string Path)> paths, CleanOutcome outcome, bool allowDuringHomeRequest = false,
         CleanWriteAdmission? admission = null)
@@ -504,30 +542,6 @@ public sealed partial class PurgeStore
                 {
                     try { await rescan; } catch { }
                 }
-            }
-            if (paths.Count > 0)
-            {
-                var removed = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                OnUi(() =>
-                {
-                    var remaining = LargeFileItems
-                        .Where(l => !removed.Contains(l.FullPath) && (File.Exists(l.FullPath) || Directory.Exists(l.FullPath)))
-                        .ToList();
-                    DuplicateAndAiScanner.NormalizeDuplicateGroups(remaining);
-                    if (remaining.Count != LargeFileItems.Count)
-                        Replace(LargeFileItems, remaining);
-                    AdvanceLargeFilesVersion();
-                    if (DuplicateStatus == DuplicateCheckStatus.CompletedWithDuplicates
-                        && !remaining.Any(item => item.IsDuplicate))
-                        DuplicateStatus = DuplicateCheckStatus.CompletedNoDuplicates;
-                    var remainingOneDrive = OneDriveItems
-                        .Where(o => !removed.Contains(o.FullPath) && File.Exists(o.FullPath))
-                        .ToList();
-                    if (remainingOneDrive.Count != OneDriveItems.Count)
-                        Replace(OneDriveItems, remainingOneDrive);
-                    RefreshAllFilteredViews();
-                    NotifyTotals();
-                });
             }
             RefreshDisk();
             diskRefreshed = true;
@@ -556,13 +570,13 @@ public sealed partial class PurgeStore
 
     public async Task<bool> EvictOneDriveFileAsync(LargeFileItem item, ConfirmationSnapshot? snapshot = null)
     {
-        if (IsDuplicateCheckBusy || LargePhase != ScanPhase.Done
+        if (IsDuplicateCheckBusy
             || !item.IsOneDriveSynced || !CreateScope().CanDelete(item.FullPath)) return false;
         var request = new AdmissionWriteRequest
         {
             TargetPaths = [item.FullPath],
             RequiredCategories = [CleanCategory.LargeFiles],
-            RescanCategories = [],
+            RescanCategories = [CleanCategory.LargeFiles, CleanCategory.OneDrive],
             Snapshot = snapshot,
             TrackSelection = snapshot?.TrackSelection ?? true,
             WaitDuplicateCheck = false,
