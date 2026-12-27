@@ -86,14 +86,12 @@ public sealed partial class OverviewView : UserControl
     {
         long safeBytes = Store.SafeBytes;
         bool canView = Store.CanViewCleanEstimate;
-        bool canAutoClean = Store.CanAutoCleanSafeItems;
         bool showEstimate = Store.SafeEstimateAvailable && Store.HasActiveDrives && canView;
         string size = ByteFormatter.Format(safeBytes);
         TxtEstimateLabel.Text = CleanupModeText.OverviewEstimateLabel(Store.Mode);
         TxtEstimate.Text = showEstimate ? size : "—";
         BtnCleanSafe.IsBusy = Store.IsCleaning;
-        BtnCleanSafe.IsEnabled = !_confirmingClean && canAutoClean && Store.HasAutomaticCleanupCandidates
-            && !Store.IsScanning && !Store.IsCleaning && Store.HasActiveDrives;
+        BtnCleanSafe.IsEnabled = !_confirmingClean && Store.CanRequestHomeClean;
         BtnCleanSafe.Role = Store.Mode == CleanupMode.Safe ? ButtonRole.Warning : ButtonRole.Safe;
         if (Store.IsCleaning)
         {
@@ -167,13 +165,16 @@ public sealed partial class OverviewView : UserControl
             : Store.CategoryStatusText(CleanCategory.AppCaches);
         ShowAmount(TxtCachesSize, TxtCachesPercent, () => Store.CacheBytes, CleanCategory.AppCaches);
 
-        TxtDevSubtitle.Text = Store.CanViewCleanCategory(CleanCategory.DevTools)
+        bool devGlobalViewable = Store.CanViewCleanCategory(CleanCategory.DevGlobalCaches);
+        bool devAllViewable = Store.CanViewCleanCategory(CleanCategory.DevTools);
+        TxtDevSubtitle.Text = devGlobalViewable
             ? (Store.DevItems.Count == 0 || !Store.SafeEstimateAvailable
-                ? Store.DevSubtitle : SafeEstimate(
+                ? (devAllViewable ? Store.DevSubtitle : Store.DevGlobalSubtitle)
+                : SafeEstimate(
                     Store.Mode == CleanupMode.Safe ? Store.SafeDevItemEstimateCount : Store.DevItems.Count,
                     Store.SafeDevBytes))
-            : Store.CategoryStatusText(CleanCategory.DevTools);
-        ShowAmount(TxtDevSize, TxtDevPercent, () => Store.DevBytes, CleanCategory.DevTools);
+            : Store.CategoryStatusText(CleanCategory.DevGlobalCaches);
+        ShowAmount(TxtDevSize, TxtDevPercent, () => Store.DevBytes, CleanCategory.DevGlobalCaches);
 
         TxtLargeSubtitle.Text = Store.CanViewCleanCategory(CleanCategory.LargeFiles)
             ? Store.LargeSubtitle : Store.CategoryStatusText(CleanCategory.LargeFiles);
@@ -220,16 +221,18 @@ public sealed partial class OverviewView : UserControl
             await Store.CleanSafeItemsAsync();
             return;
         }
-        if (_confirmingClean || Store.IsCleaning || Store.IsScanning) return;
+        if (_confirmingClean || !Store.CanRequestHomeClean) return;
         _confirmingClean = true;
         UpdateUI();
         try
         {
+            using var lease = await Store.AcquireHomeCleanAsync();
+            if (lease is null) return;
             using var guard = new ConfirmationGuard(Store, () =>
                 Store.CanAutoCleanSafeItems && Store.HasAutomaticCleanupCandidates);
             guard.Watch(Store.CacheItems, selections: true);
             guard.Watch(Store.DevItems, selections: true);
-            var session = await Store.PrepareSafeHomeAsync();
+            var session = await Store.PrepareSafeHomeAsync(lease);
             if (!guard.IsValid() || session is null) return;
             if (!session.Plan.HasTargets)
             {
@@ -238,7 +241,7 @@ public sealed partial class OverviewView : UserControl
             }
             if (await DeletionConfirmDialog.ConfirmPermanentAsync(XamlRoot, session.Plan, guard.IsValid)
                 && guard.IsValid())
-                await Store.ExecuteSafePermanentAsync(session, () => DeletionConfirmDialog.ShowApprovalRejectedAsync(XamlRoot));
+                await Store.ExecuteSafePermanentAsync(session, () => DeletionConfirmDialog.ShowApprovalRejectedAsync(XamlRoot), lease);
         }
         finally
         {

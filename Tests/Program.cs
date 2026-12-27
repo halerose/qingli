@@ -335,6 +335,7 @@ await MaintenanceTests.RunUpdateCleanupSafetyAsync(Check);
 LocalizationTests.Run(Check);
 OptimizationAndUninstallTests.Run(Check);
 DevLargeFilesTests.Run(Check);
+DuplicateCheckTests.Run(Check);
 ReleaseChannelTests.Run(Check);
 LiquidEasingTests.Run(Check);
 CleanupEstimateTests.Run(Check);

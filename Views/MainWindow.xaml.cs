@@ -37,7 +37,11 @@ public sealed partial class MainWindow : Window
         BadgePrerelease.Visibility = ReleaseChannel.IsPrereleaseVersion(informationalVersion) ? Visibility.Visible : Visibility.Collapsed;
         RootGrid.Loaded += OnMotionSettingsLoaded;
         RootGrid.Unloaded += OnMotionSettingsUnloaded;
-        Closed += (_, _) => Controls.LiquidMotion.PrepareForWindowClose();
+        Closed += (_, _) =>
+        {
+            Controls.LiquidMotion.PrepareForWindowClose();
+            AppExitCoordinator.OnWindowClosed();
+        };
         ConfigureWindow();
         Controls.LiquidMenu.Connect(NavMore, MoreMenu, MoreOptimizationItem);
 
@@ -73,6 +77,11 @@ public sealed partial class MainWindow : Window
         if (Environment.GetCommandLineArgs().Contains("--refresh-performance-probe"))
         {
             _ = RunRefreshPerformanceProbeAsync();
+            return;
+        }
+        if (Environment.GetCommandLineArgs().Contains("--duplicate-performance-probe"))
+        {
+            _ = RunDuplicatePerformanceProbeAsync();
             return;
         }
         if (Environment.GetCommandLineArgs().Contains("--clean-performance-probe"))

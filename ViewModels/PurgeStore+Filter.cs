@@ -166,18 +166,20 @@ public sealed partial class PurgeStore
     {
         get
         {
-            if (Mode != CleanupMode.Safe) return FilteredDevItems.Count(i => i.IsSelected);
-            return FilteredDevItems.Count(i => i.IsSelected && i.CanSelect);
+            var items = FilteredDevItems.Where(i => i.IsSelected && IsDevSectionComplete(i.Section));
+            if (Mode != CleanupMode.Safe) return items.Count();
+            return items.Count(i => i.CanSelect);
         }
     }
     public long SelectedDevBytes
     {
         get
         {
-            if (Mode != CleanupMode.Safe) return FilteredDevItems.Where(i => i.IsSelected).Sum(i => i.Bytes);
+            var items = FilteredDevItems.Where(i => i.IsSelected && IsDevSectionComplete(i.Section));
+            if (Mode != CleanupMode.Safe) return items.Sum(i => i.Bytes);
             var intent = SafeEstimateIntent();
             long total = 0;
-            foreach (var item in FilteredDevItems.Where(i => i.IsSelected && i.CanSelect))
+            foreach (var item in items.Where(i => i.CanSelect))
             {
                 var bytes = CleanableDevBytes(item, intent);
                 if (bytes > 0) total = SaturatingCapacityAdd(total, bytes);
@@ -185,7 +187,8 @@ public sealed partial class PurgeStore
             return total;
         }
     }
-    public IReadOnlyList<DevItem> SelectedDevItems => FilteredDevItems.Where(i => i.IsSelected).ToList();
+    public IReadOnlyList<DevItem> SelectedDevItems =>
+        FilteredDevItems.Where(i => i.IsSelected && IsDevSectionComplete(i.Section)).ToList();
 
     public int DevGlobalCacheCount
     {
@@ -303,6 +306,45 @@ public sealed partial class PurgeStore
             : Loc.Format($"{DevItems.Count} éléments · {ByteFormatter.Format(DevBytes)} récupérables",
                 $"{DevItems.Count} items · {ByteFormatter.Format(DevBytes)} reclaimable");
 
+    public string DevGlobalSubtitle
+    {
+        get
+        {
+            var items = DevItems.Where(i => i.Section == DevSectionKind.GlobalCache).ToList();
+            var bytes = items.Sum(i => i.Bytes);
+            return !CanViewCleanCategory(CleanCategory.DevGlobalCaches) || items.Count == 0
+                ? CategoryStatusText(CleanCategory.DevGlobalCaches)
+                : Mode == CleanupMode.Safe
+                    ? Loc.T($"{items.Count} éléments · {ByteFormatter.Format(bytes)} analysés au total",
+                        $"{items.Count} items · {ByteFormatter.Format(bytes)} scanned total",
+                        $"{items.Count} 项 · 扫描总量 {ByteFormatter.Format(bytes)}")
+                    : Loc.Format($"{items.Count} éléments · {ByteFormatter.Format(bytes)} récupérables",
+                        $"{items.Count} items · {ByteFormatter.Format(bytes)} reclaimable");
+        }
+    }
+
+    public bool IsDevGlobalComplete => CanViewCleanCategory(CleanCategory.DevGlobalCaches);
+    public bool IsDevDeepComplete => CanViewCleanCategory(CleanCategory.DevDeep);
+    public bool IsDevFilterComplete => DevFilter switch
+    {
+        DevSectionFilter.GlobalCache => IsDevGlobalComplete,
+        DevSectionFilter.ProjectArtifact => IsDevDeepComplete,
+        DevSectionFilter.OnDemand or DevSectionFilter.AndroidAvd or DevSectionFilter.OrphanWorktree => IsDevDeepComplete,
+        _ => IsDevGlobalComplete && IsDevDeepComplete,
+    };
+    public bool IsDevSectionComplete(DevSectionKind section) =>
+        section == DevSectionKind.GlobalCache ? IsDevGlobalComplete : IsDevDeepComplete;
+    public string DevSectionStatusText(DevSectionKind section) =>
+        ScanStatusText(section == DevSectionKind.GlobalCache ? DevGlobalPhase : DevDeepPhase);
+    public string DevFilterStatusText(DevSectionFilter filter) => filter switch
+    {
+        DevSectionFilter.GlobalCache => DevSectionStatusText(DevSectionKind.GlobalCache),
+        DevSectionFilter.ProjectArtifact => DevSectionStatusText(DevSectionKind.ProjectArtifact),
+        DevSectionFilter.OnDemand or DevSectionFilter.AndroidAvd or DevSectionFilter.OrphanWorktree =>
+            DevSectionStatusText(DevSectionKind.AndroidAvd),
+        _ => ScanStatusText(DevPhase),
+    };
+
     public string LargeSubtitle => !CanViewCleanCategory(CleanCategory.LargeFiles) || LargeFileItems.Count == 0
         ? CategoryStatusText(CleanCategory.LargeFiles)
         : Loc.Format($"{LargeFileItems.Count} fichiers · {ByteFormatter.Format(LargeFileBytes)} au total",
@@ -320,6 +362,8 @@ public sealed partial class PurgeStore
     {
         CleanCategory.AppCaches => CachePhase,
         CleanCategory.DevTools => DevPhase,
+        CleanCategory.DevGlobalCaches => DevGlobalPhase,
+        CleanCategory.DevDeep => DevDeepPhase,
         CleanCategory.LargeFiles => LargePhase,
         CleanCategory.OneDrive => OneDrivePhase,
         CleanCategory.Uninstaller => UninstallPhase,
@@ -422,7 +466,7 @@ public sealed partial class PurgeStore
 
     public void ApplyLargeFilter()
     {
-        var baseItems = LargeBaseFilteredItems().ToList();
+        var baseItems = LargePhase == ScanPhase.Done ? LargeBaseFilteredItems().ToList() : [];
         _largeCategoryCounts.Clear();
         _largeCategoryCounts[LargeFileCategory.All] = baseItems.Count;
         _largeCategoryCounts[LargeFileCategory.Duplicate] = baseItems.Count(i => i.IsDuplicate);
@@ -493,7 +537,11 @@ public sealed partial class PurgeStore
         NotifySelection();
     }
 
-    public void SelectAllDev(bool select) => _devSelection.SelectAll(FilteredDevItems, select);
+    public void SelectAllDev(bool select)
+    {
+        if (!IsDevFilterComplete) return;
+        _devSelection.SelectAll(FilteredDevItems, select);
+    }
 
     public void NotifySelection()
     {

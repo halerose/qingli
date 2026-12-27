@@ -1,5 +1,4 @@
-﻿using System.Security.Cryptography;
-using PurgeWin.Models;
+﻿using PurgeWin.Models;
 
 namespace PurgeWin.Services;
 
@@ -90,33 +89,20 @@ public static class DuplicateAndAiScanner
 
     public static void MarkDuplicates(List<LargeFileItem> items, CancellationToken token)
     {
-        var candidates = items.Where(i => File.Exists(i.FullPath) && i.Category != LargeFileCategory.AiModel)
-            .GroupBy(i => i.Bytes)
-            .Where(g => g.Count() > 1);
-
-        var groupIndex = 1;
-        foreach (var sizeGroup in candidates)
+        var files = items.Where(i => File.Exists(i.FullPath) && i.Category != LargeFileCategory.AiModel)
+            .Select(i => new DuplicateCheckFile(i.FullPath, i.Bytes, i.LastModified, i.Category))
+            .ToList();
+        var groups = DuplicateCheck.FindDuplicates(files, token);
+        var byPath = new Dictionary<string, LargeFileItem>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items) byPath[item.FullPath] = item;
+        foreach (var group in groups)
         {
-            token.ThrowIfCancellationRequested();
-            var byQuick = sizeGroup.GroupBy(i => QuickHash(i.FullPath)).Where(g => g.Key != "" && g.Count() > 1);
-            foreach (var qGroup in byQuick)
+            for (int index = 0; index < group.Paths.Count; index++)
             {
-                var byFull = qGroup.GroupBy(i => FullHash(i.FullPath, token)).Where(g => g.Key != "" && g.Count() > 1);
-                foreach (var dupSet in byFull)
-                {
-                    var groupId = $"dup-{groupIndex++}";
-                    // Keep the oldest copy outside Downloads when possible
-                    var ordered = dupSet
-                        .OrderBy(i => i.FullPath.Contains("\\Downloads\\", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
-                        .ThenBy(i => i.LastModified)
-                        .ToList();
-                    for (var idx = 0; idx < ordered.Count; idx++)
-                    {
-                        ordered[idx].DuplicateGroupId = groupId;
-                        ordered[idx].DuplicateGroupCount = ordered.Count;
-                        ordered[idx].IsDuplicateKeeper = idx == 0;
-                    }
-                }
+                if (!byPath.TryGetValue(group.Paths[index], out var item)) continue;
+                item.DuplicateGroupId = group.GroupId;
+                item.DuplicateGroupCount = group.Paths.Count;
+                item.IsDuplicateKeeper = string.Equals(group.Paths[index], group.KeeperPath, StringComparison.OrdinalIgnoreCase);
             }
         }
     }
@@ -143,41 +129,6 @@ public static class DuplicateAndAiScanner
                 item.IsDuplicateKeeper = ReferenceEquals(item, keeper);
             }
         }
-    }
-
-    private static string QuickHash(string path)
-    {
-        try
-        {
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var buf = new byte[16384];
-            var read1 = fs.Read(buf, 0, 8192);
-            if (fs.Length > 8192)
-            {
-                fs.Seek(-Math.Min(8192, fs.Length), SeekOrigin.End);
-                read1 += fs.Read(buf, 8192, 8192);
-            }
-            return Convert.ToHexString(SHA256.HashData(buf.AsSpan(0, read1)));
-        }
-        catch { return ""; }
-    }
-
-    private static string FullHash(string path, CancellationToken token)
-    {
-        try
-        {
-            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var buf = new byte[65536];
-            int r;
-            while ((r = fs.Read(buf, 0, buf.Length)) > 0)
-            {
-                token.ThrowIfCancellationRequested();
-                sha.AppendData(buf, 0, r);
-            }
-            return Convert.ToHexString(sha.GetHashAndReset());
-        }
-        catch { return ""; }
     }
 
     private static IEnumerable<string> SafeDirs(string root, string pattern)

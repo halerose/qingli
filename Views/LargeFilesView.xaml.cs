@@ -16,6 +16,7 @@ public sealed partial class LargeFilesView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
     private bool _syncQueued;
+    private bool _confirmingClean;
     private readonly ComboBoxCoordinator _sizeCombo;
     private readonly ComboBoxCoordinator _ageCombo;
 
@@ -101,8 +102,36 @@ public sealed partial class LargeFilesView : UserControl
             : Loc.T("Analyser", "Scan");
         ScanBtn.IsEnabled = !Store.IsCleaning && !Store.IsScanning && Store.HasActiveDrives;
 
-        KeepOneBtn.Content = Loc.T("Garder un exemplaire de chaque", "Keep One of Each");
-        KeepOneBtn.Visibility = Store.LargeCategory == LargeFileCategory.Duplicate ? Visibility.Visible : Visibility.Collapsed;
+        var duplicateCategory = Store.LargeCategory == LargeFileCategory.Duplicate;
+        var duplicateStatus = Store.DuplicateStatus;
+        if (!duplicateCategory)
+        {
+            KeepOneBtn.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            KeepOneBtn.Visibility = Visibility.Visible;
+            string duplicateAction;
+            bool duplicateActionEnabled;
+            if (duplicateStatus == DuplicateCheckStatus.Running)
+            {
+                duplicateAction = Loc.T("Annuler", "Cancel", "取消");
+                duplicateActionEnabled = true;
+            }
+            else if (duplicateStatus == DuplicateCheckStatus.CompletedWithDuplicates)
+            {
+                duplicateAction = Loc.T("Garder un exemplaire de chaque", "Keep One of Each", "每组保留一份");
+                duplicateActionEnabled = !Store.IsCleaning;
+            }
+            else
+            {
+                duplicateAction = Loc.T("Rechercher les doublons", "Find duplicates", "开始查重");
+                duplicateActionEnabled = Store.CanStartDuplicateCheck;
+            }
+            KeepOneBtn.Content = duplicateAction;
+            AutomationProperties.SetName(KeepOneBtn, duplicateAction);
+            KeepOneBtn.IsEnabled = duplicateActionEnabled;
+        }
 
         CleanSelectedBtn.IsBusy = Store.IsCleaning;
         if (Store.IsCleaning)
@@ -115,13 +144,17 @@ public sealed partial class LargeFilesView : UserControl
                 ? Loc.Format($"Corbeille ({ByteFormatter.Format(Store.SelectedLargeBytes)})", $"Move to Trash ({ByteFormatter.Format(Store.SelectedLargeBytes)})")
                 : Loc.T("Envoyer à la Corbeille", "Move to Recycle Bin");
         }
-        CleanSelectedBtn.IsEnabled = Store.SelectedLargeCount > 0 && !Store.IsScanning && !Store.IsCleaning;
+        CleanSelectedBtn.IsEnabled = !_confirmingClean && Store.SelectedLargeCount > 0 && !Store.IsScanning && !Store.IsCleaning
+            && !Store.IsDuplicateCheckRunning;
 
         PurgeButton[] chips = [ChipAll, ChipVideo, ChipAudio, ChipImage, ChipDoc, ChipArchive, ChipDisk, ChipVm, ChipAi, ChipDup, ChipCloud, ChipOther];
         foreach (var chip in chips)
         {
             if (!Enum.TryParse<LargeFileCategory>(chip.Tag as string, out var category)) continue;
-            var label = $"{LargeFileCategoryText.Display(category)} ({Store.LargeCategoryCount(category)})";
+            var showCount = category != LargeFileCategory.Duplicate || Store.HasDuplicateResult;
+            var label = showCount
+                ? $"{LargeFileCategoryText.Display(category)} ({Store.LargeCategoryCount(category)})"
+                : LargeFileCategoryText.Display(category);
             chip.Content = label;
             AutomationProperties.SetName(chip, label);
             chip.Variant = category == Store.LargeCategory ? PurgeButtonVariant.Secondary : PurgeButtonVariant.Ghost;
@@ -133,28 +166,81 @@ public sealed partial class LargeFilesView : UserControl
         _sizeCombo.Refresh(UpdateSizeCombo, SyncUi);
         _ageCombo.Refresh(UpdateAgeCombo, SyncUi);
 
-        EmptyTitle.Text = Loc.T("Aucun fichier volumineux à afficher", "No large files to display");
-        EmptySubtitle.Text = Loc.T(
-            "Lancez une analyse pour repérer vidéos, archives, images système, disques de machines virtuelles, fichiers de modèles IA et doublons sur vos disques.",
-            "Run a scan to find videos, archives, system images, virtual machine disks, AI model files, and duplicates across your drives.");
+        string emptyTitle;
+        string emptySubtitle;
+        bool showEmptySubtitle;
+        if (duplicateCategory)
+        {
+            showEmptySubtitle = false;
+            emptySubtitle = "";
+            emptyTitle = Store.LargePhase == ScanPhase.Scanning
+                ? Loc.T("Analyse en cours", "Scanning", "扫描中")
+                : duplicateStatus switch
+                {
+                    DuplicateCheckStatus.Running => Loc.T("Recherche de doublons", "Checking for duplicates", "查重中"),
+                    DuplicateCheckStatus.NotChecked => Loc.T("Non vérifié", "Not checked", "未查重"),
+                    DuplicateCheckStatus.CompletedNoDuplicates => Loc.T("Aucun doublon trouvé", "No duplicates found", "查无重复"),
+                    DuplicateCheckStatus.Cancelled => Loc.T("Annulé", "Cancelled", "已取消"),
+                    DuplicateCheckStatus.Failed => Loc.T("Échec de la recherche", "Duplicate check failed", "查重失败"),
+                    _ => Loc.T("Aucun fichier correspondant", "No matching files", "无匹配"),
+                };
+        }
+        else
+        {
+            showEmptySubtitle = true;
+            emptyTitle = Loc.T("Aucun fichier volumineux à afficher", "No large files to display");
+            emptySubtitle = Loc.T(
+                "Lancez une analyse pour repérer vidéos, archives, images système, disques de machines virtuelles et fichiers de modèles IA sur vos disques.",
+                "Run a scan to find videos, archives, system images, virtual machine disks, and AI model files across your drives.");
+        }
+        EmptyTitle.Text = emptyTitle;
+        EmptySubtitle.Text = emptySubtitle;
+        EmptySubtitle.Visibility = showEmptySubtitle ? Visibility.Visible : Visibility.Collapsed;
 
         EmptyState.Visibility = Store.FilteredLargeFiles.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         FilesListView.Visibility = Store.FilteredLargeFiles.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OnScanClick(object sender, RoutedEventArgs e) => _ = Store.ScanLargeFilesAsync();
-    private void OnKeepOneClick(object sender, RoutedEventArgs e) => Store.KeepOneOfEachDuplicate();
+
+    private void OnKeepOneClick(object sender, RoutedEventArgs e)
+    {
+        if (Store.LargeCategory != LargeFileCategory.Duplicate) return;
+        switch (Store.DuplicateStatus)
+        {
+            case DuplicateCheckStatus.Running:
+                Store.CancelDuplicateCheck();
+                break;
+            case DuplicateCheckStatus.CompletedWithDuplicates:
+                Store.KeepOneOfEachDuplicate();
+                break;
+            default:
+                _ = Store.StartDuplicateCheckAsync();
+                break;
+        }
+    }
 
     private async void OnCleanSelectedClick(object sender, RoutedEventArgs e)
     {
+        if (Store.IsDuplicateCheckRunning) return;
         var selected = Store.LargeFileItems.Where(i => i.IsSelected).ToList();
         if (selected.Count == 0) return;
         var candidates = selected.Select(i =>
             new DeletionConfirmDialog.Candidate(i.Name, i.FullPath, i.Bytes, SafetyLevel.Medium)).ToList();
-        using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.LargeFileItems.Where(i => i.IsSelected)));
-        guard.Watch(Store.LargeFileItems, selections: true);
-        if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid) && guard.IsValid())
-            await Store.CleanSelectedLargeFilesAsync();
+        _confirmingClean = true;
+        Store.LargeCleanConfirming = true;
+        try
+        {
+            using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.LargeFileItems.Where(i => i.IsSelected)));
+            guard.Watch(Store.LargeFileItems, selections: true);
+            if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid) && guard.IsValid())
+                await Store.CleanSelectedLargeFilesAsync();
+        }
+        finally
+        {
+            _confirmingClean = false;
+            Store.LargeCleanConfirming = false;
+        }
     }
 
     private void OnChipClick(object sender, RoutedEventArgs e)
@@ -213,6 +299,7 @@ public sealed partial class LargeFilesView : UserControl
 
     private void OnEvictCloudClick(object sender, RoutedEventArgs e)
     {
+        if (Store.IsDuplicateCheckRunning) return;
         if (sender is Button { DataContext: LargeFileItem item })
             Store.EvictOneDriveFile(item);
     }

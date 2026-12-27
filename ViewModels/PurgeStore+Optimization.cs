@@ -19,6 +19,15 @@ public sealed partial class PurgeStore
     [ObservableProperty] public partial string StartupSearchQuery { get; set; } = "";
     [ObservableProperty] public partial bool IsChangingStartup { get; private set; }
 
+    private void OnStartupItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) =>
+        NotifyOptimizationChanged();
+
+    private void ClearStartupItems()
+    {
+        foreach (var item in StartupItems) item.PropertyChanged -= OnStartupItemPropertyChanged;
+        StartupItems.Clear();
+    }
+
     public int EnabledStartupCount => StartupItems.Count(i => i.HasKnownState && i.IsEnabled);
     public int DisabledStartupCount => StartupItems.Count(i => i.HasKnownState && !i.IsEnabled);
     public int SelectedMaintenanceCount => MaintenanceTasks.Count(t => t.IsSelected);
@@ -29,16 +38,9 @@ public sealed partial class PurgeStore
             $"{EnabledStartupCount} active{(EnabledStartupCount > 1 ? "s" : "")} au démarrage · {DisabledStartupCount} désactivée{(DisabledStartupCount > 1 ? "s" : "")} · {MaintenanceTasks.Count} outils système",
             $"{EnabledStartupCount} enabled at login · {DisabledStartupCount} disabled · {MaintenanceTasks.Count} system tasks");
 
-    public Task ScanOptimizationAsync() => IsChangingStartup ? Task.CompletedTask : RunScanAsync(
-        Loc.T("Optimisation & démarrage", "Optimization & Startup"), CleanCategory.Optimization,
-        p => OptimizationPhase = p,
-        (c, _) => StartupManagerService.ScanAsync(c.Token),
-        items =>
-        {
-            Replace(StartupItems, items, item => item.PropertyChanged += (_, _) => NotifyOptimizationChanged());
-            ApplyOptimizationFilter();
-            NotifyOptimizationChanged();
-        });
+    public Task ScanOptimizationAsync() => IsChangingStartup
+        ? Task.CompletedTask
+        : ScanSingleSlotAsync(CleanCategory.Optimization);
 
     public void ApplyOptimizationFilter()
     {
@@ -93,12 +95,19 @@ public sealed partial class PurgeStore
 
     public async Task RunSingleMaintenanceAsync(MaintenanceTaskItem task)
     {
-        if (IsCleaning) return;
-        IsCleaning = true;
-        CleaningLabel = task.Title;
-        NotifyScope();
+        if (!TryReserveWriteOperation()) return;
         try
         {
+            var context = _scopeSession.Current;
+            var modeRevision = ModeRevision;
+            IsCleaning = true;
+            CleaningLabel = task.Title;
+            NotifyScope();
+            using var duplicateSuspension = SuspendDuplicateCheck();
+            await CancelAndWaitDuplicateCheckAsync();
+            if (!IsWriteOperationConditionValid(context, modeRevision)
+                || !MaintenanceTasks.Contains(task))
+                return;
             var (freed, _) = await MaintenanceRunner.RunTaskAsync(task);
             if (freed > 0)
                 RecordOutcome(new CleanOutcome(freed, 1, [task.Title], [], IsMaintenance: true,
@@ -107,25 +116,28 @@ public sealed partial class PurgeStore
         }
         finally
         {
-            IsCleaning = false;
-            CleaningLabel = "";
-            NotifyScope();
-            NotifyOptimizationChanged();
+            ReleaseWriteOperationState(null, optimizationChanged: true);
         }
     }
 
     public async Task RunSelectedMaintenanceAsync()
     {
         var picked = MaintenanceTasks.Where(t => t.IsSelected).ToList();
-        if (IsCleaning || picked.Count == 0) return;
-
-        IsCleaning = true;
-        NotifyScope();
+        if (picked.Count == 0 || !TryReserveWriteOperation()) return;
         long totalFreed = 0;
         int okCount = 0;
         var completed = new List<string>();
         try
         {
+            var context = _scopeSession.Current;
+            var modeRevision = ModeRevision;
+            IsCleaning = true;
+            NotifyScope();
+            using var duplicateSuspension = SuspendDuplicateCheck();
+            await CancelAndWaitDuplicateCheckAsync();
+            if (!IsWriteOperationConditionValid(context, modeRevision)
+                || !picked.All(task => task.IsSelected && MaintenanceTasks.Contains(task)))
+                return;
             for (int i = 0; i < picked.Count; i++)
             {
                 var task = picked[i];
@@ -141,10 +153,7 @@ public sealed partial class PurgeStore
         }
         finally
         {
-            IsCleaning = false;
-            CleaningLabel = "";
-            NotifyScope();
-            NotifyOptimizationChanged();
+            ReleaseWriteOperationState(null, optimizationChanged: true);
         }
     }
 

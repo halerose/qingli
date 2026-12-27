@@ -636,7 +636,7 @@
   "OneDrive local files": "OneDrive 本地文件",
   "Other large files": "其他大文件",
   "OneDrive": "OneDrive",
-  "Run a scan to find videos, archives, system images, virtual machine disks, AI model files, and duplicates across your drives.": "开始扫描以查找视频、压缩包、系统安装镜像、虚拟机硬盘、AI 大模型文件和重复文件。",
+  "Run a scan to find videos, archives, system images, virtual machine disks, and AI model files across your drives.": "开始扫描以查找视频、压缩包、系统安装镜像、虚拟机硬盘和 AI 大模型文件。",
   "Local AI model weights stored in the Hugging Face Hub cache.": "本地存储在 Hugging Face Hub 缓存中的 AI 模型权重。",
   "Model weights downloaded by Ollama.": "Ollama 下载的模型权重。",
   "Partial file from an interrupted browser download.": "浏览器中断下载后留下的未完成文件。",
@@ -654,5 +654,13 @@
   "Desktop": "桌面",
   "Documents": "文档",
   "Pictures": "图片",
-  "Music": "音乐"
+  "Music": "音乐",
+  "Not checked": "未查重",
+  "Find duplicates": "开始查重",
+  "Scanning": "扫描中",
+  "Checking for duplicates": "查重中",
+  "No duplicates found": "查无重复",
+  "Cancelled": "已取消",
+  "Duplicate check failed": "查重失败",
+  "No matching files": "无匹配"
 }

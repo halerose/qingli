@@ -14,53 +14,77 @@ public static class DevScanner
     {
         var list = new List<DevItem>();
         var scope = new PathScope(activeDrives, excluded);
-        await Task.Run(() =>
+        bool OnActiveDrive(string p) => scope.CanDelete(p);
+        void Emit(DevItem item)
         {
-            bool OnActiveDrive(string p) =>
-                scope.CanDelete(p);
-
-            void Emit(DevItem item)
-            {
-                if (!item.Paths.All(OnActiveDrive)) return;
-                lock (list) list.Add(item);
-                onItem?.Invoke(item);
-            }
-
-            foreach (var spec in DevCatalogRules.GlobalCaches)
-            {
-                token.ThrowIfCancellationRequested();
-                var paths = spec.Paths.SelectMany(PathExpander.Expand)
-                    .Where(p => OnActiveDrive(p) && !excluded.Contains(p) && !DeletionSafetyPolicy.IsProtected(p))
-                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                if (paths.Count == 0) continue;
-                long bytes = 0;
-                var cleanupTargets = new List<CleanupTargetSize>();
-                var newest = DateTime.MinValue;
-                foreach (var p in paths)
-                {
-                    var (b, m) = FolderSizing.Measure(p, token);
-                    bytes += b;
-                    cleanupTargets.Add(new(p, b));
-                    if (m > newest) newest = m;
-                }
-                if (bytes < 64 * 1024) continue;
-                Emit(new DevItem
-                {
-                    Id = spec.Id, Title = spec.TitleFr, TitleEn = spec.TitleEn, Subtitle = paths[0],
-                    Explanation = spec.ExplainFr, ExplanationEn = spec.ExplainEn,
-                    Paths = paths, Bytes = bytes, LastModified = newest, CleanupTargets = cleanupTargets, Level = spec.Level,
-                    Section = DevSectionKind.GlobalCache, Group = DevGroupInfo.ForGlobal(spec.Id), Icon = spec.Icon,
-                });
-            }
-
-            if (!globalCachesOnly)
-            {
-                ScanAndroidAvds(Emit, excluded, token, scope);
-                ScanProjects(Emit, excluded, staleDays, customRoots, activeDrives, token);
-                ScanOrphanWorktrees(Emit, excluded, token, scope);
-            }
-        }, token);
+            if (!item.Paths.All(OnActiveDrive)) return;
+            lock (list) list.Add(item);
+            onItem?.Invoke(item);
+        }
+        await Task.Run(() => ScanGlobalCaches(Emit, excluded, token, scope), token);
+        if (!globalCachesOnly)
+            await ScanDeepCoreAsync(Emit, excluded, staleDays, customRoots, activeDrives, token, scope);
         return list.OrderByDescending(i => i.Bytes).ToList();
+    }
+
+    public static async Task<List<DevItem>> ScanDeepAsync(
+        Action<DevItem>? onItem, ISet<string> excluded, int staleDays,
+        IReadOnlyList<string> customRoots, IReadOnlyList<string> activeDrives, CancellationToken token)
+    {
+        var list = new List<DevItem>();
+        var scope = new PathScope(activeDrives, excluded);
+        bool OnActiveDrive(string p) => scope.CanDelete(p);
+        void Emit(DevItem item)
+        {
+            if (!item.Paths.All(OnActiveDrive)) return;
+            lock (list) list.Add(item);
+            onItem?.Invoke(item);
+        }
+        await ScanDeepCoreAsync(Emit, excluded, staleDays, customRoots, activeDrives, token, scope);
+        return list.OrderByDescending(i => i.Bytes).ToList();
+    }
+
+    private static async Task ScanDeepCoreAsync(
+        Action<DevItem> emit, ISet<string> excluded, int staleDays,
+        IReadOnlyList<string> customRoots, IReadOnlyList<string> activeDrives, CancellationToken token, PathScope scope)
+    {
+        var tasks = new[]
+        {
+            Task.Run(() => ScanAndroidAvds(emit, excluded, token, scope), token),
+            Task.Run(() => ScanProjects(emit, excluded, staleDays, customRoots, activeDrives, token, scope), token),
+            Task.Run(() => ScanOrphanWorktrees(emit, excluded, token, scope), token),
+        };
+        await Task.WhenAll(tasks);
+    }
+
+    private static void ScanGlobalCaches(Action<DevItem> emit, ISet<string> excluded, CancellationToken token, PathScope scope)
+    {
+        foreach (var spec in DevCatalogRules.GlobalCaches)
+        {
+            token.ThrowIfCancellationRequested();
+            var paths = spec.Paths.SelectMany(PathExpander.Expand)
+                .Where(p => scope.CanDelete(p) && !excluded.Contains(p) && !DeletionSafetyPolicy.IsProtected(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (paths.Count == 0) continue;
+            long bytes = 0;
+            var cleanupTargets = new List<CleanupTargetSize>();
+            var newest = DateTime.MinValue;
+            foreach (var p in paths)
+            {
+                var (b, m) = FolderSizing.Measure(p, token);
+                bytes += b;
+                cleanupTargets.Add(new(p, b));
+                if (m > newest) newest = m;
+            }
+            if (bytes < 64 * 1024) continue;
+            emit(new DevItem
+            {
+                Id = spec.Id, Title = spec.TitleFr, TitleEn = spec.TitleEn, Subtitle = paths[0],
+                Explanation = spec.ExplainFr, ExplanationEn = spec.ExplainEn,
+                Paths = paths, Bytes = bytes, LastModified = newest, CleanupTargets = cleanupTargets, Level = spec.Level,
+                Section = DevSectionKind.GlobalCache, Group = DevGroupInfo.ForGlobal(spec.Id), Icon = spec.Icon,
+            });
+        }
     }
 
     private static void ScanAndroidAvds(Action<DevItem> emit, ISet<string> excluded, CancellationToken token, PathScope scope)
@@ -89,7 +113,7 @@ public static class DevScanner
 
     private static void ScanProjects(
         Action<DevItem> emit, ISet<string> excluded, int staleDays,
-        IReadOnlyList<string> extraRoots, IReadOnlyList<string> activeDrives, CancellationToken token)
+        IReadOnlyList<string> extraRoots, IReadOnlyList<string> activeDrives, CancellationToken token, PathScope scope)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -111,7 +135,6 @@ public static class DevScanner
         var cutoff = staleDays <= 0 ? DateTime.MaxValue : DateTime.Now.AddDays(-staleDays);
         var currentDir = AppContext.BaseDirectory.TrimEnd('\\');
 
-        var scope = new PathScope(activeDrives, excluded);
         foreach (var root in roots.Where(r => Directory.Exists(r) && scope.Allows(r) && !PathExpander.IsReparsePoint(r)))
         {
             WalkProjectDirs(root, 0, 3, projectDir =>
