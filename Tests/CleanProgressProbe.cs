@@ -4904,6 +4904,8 @@ public sealed partial class MainWindow
             };
             var pending = store.PrepareSafePermanentAsync([chrome], [], CleanupOrigin.InteractiveAppCaches);
             bool startedOk = await Task.WhenAny(started.Task, Task.Delay(TimeSpan.FromSeconds(5))) == started.Task;
+            check(startedOk && VolumeIoGate.Shared.TestActiveReadCount(@"C:\fixture-cancel") > 0,
+                "Safe planning holds the target volume read lease");
             bool switched = store.TrySwitchMode(CleanupMode.Careful);
             SafeCleanPreparation? prepared = null;
             if (startedOk)
@@ -4929,8 +4931,11 @@ public sealed partial class MainWindow
             };
             var pendingAfterBuild = store.PrepareSafePermanentAsync([chrome], [], CleanupOrigin.InteractiveAppCaches);
             bool preparedReached = await Task.WhenAny(preparedStarted.Task, Task.Delay(TimeSpan.FromSeconds(5))) == preparedStarted.Task;
-            store.CancelSafePreparation();
+            var draining = store.BeginExitShutdownAsync();
+            check(preparedReached && !draining.IsCompleted, "Exit waits for Safe preparation after inventory completes");
             releasePrepared.TrySetResult(true);
+            await draining.WaitAsync(TimeSpan.FromSeconds(5));
+            AppExitCoordinator.TestReset();
             SafeCleanPreparation? cancelledAfterBuild = null;
             if (preparedReached)
             {
@@ -6217,7 +6222,8 @@ public sealed partial class MainWindow
             check(cleanOutcome is { MovedCount: 1 } && !File.Exists(dupB)
                 && store.LargeFileItems.All(i => !i.IsDuplicate)
                 && store.DuplicateStatus == DuplicateCheckStatus.CompletedNoDuplicates,
-                "Deleting a duplicate normalizes the remaining group and advances the duplicate version");
+                "Deleting a duplicate normalizes the remaining group and advances the duplicate version"
+                + $" [moved={cleanOutcome?.MovedCount}, exists={File.Exists(dupB)}, status={store.DuplicateStatus}]");
             var cachePath = Path.Combine(AppData.Folder, "scan-cache.json");
             var savedText = File.ReadAllText(cachePath);
             var saved = System.Text.Json.JsonSerializer.Deserialize<PurgeStore.ScanCacheRecord>(savedText);

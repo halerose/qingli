@@ -231,7 +231,10 @@ public sealed partial class PurgeStore
 
     public Task<CleanOutcome?> CleanSelectedLargeFilesAsync(ConfirmationSnapshot? snapshot = null)
     {
-        if (IsDuplicateCheckRunning) return Task.FromResult<CleanOutcome?>(null);
+        // A cancelled reader may still be unwinding. Admission waits for its
+        // lease below, while an actively hashing target must be rejected.
+        if (IsDuplicateCheckRunning && !CanCleanSelectedLargeFiles())
+            return Task.FromResult<CleanOutcome?>(null);
         DuplicateAndAiScanner.NormalizeDuplicateGroups(LargeFileItems);
         var selected = LargeFileItems.Where(i => i.IsSelected).ToList();
         var duplicateKeepers = DuplicateFileVerifier.ResolveKeepers(
@@ -513,8 +516,8 @@ public sealed partial class PurgeStore
         if (remaining.Count != LargeFileItems.Count)
         {
             DuplicateAndAiScanner.NormalizeDuplicateGroups(remaining);
-            Replace(LargeFileItems, remaining);
-            AdvanceLargeFilesVersion();
+            var affected = VolumeIoGate.Shared.ResolveMany(moved).Select(volume => volume.Key);
+            PublishLargeVolumeChange(affected, () => Replace(LargeFileItems, remaining));
             if (DuplicateStatus == DuplicateCheckStatus.CompletedWithDuplicates && !remaining.Any(item => item.IsDuplicate))
                 DuplicateStatus = DuplicateCheckStatus.CompletedNoDuplicates;
         }
@@ -569,8 +572,7 @@ public sealed partial class PurgeStore
 
     public async Task<bool> EvictOneDriveFileAsync(LargeFileItem item, ConfirmationSnapshot? snapshot = null)
     {
-        if (IsDuplicateCheckBusy
-            || !item.IsOneDriveSynced || !CreateScope().CanDelete(item.FullPath)) return false;
+        if (!CanEvictLargeFile(item)) return false;
         var request = new AdmissionWriteRequest
         {
             TargetPaths = [item.FullPath],

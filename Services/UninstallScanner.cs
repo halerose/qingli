@@ -37,8 +37,8 @@ public static partial class UninstallScanner
     private static List<InstalledAppItem> ScanInstalledApps(ISet<string> excluded, CancellationToken token, PathScope scope, bool allDrives)
     {
         var raw = new Dictionary<string, InstalledAppItem>(StringComparer.OrdinalIgnoreCase);
-        var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var roamingApp = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
+        var roamingApp = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify);
 
         var localDirs = scope.Allows(localApp)
             ? SafeTopDirs(localApp).Where(d => scope.CanDelete(d.FullName)).ToList()
@@ -94,7 +94,7 @@ public static partial class UninstallScanner
                         // Hiding them would also make their AppData look orphaned.
                         if (!installedHere && leftovers.Count == 0) continue;
 
-                        var iconPath = AppIconService.GetAppIconPath(subName, name, displayIcon, installLoc);
+                        var icon = AppIconService.ReadAppIcon(name, displayIcon, installLoc, scope);
                         var appKey = UninstallLeftoverRules.RegistryAppKey(hive.ToString(), view.ToString(), subName);
 
                         // Display names are not unique: parallel versions, per-user
@@ -105,7 +105,7 @@ public static partial class UninstallScanner
                             InstallLocation = installLoc, UninstallString = uninstallStr,
                             QuietUninstallString = quietUninstallStr, IsWindowsInstaller = isMsi,
                             DisplayIcon = displayIcon,
-                            IconPath = iconPath,
+                            IconBytes = icon,
                             AppBytes = appBytes, Leftovers = leftovers,
                             CanUninstall = blockReason == UninstallBlockReason.None,
                             BlockReason = blockReason,
@@ -159,8 +159,8 @@ public static partial class UninstallScanner
         var orphans = new List<OrphanLeftoverItem>();
         var claimedPaths = installedApps.SelectMany(a => a.Leftovers.Select(l => l.Path).Append(a.InstallLocation ?? ""))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var roamingApp = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
+        var roamingApp = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify);
 
         foreach (var (root, kind) in new[] { (localApp, "AppData\\Local"), (roamingApp, "AppData\\Roaming") })
         {
@@ -192,8 +192,8 @@ public static partial class UninstallScanner
     private static List<CliToolItem> ScanCliTools(ISet<string> excluded, CancellationToken token, PathScope scope)
     {
         var tools = new List<CliToolItem>();
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify);
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify);
 
         (string Dir, string Manager, string? CmdPrefix)[] roots =
         [

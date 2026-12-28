@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.Utilities;
@@ -330,37 +329,22 @@ public sealed partial class PurgeStore
         if (TestUninstallExit is { } exit && !await exit()) return UninstallResult.Unconfirmed;
         if (TestUninstall is { } test) return test(app) ? UninstallResult.Removed : UninstallResult.Failed;
 #endif
-        Process? proc = null;
+        var timeout = TimeSpan.FromMinutes(5);
+        bool exited;
         try
         {
-            var psi = UninstallCommand.CreateUnattendedStartInfo(
+            var command = UninstallCommand.CreateUnattendedStartInfo(
                 app.UninstallString, app.QuietUninstallString, preferUnattended, app.IsWindowsInstaller);
-            proc = Process.Start(psi);
+            exited = await UninstallJob.RunAsync(command, timeout);
         }
-        catch
+        catch (Exception ex) when (ex is ArgumentException or System.ComponentModel.Win32Exception)
         {
-            if (!string.IsNullOrWhiteSpace(app.UninstallString))
-            {
-                try { proc = Process.Start(UninstallCommand.CreateStartInfo(app.UninstallString)); }
-                catch (Exception ex) { App.LogCrash("Fallback uninstaller start", ex); return UninstallResult.Failed; }
-            }
-            else return UninstallResult.Failed;
+            if (string.IsNullOrWhiteSpace(app.UninstallString)) return UninstallResult.Failed;
+            try { exited = await UninstallJob.RunAsync(UninstallCommand.CreateStartInfo(app.UninstallString), timeout); }
+            catch (Exception error) { App.LogCrash("Fallback uninstaller start", error); return UninstallResult.Failed; }
         }
+        if (!exited) return UninstallResult.Unconfirmed;
 
-        if (proc is null) return UninstallResult.Unconfirmed;
-        using (proc)
-        using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5)))
-        {
-            try { await proc.WaitForExitAsync(cts.Token); }
-            catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException
-                or System.ComponentModel.Win32Exception)
-            {
-                return UninstallResult.Unconfirmed;
-            }
-        }
-
-        // A launcher may exit before its child. A remaining registration means
-        // completion is still uncertain, even after the parent has exited.
         for (int p = 0; p <= 120; p++)
         {
             if (UninstallLeftoverRules.IsUninstallConfirmed(UninstallScanner.RegistrySubKeyExists(app.Key)))

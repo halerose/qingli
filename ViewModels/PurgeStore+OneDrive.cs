@@ -105,7 +105,7 @@ public sealed partial class PurgeStore
 
     public async Task<bool> EvictOneDriveItemAsync(OneDriveFileItem item, ConfirmationSnapshot? snapshot = null)
     {
-        if (!item.CanEvictLocalCopy || IsDuplicateCheckBusy || !CreateScope().CanDelete(item.FullPath)) return false;
+        if (!CanEvictOneDriveItem(item)) return false;
         var request = new AdmissionWriteRequest
         {
             TargetPaths = [item.FullPath],
@@ -154,7 +154,7 @@ public sealed partial class PurgeStore
 
     public async Task<int> EvictSelectedOneDriveAsync(ConfirmationSnapshot? snapshot = null)
     {
-        if (IsDuplicateCheckBusy) return 0;
+        if (!CanEvictSelectedOneDrive()) return 0;
         var scope = CreateScope();
         var targets = OneDriveItems.Where(i => i.IsSelected && i.CanEvictLocalCopy && scope.CanDelete(i.FullPath)).ToList();
         if (targets.Count == 0) return 0;
@@ -215,7 +215,7 @@ public sealed partial class PurgeStore
 
     public async Task<CleanOutcome?> CleanSelectedOneDriveAsync(ConfirmationSnapshot? snapshot = null)
     {
-        if (IsDuplicateCheckRunning) return null;
+        if (IsDuplicateCheckRunning && !CanCleanSelectedOneDrive()) return null;
         var selected = OneDriveItems.Where(i => i.IsSelected).ToList();
         if (selected.Count == 0) return null;
         var targetValues = selected.Select(i => i.FullPath).ToList();
@@ -230,7 +230,7 @@ public sealed partial class PurgeStore
             OnUi(() =>
             {
                 var remaining = OneDriveItems
-                    .Where(i => !removed.Contains(i.FullPath) && File.Exists(i.FullPath))
+                    .Where(i => !removed.Contains(i.FullPath))
                     .ToList();
                 Replace(OneDriveItems, remaining, AttachOneDriveItem);
                 ApplyOneDriveFilter();

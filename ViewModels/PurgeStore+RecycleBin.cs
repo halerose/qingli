@@ -17,14 +17,23 @@ public sealed partial class PurgeStore
     }
 
 #if PURGE_UX_TEST
+    internal string[]? TestRestorePaths { get; set; }
     internal Func<IReadOnlyList<string>, Task<TrashActionResult>>? TestRestoreTrash { get; set; }
 #endif
-    private Task<TrashActionResult> RestoreTrashAsync(IReadOnlyList<string> roots)
+    private Task<TrashActionResult> RestoreTrashAsync(IReadOnlyList<string> roots, string[] targets)
     {
 #if PURGE_UX_TEST
         if (TestRestoreTrash is { } test) return test(roots);
 #endif
-        return RecycleBin.RestoreAsync(roots);
+        return RecycleBin.RestoreAsync(roots, targets);
+    }
+
+    private TrashActionResult UnsafeRestore()
+    {
+        SetTrashActionMessage("Destination de restauration non vérifiée. Restauration annulée.",
+            "Could not verify the restore destination. Nothing was restored.",
+            "无法确认恢复目标，已取消恢复。");
+        return new(0, [TrashActionMessage]);
     }
 
     public async Task<TrashActionResult?> ActOnTrashAsync(bool restore, IReadOnlyList<string>? roots,
@@ -56,12 +65,30 @@ public sealed partial class PurgeStore
             return new TrashActionResult(0, [Loc.T("Confirmation des volumes incorrecte",
                 "Invalid volume confirmation", "卷确认信息无效")]);
         }
+        string[] targets = [], parents = [];
+        if (restore)
+        {
+            var restoreContext = CurrentScanContext;
+            try
+            {
+                targets =
+#if PURGE_UX_TEST
+                    TestRestorePaths ??
+#endif
+                    await RecycleBin.CaptureRestoreTargetsAsync(scopedRoots, restoreContext.Token);
+                if (!_scopeSession.IsCurrent(restoreContext)) return null;
+                parents = targets.Select(path => Path.GetDirectoryName(path) ?? "")
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (!RecycleBin.SafeRestoreParents(parents)) return UnsafeRestore();
+            }
+            catch (Exception) { return UnsafeRestore(); }
+        }
         var targetValues = stamps is not null
             ? stamps.Select(stamp => $"{stamp.RootPath}|{stamp.VolumeGuid}|{stamp.SerialNumber}").ToList()
             : scopedRoots.ToList();
         var request = new AdmissionWriteRequest
         {
-            TargetPaths = restore && stamps is null ? scopedRoots : [],
+            TargetPaths = restore ? scopedRoots.Concat(parents).ToArray() : [],
             TargetValues = targetValues,
             ExplicitVolumes = frozenVolumes,
             RequiredCategories = [],
@@ -71,9 +98,8 @@ public sealed partial class PurgeStore
             TrackSelection = false,
             WaitDuplicateCheck = restore,
             RescanInterrupted = true,
-            VolumesStillMatch = stamps is not null
-                ? () => RecycleBin.VerifyVolumeStamps(stamps).Count == 0
-                : null,
+            VolumesStillMatch = () => (stamps is null || RecycleBin.VerifyVolumeStamps(stamps).Count == 0)
+                && (!restore || RecycleBin.SafeRestoreParents(parents)),
         };
         if (!TryBeginWriteAdmission(request, out var admission) || admission is null) return null;
         var run = restore ? null : new CleanProgress(0);
@@ -92,7 +118,7 @@ public sealed partial class PurgeStore
             if (!await PrepareWriteAdmissionAsync(admission, context.Token)) return null;
             if (!ValidateWriteAdmissionNow(admission)) return null;
             admission.BeginWrite();
-            var result = restore ? await RestoreTrashAsync(scopedRoots) : await RecycleBin.EmptyAsync(scopedRoots, stamps!);
+            var result = restore ? await RestoreTrashAsync(scopedRoots, targets) : await RecycleBin.EmptyAsync(scopedRoots, stamps!);
             if (restore && DuplicateOverlaps(admission.VolumeKeys, includeCompleted: true))
                 InvalidateDuplicateCheck(clearMarkers: true);
             ownership?.Dispose();

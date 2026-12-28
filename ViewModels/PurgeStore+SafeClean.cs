@@ -13,6 +13,7 @@ public sealed partial class PurgeStore
 {
     private readonly object _safePreparationGate = new();
     private CancellationTokenSource? _safePreparationSource;
+    private readonly Dictionary<CancellationTokenSource, TaskCompletionSource> _safePreparations = [];
 #if PURGE_UX_TEST
     internal Func<EdgeIdleState>? TestEdgeIdleProbe { get; set; }
     internal Func<CancellationToken, Task>? TestPermanentBuildGate { get; set; }
@@ -72,20 +73,22 @@ public sealed partial class PurgeStore
         var categoryVersion = PermanentPolicy.CategoryVersion;
         var edge = CurrentEdgeIdleState;
         var preparationSource = BeginSafePreparation();
+        if (preparationSource is null) return null;
         try
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.Token, token, preparationSource.Token);
             PermanentCleanPreparation prepared;
             try
             {
-                prepared = await Task.Run(async () =>
+                prepared = await Task.Run(() =>
                 {
+                    using var reads = VolumeIoGate.Shared.AcquireReads(admissionTargetPaths, linked.Token);
 #if PURGE_UX_TEST
-                    if (TestPermanentBuildGate is { } gate) await gate(linked.Token);
+                    if (TestPermanentBuildGate is { } gate) gate(reads.Token).GetAwaiter().GetResult();
 #endif
                     return PermanentCleanPlanner.Build(
                         origin, CleanupMode.Safe, modeRevision, scope, categoryVersion, edge,
-                        cacheInputs, devInputs, linked.Token);
+                        cacheInputs, devInputs, reads.Token);
                 }, linked.Token);
             }
             catch (OperationCanceledException)
@@ -115,12 +118,30 @@ public sealed partial class PurgeStore
         }
     }
 
-    private CancellationTokenSource BeginSafePreparation()
+    private Task DrainSafePreparationsAsync()
+    {
+        KeyValuePair<CancellationTokenSource, TaskCompletionSource>[] pending;
+        lock (_safePreparationGate) pending = _safePreparations.ToArray();
+        foreach (var pair in pending)
+        {
+            try { pair.Key.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+        return Task.WhenAll(pending.Select(pair => pair.Value.Task));
+    }
+
+    private CancellationTokenSource? BeginSafePreparation()
     {
         var source = new CancellationTokenSource();
         CancellationTokenSource? previous;
         lock (_safePreparationGate)
         {
+            if (Volatile.Read(ref _exitRequested) != 0)
+            {
+                source.Dispose();
+                return null;
+            }
+            _safePreparations.Add(source, new(TaskCreationOptions.RunContinuationsAsynchronously));
             previous = _safePreparationSource;
             _safePreparationSource = source;
         }
@@ -134,6 +155,7 @@ public sealed partial class PurgeStore
         lock (_safePreparationGate)
         {
             if (ReferenceEquals(_safePreparationSource, source)) _safePreparationSource = null;
+            if (_safePreparations.Remove(source, out var completion)) completion.TrySetResult();
         }
         source.Dispose();
     }

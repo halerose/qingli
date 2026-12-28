@@ -135,7 +135,7 @@ public static class StartupManagerService
 
                 var exePath = ExtractExecutablePath(cmd);
                 var (friendlyName, publisher) = ReadFileMetadata(exePath, valueName);
-                var iconPath = exePath is null ? null : AppIconService.GetStartupIconPath(StartupShortcut.GetTargetPath(exePath) ?? exePath);
+                var icon = exePath is null ? null : AppIconService.ReadStartupIcon(StartupShortcut.GetTargetPath(exePath) ?? exePath);
                 bool isEnabled = IsStartupApproved(approvedKey, valueName);
 
                 list.Add(new StartupAppItem
@@ -146,7 +146,7 @@ public static class StartupManagerService
                     Publisher = publisher,
                     Command = cmd,
                     ExecutablePath = exePath,
-                    IconPath = iconPath,
+                    PackagedIcon = icon,
                     SourceKind = kind,
                     CanToggle = true,
                     RequiresElevation = requiresElevation,
@@ -177,7 +177,7 @@ public static class StartupManagerService
                 var displayName = Path.GetFileNameWithoutExtension(file);
                 var (_, publisher) = ReadFileMetadata(file, displayName);
                 var targetPath = StartupShortcut.GetTargetPath(file) ?? file;
-                var iconPath = AppIconService.GetStartupIconPath(targetPath);
+                var icon = AppIconService.ReadStartupIcon(targetPath);
                 bool isEnabled = IsStartupApproved(approvedKey, fileName);
 
                 list.Add(new StartupAppItem
@@ -188,7 +188,7 @@ public static class StartupManagerService
                     Publisher = publisher,
                     Command = file,
                     ExecutablePath = targetPath,
-                    IconPath = iconPath,
+                    PackagedIcon = icon,
                     SourceKind = kind,
                     CanToggle = true,
                     RequiresElevation = requiresElevation,

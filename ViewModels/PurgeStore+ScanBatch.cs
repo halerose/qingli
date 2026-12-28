@@ -1541,7 +1541,7 @@ public sealed partial class PurgeStore
                     QuietUninstallString = group.FirstOrDefault(item => !string.IsNullOrWhiteSpace(item.QuietUninstallString))?.QuietUninstallString,
                     IsWindowsInstaller = group.Any(item => item.IsWindowsInstaller),
                     DisplayIcon = group.FirstOrDefault(item => !string.IsNullOrWhiteSpace(item.DisplayIcon))?.DisplayIcon,
-                    IconPath = group.FirstOrDefault(item => !string.IsNullOrWhiteSpace(item.IconPath))?.IconPath,
+                    IconBytes = group.FirstOrDefault(item => item.IconBytes is not null)?.IconBytes,
                     CanUninstall = group.Any(item => item.CanUninstall),
                     BlockReason = group.FirstOrDefault(item => item.CanUninstall)?.BlockReason ?? first.BlockReason,
                     AppBytes = group.Max(item => item.AppBytes),

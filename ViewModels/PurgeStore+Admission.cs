@@ -690,11 +690,11 @@ public sealed partial class PurgeStore
         if (!HasActiveDrives || !HasValidScanContext || IsCleaning || ActiveClean is not null
             || IsWriteOperationActive || Volatile.Read(ref _exitRequested) != 0)
             return false;
-        if (requireDuplicateStable && IsDuplicateCheckBusy) return false;
         var context = CurrentScanContext;
         if (context.Token.IsCancellationRequested) return false;
         var categories = requiredCategories.Distinct().OrderBy(category => (int)category).ToArray();
         var volumes = ResolveAdmissionVolumes(targetPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), extraVolumes, false, fresh: false);
+        if (requireDuplicateStable && DuplicateOverlaps(volumes.Select(volume => volume.Key))) return false;
         if (categories.Length == 0) return true;
         if (volumes.Count == 0) return false;
         return TryGetCompletedScanVector(context.Key, volumes.Select(volume => volume.Key), categories, out var vector)
@@ -727,7 +727,6 @@ public sealed partial class PurgeStore
 
     internal bool CanCleanSelectedLargeFiles()
     {
-        if (IsDuplicateCheckBusy) return false;
         var selected = LargeFileItems.Where(item => item.IsSelected).ToList();
         return selected.Count > 0
             && CanAdmitWrite(selected.Select(item => item.FullPath).ToList(),
@@ -736,8 +735,7 @@ public sealed partial class PurgeStore
 
     internal bool CanEvictLargeFile(LargeFileItem item)
     {
-        if (!item.IsOneDriveSynced || !CreateScope().CanDelete(item.FullPath)
-            || IsDuplicateCheckBusy) return false;
+        if (!item.IsOneDriveSynced || !CreateScope().CanDelete(item.FullPath)) return false;
         return CanAdmitWrite([item.FullPath], [CleanCategory.LargeFiles], requireDuplicateStable: true);
     }
 
@@ -759,13 +757,12 @@ public sealed partial class PurgeStore
 
     internal bool CanEvictOneDriveItem(OneDriveFileItem item)
     {
-        if (!item.CanEvictLocalCopy || !CreateScope().CanDelete(item.FullPath) || IsDuplicateCheckBusy) return false;
+        if (!item.CanEvictLocalCopy || !CreateScope().CanDelete(item.FullPath)) return false;
         return CanAdmitWrite([item.FullPath], [CleanCategory.OneDrive], requireDuplicateStable: true);
     }
 
     internal bool CanEvictSelectedOneDrive()
     {
-        if (IsDuplicateCheckBusy) return false;
         var scope = CreateScope();
         var targets = OneDriveItems.Where(item => item.IsSelected && item.CanEvictLocalCopy && scope.CanDelete(item.FullPath)).ToList();
         return targets.Count > 0 && CanAdmitWrite(targets.Select(item => item.FullPath).ToList(),
@@ -776,7 +773,7 @@ public sealed partial class PurgeStore
     {
         var selected = OneDriveItems.Where(item => item.IsSelected).ToList();
         return selected.Count > 0 && CanAdmitWrite(selected.Select(item => item.FullPath).ToList(),
-            [CleanCategory.OneDrive]);
+            [CleanCategory.OneDrive], requireDuplicateStable: true);
     }
 
     internal bool CanOpenUninstallReview(IReadOnlyList<InstalledAppItem> apps, UninstallCleanupPlan? plan = null)

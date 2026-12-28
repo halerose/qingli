@@ -31,6 +31,12 @@ public static partial class UninstallScanner
         catch { return true; }
     }
 
+    internal static IEnumerable<string> ProtectionRoots(PathScope? scope, Func<string, bool> exists) =>
+        new[] { Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.LocalApplicationData }
+            .Select(folder => Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify))
+            .Where(root => scope is null || scope.Allows(root))
+            .Where(exists);
+
     // Independent of the visible drive, size, display and uninstaller filters.
     // Read again before deletion so newly registered owners can veto a target.
     internal static IReadOnlyList<UninstallPlanApp>? ReadProtectionIndex(CancellationToken token = default, PathScope? scope = null)
@@ -38,9 +44,7 @@ public static partial class UninstallScanner
         var owners = new List<UninstallPlanApp>();
         try
         {
-            var directories = new[] { Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.LocalApplicationData }
-                .Select(Environment.GetFolderPath).Where(Directory.Exists)
-                .Where(root => scope is null || scope.Allows(root))
+            var directories = ProtectionRoots(scope, Directory.Exists)
                 .SelectMany(path => Directory.EnumerateDirectories(path))
                 .Where(path => scope is null || scope.Allows(path))
                 .Select(path => (Path: path, Token: UninstallLeftoverRules.NormalizeNameToken(Path.GetFileName(path))))

@@ -252,6 +252,28 @@ internal static class VolumeGateProbe
                 await entered.Task.WaitAsync(limit);
                 var wrote = await store.TestWriteAsync(conflict ? dPath : cPath, Task.CompletedTask,
                     conflict ? [] : [CleanCategory.AppCaches, CleanCategory.LargeFiles]).WaitAsync(limit);
+                if (!conflict)
+                {
+                    var row = store.LargeFileItems.Single(item => item.FullPath == cPath);
+                    row.IsSelected = true;
+                    store.NotifySelection();
+                    var cloud = new OneDriveFileItem
+                    {
+                        FullPath = cPath, Name = row.Name, FolderDisplay = rootC, Bytes = row.Bytes,
+                        LastModified = row.LastModified, Category = row.Category, SyncState = OneDriveSyncState.Local,
+                        IsSelected = true,
+                    };
+                    store.TestPublishCleanSlot(CleanCategory.OneDrive);
+                    store.OneDriveItems.Add(cloud);
+                    results["Only C cleanup and cloud eviction are enabled during D hashing"] =
+                        store.CanCleanSelectedLargeFiles() && store.CanEvictSelectedOneDrive()
+                        && store.CanEvictOneDriveItem(cloud) && store.CanCleanSelectedOneDrive()
+                        && !store.CanAdmitWrite([dPath], [CleanCategory.LargeFiles], requireDuplicateStable: true);
+                    var removed = await store.CleanSelectedLargeFilesAsync().WaitAsync(limit);
+                    results["Deleting and pruning C preserves the running D hash"] =
+                        removed?.MovedCount == 1 && !File.Exists(cPath) && store.IsDuplicateCheckRunning
+                        && store.LargeFileItems.SequenceEqual([dItem]) && !observed.IsCancellationRequested;
+                }
                 bool preempted = observed.IsCancellationRequested;
                 resume.TrySetResult(true);
                 await duplicate.WaitAsync(limit);
@@ -261,6 +283,30 @@ internal static class VolumeGateProbe
             store.TestDuplicateCheckGate = null;
             results["Maintenance refresh on C preserves D duplicate results"] =
                 maintenanceRefreshes == 1 && store.HasDuplicateResult && store.LargeFileItems.Contains(dItem);
+
+            var dScope = new PathScope([rootD]);
+            int probes = 0;
+            _ = UninstallScanner.ProtectionRoots(dScope, _ => { probes++; return true; }).ToArray();
+            results["D protection scan skips out-of-scope AppData directory probes"] = probes == 0;
+            var png = Path.Combine(rootD, "fixture.png");
+            using (var bitmap = new System.Drawing.Bitmap(16, 16))
+            {
+                bitmap.SetPixel(8, 8, System.Drawing.Color.Blue);
+                bitmap.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+            }
+            using (var writer = VolumeIoGate.Shared.TryReserveWrite([volC]))
+            using (var reader = VolumeIoGate.Shared.AcquireRead(volD))
+                results["D icon extraction works in memory during C writes and excludes C sources"] =
+                    writer is not null && AppIconService.ReadAppIcon("probe", png, null, dScope) is { Length: > 0 }
+                    && AppIconService.ReadAppIcon("probe", cPath, rootC, dScope) is null;
+
+            var launcher = new System.Diagnostics.ProcessStartInfo(
+                Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                @"/d /c start """" /b powershell.exe -NoProfile -Command ""Start-Sleep -Seconds 3""");
+            results["A live child prevents confirmation after launcher exit"] =
+                !await UninstallJob.RunAsync(launcher, TimeSpan.FromSeconds(1));
+            results["A tracked empty job can confirm termination"] =
+                await UninstallJob.RunAsync(new(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c exit 0"), limit);
 
             var system = VolumeIoGate.Shared.Resolve(Environment.SystemDirectory);
             using (var metadata = await Task.Run(() => StartupManagerService.AcquireScanReads(default)))
@@ -309,6 +355,7 @@ internal static class VolumeGateProbe
             bool hadResult = store.HasDuplicateResult;
             restoreVolumes.Clear();
             store.TestRestoreTrash = _ => Task.FromResult(new TrashActionResult(1, []));
+            store.TestRestorePaths = [dPath];
             var restored = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
             results["Restore invalidates D duplicate state and only rescans D"] =
                 hadResult && restored?.Requested == 1 && restoreVolumes.SequenceEqual(["D"])
@@ -324,15 +371,37 @@ internal static class VolumeGateProbe
             };
             await store.ScanLargeFilesAsync();
             await store.StartDuplicateCheckAsync().WaitAsync(limit);
-            bool unrelatedResult = store.HasDuplicateResult && store.DuplicateStatus == DuplicateCheckStatus.CompletedNoDuplicates;
+            bool initialNoDuplicates = store.HasDuplicateResult && store.DuplicateStatus == DuplicateCheckStatus.CompletedNoDuplicates;
             restoreVolumes.Clear();
             store.TestRestoreTrash = _ => Task.FromResult(new TrashActionResult(1, []));
-            var untouched = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
-            bool unrelatedPreserved = untouched?.Requested == 1 && restoreVolumes.SequenceEqual(["D"])
-                && store.HasDuplicateResult && store.DuplicateStatus == DuplicateCheckStatus.CompletedNoDuplicates
+            store.TestLargeFilesScan = (_, ctx, _) =>
+            {
+                restoreVolumes.Enqueue("D");
+                return Task.FromResult<List<LargeFileItem>>([Large(dPath, 222)]);
+            };
+            File.WriteAllBytes(dPath, new byte[222]);
+            var restoredIntoEmpty = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
+            bool scopeInvalidated = restoredIntoEmpty?.Requested == 1 && restoreVolumes.SequenceEqual(["D"])
+                && !store.HasDuplicateResult && store.LargeFileItems.Any(i => i.FullPath == dPath)
                 && store.LargeFileItems.Contains(cOnlyItem);
+            var junction = Path.Combine(rootD, "redirect");
+            using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /c mklink /J \"{junction}\" \"{rootC}\"")
+                { UseShellExecute = false, CreateNoWindow = true }))
+            {
+                await mklink!.WaitForExitAsync().WaitAsync(limit);
+                bool called = false;
+                store.TestRestorePaths = [Path.Combine(junction, "nested", "restored.bin")];
+                store.TestRestoreTrash = _ => { called = true; return Task.FromResult(new TrashActionResult(1, [])); };
+                using var reader = VolumeIoGate.Shared.AcquireRead(volC);
+                var denied = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
+                results["D restore through a junction to an active C reader is rejected"] =
+                    mklink.ExitCode == 0 && !called && denied?.Requested == 0 && !reader.Token.IsCancellationRequested;
+                if (mklink.ExitCode == 0) Directory.Delete(junction);
+            }
+            store.TestRestorePaths = null;
             store.TestRestoreTrash = null;
-            results["Restore to D leaves unrelated C duplicate state intact"] = unrelatedResult && unrelatedPreserved;
+            results["Restoring into previously empty D invalidates all-drive no-duplicates result"] = initialNoDuplicates && scopeInvalidated;
 
             foreach (bool fail in new[] { true, false })
             {
@@ -474,6 +543,7 @@ internal static class VolumeGateProbe
             finishD.TrySetResult(true);
             try { moveGate.Set(); } catch { }
             store.TestRestoreTrash = null;
+            store.TestRestorePaths = null;
             store.TestUninstallScan = null;
             store.TestEverythingElseScan = null;
             store.TestDevGlobalScan = null;

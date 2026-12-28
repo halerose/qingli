@@ -100,6 +100,7 @@ public sealed partial class PurgeStore
             runId = ++_duplicateRunId;
             previousCts = _duplicateCts;
             previousTask = _duplicateTask;
+            _duplicateScopeKeys = GetScopeVolumes(context).Select(volume => volume.Key).ToArray();
             _duplicateVolumeKeys = VolumeIoGate.Shared.ResolveMany(snapshot.Select(file => file.Path))
                 .Select(volume => volume.Key).ToArray();
             _duplicateCts = cts;
@@ -226,6 +227,15 @@ public sealed partial class PurgeStore
                     if (ModeRevision != modeRevision) return false;
                     if (_largeFilesVersion != largeFilesVersion) return false;
                     if (token.IsCancellationRequested) return false;
+                    // Another drive may have acquired its first row while hashing.
+                    // Let the reader finish, but never publish a partial scope as complete.
+                    if (LargeFileItems.Count != snapshot.Length ||
+                        !LargeFileItems.Select(item => item.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                            .SetEquals(snapshot.Select(file => file.Path)))
+                    {
+                        DuplicateStatus = DuplicateCheckStatus.NotChecked;
+                        return false;
+                    }
                     ApplyDuplicateGroups(groups);
                     DuplicateStatus = groups.Count > 0
                         ? DuplicateCheckStatus.CompletedWithDuplicates
@@ -389,6 +399,7 @@ public sealed partial class PurgeStore
     {
         CancelActiveScanBatch();
         InvalidateDuplicateCheck(clearMarkers: false);
+        await DrainSafePreparationsAsync().ConfigureAwait(false);
         await WaitForDuplicateThreadExitAsync().ConfigureAwait(false);
         await VolumeIoGate.Shared.DrainAsync().ConfigureAwait(false);
     }
@@ -418,13 +429,18 @@ public sealed partial class PurgeStore
     }
 
     private string[] _duplicateVolumeKeys = [];
+    private string[] _duplicateScopeKeys = [];
 
     private bool DuplicateOverlaps(IEnumerable<string> keys, bool includeCompleted = false)
     {
         lock (_duplicateGate)
-            return (IsDuplicateCheckBusy || (includeCompleted && HasDuplicateResult))
-                && (_duplicateVolumeKeys.Length == 0 || !keys.Any()
-                || keys.Intersect(_duplicateVolumeKeys, StringComparer.OrdinalIgnoreCase).Any());
+        {
+            bool completed = includeCompleted && HasDuplicateResult;
+            if (!completed && !IsDuplicateCheckBusy) return false;
+            var relevant = completed ? _duplicateScopeKeys : _duplicateVolumeKeys;
+            return relevant.Length == 0 || !keys.Any()
+                || keys.Intersect(relevant, StringComparer.OrdinalIgnoreCase).Any();
+        }
     }
 
     internal bool BeginCancelDuplicateCheckForWrite()
@@ -456,12 +472,15 @@ public sealed partial class PurgeStore
 
     private bool _publishingUnrelatedLargeVolume;
 
-    private void PublishLargeVolumeChange(string key, Action publish)
+    private void PublishLargeVolumeChange(string key, Action publish) =>
+        PublishLargeVolumeChange([key], publish);
+
+    private void PublishLargeVolumeChange(IEnumerable<string> keys, Action publish)
     {
         // A rebuild clears and re-adds even unchanged rows from other drives.
         // Only advance the active duplicate snapshot for its own source drives.
         var previous = _publishingUnrelatedLargeVolume;
-        _publishingUnrelatedLargeVolume = IsDuplicateCheckBusy && !DuplicateOverlaps([key]);
+        _publishingUnrelatedLargeVolume = IsDuplicateCheckBusy && !DuplicateOverlaps(keys);
         try { publish(); }
         finally { _publishingUnrelatedLargeVolume = previous; }
     }
@@ -473,8 +492,6 @@ public sealed partial class PurgeStore
         if (DuplicateStatus == DuplicateCheckStatus.Running)
             InvalidateDuplicateCheck(clearMarkers: false);
     }
-
-    private void AdvanceLargeFilesVersion() => _largeFilesVersion++;
 
     private async Task WaitForScanBatchIdleAsync(CancellationToken token)
     {

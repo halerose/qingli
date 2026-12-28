@@ -55,20 +55,28 @@ public sealed partial class InstalledAppItem : ObservableObject
     public string? QuietUninstallString { get; init; }
     public bool IsWindowsInstaller { get; init; }
     public string? DisplayIcon { get; init; }
-    public string? IconPath { get; set; }
+    public byte[]? IconBytes { get; init; }
     private ImageSource? _cachedIconSource;
     public ImageSource? IconSource
     {
         get
         {
-            if (_cachedIconSource == null && !string.IsNullOrEmpty(IconPath) && System.IO.File.Exists(IconPath))
+            if (_cachedIconSource == null && IconBytes is { Length: > 0 } data)
             {
-                try { _cachedIconSource = new BitmapImage(new Uri(IconPath)); } catch { }
+                try
+                {
+                    using var bytes = new MemoryStream(data, writable: false);
+                    using var stream = bytes.AsRandomAccessStream();
+                    var image = new BitmapImage();
+                    image.SetSource(stream);
+                    _cachedIconSource = image;
+                }
+                catch { }
             }
             return _cachedIconSource;
         }
     }
-    public bool HasIcon => !string.IsNullOrEmpty(IconPath) && System.IO.File.Exists(IconPath);
+    public bool HasIcon => IconSource is not null;
     public Visibility IconVisibility => HasIcon ? Visibility.Visible : Visibility.Collapsed;
     public Visibility FallbackIconVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;
     public bool CanUninstall { get; init; } = true;

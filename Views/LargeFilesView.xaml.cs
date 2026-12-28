@@ -222,7 +222,7 @@ public sealed partial class LargeFilesView : UserControl
 
     private async void OnCleanSelectedClick(object sender, RoutedEventArgs e)
     {
-        if (Store.IsDuplicateCheckRunning) return;
+        if (!Store.CanCleanSelectedLargeFiles()) return;
         var selected = Store.LargeFileItems.Where(i => i.IsSelected).ToList();
         if (selected.Count == 0) return;
         var candidates = selected.Select(i =>
@@ -301,8 +301,7 @@ public sealed partial class LargeFilesView : UserControl
 
     private async void OnEvictCloudClick(object sender, RoutedEventArgs e)
     {
-        if (Store.IsDuplicateCheckRunning) return;
-        if (sender is Button { DataContext: LargeFileItem item })
+        if (sender is Button { DataContext: LargeFileItem item } && Store.CanEvictLargeFile(item))
             await Store.EvictOneDriveFileAsync(item);
     }
 
