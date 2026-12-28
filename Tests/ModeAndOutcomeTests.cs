@@ -459,6 +459,100 @@ internal static class ModeAndOutcomeTests
                 && preflightProbes.SequenceEqual([stampC.RootPath, stampD.RootPath, stampE.RootPath, stampD.RootPath]));
         }
 
+        var stampDistinctD = new RecycleBinVolumeStamp(@"D:\", @"\\?\Volume{d}\", 33, "");
+        var stampDistinctF = new RecycleBinVolumeStamp(@"F:\", @"\\?\Volume{f}\", 44, "");
+
+        using var cancelFirstPreflight = new CancellationTokenSource();
+        var firstPreflightProbes = new List<string>();
+        var firstPreflightQueries = new List<string>();
+        var firstPreflightEmpties = new List<string>();
+        var cancelledFirstPreflight = RecycleBin.EmptyVolumes(
+            [stampC.RootPath, stampDistinctD.RootPath, stampE.RootPath],
+            root => { firstPreflightQueries.Add(root); return new((16, 1), 0); },
+            root => { firstPreflightEmpties.Add(root); return 0; },
+            [stampC, stampDistinctD, stampE],
+            root =>
+            {
+                firstPreflightProbes.Add(root);
+                if (root == stampC.RootPath) cancelFirstPreflight.Cancel();
+                return root switch
+                {
+                    @"D:\" => new VolumeSpaceProbe(stampDistinctD.VolumeGuid, stampDistinctD.SerialNumber, 200),
+                    @"E:\" => new VolumeSpaceProbe(stampE.VolumeGuid, stampE.SerialNumber, 300),
+                    _ => new VolumeSpaceProbe(stampC.VolumeGuid, stampC.SerialNumber, 100),
+                };
+            },
+            cancellationToken: cancelFirstPreflight.Token);
+        check("Cancellation during the first preflight probe never touches later volumes",
+            cancelledFirstPreflight.Cancelled && cancelledFirstPreflight.Requested == 0
+            && firstPreflightProbes.SequenceEqual([stampC.RootPath])
+            && firstPreflightProbes.Count(root => root == stampDistinctD.RootPath) == 0
+            && firstPreflightProbes.Count(root => root == stampE.RootPath) == 0
+            && firstPreflightQueries.Count == 0 && firstPreflightEmpties.Count == 0
+            && cancelledFirstPreflight.Volumes.Count == 0 && cancelledFirstPreflight.Failures.Count == 0);
+
+        using var cancelMiddlePreflight = new CancellationTokenSource();
+        var middlePreflightProbes = new List<string>();
+        var middlePreflightQueries = new List<string>();
+        var middlePreflightEmpties = new List<string>();
+        var cancelledMiddlePreflight = RecycleBin.EmptyVolumes(
+            [stampC.RootPath, stampDistinctD.RootPath, stampE.RootPath],
+            root => { middlePreflightQueries.Add(root); return new((16, 1), 0); },
+            root => { middlePreflightEmpties.Add(root); return 0; },
+            [stampC, stampDistinctD, stampE],
+            root =>
+            {
+                middlePreflightProbes.Add(root);
+                if (root == stampDistinctD.RootPath) cancelMiddlePreflight.Cancel();
+                return root switch
+                {
+                    @"D:\" => new VolumeSpaceProbe(stampDistinctD.VolumeGuid, stampDistinctD.SerialNumber, 200),
+                    @"E:\" => new VolumeSpaceProbe(stampE.VolumeGuid, stampE.SerialNumber, 300),
+                    _ => new VolumeSpaceProbe(stampC.VolumeGuid, stampC.SerialNumber, 100),
+                };
+            },
+            cancellationToken: cancelMiddlePreflight.Token);
+        check("Cancellation during a middle preflight probe never touches the next volume",
+            cancelledMiddlePreflight.Cancelled && cancelledMiddlePreflight.Requested == 0
+            && middlePreflightProbes.SequenceEqual([stampC.RootPath, stampDistinctD.RootPath])
+            && middlePreflightProbes.Count(root => root == stampE.RootPath) == 0
+            && middlePreflightQueries.Count == 0 && middlePreflightEmpties.Count == 0
+            && cancelledMiddlePreflight.Volumes.Count == 0 && cancelledMiddlePreflight.Failures.Count == 0);
+
+        using var cancelAliasPreflight = new CancellationTokenSource();
+        var aliasPreflightProbes = new List<string>();
+        var aliasPreflightQueries = new List<string>();
+        var aliasPreflightEmpties = new List<string>();
+        var cancelledAliasPreflight = RecycleBin.EmptyVolumes(
+            [stampC.RootPath, stampD.RootPath, stampE.RootPath, stampDistinctF.RootPath],
+            root => { aliasPreflightQueries.Add(root); return new((16, 1), 0); },
+            root => { aliasPreflightEmpties.Add(root); return 0; },
+            [stampC, stampD, stampE, stampDistinctF],
+            root =>
+            {
+                aliasPreflightProbes.Add(root);
+                if (root == stampC.RootPath) cancelAliasPreflight.Cancel();
+                return root switch
+                {
+                    @"D:\" => new VolumeSpaceProbe(@"\\?\Volume{swapped}", 99, 100),
+                    @"E:\" => new VolumeSpaceProbe(stampE.VolumeGuid, stampE.SerialNumber, 200),
+                    @"F:\" => new VolumeSpaceProbe(stampDistinctF.VolumeGuid, stampDistinctF.SerialNumber, 300),
+                    _ => new VolumeSpaceProbe(stampC.VolumeGuid, stampC.SerialNumber, 100),
+                };
+            },
+            cancellationToken: cancelAliasPreflight.Token);
+        check("Preflight cancellation still reports a swapped alias without touching later volumes",
+            cancelledAliasPreflight.Cancelled && cancelledAliasPreflight.Requested == 0
+            && aliasPreflightProbes.SequenceEqual([stampC.RootPath, stampD.RootPath])
+            && aliasPreflightProbes.Count(root => root == stampE.RootPath) == 0
+            && aliasPreflightProbes.Count(root => root == stampDistinctF.RootPath) == 0
+            && aliasPreflightQueries.Count == 0 && aliasPreflightEmpties.Count == 0
+            && cancelledAliasPreflight.Volumes.Count == 1
+            && cancelledAliasPreflight.Volumes.Single().Stamp.RootPath == stampD.RootPath
+            && cancelledAliasPreflight.Volumes.Single() is { Called: false, Status: TrashVolumeStatus.VolumeChanged }
+            && cancelledAliasPreflight.Failures.Count == 1
+            && cancelledAliasPreflight.Failures.Single().Contains(stampD.RootPath));
+
         var duplicateAccounting = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
             root => new((16, 1), 0),
             root => 0,

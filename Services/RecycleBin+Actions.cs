@@ -86,25 +86,29 @@ public static partial class RecycleBin
         string.Equals(now.VolumeGuid, expected.VolumeGuid, StringComparison.OrdinalIgnoreCase);
 
     public static IReadOnlyList<string> VerifyVolumeStamps(IReadOnlyList<RecycleBinVolumeStamp>? stamps,
-        Func<string, RecycleBinVolumeStamp?>? capture = null, bool sinceCleanup = false)
+        Func<string, RecycleBinVolumeStamp?>? capture = null, bool sinceCleanup = false,
+        CancellationToken cancellationToken = default)
     {
         var failures = new List<string>();
         if (stamps is null) return failures;
         var captureCurrent = capture ?? (root => CaptureVolumeStamp(root));
         foreach (var stamp in stamps)
         {
+            if (cancellationToken.IsCancellationRequested) break;
             if (!stamp.HasIdentity)
             {
                 failures.Add($"{stamp.RootPath} — {Loc.T("identité du volume indisponible ; confirmez à nouveau",
                     "volume identity unavailable; confirm again", "无法确认卷身份，请重新确认")}");
                 continue;
             }
-            if (!MatchesStamp(stamp, captureCurrent(stamp.RootPath)))
+            var current = captureCurrent(stamp.RootPath);
+            if (!MatchesStamp(stamp, current))
                 failures.Add($"{stamp.RootPath} — " + (sinceCleanup
                     ? Loc.T("volume changé depuis le nettoyage ; rien n’a été vidé",
                         "volume changed since cleanup; nothing was emptied", "卷已在清理后发生变化，未清空任何内容")
                     : Loc.T("volume changé depuis la confirmation ; rien n’a été vidé",
                         "volume changed since confirmation; nothing was emptied", "卷已在确认后发生变化，未清空任何内容")));
+            if (cancellationToken.IsCancellationRequested) break;
         }
         return failures;
     }
@@ -256,7 +260,7 @@ public static partial class RecycleBin
                 reportedChanged.Add(root);
             }
             return current;
-        });
+        }, cancellationToken: cancellationToken);
         failures.AddRange(preflight);
         if (failures.Count != 0 || cancellationToken.IsCancellationRequested) return Finish();
 
