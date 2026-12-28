@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using PurgeWin.Models;
 using PurgeWin.Services;
 
@@ -33,7 +34,118 @@ internal static class VolumeIoGateTests
         finally { File.Delete(cache); }
         await RunGateChecksAsync(check);
         await RunDuplicateReadLeaseChecksAsync(check);
+        RunRestorePinChecks(check);
+        await RunGitWorktreeIsolationChecksAsync(check);
         RunLedgerVectorChecks(check);
+    }
+
+    private static void RunRestorePinChecks(Action<string, bool> check)
+    {
+        var gate = VolumeIoGate.Shared;
+        gate.TestReset();
+        var root = Directory.CreateTempSubdirectory("Purge-restore-pin-");
+        var previousResolver = VolumeIoGate.TestVolumeResolver;
+        try
+        {
+            var volume = Vol("restore-pin-volume");
+            var other = Vol("restore-pin-other");
+            VolumeIoGate.TestVolumeResolver = path => path.StartsWith(root.FullName, StringComparison.OrdinalIgnoreCase)
+                ? volume : null;
+            var baseDir = Directory.CreateDirectory(Path.Combine(root.FullName, "base")).FullName;
+            var parent = Directory.CreateDirectory(Path.Combine(baseDir, "parent")).FullName;
+            var parentMoved = parent + "-moved";
+            var baseMoved = baseDir + "-moved";
+            static bool RenameBlocked(string source, string destination)
+            {
+                try
+                {
+                    Directory.Move(source, destination);
+                    Directory.Move(destination, source);
+                    return false;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return Directory.Exists(source) && !Directory.Exists(destination);
+                }
+            }
+            static bool RoundTripRename(string source, string destination)
+            {
+                try
+                {
+                    Directory.Move(source, destination);
+                    Directory.Move(destination, source);
+                    return true;
+                }
+                catch { return false; }
+            }
+            using (var pins = RecycleBin.PinRestoreParents([parent]))
+                check("Restore parent pins block renaming existing destination ancestors",
+                    pins is not null && RenameBlocked(parent, parentMoved) && RenameBlocked(baseDir, baseMoved));
+            bool released = RoundTripRename(parent, parentMoved) && RoundTripRename(baseDir, baseMoved);
+            var missingParent = Path.Combine(baseDir, "missing", "nested");
+            bool missingAncestorBlocked;
+            using (var pins = RecycleBin.PinRestoreParents([missingParent]))
+                missingAncestorBlocked = pins is not null && RenameBlocked(baseDir, baseMoved);
+            bool missingReleased = RoundTripRename(baseDir, baseMoved);
+            check("Restore parent pins block and release the nearest existing ancestor when the parent is missing",
+                released && missingAncestorBlocked && missingReleased);
+            VolumeIoGate.TestVolumeResolver = path =>
+                string.Equals(path, missingParent, StringComparison.OrdinalIgnoreCase) ? other
+                : path.StartsWith(root.FullName, StringComparison.OrdinalIgnoreCase) ? volume : null;
+            check("Restore parent pins reject a physical volume mismatch between ancestor and destination",
+                RecycleBin.PinRestoreParents([missingParent]) is null);
+        }
+        finally
+        {
+            gate.TestReset();
+            VolumeIoGate.TestVolumeResolver = previousResolver;
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    private static async Task RunGitWorktreeIsolationChecksAsync(Action<string, bool> check)
+    {
+        var gate = VolumeIoGate.Shared;
+        gate.TestReset();
+        var root = Directory.CreateTempSubdirectory("Purge-git-isolation-");
+        var previousResolver = VolumeIoGate.TestVolumeResolver;
+        var starts = new List<ProcessStartInfo>();
+        try
+        {
+            var fakeVolume = Vol("git-worktree-volume");
+            VolumeIoGate.TestVolumeResolver = path => path.StartsWith(root.FullName, StringComparison.OrdinalIgnoreCase)
+                ? fakeVolume : null;
+            var worktree = Directory.CreateDirectory(Path.Combine(root.FullName, "tree")).FullName;
+            Directory.CreateDirectory(Path.Combine(worktree, ".git"));
+            GitWorktreeInspector.TestRunGit = start =>
+            {
+                starts.Add(start);
+                if (start.ArgumentList.Contains("status")) return "";
+                if (start.ArgumentList.Contains("worktree")) return $"worktree {worktree}\n";
+                return null;
+            };
+            var state = await Task.Run(() => GitWorktreeInspector.Inspect(worktree))
+                .WaitAsync(TimeSpan.FromSeconds(10));
+            bool isolated = starts.Count == 2 && starts.All(start =>
+                !start.UseShellExecute
+                && start.Environment.TryGetValue("GIT_CONFIG_NOSYSTEM", out var noSystem) && noSystem == "1"
+                && start.Environment.TryGetValue("GIT_CONFIG_GLOBAL", out var global) && global == "NUL"
+                && start.ArgumentList.Count >= 5
+                && start.ArgumentList[0] == "-C" && start.ArgumentList[1] == worktree
+                && start.ArgumentList[2] == "-c" && start.ArgumentList[3] == "core.fsmonitor=false");
+            bool commands = isolated
+                && starts[0].ArgumentList.Skip(4).SequenceEqual(["status", "--porcelain=v1", "--untracked-files=all"])
+                && starts[1].ArgumentList.Skip(4).SequenceEqual(["worktree", "list", "--porcelain"]);
+            check("Git worktree inspection disables global/system config and fsmonitor for status and worktree list",
+                state == GitWorktreeState.Registered && commands);
+        }
+        finally
+        {
+            GitWorktreeInspector.TestRunGit = null;
+            gate.TestReset();
+            VolumeIoGate.TestVolumeResolver = previousResolver;
+            try { root.Delete(true); } catch { }
+        }
     }
 
     private static VolumeIdentity Vol(string key) => new(key, $"\\\\?\\Volume{{{key}}}", 1, @"C:\");

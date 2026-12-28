@@ -38,6 +38,29 @@ internal static class VolumeGateProbe
             static bool Under(string path, string root) =>
                 string.Equals(path, root, StringComparison.OrdinalIgnoreCase)
                 || path.StartsWith(root.TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            static bool RenameBlocked(string source, string destination)
+            {
+                try
+                {
+                    Directory.Move(source, destination);
+                    Directory.Move(destination, source);
+                    return false;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return Directory.Exists(source) && !Directory.Exists(destination);
+                }
+            }
+            static bool RoundTripRename(string source, string destination)
+            {
+                try
+                {
+                    Directory.Move(source, destination);
+                    Directory.Move(destination, source);
+                    return true;
+                }
+                catch { return false; }
+            }
             VolumeIoGate.TestVolumeResolver = path =>
                 Under(path, rootC) ? volC : Under(path, rootD) ? volD : null;
 
@@ -403,6 +426,59 @@ internal static class VolumeGateProbe
             store.TestRestoreTrash = null;
             results["Restoring into previously empty D invalidates all-drive no-duplicates result"] = initialNoDuplicates && scopeInvalidated;
 
+            var pinBase = Directory.CreateDirectory(Path.Combine(rootD, "pin-base")).FullName;
+            var pinParent = Directory.CreateDirectory(Path.Combine(pinBase, "parent")).FullName;
+            var pinBaseMoved = pinBase + "-moved";
+            var pinParentMoved = pinParent + "-moved";
+            bool pinParentBlocked = false, pinAncestorBlocked = false;
+            store.TestRestorePaths = [Path.Combine(pinParent, "restored.bin")];
+            store.TestRestoreTrash = _ =>
+            {
+                pinParentBlocked = RenameBlocked(pinParent, pinParentMoved);
+                pinAncestorBlocked = RenameBlocked(pinBase, pinBaseMoved);
+                return Task.FromResult(new TrashActionResult(1, []));
+            };
+            var pinned = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
+            bool pinParentReleased = RoundTripRename(pinParent, pinParentMoved);
+            bool pinAncestorReleased = RoundTripRename(pinBase, pinBaseMoved);
+            results["Restore pins existing destination ancestors and releases them after restore"] =
+                pinned?.Requested == 1 && pinParentBlocked && pinAncestorBlocked
+                && pinParentReleased && pinAncestorReleased;
+
+            var missingBase = Directory.CreateDirectory(Path.Combine(rootD, "pin-missing-base")).FullName;
+            var missingBaseMoved = missingBase + "-moved";
+            bool missingAncestorBlocked = false;
+            store.TestRestorePaths = [Path.Combine(missingBase, "missing", "nested", "restored.bin")];
+            store.TestRestoreTrash = _ =>
+            {
+                missingAncestorBlocked = RenameBlocked(missingBase, missingBaseMoved);
+                return Task.FromResult(new TrashActionResult(1, []));
+            };
+            var missingPinned = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
+            bool missingAncestorReleased = RoundTripRename(missingBase, missingBaseMoved);
+            results["Restore pins the nearest existing ancestor when the parent directory is missing"] =
+                missingPinned?.Requested == 1 && missingAncestorBlocked && missingAncestorReleased;
+
+            var mismatchBase = Directory.CreateDirectory(Path.Combine(rootD, "pin-mismatch-base")).FullName;
+            var mismatchParent = Path.Combine(mismatchBase, "missing", "nested");
+            bool mismatchRestoreCalled = false;
+            store.TestRestorePaths = [Path.Combine(mismatchParent, "restored.bin")];
+            store.TestRestoreTrash = _ => { mismatchRestoreCalled = true; return Task.FromResult(new TrashActionResult(1, [])); };
+            var baseResolver = VolumeIoGate.TestVolumeResolver;
+            TrashActionResult? mismatch;
+            try
+            {
+                VolumeIoGate.TestVolumeResolver = path =>
+                    string.Equals(path, mismatchParent, StringComparison.OrdinalIgnoreCase) ? volC : baseResolver?.Invoke(path);
+                mismatch = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
+            }
+            finally { VolumeIoGate.TestVolumeResolver = baseResolver; }
+            results["Restore rejects a pinned ancestor that resolves to a different physical volume"] =
+                !mismatchRestoreCalled && mismatch?.Requested == 0;
+
+            store.TestRestorePaths = null;
+            store.TestRestoreTrash = null;
+
             foreach (bool fail in new[] { true, false })
             {
                 void StopOther(ScanContext ctx)
@@ -466,6 +542,57 @@ internal static class VolumeGateProbe
                 split && store.InstalledApps.Single() is { TotalBytes: 4096, Leftovers.Count: 0 };
             store.TestLargeFilesScan = (_, _, _) => Task.FromResult(new List<LargeFileItem>());
             store.TestDevGlobalScan = (_, _) => Task.FromResult(new List<DevItem>());
+
+            var planInstall = Directory.CreateDirectory(Path.Combine(rootD, "plan-install")).FullName;
+            var planLeftover = Directory.CreateDirectory(Path.Combine(rootD, "plan-leftover")).FullName;
+            var planApp = new InstalledAppItem
+            {
+                Key = "probe-plan-app", DisplayName = "Probe Plan App", Publisher = "Probe",
+                DisplayVersion = "1.0", InstallLocation = planInstall, AppBytes = 1024,
+                Leftovers = [new() { Path = planLeftover, ScopeLabel = "D", Bytes = 2048, IsExactMatch = true }],
+            };
+            var planEntered = Signal();
+            CancellationToken planToken = default;
+            var planRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            store.TestUninstallPlanGate = async gateToken =>
+            {
+                planToken = gateToken;
+                planEntered.TrySetResult(true);
+                await planRelease.Task.WaitAsync(gateToken);
+            };
+            var planning = store.BuildUninstallCleanupPlanAsync([planApp]);
+            await planEntered.Task.WaitAsync(limit);
+            bool planReadHeld = !planning.IsCompleted && VolumeIoGate.Shared.TestActiveReadCount(rootD) > 0;
+            var planDrain = VolumeIoGate.Shared.DrainAsync();
+            await Task.Delay(60);
+            bool planDrainWaits = !planDrain.IsCompleted;
+            bool planWriterReserved, planCanceled, planReadsDrained;
+            using (var planningWriter = VolumeIoGate.Shared.TryReserveWrite([volD]))
+            {
+                planWriterReserved = planningWriter is not null;
+                var writerDrain = planningWriter?.WaitForReadsDrainedAsync();
+                var planResult = await planning.WaitAsync(limit);
+                planCanceled = planToken.IsCancellationRequested && planResult is null;
+                if (writerDrain is not null) await writerDrain.WaitAsync(limit);
+                planReadsDrained = VolumeIoGate.Shared.TestActiveReadCount(rootD) == 0;
+            }
+            await planDrain.WaitAsync(limit);
+            results["Uninstall cleanup planning holds a target-volume read lease until drained or preempted"] =
+                planReadHeld && planWriterReserved && planDrainWaits && planCanceled && planReadsDrained;
+            planRelease.TrySetResult(true);
+            store.TestUninstallPlanGate = null;
+            using (var planWriter = VolumeIoGate.Shared.TryReserveWrite([volD]))
+            {
+                bool writerHeld = planWriter is not null;
+                var blockedPlan = store.BuildUninstallCleanupPlanAsync([planApp]);
+                await Task.Delay(120);
+                bool blockedWaiting = !blockedPlan.IsCompleted && VolumeIoGate.Shared.TestActiveReadCount(rootD) == 0;
+                planWriter?.Dispose();
+                var completedPlan = await blockedPlan.WaitAsync(limit);
+                results["Uninstall cleanup planning waits for an active same-volume write and then completes"] =
+                    writerHeld && blockedWaiting && completedPlan is not null
+                    && VolumeIoGate.Shared.TestActiveReadCount(rootD) == 0;
+            }
 
             int starts = 0;
             var firstStartup = Signal();
@@ -544,6 +671,7 @@ internal static class VolumeGateProbe
             try { moveGate.Set(); } catch { }
             store.TestRestoreTrash = null;
             store.TestRestorePaths = null;
+            store.TestUninstallPlanGate = null;
             store.TestUninstallScan = null;
             store.TestEverythingElseScan = null;
             store.TestDevGlobalScan = null;

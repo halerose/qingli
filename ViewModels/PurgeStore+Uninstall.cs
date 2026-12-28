@@ -291,9 +291,12 @@ public sealed partial class PurgeStore
         && !PathExpander.IsReparsePoint(path)
         && !PathExpander.HasReparsePointAncestor(path);
 
-    internal async Task<UninstallCleanupPlan> BuildUninstallCleanupPlanAsync(IReadOnlyList<InstalledAppItem> apps)
+    internal async Task<UninstallCleanupPlan?> BuildUninstallCleanupPlanAsync(IReadOnlyList<InstalledAppItem> apps,
+        CancellationToken token = default)
     {
+        if (!HasActiveDrives || Volatile.Read(ref _exitRequested) != 0 || token.IsCancellationRequested) return null;
         var scope = CreateScope();
+        var context = CurrentScanContext;
         var selected = apps.Select(app => app.ToPlanApp(app.CanUninstall)).ToArray();
         var visible = InstalledApps.Select(app => app.ToPlanApp(false)).ToArray();
         var caches = CacheItems.Select(cache => new UninstallCacheCandidate(
@@ -301,22 +304,51 @@ public sealed partial class PurgeStore
             cache.CleanupTargets?.Select(target => target.Path).ToArray()
                 ?? (cache.Entry.CleanMode == CleanMode.Contents ? [] : null),
             cache.Entry.ManualOnly)).ToArray();
-        return await Task.Run(() =>
+        var targetPaths = selected
+            .SelectMany(app => new[] { app.InstallLocation }
+                .Concat(app.Leftovers.Select(leftover => leftover.Path)))
+            .Concat(caches.SelectMany(cache => cache.Paths.Concat(cache.Targets)))
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(path => path!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.Token, token);
+        try
         {
-            var owners = UninstallScanner.ReadProtectionIndex();
-            if (owners is null)
-                return UninstallLeftoverRules.PlanCleanup(selected.Select(app => app with { WillUninstall = false }).ToArray(), []);
-            bool Safe(string path) => CanCleanUninstallPath(scope, path);
-            // Protect manual-only roots even if the cache scan has not run or a root is still empty.
-            var manualRoots = CacheCatalog.Entries.Where(entry => entry.ManualOnly)
-                .Select(entry => new UninstallCacheCandidate(entry.Key, entry.DisplayName,
-                    entry.Paths.Select(Environment.ExpandEnvironmentVariables).ToArray(), 0, ManualOnly: true));
-            return UninstallLeftoverRules.PlanCleanup(selected, owners.Concat(visible).ToArray(),
-                caches.Concat(manualRoots).ToArray(), Safe, Safe).Freeze();
-        });
+            var plan = await Task.Run<UninstallCleanupPlan?>(() =>
+            {
+                if (Volatile.Read(ref _exitRequested) != 0) return null;
+                using var reads = VolumeIoGate.Shared.AcquireReads(targetPaths, linked.Token);
+                if (Volatile.Read(ref _exitRequested) != 0 || reads.Token.IsCancellationRequested) return null;
+#if PURGE_UX_TEST
+                if (TestUninstallPlanGate is { } gate) gate(reads.Token).GetAwaiter().GetResult();
+#endif
+                reads.Token.ThrowIfCancellationRequested();
+                var owners = UninstallScanner.ReadProtectionIndex();
+                if (owners is null)
+                    return UninstallLeftoverRules.PlanCleanup(selected.Select(app => app with { WillUninstall = false }).ToArray(), []);
+                bool Safe(string path)
+                {
+                    reads.Token.ThrowIfCancellationRequested();
+                    if (Volatile.Read(ref _exitRequested) != 0) throw new OperationCanceledException();
+                    return CanCleanUninstallPath(scope, path);
+                }
+                // Protect manual-only roots even if the cache scan has not run or a root is still empty.
+                var manualRoots = CacheCatalog.Entries.Where(entry => entry.ManualOnly)
+                    .Select(entry => new UninstallCacheCandidate(entry.Key, entry.DisplayName,
+                        entry.Paths.Select(Environment.ExpandEnvironmentVariables).ToArray(), 0, ManualOnly: true));
+                var result = UninstallLeftoverRules.PlanCleanup(selected, owners.Concat(visible).ToArray(),
+                    caches.Concat(manualRoots).ToArray(), Safe, Safe);
+                reads.Token.ThrowIfCancellationRequested();
+                return result.Freeze();
+            }, linked.Token);
+            return _scopeSession.IsCurrent(context) && Volatile.Read(ref _exitRequested) == 0 ? plan : null;
+        }
+        catch (OperationCanceledException) { return null; }
     }
 
 #if PURGE_UX_TEST
+    internal Func<CancellationToken, Task>? TestUninstallPlanGate { get; set; }
     internal static Func<Task<bool>>? TestUninstallExit { get; set; }
     internal static Func<InstalledAppItem, bool>? TestUninstall { get; set; }
 #endif

@@ -42,7 +42,7 @@ public static class UninstallReviewDialog
         guard.Watch(store.InstalledApps, selections: true);
         var selectedPlans = apps.Select(app => app.ToPlanApp(willUninstall: app.CanUninstall)).ToList();
         var cleanupPlan = await store.BuildUninstallCleanupPlanAsync(apps);
-        if (!guard.IsValid()) return false;
+        if (cleanupPlan is null || !guard.IsValid()) return false;
         var reviewTargets = PurgeStore.UninstallAdmissionTargetPaths(apps, cleanupPlan);
         var reviewCategories = new List<CleanCategory> { CleanCategory.Uninstaller };
         if (cleanupPlan.CleanableCaches.Count > 0) reviewCategories.Add(CleanCategory.AppCaches);

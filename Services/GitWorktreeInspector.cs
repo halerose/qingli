@@ -10,6 +10,7 @@ public static class GitWorktreeInspector
 {
 #if PURGE_CONSOLE_TEST
     internal static Action<CancellationToken>? TestInspectMetadata;
+    internal static Func<ProcessStartInfo, string?>? TestRunGit;
 #endif
     public static GitWorktreeState Inspect(string directory, CancellationToken token = default)
     {
@@ -88,9 +89,16 @@ public static class GitWorktreeInspector
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true,
             };
+            start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+            start.Environment["GIT_CONFIG_GLOBAL"] = "NUL";
             start.ArgumentList.Add("-C");
             start.ArgumentList.Add(directory);
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add("core.fsmonitor=false");
             foreach (var arg in args) start.ArgumentList.Add(arg);
+#if PURGE_CONSOLE_TEST
+            if (TestRunGit is { } testRun) return testRun(start);
+#endif
 
             using var process = Process.Start(start);
             if (process is null) return null;

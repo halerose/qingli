@@ -117,8 +117,22 @@ public sealed partial class PurgeStore
             var context = _scopeSession.Current;
             if (!await PrepareWriteAdmissionAsync(admission, context.Token)) return null;
             if (!ValidateWriteAdmissionNow(admission)) return null;
-            admission.BeginWrite();
-            var result = restore ? await RestoreTrashAsync(scopedRoots, targets) : await RecycleBin.EmptyAsync(scopedRoots, stamps!);
+            RecycleBin.RestoreParentPins? restorePins = null;
+            if (restore)
+            {
+                restorePins = RecycleBin.PinRestoreParents(parents);
+                if (restorePins is null) return UnsafeRestore();
+            }
+            TrashActionResult result;
+            try
+            {
+                admission.BeginWrite();
+                result = restore ? await RestoreTrashAsync(scopedRoots, targets) : await RecycleBin.EmptyAsync(scopedRoots, stamps!);
+            }
+            finally
+            {
+                restorePins?.Dispose();
+            }
             if (restore && DuplicateOverlaps(admission.VolumeKeys, includeCompleted: true))
                 InvalidateDuplicateCheck(clearMarkers: true);
             ownership?.Dispose();
