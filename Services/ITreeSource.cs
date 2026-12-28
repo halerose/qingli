@@ -45,7 +45,10 @@ internal static class TreeCandidates
             token.ThrowIfCancellationRequested();
             try
             {
-                if (excluded.Contains(entry.FullName) || PathExpander.IsReparseLink(entry)) continue;
+                if (excluded.Contains(entry.FullName)) continue;
+                var reparse = PathExpander.ClassifyReparseLink(entry);
+                if (reparse == ReparseLinkKind.QueryFailed) return [];
+                if (reparse == ReparseLinkKind.Link) continue;
                 if (entry is DirectoryInfo dir && !dir.Name.StartsWith('.') && !skippedDirs.Contains(dir.Name)
                     || entry is FileInfo file && (readLength?.Invoke(file) ?? file.Length) >= minimumBytes)
                     candidates.Add(entry);

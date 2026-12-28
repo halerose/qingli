@@ -135,6 +135,116 @@ internal static partial class Program
         }
     }
 
+    private static void CreateJunction(string link, string target)
+    {
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            Arguments = $"/c mklink /J \"{link}\" \"{target}\"",
+            CreateNoWindow = true,
+            UseShellExecute = false,
+        })!;
+        process.WaitForExit();
+        if (process.ExitCode != 0) throw new InvalidOperationException("Could not create junction fixture.");
+    }
+
+    private static void CheckReparseQueryFailures()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        string junction = "", modelJunction = "";
+        try
+        {
+            var visible = Path.Combine(root.FullName, "visible.bin");
+            File.WriteAllBytes(visible, [1, 2, 3]);
+            var target = root.CreateSubdirectory("target");
+            junction = Path.Combine(root.FullName, "junction");
+            CreateJunction(junction, target.FullName);
+            var cached = new DirectoryInfo(root.FullName).EnumerateFileSystemInfos().Single(e => e.Name == "junction");
+            var visibleInfo = new FileInfo(visible);
+            Check((cached.Attributes & FileAttributes.ReparsePoint) != 0);
+            Check(PathExpander.ClassifyReparseLink(cached) == ReparseLinkKind.Link);
+            Check(PathExpander.IsReparseLink(cached));
+            Check(PathExpander.ClassifyReparseLink(visibleInfo) == ReparseLinkKind.Normal);
+            Check(!PathExpander.IsReparseLink(visibleInfo));
+
+            FileInfo big;
+            try
+            {
+                PathExpander.FailReparseTagQuery = path => string.Equals(path, junction, StringComparison.OrdinalIgnoreCase);
+                Check(PathExpander.ClassifyReparseLink(cached) == ReparseLinkKind.QueryFailed);
+                Check(PathExpander.IsReparseLink(cached));
+
+                int failures = 0;
+                Check(FolderSizing.Measure(root.FullName, default, () => failures++) == (0L, DateTime.MinValue));
+                Check(failures == 1);
+                Check(FolderSizing.Measure(root.FullName).Bytes == 3);
+
+                big = new FileInfo(Path.Combine(root.FullName, "big.bin"));
+                using (var output = File.Create(big.FullName)) output.SetLength(LargeFileScanner.MinimumBytes);
+                big.Refresh();
+                var read = new TreeRead<FileSystemInfo>(() => [cached, big], default);
+                var committed = read.Committed(LargeFileScanner.MinimumBytes, new HashSet<string>(), new HashSet<string>(), default);
+                Check(!committed.Any() && !read.Complete);
+            }
+            finally { PathExpander.FailReparseTagQuery = null; }
+
+            var clean = new TreeRead<FileSystemInfo>(() => [cached, big], default);
+            var cleanCommitted = clean.Committed(LargeFileScanner.MinimumBytes, new HashSet<string>(), new HashSet<string>(), default);
+            Check(clean.Complete && ReferenceEquals(cleanCommitted.Single(), big));
+
+            Directory.Delete(junction);
+            Check(PathExpander.ClassifyReparseLink(cached) == ReparseLinkKind.QueryFailed);
+            Check(PathExpander.IsReparseLink(cached));
+            Check(PathExpander.IsReparsePoint(junction));
+
+            var staleRead = new TreeRead<FileSystemInfo>(() => [cached], default);
+            var staleCommitted = staleRead.Committed(0, new HashSet<string>(), new HashSet<string>(), default);
+            Check(!staleCommitted.Any() && !staleRead.Complete);
+
+            int staleFailures = 0;
+            Check(FolderSizing.Measure(root.FullName, default, () => staleFailures++, _ => [cached]) == (0L, DateTime.MinValue));
+            Check(staleFailures == 1);
+
+            var large = new List<LargeFileItem>();
+            var seen = new HashSet<string>();
+            LargeFileScanner.WalkFolder(root.FullName, "x", "x", null, new HashSet<string>(), 0, 1, seen, large.Add,
+                default, new InjectedSource(() => [cached, big]));
+            Check(large.Count == 0 && seen.Count == 0);
+
+            var hfRoot = root.CreateSubdirectory("hf");
+            var model = hfRoot.CreateSubdirectory("models--sample");
+            using (var output = File.Create(Path.Combine(model.FullName, "weights")))
+                output.SetLength(LargeFileScanner.MinimumBytes);
+            var modelTarget = hfRoot.CreateSubdirectory("model-target");
+            modelJunction = Path.Combine(model.FullName, "junction");
+            CreateJunction(modelJunction, modelTarget.FullName);
+            var previous = Environment.GetEnvironmentVariable("HF_HUB_CACHE");
+            try
+            {
+                Environment.SetEnvironmentVariable("HF_HUB_CACHE", hfRoot.FullName);
+                var scope = new PathScope([root.FullName]);
+                PathExpander.FailReparseTagQuery = path => string.Equals(path, modelJunction, StringComparison.OrdinalIgnoreCase);
+                Check(!DuplicateAndAiScanner.ScanAiModels(new HashSet<string>(), default, scope)
+                    .Any(item => item.FullPath == model.FullName));
+                PathExpander.FailReparseTagQuery = null;
+                Check(DuplicateAndAiScanner.ScanAiModels(new HashSet<string>(), default, scope)
+                    .Any(item => item.FullPath == model.FullName));
+            }
+            finally
+            {
+                PathExpander.FailReparseTagQuery = null;
+                Environment.SetEnvironmentVariable("HF_HUB_CACHE", previous);
+            }
+        }
+        finally
+        {
+            PathExpander.FailReparseTagQuery = null;
+            if (junction.Length > 0 && Directory.Exists(junction)) Directory.Delete(junction);
+            if (modelJunction.Length > 0 && Directory.Exists(modelJunction)) Directory.Delete(modelJunction);
+            root.Delete(true);
+        }
+    }
+
     private static void TreeTests()
     {
         var dir = Directory.CreateTempSubdirectory();
@@ -211,6 +321,7 @@ internal static partial class Program
             var recovered = CleanupEstimate.MeasureCacheTargets(entry, [dir.FullName], scope, default);
             Check(recovered.Bytes == 70000 && recovered.Targets.Count == 1);
             CheckIncompleteScans(dir, file);
+            CheckReparseQueryFailures();
             for (int i = 0; i < 100; i++) File.WriteAllText(Path.Combine(dir.FullName, i.ToString()), "x");
             Check(FileSystemTreeSource.Instance.Entries(dir.FullName, new(), default).Count() == 101);
             foreach (var item in FolderSizing.AgedChildren(dir.FullName, 0)) item.Delete();

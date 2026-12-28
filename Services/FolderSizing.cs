@@ -46,7 +46,14 @@ public static class FolderSizing
                     token.ThrowIfCancellationRequested();
                     try
                     {
-                        if (PathExpander.IsReparseLink(entry)) continue;
+                        var reparse = PathExpander.ClassifyReparseLink(entry);
+                        if (reparse == ReparseLinkKind.QueryFailed)
+                        {
+                            if (incomplete is null) continue;
+                            failed = true;
+                            break;
+                        }
+                        if (reparse == ReparseLinkKind.Link) continue;
                         if (entry is FileInfo file)
                         {
                             total += file.Length;

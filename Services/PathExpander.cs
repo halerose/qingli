@@ -2,8 +2,19 @@ using System.Runtime.InteropServices;
 
 namespace PurgeWin.Services;
 
+internal enum ReparseLinkKind
+{
+    Normal,
+    Link,
+    QueryFailed,
+}
+
 public static class PathExpander
 {
+#if SCAN_CORE_TEST
+    internal static Func<string, bool>? FailReparseTagQuery { get; set; }
+#endif
+
     private const uint IO_REPARSE_TAG_SURROGATE_BIT = 0x20000000u;
     private const uint IO_REPARSE_TAG_CLOUD_MASK = 0xFFFF0FFFu;
     private const uint IO_REPARSE_TAG_CLOUD = 0x9000001Au;
@@ -78,24 +89,40 @@ public static class PathExpander
             tag == IO_REPARSE_TAG_WOF ||
             tag == IO_REPARSE_TAG_DEDUP);
 
-    public static bool IsReparseLink(FileSystemInfo info) =>
-        (info.Attributes & FileAttributes.ReparsePoint) != 0 && IsReparsePoint(info.FullName);
+    internal static ReparseLinkKind ClassifyReparseLink(FileSystemInfo info)
+    {
+        try
+        {
+            if ((info.Attributes & FileAttributes.ReparsePoint) == 0) return ReparseLinkKind.Normal;
+            return ClassifyReparsePoint(info.FullName);
+        }
+        catch { return ReparseLinkKind.QueryFailed; }
+    }
 
-    public static bool IsReparsePoint(string path)
+    internal static ReparseLinkKind ClassifyReparsePoint(string path)
     {
         try
         {
             var attrs = File.GetAttributes(path);
-            if ((attrs & FileAttributes.ReparsePoint) == 0) return false;
+            if ((attrs & FileAttributes.ReparsePoint) == 0) return ReparseLinkKind.Normal;
             var trimmed = path.TrimEnd('\\', '/');
-            if (string.IsNullOrEmpty(trimmed) || trimmed.EndsWith(':')) return false;
+            if (string.IsNullOrEmpty(trimmed) || trimmed.EndsWith(':')) return ReparseLinkKind.Normal;
+#if SCAN_CORE_TEST
+            if (FailReparseTagQuery?.Invoke(trimmed) == true) return ReparseLinkKind.QueryFailed;
+#endif
             var handle = FindFirstFileW(trimmed, out var data);
-            if (handle == IntPtr.Zero || handle == new IntPtr(-1)) return true;
-            try { return !IsBenignReparseTag(data.dwReserved0); }
+            if (handle == IntPtr.Zero || handle == new IntPtr(-1)) return ReparseLinkKind.QueryFailed;
+            try { return IsBenignReparseTag(data.dwReserved0) ? ReparseLinkKind.Normal : ReparseLinkKind.Link; }
             finally { FindClose(handle); }
         }
-        catch { return true; } // unreadable counts as unsafe
+        catch { return ReparseLinkKind.QueryFailed; }
     }
+
+    public static bool IsReparseLink(FileSystemInfo info) =>
+        ClassifyReparseLink(info) != ReparseLinkKind.Normal;
+
+    public static bool IsReparsePoint(string path) =>
+        ClassifyReparsePoint(path) != ReparseLinkKind.Normal;
 
     /// <summary>Reject paths whose ancestor passes through a junction or
     /// symlink, even if the final file itself is not a reparse point.</summary>
