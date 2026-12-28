@@ -35,8 +35,32 @@ internal static class VolumeIoGateTests
         await RunGateChecksAsync(check);
         await RunDuplicateReadLeaseChecksAsync(check);
         RunRestorePinChecks(check);
+        RunProtectionIndexScopeChecks(check);
         await RunGitWorktreeIsolationChecksAsync(check);
         RunLedgerVectorChecks(check);
+    }
+
+    private static void RunProtectionIndexScopeChecks(Action<string, bool> check)
+    {
+        var previousExists = UninstallScanner.TestProtectionRootExists;
+        int rootProbes = 0;
+        UninstallScanner.TestProtectionRootExists = _ => { Interlocked.Increment(ref rootProbes); return false; };
+        try
+        {
+            var scopedIndex = UninstallScanner.ReadProtectionIndex(CancellationToken.None, new PathScope([@"D:\"]));
+            check("Scoped protection index skips out-of-scope AppData roots",
+                scopedIndex is not null && rootProbes == 0);
+            var unscopedIndex = UninstallScanner.ReadProtectionIndex();
+            check("Unscoped protection index still probes both AppData roots",
+                unscopedIndex is not null && rootProbes == 2);
+            using var canceled = new CancellationTokenSource();
+            canceled.Cancel();
+            bool canceledThrown = false;
+            try { UninstallScanner.ReadProtectionIndex(canceled.Token, new PathScope([@"D:\"])); }
+            catch (OperationCanceledException) { canceledThrown = true; }
+            check("Protection index rethrows read-lease cancellation during enumeration", canceledThrown);
+        }
+        finally { UninstallScanner.TestProtectionRootExists = previousExists; }
     }
 
     private static void RunRestorePinChecks(Action<string, bool> check)
@@ -44,17 +68,14 @@ internal static class VolumeIoGateTests
         var gate = VolumeIoGate.Shared;
         gate.TestReset();
         var root = Directory.CreateTempSubdirectory("Purge-restore-pin-");
+        var secondRoot = Directory.CreateTempSubdirectory("Purge-restore-pin-b-");
         var previousResolver = VolumeIoGate.TestVolumeResolver;
+        var previousHandleSerial = RecycleBin.TestHandleVolumeSerial;
         try
         {
-            var volume = Vol("restore-pin-volume");
-            var other = Vol("restore-pin-other");
-            VolumeIoGate.TestVolumeResolver = path => path.StartsWith(root.FullName, StringComparison.OrdinalIgnoreCase)
-                ? volume : null;
-            var baseDir = Directory.CreateDirectory(Path.Combine(root.FullName, "base")).FullName;
-            var parent = Directory.CreateDirectory(Path.Combine(baseDir, "parent")).FullName;
-            var parentMoved = parent + "-moved";
-            var baseMoved = baseDir + "-moved";
+            static bool Under(string path, string parent) =>
+                path.Equals(parent, StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith(parent.TrimEnd('\\') + '\\', StringComparison.OrdinalIgnoreCase);
             static bool RenameBlocked(string source, string destination)
             {
                 try
@@ -78,6 +99,19 @@ internal static class VolumeIoGateTests
                 }
                 catch { return false; }
             }
+            var serial = VolumeIoGate.Shared.ResolveFresh(root.FullName).SerialNumber;
+            var secondSerial = serial == uint.MaxValue ? 1u : serial + 1;
+            var thirdSerial = secondSerial == uint.MaxValue ? 2u : secondSerial + 1;
+            var volume = new VolumeIdentity("restore-pin-volume", @"\\?\Volume{restore-pin-volume}", serial, root.FullName);
+            var second = new VolumeIdentity("restore-pin-second", @"\\?\Volume{restore-pin-second}", secondSerial, secondRoot.FullName);
+            var other = new VolumeIdentity("restore-pin-other", @"\\?\Volume{restore-pin-other}", thirdSerial, root.FullName);
+            VolumeIoGate.TestVolumeResolver = path =>
+                Under(path, secondRoot.FullName) ? second
+                : Under(path, root.FullName) ? volume : null;
+            var baseDir = Directory.CreateDirectory(Path.Combine(root.FullName, "base")).FullName;
+            var parent = Directory.CreateDirectory(Path.Combine(baseDir, "parent")).FullName;
+            var parentMoved = parent + "-moved";
+            var baseMoved = baseDir + "-moved";
             using (var pins = RecycleBin.PinRestoreParents([parent]))
                 check("Restore parent pins block renaming existing destination ancestors",
                     pins is not null && RenameBlocked(parent, parentMoved) && RenameBlocked(baseDir, baseMoved));
@@ -91,15 +125,46 @@ internal static class VolumeIoGateTests
                 released && missingAncestorBlocked && missingReleased);
             VolumeIoGate.TestVolumeResolver = path =>
                 string.Equals(path, missingParent, StringComparison.OrdinalIgnoreCase) ? other
-                : path.StartsWith(root.FullName, StringComparison.OrdinalIgnoreCase) ? volume : null;
+                : Under(path, secondRoot.FullName) ? second
+                : Under(path, root.FullName) ? volume : null;
             check("Restore parent pins reject a physical volume mismatch between ancestor and destination",
                 RecycleBin.PinRestoreParents([missingParent]) is null);
+
+            var baseC = Directory.CreateDirectory(Path.Combine(root.FullName, "multi")).FullName;
+            var parentC = Directory.CreateDirectory(Path.Combine(baseC, "parent")).FullName;
+            var baseD = Directory.CreateDirectory(Path.Combine(secondRoot.FullName, "multi")).FullName;
+            var parentD = Directory.CreateDirectory(Path.Combine(baseD, "parent")).FullName;
+            var baseCMoved = baseC + "-moved";
+            var parentCMoved = parentC + "-moved";
+            var baseDMoved = baseD + "-moved";
+            var parentDMoved = parentD + "-moved";
+            RecycleBin.TestHandleVolumeSerial = (path, _) =>
+                Under(path, secondRoot.FullName) ? secondSerial : serial;
+            using (var pins = RecycleBin.PinRestoreParents([parentC, parentD]))
+            {
+                bool blocksParents = RenameBlocked(parentC, parentCMoved) && RenameBlocked(parentD, parentDMoved);
+                bool blocksAncestors = RenameBlocked(baseC, baseCMoved) && RenameBlocked(baseD, baseDMoved);
+                check("Restore parent pins support multiple physical volumes and block both destination chains",
+                    pins is not null && blocksParents && blocksAncestors);
+            }
+            bool multiReleased = RoundTripRename(parentC, parentCMoved) && RoundTripRename(baseC, baseCMoved)
+                && RoundTripRename(parentD, parentDMoved) && RoundTripRename(baseD, baseDMoved);
+            check("Restore parent pins release ancestors on every volume after restore", multiReleased);
+            VolumeIoGate.TestVolumeResolver = path =>
+                string.Equals(path, parentD, StringComparison.OrdinalIgnoreCase) ? other
+                : Under(path, secondRoot.FullName) ? second
+                : Under(path, root.FullName) ? volume : null;
+            check("Restore parent pins reject a parent whose handles do not match its own resolved physical volume",
+                RecycleBin.PinRestoreParents([parentC, parentD]) is null
+                && RecycleBin.PinRestoreParents([parentD]) is null);
         }
         finally
         {
             gate.TestReset();
+            RecycleBin.TestHandleVolumeSerial = previousHandleSerial;
             VolumeIoGate.TestVolumeResolver = previousResolver;
             try { root.Delete(true); } catch { }
+            try { secondRoot.Delete(true); } catch { }
         }
     }
 

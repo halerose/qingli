@@ -318,13 +318,13 @@ public sealed partial class PurgeStore
             var plan = await Task.Run<UninstallCleanupPlan?>(() =>
             {
                 if (Volatile.Read(ref _exitRequested) != 0) return null;
-                using var reads = VolumeIoGate.Shared.AcquireReads(targetPaths, linked.Token);
+                using var reads = VolumeIoGate.Shared.AcquireReads(targetPaths.Concat(scope.Roots), linked.Token);
                 if (Volatile.Read(ref _exitRequested) != 0 || reads.Token.IsCancellationRequested) return null;
 #if PURGE_UX_TEST
                 if (TestUninstallPlanGate is { } gate) gate(reads.Token).GetAwaiter().GetResult();
 #endif
                 reads.Token.ThrowIfCancellationRequested();
-                var owners = UninstallScanner.ReadProtectionIndex();
+                var owners = UninstallScanner.ReadProtectionIndex(reads.Token, scope);
                 if (owners is null)
                     return UninstallLeftoverRules.PlanCleanup(selected.Select(app => app with { WillUninstall = false }).ToArray(), []);
                 bool Safe(string path)

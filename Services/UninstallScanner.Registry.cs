@@ -44,13 +44,27 @@ public static partial class UninstallScanner
         var owners = new List<UninstallPlanApp>();
         try
         {
-            var directories = ProtectionRoots(scope, Directory.Exists)
-                .SelectMany(path => Directory.EnumerateDirectories(path))
-                .Where(path => scope is null || scope.Allows(path))
-                .Select(path => (Path: path, Token: UninstallLeftoverRules.NormalizeNameToken(Path.GetFileName(path))))
-                .Where(dir => dir.Token.Length >= 3).ToArray();
+            token.ThrowIfCancellationRequested();
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+            TestProtectionIndexEntered?.Invoke(token);
+            var exists = TestProtectionRootExists ?? Directory.Exists;
+#else
+            var exists = Directory.Exists;
+#endif
+            var directories = new List<(string Path, string Token)>();
+            foreach (var root in ProtectionRoots(scope, exists))
+            {
+                foreach (var path in Directory.EnumerateDirectories(root))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (scope is not null && !scope.Allows(path)) continue;
+                    var dirToken = UninstallLeftoverRules.NormalizeNameToken(Path.GetFileName(path));
+                    if (dirToken.Length >= 3) directories.Add((path, dirToken));
+                }
+            }
             foreach (var (hive, view) in RegistryRoots)
             {
+                token.ThrowIfCancellationRequested();
                 using var root = RegistryKey.OpenBaseKey(hive, view);
                 using var uninstall = root.OpenSubKey(UninstallRoot);
                 if (uninstall is null) continue;
@@ -70,9 +84,15 @@ public static partial class UninstallScanner
                     owners.Add(owner with { Leftovers = associated });
                 }
             }
+            token.ThrowIfCancellationRequested();
             return owners;
         }
         catch (OperationCanceledException) { throw; }
         catch { return null; }
     }
+
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+    internal static Func<string, bool>? TestProtectionRootExists { get; set; }
+    internal static Action<CancellationToken>? TestProtectionIndexEntered { get; set; }
+#endif
 }

@@ -21,6 +21,9 @@ internal static class VolumeGateProbe
         var originalSkip = store.TestSkipScopeScan;
         var originalMove = FileDeleter.TestMoveDetailed;
         var originalEntries = CacheCatalog.TestEntries;
+        var originalHandleVolumeSerial = RecycleBin.TestHandleVolumeSerial;
+        var originalProtectionRootExists = UninstallScanner.TestProtectionRootExists;
+        var originalProtectionIndexEntered = UninstallScanner.TestProtectionIndexEntered;
         var originalDrive = store.Settings.SelectedDrive;
         var originalCaches = store.CacheItems.ToArray();
         var originalLarge = store.LargeFileItems.ToArray();
@@ -367,6 +370,8 @@ internal static class VolumeGateProbe
             metrics["deferred"] = counts.ToArray();
 
             var restoreVolumes = new ConcurrentQueue<string>();
+            var pinVolumeSerialD = volD.SerialNumber;
+            RecycleBin.TestHandleVolumeSerial = (_, _) => pinVolumeSerialD;
             store.TestLargeFilesScan = (_, ctx, _) =>
             {
                 bool isC = ctx.Scope.Roots.Any(root => Under(root, rootC));
@@ -475,6 +480,39 @@ internal static class VolumeGateProbe
             finally { VolumeIoGate.TestVolumeResolver = baseResolver; }
             results["Restore rejects a pinned ancestor that resolves to a different physical volume"] =
                 !mismatchRestoreCalled && mismatch?.Requested == 0;
+
+            var multiBaseC = Directory.CreateDirectory(Path.Combine(rootC, "multi-pin-base")).FullName;
+            var multiParentC = Directory.CreateDirectory(Path.Combine(multiBaseC, "parent")).FullName;
+            var multiBaseD = Directory.CreateDirectory(Path.Combine(rootD, "multi-pin-base")).FullName;
+            var multiParentD = Directory.CreateDirectory(Path.Combine(multiBaseD, "parent")).FullName;
+            var multiBaseCMoved = multiBaseC + "-moved";
+            var multiParentCMoved = multiParentC + "-moved";
+            var multiBaseDMoved = multiBaseD + "-moved";
+            var multiParentDMoved = multiParentD + "-moved";
+            var pinVolumeSerialC = volC.SerialNumber;
+            RecycleBin.TestHandleVolumeSerial = (path, _) => Under(path, rootD) ? pinVolumeSerialD : pinVolumeSerialC;
+            bool multiParentsBlocked = false, multiAncestorsBlocked = false;
+            store.TestRestorePaths =
+            [
+                Path.Combine(multiParentC, "restored-c.bin"),
+                Path.Combine(multiParentD, "restored-d.bin"),
+            ];
+            store.TestRestoreTrash = _ =>
+            {
+                multiParentsBlocked = RenameBlocked(multiParentC, multiParentCMoved)
+                    && RenameBlocked(multiParentD, multiParentDMoved);
+                multiAncestorsBlocked = RenameBlocked(multiBaseC, multiBaseCMoved)
+                    && RenameBlocked(multiBaseD, multiBaseDMoved);
+                return Task.FromResult(new TrashActionResult(2, []));
+            };
+            var multiRestored = await store.ActOnTrashAsync(true, [rootC, rootD], null).WaitAsync(limit);
+            bool multiReleased = RoundTripRename(multiParentC, multiParentCMoved)
+                && RoundTripRename(multiBaseC, multiBaseCMoved)
+                && RoundTripRename(multiParentD, multiParentDMoved)
+                && RoundTripRename(multiBaseD, multiBaseDMoved);
+            results["Restore pins and releases ancestors across multiple physical volumes"] =
+                multiRestored?.Requested == 2 && multiParentsBlocked && multiAncestorsBlocked && multiReleased;
+            RecycleBin.TestHandleVolumeSerial = null;
 
             store.TestRestorePaths = null;
             store.TestRestoreTrash = null;
@@ -643,6 +681,60 @@ internal static class VolumeGateProbe
             results["Physical replacement rejects stale rows and requires a fresh scan"] =
                 rejected && store.CanViewCleanCategory(CleanCategory.AppCaches);
 
+            var protectionProbes = new List<string>();
+            UninstallScanner.TestProtectionRootExists = path =>
+            {
+                protectionProbes.Add(path);
+                return Directory.Exists(path);
+            };
+            store.Settings.SelectedDrive = rootD;
+            store.RefreshDisk();
+            try
+            {
+                var scoped = store.CurrentScanContext.Scope;
+                var scopedPlan = await store.BuildUninstallCleanupPlanAsync([planApp]).WaitAsync(limit);
+                results["Single-drive D uninstall planning skips out-of-scope AppData protection probes"] =
+                    scoped.Roots.Count == 1
+                    && string.Equals(scoped.Roots[0], rootD, StringComparison.OrdinalIgnoreCase)
+                    && protectionProbes.Count == 0 && scopedPlan is not null;
+            }
+            finally { UninstallScanner.TestProtectionRootExists = null; }
+            store.Settings.SelectedDrive = DriveVolumeItem.AllDrivesKey;
+            store.RefreshDisk();
+            store.ResetScopeVolumesCache();
+
+            var protectionEntered = Signal();
+            using var protectionBlock = new ManualResetEventSlim(false);
+            CancellationToken protectionToken = default;
+            UninstallScanner.TestProtectionIndexEntered = token =>
+            {
+                protectionToken = token;
+                protectionEntered.TrySetResult(true);
+                protectionBlock.Wait(limit);
+            };
+            try
+            {
+                var exitPlanning = store.BuildUninstallCleanupPlanAsync([planApp]);
+                await protectionEntered.Task.WaitAsync(limit);
+                bool exitPlanHeld = !exitPlanning.IsCompleted;
+                var exitShutdown = AppExitCoordinator.OnWindowClosedAsync();
+                for (int i = 0; i < 80 && !protectionToken.IsCancellationRequested; i++)
+                    await Task.Delay(25);
+                bool exitCanceledProtection = protectionToken.IsCancellationRequested;
+                protectionBlock.Set();
+                UninstallScanner.TestProtectionIndexEntered = null;
+                var exitPlan = await exitPlanning.WaitAsync(limit);
+                await exitShutdown.WaitAsync(limit);
+                results["Uninstall planning protection index cancels on exit"] =
+                    exitPlanHeld && exitCanceledProtection && exitPlan is null;
+                AppExitCoordinator.TestReset();
+            }
+            finally
+            {
+                protectionBlock.Set();
+                UninstallScanner.TestProtectionIndexEntered = null;
+            }
+
             foreach (bool tray in new[] { false, true })
             {
                 AppExitCoordinator.TestReset();
@@ -672,6 +764,9 @@ internal static class VolumeGateProbe
             store.TestRestoreTrash = null;
             store.TestRestorePaths = null;
             store.TestUninstallPlanGate = null;
+            RecycleBin.TestHandleVolumeSerial = originalHandleVolumeSerial;
+            UninstallScanner.TestProtectionRootExists = originalProtectionRootExists;
+            UninstallScanner.TestProtectionIndexEntered = originalProtectionIndexEntered;
             store.TestUninstallScan = null;
             store.TestEverythingElseScan = null;
             store.TestDevGlobalScan = null;

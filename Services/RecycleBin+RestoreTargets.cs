@@ -16,6 +16,10 @@ public static partial class RecycleBin
     private const int PinErrorFileNotFound = 2;
     private const int PinErrorPathNotFound = 3;
 
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+    internal static Func<string, uint, uint>? TestHandleVolumeSerial { get; set; }
+#endif
+
     [StructLayout(LayoutKind.Sequential)]
     private struct PinFileInformation
     {
@@ -60,7 +64,6 @@ public static partial class RecycleBin
         var pinned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            uint? pinnedVolumeSerial = null;
             foreach (var rawParent in parents)
             {
                 if (string.IsNullOrWhiteSpace(rawParent) || !Path.IsPathFullyQualified(rawParent)
@@ -76,6 +79,9 @@ public static partial class RecycleBin
                     || fullParent.StartsWith(@"\\", StringComparison.Ordinal))
                     return FailPins(handles);
 
+                var destinationVolume = VolumeIoGate.Shared.ResolveFresh(fullParent);
+                if (!destinationVolume.HasPhysicalIdentity) return FailPins(handles);
+
                 var chain = new List<string>();
                 for (string? path = fullParent; path is not null; path = Path.GetDirectoryName(path))
                 {
@@ -84,6 +90,7 @@ public static partial class RecycleBin
                 }
                 chain.Reverse();
 
+                uint? chainVolumeSerial = null;
                 string? anchor = null;
                 foreach (var path in chain)
                 {
@@ -108,8 +115,14 @@ public static partial class RecycleBin
                         handle.Dispose();
                         return FailPins(handles);
                     }
-                    if (pinnedVolumeSerial is null) pinnedVolumeSerial = info.VolumeSerialNumber;
-                    else if (pinnedVolumeSerial != info.VolumeSerialNumber)
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+                    var handleVolumeSerial = TestHandleVolumeSerial?.Invoke(path, info.VolumeSerialNumber)
+                        ?? info.VolumeSerialNumber;
+#else
+                    var handleVolumeSerial = info.VolumeSerialNumber;
+#endif
+                    if (chainVolumeSerial is null) chainVolumeSerial = handleVolumeSerial;
+                    else if (chainVolumeSerial != handleVolumeSerial)
                     {
                         handle.Dispose();
                         return FailPins(handles);
@@ -118,11 +131,12 @@ public static partial class RecycleBin
                     handles.Add(handle);
                     anchor = path;
                 }
-                if (anchor is null) return FailPins(handles);
+                if (anchor is null
+                    || (chainVolumeSerial is not null && chainVolumeSerial != destinationVolume.SerialNumber))
+                    return FailPins(handles);
 
-                var destinationVolume = VolumeIoGate.Shared.ResolveFresh(fullParent);
                 var anchorVolume = VolumeIoGate.Shared.ResolveFresh(anchor);
-                if (!destinationVolume.HasPhysicalIdentity || !anchorVolume.HasPhysicalIdentity
+                if (!anchorVolume.HasPhysicalIdentity
                     || !string.Equals(destinationVolume.Key, anchorVolume.Key, StringComparison.OrdinalIgnoreCase))
                     return FailPins(handles);
             }
