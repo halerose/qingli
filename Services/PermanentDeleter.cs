@@ -771,7 +771,8 @@ public static class PermanentDeleter
         IReadOnlyList<PermanentApprovedTarget> approved,
         CleanProgress run,
         CancellationToken token,
-        Func<EdgeIdleState>? edgeIdleProbe = null)
+        Func<EdgeIdleState>? edgeIdleProbe = null,
+        Action<string>? onDeleted = null)
     {
         if (approved.Count == 0)
             return new CleanOutcome(0, 0, [], [], Action: CleanAction.PermanentDelete);
@@ -825,6 +826,15 @@ public static class PermanentDeleter
             finally
             {
                 if (!perLeaf) run.AdvanceDeleting();
+            }
+            if (onDeleted is not null)
+            {
+                foreach (var leaf in permanent.Leaves)
+                    if (leaf.Status == PermanentLeafStatus.Deleted)
+                        onDeleted(Path.Combine(target.Target.TargetPath, leaf.RelativePath));
+                foreach (var directory in permanent.Directories)
+                    if (directory.Status == PermanentDirectoryStatus.Removed)
+                        onDeleted(Path.TrimEndingDirectorySeparator(Path.Combine(target.Target.TargetPath, directory.RelativePath)));
             }
             var itemOutcome = PermanentCleanPlanner.ToCleanOutcome(target.Target, permanent);
             outcomes.Add(itemOutcome);

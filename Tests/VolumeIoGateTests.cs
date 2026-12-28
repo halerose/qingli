@@ -56,7 +56,15 @@ internal static class VolumeIoGateTests
             var c = Vol("vol-c");
             var d = Vol("vol-d");
             var read1 = gate.AcquireRead(c);
-            var read2 = gate.AcquireRead(c);
+            await Task.Yield();
+            check("A flow cannot upgrade its own read lease or partially reserve another volume",
+                gate.TryReserveWrite([d, c]) is null && !gate.TestIsWriteReserved(d) && !read1.Token.IsCancellationRequested);
+            using (var asyncRead = await gate.AcquireReadAsync(d))
+            {
+                await Task.Yield();
+                check("Asynchronous read acquisition also prevents self-upgrade", gate.TryReserveWrite([d]) is null);
+            }
+            var read2 = await Task.Run(() => gate.AcquireRead(c));
             check("Active read leases are counted per volume",
                 gate.TestActiveReadCount(c) == 2 && gate.TestActiveReadCount(d) == 0);
             read1.Dispose();
@@ -89,7 +97,7 @@ internal static class VolumeIoGateTests
             check("Write disposal is idempotent and releases the volume", !gate.TestIsWriteReserved(c));
 
             using var cancelWait = new CancellationTokenSource();
-            var held = gate.AcquireRead(c);
+            var held = await Task.Run(() => gate.AcquireRead(c));
             var writeWait = gate.TryReserveWrite([c]);
             cancelWait.Cancel();
             bool canceled = false;
@@ -151,7 +159,7 @@ internal static class VolumeIoGateTests
                 catch (OperationCanceledException) { refused = true; }
                 check("A stale ownership context cannot bypass a later writer", refused);
             }
-            using (var read = gate.AcquireRead(a))
+            using (var read = await Task.Run(() => gate.AcquireRead(a)))
             using (read.Token.Register(() => throw new InvalidOperationException()))
             using (var writer = gate.TryReserveWrite([a]))
                 check("A throwing cancellation callback cannot strand a writer", writer is not null);
@@ -212,6 +220,40 @@ internal static class VolumeIoGateTests
                 new DuplicateCheckFile(first, payload.Length, new FileInfo(first).LastWriteTime, LargeFileCategory.Other),
                 new DuplicateCheckFile(second, payload.Length, new FileInfo(second).LastWriteTime, LargeFileCategory.Other),
             };
+            int metadataReads = 0;
+            DuplicateCheck.TestMetadataRead = path =>
+            {
+                if (gate.TestActiveReadCount(path) > 0) metadataReads++;
+            };
+            try { DuplicateCheck.FindDuplicates([snapshot[0]], default); }
+            finally { DuplicateCheck.TestMetadataRead = null; }
+            check("Duplicate metadata is leased before and after grouping", metadataReads == 2);
+
+            var gitDir = Directory.CreateDirectory(Path.Combine(root.FullName, "metadata")).FullName;
+            var worktree = Directory.CreateDirectory(Path.Combine(root.FullName, "tree")).FullName;
+            File.WriteAllText(Path.Combine(worktree, ".git"), "gitdir: " + gitDir);
+            var other = Vol("git-metadata");
+            VolumeIoGate.TestVolumeResolver = path => path == gitDir ? other : fakeVolume;
+            var inspecting = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var resumeGit = new ManualResetEventSlim();
+            GitWorktreeInspector.TestInspectMetadata = token =>
+            {
+                inspecting.TrySetResult(token);
+                resumeGit.Wait(TimeSpan.FromSeconds(10));
+            };
+            try
+            {
+                var inspection = Task.Run(() => GitWorktreeInspector.Inspect(worktree));
+                var stop = await inspecting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                using var writer = gate.TryReserveWrite([other]);
+                var drained = writer!.WaitForReadsDrainedAsync();
+                bool waiting = stop.IsCancellationRequested && !drained.IsCompleted && gate.TestActiveReadCount(other) == 1;
+                resumeGit.Set();
+                var state = await inspection.WaitAsync(TimeSpan.FromSeconds(5));
+                await drained.WaitAsync(TimeSpan.FromSeconds(5));
+                check("Linked Git metadata is preempted on its own volume before a write", waiting && state == GitWorktreeState.Unknown);
+            }
+            finally { resumeGit.Set(); GitWorktreeInspector.TestInspectMetadata = null; }
             var entered = new ManualResetEventSlim(false);
             var release = new ManualResetEventSlim(false);
             int hits = 0;

@@ -414,7 +414,7 @@ public sealed partial class PurgeStore
                     Cancelled = context.Token.IsCancellationRequested,
                 };
                 run.SetStage(CleanStage.Refreshing);
-                CommitMovedRows(outcome);
+                CommitMovedRows(outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase));
                 RecordOutcome(outcome, trigger, showCelebration: false, refreshDisk: false);
                 if (!context.Token.IsCancellationRequested) ClearSelections();
                 var movedPaths = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -486,9 +486,8 @@ public sealed partial class PurgeStore
         ReleaseCleanState(run, cleaningReleased, releasedNotified, optimizationChanged);
     }
 
-    private void CommitMovedRows(CleanOutcome outcome)
+    private void CommitMovedRows(HashSet<string> moved)
     {
-        var moved = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (moved.Count == 0) return;
         bool Removed(string path)
         {

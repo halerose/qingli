@@ -55,7 +55,8 @@ public sealed partial class PurgeStore
         List<CliToolItem> Cli, List<EverythingElseFolder> Folders, List<StartupAppItem>? Startup,
         ScopePhases Phases, DateTime? LastScan, IReadOnlyList<string> VolumeKeys,
         string[] VolumeBindings, Dictionary<string, List<CacheItem>>? CacheParts = null,
-        Dictionary<string, List<DevItem>>? GlobalParts = null, Dictionary<string, List<DevItem>>? DeepParts = null);
+        Dictionary<string, List<DevItem>>? GlobalParts = null, Dictionary<string, List<DevItem>>? DeepParts = null,
+        Dictionary<string, UninstallVolumeResult>? UninstallParts = null);
 
     private string[] ScopeBindings()
     {
@@ -191,7 +192,11 @@ public sealed partial class PurgeStore
             phases, phases.AllDone ? LastScan : null, volumeKeys, ScopeBindings(),
             !IsScanning && CachePhase == ScanPhase.Done ? CopyParts(_volumeCacheResults) : null,
             !IsScanning && DevGlobalPhase == ScanPhase.Done ? CopyParts(_volumeDevGlobalResults) : null,
-            !IsScanning && DevDeepPhase == ScanPhase.Done ? CopyParts(_volumeDevDeepResults) : null), IsScanning);
+            !IsScanning && DevDeepPhase == ScanPhase.Done ? CopyParts(_volumeDevDeepResults) : null,
+            !IsScanning && UninstallPhase == ScanPhase.Done
+                ? _volumeUninstallResults.ToDictionary(pair => pair.Key, pair => new UninstallVolumeResult(
+                    [.. pair.Value.Apps], [.. pair.Value.Orphans], [.. pair.Value.CliTools]), StringComparer.OrdinalIgnoreCase)
+                : null), IsScanning);
     }
 
     private void RestoreScopeSnapshot(string key)
@@ -274,6 +279,21 @@ public sealed partial class PurgeStore
             RestoreParts(_volumeCacheResults, saved.CacheParts);
             RestoreParts(_volumeDevGlobalResults, saved.GlobalParts);
             RestoreParts(_volumeDevDeepResults, saved.DeepParts);
+            if (uninstallDone && saved.UninstallParts is { } uninstallParts)
+            {
+                _volumeUninstallResults.Clear();
+                foreach (var (volume, part) in uninstallParts)
+                {
+                    foreach (var app in part.Apps)
+                    {
+                        app.IsSelected = false;
+                        foreach (var leftover in app.Leftovers) leftover.IsSelected = false;
+                    }
+                    foreach (var orphan in part.Orphans) orphan.IsSelected = false;
+                    foreach (var cli in part.CliTools) cli.IsSelected = false;
+                    _volumeUninstallResults[volume] = new([.. part.Apps], [.. part.Orphans], [.. part.CliTools]);
+                }
+            }
             var restored = new ScopePhases(
                 cacheDone ? ScanPhase.Done : ScanPhase.NotScanned,
                 devGlobalDone ? ScanPhase.Done : ScanPhase.NotScanned,

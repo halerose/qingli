@@ -300,9 +300,9 @@ public sealed partial class PurgeStore
     }
 
 #if PURGE_UX_TEST
-    internal async Task<bool> TestWriteAsync(string path, Task finish)
+    internal async Task<bool> TestWriteAsync(string path, Task finish, params CleanCategory[] refresh)
     {
-        if (!TryBeginWriteAdmission(new() { TargetPaths = [path], TrackSelection = false }, out var admission)
+        if (!TryBeginWriteAdmission(new() { TargetPaths = [path], TrackSelection = false, RescanCategories = refresh }, out var admission)
             || admission is null) return false;
         using (admission)
         {
@@ -402,6 +402,7 @@ public sealed partial class PurgeStore
         internal bool RescanSaveScanCache { get; }
         internal VolumeWriteLease GateLease => _gateLease;
         internal CrossProcessCleanLease? CrossProcessLease => _crossProcess;
+        internal bool ExternalExitUnconfirmed { get; set; }
         internal bool HasBegun => Volatile.Read(ref _begun) != 0;
         internal bool IsReleased => Volatile.Read(ref _disposed) != 0;
         internal bool BeginWrite() => Interlocked.Exchange(ref _begun, 1) == 0;
@@ -593,7 +594,25 @@ public sealed partial class PurgeStore
         {
             if (invalidate)
             {
-                if (rescanCategories.Count > 0 && volumeKeys.Count > 0)
+                if (admission.ExternalExitUnconfirmed)
+                {
+                    InvalidateCleanVolumes(admission.LeaseVolumeKeys);
+                    RemoveCachedSnapshotsForVolumes(admission.LeaseVolumeKeys);
+                    try { File.Delete(Path.Combine(AppData.Folder, "scan-cache.json")); }
+                    catch (Exception ex) { App.LogCrash("Invalidate scan cache", ex); }
+                    InvalidateDuplicateCheck(clearMarkers: true);
+                    ResetVolumePhases();
+                    LastScan = null;
+                    foreach (var category in NamedCleanSlots)
+                    {
+                        ClearCategoryResults(category);
+                        SetSlotPhase(category, ScanPhase.NotScanned);
+                    }
+                    RefreshAllFilteredViews();
+                    SetScanNotice(ScanNotice.Incomplete);
+                    NotifyScanState();
+                }
+                else if (rescanCategories.Count > 0 && volumeKeys.Count > 0)
                     InvalidateCleanVolumes(volumeKeys, rescanCategories);
                 RemoveCachedSnapshotsForVolumes(admission.LeaseVolumeKeys);
             }
@@ -608,6 +627,11 @@ public sealed partial class PurgeStore
                 {
                     if (ReferenceEquals(CurrentScanContext, _deferredContext))
                         deferred = _deferredSlots.ToArray();
+                    if (admission.ExternalExitUnconfirmed)
+                    {
+                        _pendingScan?.Completion.TrySetResult(false);
+                        _pendingScan = null;
+                    }
                     _deferredSlots.Clear();
                     _deferredContext = null;
                     _writeLease = null;
@@ -616,6 +640,7 @@ public sealed partial class PurgeStore
             }
         }
         if (Volatile.Read(ref _exitRequested) != 0) return;
+        if (admission.ExternalExitUnconfirmed) return;
         // A rejected confirmation must also restart any scans already interrupted.
         var affected = admission.Interrupted.Concat(deferred.Select(s => (s.VolumeKey, s.Category)));
         if (invalidate)

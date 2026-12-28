@@ -49,7 +49,7 @@ public static class DuplicateCheck
         {
             token.ThrowIfCancellationRequested();
             if (file.Category == LargeFileCategory.AiModel) continue;
-            VerifySnapshot(file);
+            VerifyMetadata(file, token);
             tracked.Add(file);
         }
         var sizeGroups = tracked
@@ -106,7 +106,7 @@ public static class DuplicateCheck
         foreach (var file in tracked)
         {
             token.ThrowIfCancellationRequested();
-            VerifySnapshot(file);
+            VerifyMetadata(file, token);
         }
         token.ThrowIfCancellationRequested();
         return groups;
@@ -194,6 +194,20 @@ public static class DuplicateCheck
         if (stream.Length != file.Bytes)
             throw new DuplicateCheckException($"File changed while reading: '{file.Path}'.");
         VerifySnapshot(file);
+    }
+
+#if PURGE_CONSOLE_TEST
+    internal static Action<string>? TestMetadataRead;
+#endif
+    private static void VerifyMetadata(DuplicateCheckFile file, CancellationToken token)
+    {
+        using var read = VolumeIoGate.Shared.AcquireRead(VolumeIoGate.Shared.Resolve(file.Path), token);
+#if PURGE_CONSOLE_TEST
+        TestMetadataRead?.Invoke(file.Path);
+#endif
+        read.Token.ThrowIfCancellationRequested();
+        VerifySnapshot(file);
+        read.Token.ThrowIfCancellationRequested();
     }
 
     private static void VerifySnapshot(DuplicateCheckFile file)

@@ -280,7 +280,6 @@ public sealed partial class PurgeStore
                 if (ReferenceEquals(_duplicateTask, exit.Task)) _duplicateTask = null;
             }
             cts.Dispose();
-
         }
     }
 
@@ -420,10 +419,11 @@ public sealed partial class PurgeStore
 
     private string[] _duplicateVolumeKeys = [];
 
-    private bool DuplicateOverlaps(IEnumerable<string> keys)
+    private bool DuplicateOverlaps(IEnumerable<string> keys, bool includeCompleted = false)
     {
         lock (_duplicateGate)
-            return IsDuplicateCheckBusy && (_duplicateVolumeKeys.Length == 0 || !keys.Any()
+            return (IsDuplicateCheckBusy || (includeCompleted && HasDuplicateResult))
+                && (_duplicateVolumeKeys.Length == 0 || !keys.Any()
                 || keys.Intersect(_duplicateVolumeKeys, StringComparer.OrdinalIgnoreCase).Any());
     }
 
@@ -454,8 +454,21 @@ public sealed partial class PurgeStore
     internal void TestResetExitRequest() => Volatile.Write(ref _exitRequested, 0);
 #endif
 
+    private bool _publishingUnrelatedLargeVolume;
+
+    private void PublishLargeVolumeChange(string key, Action publish)
+    {
+        // A rebuild clears and re-adds even unchanged rows from other drives.
+        // Only advance the active duplicate snapshot for its own source drives.
+        var previous = _publishingUnrelatedLargeVolume;
+        _publishingUnrelatedLargeVolume = IsDuplicateCheckBusy && !DuplicateOverlaps([key]);
+        try { publish(); }
+        finally { _publishingUnrelatedLargeVolume = previous; }
+    }
+
     private void OnLargeFilesCollectionChanged()
     {
+        if (_publishingUnrelatedLargeVolume) return;
         _largeFilesVersion++;
         if (DuplicateStatus == DuplicateCheckStatus.Running)
             InvalidateDuplicateCheck(clearMarkers: false);

@@ -4027,12 +4027,25 @@ public sealed partial class MainWindow
             check(store.TrySwitchMode(CleanupMode.Safe), "Fixture re-enters Safe mode for the real confirmation");
             await Task.Delay(140);
             CacheCatalog.TestEntries = [];
+            LargeFileItem SafeRow(string path) => new()
+            {
+                FullPath = path, Name = Path.GetFileName(path), FolderDisplay = sandboxChrome,
+                Category = LargeFileCategory.Other, Bytes = 2048, LastModified = DateTime.Now,
+                DuplicateGroupId = "safe-fixture", DuplicateGroupCount = 2,
+            };
+            var permanentlyRemoved = SafeRow(sandboxFile);
+            var survivor = SafeRow(Path.Combine(sandboxRoot, "survivor.bin"));
+            store.LargeFileItems.Add(permanentlyRemoved);
+            store.LargeFileItems.Add(survivor);
+            store.TestPublishCleanSlot(CleanCategory.LargeFiles);
+            store.DuplicateStatus = DuplicateCheckStatus.CompletedWithDuplicates;
+            store.TestSeedCurrentContributions();
             foreach (bool cancel in new[] { false, true })
             {
                 var preparation = await store.PrepareSafePermanentAsync(
                     [sandboxChromeItem, sandboxTempItem], [], CleanupOrigin.InteractiveAppCaches);
                 if (preparation is null) throw new InvalidOperationException("Missing admission fixture");
-                using var barrier = VolumeIoGate.Shared.AcquireRead(VolumeIoGate.Shared.Resolve(sandboxFile));
+                using var barrier = await Task.Run(() => VolumeIoGate.Shared.AcquireRead(VolumeIoGate.Shared.Resolve(sandboxFile)));
                 var pendingWrite = store.ExecuteSafePermanentAsync(preparation);
                 bool occupied = store.IsCleaning && store.ActiveClean is not null && !pendingWrite.IsCompleted;
                 if (cancel) store.CancelScan();
@@ -4073,6 +4086,13 @@ public sealed partial class MainWindow
                     && outcome.Volumes is { Count: > 0 } && !File.Exists(sandboxFile),
                     "Confirmed Safe mode deletion executes through the single-use permanent plan and reports deleted bytes, volumes and skipped denied items"
                     + $" [clicked={clickedPrimary};confirmed={confirmed};outcome={(outcome is null ? "null" : $"{outcome.Action}/{outcome.DeletedCount}/{outcome.DeletedLogicalBytes}/{outcome.Volumes?.Count}/{outcome.SkippedCount}/{outcome.Failures.Count}")};exists={File.Exists(sandboxFile)}]");
+                store.TestRebuildLargeCollection();
+                check(!store.LargeFileItems.Contains(permanentlyRemoved) && store.LargeFileItems.Contains(survivor)
+                    && !survivor.IsDuplicate && store.DuplicateStatus == DuplicateCheckStatus.CompletedNoDuplicates
+                    && store.LargeFileItems.Where(i => i.FullPath.StartsWith(sandboxRoot)).Sum(i => i.Bytes) == 2048,
+                    "Permanent deletion prunes volume contributions, capacity and duplicate groups without revival");
+                store.LargeFileItems.Remove(survivor);
+                store.TestSeedCurrentContributions();
                 var recordedHistory = store.History.Entries.FirstOrDefault();
                 check(recordedHistory is { SkippedCount: 1 }
                     && recordedHistory.Failures.Any(f => f.SourceName == sandboxTempItem.Title
@@ -5467,9 +5487,29 @@ public sealed partial class MainWindow
                 store.PropertyChanged -= ThrowOnSecond;
                 PurgeStore.TestUninstall = null;
             }
+            int automaticScans = 0;
+            store.TestUninstallScan = (_, _) =>
+            {
+                automaticScans++;
+                return Task.FromResult((new List<InstalledAppItem>(), new List<OrphanLeftoverItem>(), new List<CliToolItem>()));
+            };
+            store.TestPublishCleanSlot(CleanCategory.Uninstaller);
+            store.TestPublishCleanSlot(CleanCategory.LargeFiles);
+            var exit = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            PurgeStore.TestUninstallExit = () => exit.Task;
+            var pending = store.UninstallAppsAndCleanAsync([firstApp], plan, cleanLeftovers: false);
+            await store.TestStartScanBatchAsync(CleanCategory.Uninstaller);
+            exit.TrySetResult(false);
+            var timeout = await pending.WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.Delay(150);
+            check(timeout is { Failures.Count: 1 } && automaticScans == 0 && !store.IsCleaning
+                && store.UninstallPhase == ScanPhase.NotScanned && store.LargePhase == ScanPhase.NotScanned
+                && !store.CanViewCleanCategory(CleanCategory.Uninstaller),
+                "An unconfirmed external exit invalidates scans and suppresses both queued and automatic refresh");
         }
         finally
         {
+            PurgeStore.TestUninstallExit = null;
             store.TestSkipScopeScan = originalSkip;
             store.TestUninstallScan = originalUninstallScan;
             store.DismissCelebration();

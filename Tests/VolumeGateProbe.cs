@@ -229,7 +229,15 @@ internal static class VolumeGateProbe
                 enabled && moved?.MovedCount == 1 && !File.Exists(cPath)
                 && store.LargeFileItems.All(item => item.FullPath != cPath) && store.LargeFileItems.Contains(dItem);
 
-            foreach (var conflict in new[] { false, true })
+            int maintenanceRefreshes = 0;
+            File.WriteAllBytes(cPath, new byte[222]);
+            store.TestLargeFilesScan = (emit, ctx, _) =>
+            {
+                if (ctx.Scope.Roots.Any(root => Under(root, rootC))) maintenanceRefreshes++;
+                emit(Large(cPath, 222));
+                return Task.FromResult<List<LargeFileItem>>([Large(cPath, 222)]);
+            };
+            foreach (var conflict in new[] { true, false })
             {
                 var entered = Signal();
                 var resume = Signal();
@@ -242,7 +250,8 @@ internal static class VolumeGateProbe
                 };
                 var duplicate = store.StartDuplicateCheckAsync();
                 await entered.Task.WaitAsync(limit);
-                var wrote = await store.TestWriteAsync(conflict ? dPath : cPath, Task.CompletedTask).WaitAsync(limit);
+                var wrote = await store.TestWriteAsync(conflict ? dPath : cPath, Task.CompletedTask,
+                    conflict ? [] : [CleanCategory.AppCaches, CleanCategory.LargeFiles]).WaitAsync(limit);
                 bool preempted = observed.IsCancellationRequested;
                 resume.TrySetResult(true);
                 await duplicate.WaitAsync(limit);
@@ -250,9 +259,11 @@ internal static class VolumeGateProbe
                     wrote && preempted == conflict && (conflict || store.HasDuplicateResult);
             }
             store.TestDuplicateCheckGate = null;
+            results["Maintenance refresh on C preserves D duplicate results"] =
+                maintenanceRefreshes == 1 && store.HasDuplicateResult && store.LargeFileItems.Contains(dItem);
 
             var system = VolumeIoGate.Shared.Resolve(Environment.SystemDirectory);
-            using (var metadata = StartupManagerService.AcquireScanReads(default))
+            using (var metadata = await Task.Run(() => StartupManagerService.AcquireScanReads(default)))
             using (var writer = VolumeIoGate.Shared.TryReserveWrite([system]))
             {
                 var drained = writer!.WaitForReadsDrainedAsync(default);
@@ -285,6 +296,107 @@ internal static class VolumeGateProbe
             results["Blocked scan requests replay every C category and scope-wide startup"] =
                 await held.WaitAsync(limit) && deferred && counts.Count == 15 && counts.Values.All(n => n == 1);
             metrics["deferred"] = counts.ToArray();
+
+            var restoreVolumes = new ConcurrentQueue<string>();
+            store.TestLargeFilesScan = (_, ctx, _) =>
+            {
+                bool isC = ctx.Scope.Roots.Any(root => Under(root, rootC));
+                restoreVolumes.Enqueue(isC ? "C" : "D");
+                return Task.FromResult<List<LargeFileItem>>(isC ? [] : [dItem]);
+            };
+            await store.ScanLargeFilesAsync();
+            await store.StartDuplicateCheckAsync().WaitAsync(limit);
+            bool hadResult = store.HasDuplicateResult;
+            restoreVolumes.Clear();
+            store.TestRestoreTrash = _ => Task.FromResult(new TrashActionResult(1, []));
+            var restored = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
+            results["Restore invalidates D duplicate state and only rescans D"] =
+                hadResult && restored?.Requested == 1 && restoreVolumes.SequenceEqual(["D"])
+                && store.DuplicateStatus == DuplicateCheckStatus.NotChecked;
+
+            File.WriteAllBytes(cPath, new byte[222]);
+            var cOnlyItem = Large(cPath, 222);
+            store.TestLargeFilesScan = (_, ctx, _) =>
+            {
+                bool isC = ctx.Scope.Roots.Any(root => Under(root, rootC));
+                restoreVolumes.Enqueue(isC ? "C" : "D");
+                return Task.FromResult<List<LargeFileItem>>(isC ? [cOnlyItem] : []);
+            };
+            await store.ScanLargeFilesAsync();
+            await store.StartDuplicateCheckAsync().WaitAsync(limit);
+            bool unrelatedResult = store.HasDuplicateResult && store.DuplicateStatus == DuplicateCheckStatus.CompletedNoDuplicates;
+            restoreVolumes.Clear();
+            store.TestRestoreTrash = _ => Task.FromResult(new TrashActionResult(1, []));
+            var untouched = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
+            bool unrelatedPreserved = untouched?.Requested == 1 && restoreVolumes.SequenceEqual(["D"])
+                && store.HasDuplicateResult && store.DuplicateStatus == DuplicateCheckStatus.CompletedNoDuplicates
+                && store.LargeFileItems.Contains(cOnlyItem);
+            store.TestRestoreTrash = null;
+            results["Restore to D leaves unrelated C duplicate state intact"] = unrelatedResult && unrelatedPreserved;
+
+            foreach (bool fail in new[] { true, false })
+            {
+                void StopOther(ScanContext ctx)
+                {
+                    if (!ctx.Scope.Roots.Any(root => Under(root, rootD))) return;
+                    if (fail) throw new IOException("Expected sibling failure");
+                    throw new OperationCanceledException();
+                }
+                File.WriteAllBytes(cPath, new byte[222]);
+                var localFile = Large(cPath, 222);
+                var localDev = new DevItem
+                {
+                    Id = "probe-dev", Title = "Probe", Subtitle = "", Explanation = "",
+                    Paths = [cacheDir], Bytes = 4096, LastModified = DateTime.Now,
+                    Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache,
+                };
+                store.TestLargeFilesScan = (_, ctx, _) =>
+                {
+                    StopOther(ctx);
+                    return Task.FromResult<List<LargeFileItem>>([localFile]);
+                };
+                store.TestDevGlobalScan = (ctx, _) =>
+                {
+                    StopOther(ctx);
+                    return Task.FromResult<List<DevItem>>([localDev]);
+                };
+                await store.TestStartScanBatchAsync(CleanCategory.LargeFiles, CleanCategory.DevGlobalCaches);
+                store.LargeMinBytes = 0;
+                store.DevFilter = DevSectionFilter.GlobalCache;
+                store.RefreshAllFilteredViews();
+                localFile.IsSelected = localDev.IsSelected = true;
+                store.NotifySelection();
+                var phase = fail ? ScanPhase.Failed : ScanPhase.NotScanned;
+                results[$"C completed rows remain actionable with D {phase}"] =
+                    store.LargePhase == phase && store.DevGlobalPhase == phase
+                    && store.FilteredLargeFiles.Contains(localFile) && store.CanCleanSelectedLargeFiles()
+                    && store.FilteredDevItems.Contains(localDev) && store.CanCleanSelectedDev();
+                localFile.IsSelected = localDev.IsSelected = false;
+            }
+
+            bool staleLeftover = true;
+            store.TestUninstallScan = (ctx, _) =>
+            {
+                bool local = ctx.Scope.Roots.Any(root => Under(root, rootC));
+                var apps = new List<InstalledAppItem>();
+                if (!local || staleLeftover) apps.Add(new()
+                {
+                    Key = "split-app", DisplayName = "Fixture", Publisher = "", DisplayVersion = "",
+                    InstallLocation = local ? null : rootD, AppBytes = local ? 0 : 4096,
+                    Leftovers = local ? [new() { Path = cacheDir, ScopeLabel = "C", Bytes = 512, IsExactMatch = true }] : [],
+                });
+                return Task.FromResult((apps, new List<OrphanLeftoverItem>(), new List<CliToolItem>()));
+            };
+            await store.TestStartScanBatchAsync(CleanCategory.Uninstaller);
+            store.TestCaptureCurrentScopeSnapshot();
+            store.TestRestoreCurrentScopeSnapshot();
+            bool split = store.InstalledApps.Single().TotalBytes == 4608;
+            staleLeftover = false;
+            await store.TestScanVolumeAsync(volC.Key, CleanCategory.Uninstaller);
+            results["Restored D installation loses only the replaced C leftovers"] =
+                split && store.InstalledApps.Single() is { TotalBytes: 4096, Leftovers.Count: 0 };
+            store.TestLargeFilesScan = (_, _, _) => Task.FromResult(new List<LargeFileItem>());
+            store.TestDevGlobalScan = (_, _) => Task.FromResult(new List<DevItem>());
 
             int starts = 0;
             var firstStartup = Signal();
@@ -361,6 +473,7 @@ internal static class VolumeGateProbe
             try { dGate.TrySetResult(true); } catch { }
             finishD.TrySetResult(true);
             try { moveGate.Set(); } catch { }
+            store.TestRestoreTrash = null;
             store.TestUninstallScan = null;
             store.TestEverythingElseScan = null;
             store.TestDevGlobalScan = null;

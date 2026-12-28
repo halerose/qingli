@@ -176,6 +176,13 @@ public sealed partial class PurgeStore
         EnsureScanContext();
         return StartScanBatchAsync(_scopeSession.Current, categories);
     }
+    internal void TestSeedCurrentContributions()
+    {
+        ResetScanContributions();
+        EnsureVolumeContributionsSeeded();
+    }
+    internal void TestRebuildLargeCollection() => RebuildLargeCollection();
+
     internal void TestResetScanState()
     {
         ResetVolumePhases();
@@ -524,8 +531,9 @@ public sealed partial class PurgeStore
                     RemovePendingScan(request);
                     return;
                 }
-                bool conflicts = request.Categories.Contains(CleanCategory.LargeFiles) ||
-                    DuplicateOverlaps(GetAdmissibleVolumes(request.Context, request.VolumeKeys).Select(v => v.Key));
+                bool conflicts = DuplicateOverlaps(
+                    GetAdmissibleVolumes(request.Context, request.VolumeKeys).Select(v => v.Key),
+                    includeCompleted: request.Categories.Contains(CleanCategory.LargeFiles));
                 if (conflicts)
                 {
                     if (request.Categories.Contains(CleanCategory.LargeFiles) || DuplicateStatus == DuplicateCheckStatus.Running)
@@ -655,6 +663,8 @@ public sealed partial class PurgeStore
     private ScanSlotRun AddVolumeSlot(ScanBatch batch, ScopeVolume volume, CleanCategory category,
         bool saveScanCache, bool fullScope)
     {
+        if (category == CleanCategory.LargeFiles && DuplicateOverlaps([volume.Key], includeCompleted: true))
+            InvalidateDuplicateCheck(clearMarkers: true);
         var stamp = BeginCleanScan(batch.Context.Key, volume.Key, category);
         var slot = new ScanSlotRun(batch, volume, category, batch.Context, [stamp],
             CancellationTokenSource.CreateLinkedTokenSource(batch.Token), saveScanCache, scopeWide: false);
@@ -972,7 +982,7 @@ public sealed partial class PurgeStore
                         break;
                     case CleanCategory.LargeFiles:
                         _volumeLargeResults[volume!.Key] = largeItems ?? [];
-                        RebuildLargeCollection();
+                        PublishLargeVolumeChange(volume.Key, RebuildLargeCollection);
                         break;
                     case CleanCategory.OneDrive:
                         _volumeOneDriveResults[volume!.Key] = oneDriveItems ?? [];
@@ -1474,7 +1484,7 @@ public sealed partial class PurgeStore
         EnsureVolumeContributionsSeeded();
         var combined = _volumeLargeResults.Values.SelectMany(list => list)
             .OrderByDescending(item => item.Bytes).ToList();
-        Replace(LargeFileItems, combined, AttachLargeFileItem);
+        if (!LargeFileItems.SequenceEqual(combined)) Replace(LargeFileItems, combined, AttachLargeFileItem);
     }
 
     private void RebuildOneDriveCollection()
@@ -1581,7 +1591,7 @@ public sealed partial class PurgeStore
                 break;
             case CleanCategory.LargeFiles:
                 _volumeLargeResults.Remove(volumeKey);
-                RebuildLargeCollection();
+                PublishLargeVolumeChange(volumeKey, RebuildLargeCollection);
                 break;
             case CleanCategory.OneDrive:
                 _volumeOneDriveResults.Remove(volumeKey);
@@ -1700,11 +1710,17 @@ public sealed partial class PurgeStore
             {
                 if (!slot.Running || slot.Canceled || slot.Batch.IsStopped || slot.Finalized
                     || !_scopeSession.IsCurrent(slot.Context) || !SlotStampsCurrent(slot)) return;
-                foreach (var entry in batch)
+                void Append()
                 {
-                    attach?.Invoke(entry);
-                    collection.Add(entry);
+                    foreach (var entry in batch)
+                    {
+                        attach?.Invoke(entry);
+                        collection.Add(entry);
+                    }
                 }
+                if (slot.Category == CleanCategory.LargeFiles && slot.Volume is { } volume)
+                    PublishLargeVolumeChange(volume.Key, Append);
+                else Append();
                 RefreshAllFilteredViews();
                 NotifyTotals();
             });

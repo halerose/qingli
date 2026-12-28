@@ -16,6 +16,17 @@ public sealed partial class PurgeStore
         OnPropertyChanged(nameof(TrashActionMessage));
     }
 
+#if PURGE_UX_TEST
+    internal Func<IReadOnlyList<string>, Task<TrashActionResult>>? TestRestoreTrash { get; set; }
+#endif
+    private Task<TrashActionResult> RestoreTrashAsync(IReadOnlyList<string> roots)
+    {
+#if PURGE_UX_TEST
+        if (TestRestoreTrash is { } test) return test(roots);
+#endif
+        return RecycleBin.RestoreAsync(roots);
+    }
+
     public async Task<TrashActionResult?> ActOnTrashAsync(bool restore, IReadOnlyList<string>? roots,
         IReadOnlyList<RecycleBinVolumeStamp>? frozenStamps)
     {
@@ -54,9 +65,11 @@ public sealed partial class PurgeStore
             TargetValues = targetValues,
             ExplicitVolumes = frozenVolumes,
             RequiredCategories = [],
-            RescanCategories = [],
+            RescanCategories = restore ? [CleanCategory.LargeFiles, CleanCategory.OneDrive,
+                CleanCategory.AppCaches, CleanCategory.DevGlobalCaches, CleanCategory.DevDeep,
+                CleanCategory.Uninstaller, CleanCategory.EverythingElse] : [],
             TrackSelection = false,
-            WaitDuplicateCheck = false,
+            WaitDuplicateCheck = restore,
             RescanInterrupted = true,
             VolumesStillMatch = stamps is not null
                 ? () => RecycleBin.VerifyVolumeStamps(stamps).Count == 0
@@ -79,7 +92,9 @@ public sealed partial class PurgeStore
             if (!await PrepareWriteAdmissionAsync(admission, context.Token)) return null;
             if (!ValidateWriteAdmissionNow(admission)) return null;
             admission.BeginWrite();
-            var result = restore ? await RecycleBin.RestoreAsync(scopedRoots) : await RecycleBin.EmptyAsync(scopedRoots, stamps!);
+            var result = restore ? await RestoreTrashAsync(scopedRoots) : await RecycleBin.EmptyAsync(scopedRoots, stamps!);
+            if (restore && DuplicateOverlaps(admission.VolumeKeys, includeCompleted: true))
+                InvalidateDuplicateCheck(clearMarkers: true);
             ownership?.Dispose();
             ownership = null;
             admission.Dispose();

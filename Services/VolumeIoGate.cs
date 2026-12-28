@@ -221,6 +221,23 @@ public sealed class VolumeIoGate
         }
     }
 
+    // Register in the caller's execution context before the first asynchronous
+    // wait. Child contexts share lease references, never a mutable collection.
+    private sealed class ReadOwner
+    {
+        internal volatile VolumeReadLease? Lease;
+        internal volatile bool Finished;
+    }
+
+    private readonly AsyncLocal<ReadOwner[]?> _readOwners = new();
+
+    private ReadOwner RegisterRead()
+    {
+        var owner = new ReadOwner();
+        _readOwners.Value = [.. (_readOwners.Value ?? []).Where(o => !o.Finished && o.Lease is not { IsDisposed: true }), owner];
+        return owner;
+    }
+
     public VolumeReadLease AcquireRead(VolumeIdentity volume, CancellationToken token = default)
     {
         while (true)
@@ -237,7 +254,7 @@ public sealed class VolumeIoGate
                 if (!state.WriteReserved)
                 {
                     state.ActiveReads++;
-                    return new VolumeReadLease(this, volume, state.PreemptSource.Token, state);
+                    return RegisterRead().Lease = new VolumeReadLease(this, volume, state.PreemptSource.Token, state);
                 }
                 waitEvent = state.ReadersAllowed;
             }
@@ -253,7 +270,16 @@ public sealed class VolumeIoGate
         }
     }
 
-    public async ValueTask<VolumeReadLease> AcquireReadAsync(VolumeIdentity volume, CancellationToken token = default)
+    public ValueTask<VolumeReadLease> AcquireReadAsync(VolumeIdentity volume, CancellationToken token = default) =>
+        AcquireReadCoreAsync(volume, RegisterRead(), token);
+
+    private async ValueTask<VolumeReadLease> AcquireReadCoreAsync(VolumeIdentity volume, ReadOwner owner, CancellationToken token)
+    {
+        try { return await WaitForReadAsync(volume, owner, token).ConfigureAwait(false); }
+        finally { owner.Finished = owner.Lease is null; }
+    }
+
+    private async ValueTask<VolumeReadLease> WaitForReadAsync(VolumeIdentity volume, ReadOwner owner, CancellationToken token)
     {
         while (true)
         {
@@ -262,14 +288,20 @@ public sealed class VolumeIoGate
             lock (_sync)
             {
                 if (OwnsWriteVolume(volume.Key))
-                    return new VolumeReadLease(this, volume, CancellationToken.None, null);
+                {
+                    var owned = new VolumeReadLease(this, volume, CancellationToken.None, null);
+                    owner.Lease = owned;
+                    return owned;
+                }
                 if (_shutdown)
                     throw new OperationCanceledException("Volume I/O gate is shutting down.", token);
                 var state = GetOrCreateStateLocked(volume.Key);
                 if (!state.WriteReserved)
                 {
                     state.ActiveReads++;
-                    return new VolumeReadLease(this, volume, state.PreemptSource.Token, state);
+                    var lease = new VolumeReadLease(this, volume, state.PreemptSource.Token, state);
+                    owner.Lease = lease;
+                    return lease;
                 }
                 gateTask = state.ReadersGate.Task;
             }
@@ -333,6 +365,10 @@ public sealed class VolumeIoGate
         lock (_sync)
         {
             if (_shutdown) return null;
+            if (_readOwners.Value is { } owners && owners.Any(owner =>
+                owner.Lease is { IsDisposed: false } read &&
+                ordered.Any(volume => StringComparer.OrdinalIgnoreCase.Equals(volume.Key, read.Volume.Key))))
+                return null;
             foreach (var volume in ordered)
                 if (_states.TryGetValue(volume.Key, out var existing) && existing.WriteReserved)
                     return null;
@@ -687,6 +723,7 @@ public sealed class VolumeIoGate
             previous.TrySetResult(true);
         }
         _writeOwnership.Value = null;
+        _readOwners.Value = null;
     }
 #endif
 }

@@ -336,8 +336,7 @@ public sealed partial class PurgeStore
     {
         if (IsDevSectionComplete(item.Section)) return true;
         bool global = item.Section == DevSectionKind.GlobalCache;
-        return (global ? DevGlobalPhase : DevDeepPhase) == ScanPhase.Scanning
-            && TryGetCompletedScanVector(CurrentScanContext.Key,
+        return item.Paths.Count > 0 && TryGetCompletedScanVector(CurrentScanContext.Key,
                 VolumeIoGate.Shared.ResolveMany(item.Paths).Select(volume => volume.Key),
                 [global ? CleanCategory.DevGlobalCaches : CleanCategory.DevDeep], out _);
     }
@@ -476,8 +475,9 @@ public sealed partial class PurgeStore
 
     public void ApplyLargeFilter()
     {
-        var published = LargePhase == ScanPhase.Scanning
-            ? _volumeLargeResults.Values.SelectMany(items => items).ToHashSet() : null;
+        var published = LargePhase == ScanPhase.Done ? null : _volumeLargeResults
+            .Where(pair => TryGetCompletedScanVector(CurrentScanContext.Key, [pair.Key], [CleanCategory.LargeFiles], out _))
+            .SelectMany(pair => pair.Value).ToHashSet();
         var baseItems = LargeBaseFilteredItems()
             .Where(item => LargePhase == ScanPhase.Done || published?.Contains(item) == true).ToList();
         _largeCategoryCounts.Clear();

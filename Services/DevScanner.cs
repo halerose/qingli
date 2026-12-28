@@ -218,7 +218,7 @@ public static class DevScanner
                 {
                     token.ThrowIfCancellationRequested();
                     if (!scope.CanDelete(dir) || PathExpander.IsReparsePoint(dir)) continue;
-                    var gitState = GitWorktreeInspector.Inspect(dir);
+                    var gitState = GitWorktreeInspector.Inspect(dir, token);
                     var (bytes, mod) = FolderSizing.Measure(dir, token);
                     if (bytes < 512 * 1024) continue;
                     emit(new DevItem

@@ -145,7 +145,19 @@ public sealed partial class PurgeStore
                     bool appRemoved = false;
                     if (app.CanUninstall && (!string.IsNullOrWhiteSpace(app.UninstallString) || !string.IsNullOrWhiteSpace(app.QuietUninstallString)))
                     {
-                        appRemoved = await Task.Run(() => RunSingleUninstallAsync(app, preferUnattended));
+                        admission.ExternalExitUnconfirmed = true;
+                        var result = await Task.Run(() => RunSingleUninstallAsync(app, preferUnattended));
+                        if (result == UninstallResult.Unconfirmed)
+                        {
+                            failures.Add(new CleanFailure(app.DisplayName, Loc.T(
+                                "Fin de désinstallation non confirmée. Attendez sa fin avant de relancer l’analyse.",
+                                "Uninstaller exit is unconfirmed. Wait for it to finish before scanning again.",
+                                "无法确认卸载程序已退出。请等卸载结束后再扫描。")));
+                            cancelled = true;
+                            break;
+                        }
+                        admission.ExternalExitUnconfirmed = false;
+                        appRemoved = result == UninstallResult.Removed;
                         if (!ValidateWriteAdmissionNow(admission)) cancelled = true;
                     }
 
@@ -255,7 +267,7 @@ public sealed partial class PurgeStore
             ownership = null;
             admission.Dispose();
             try { await admission.LocalRescanTask; } catch { }
-            if (_scopeSession.IsCurrent(context))
+            if (!admission.ExternalExitUnconfirmed && _scopeSession.IsCurrent(context))
             {
                 RefreshDisk();
                 SaveScopeSnapshot();
@@ -306,13 +318,17 @@ public sealed partial class PurgeStore
     }
 
 #if PURGE_UX_TEST
+    internal static Func<Task<bool>>? TestUninstallExit { get; set; }
     internal static Func<InstalledAppItem, bool>? TestUninstall { get; set; }
 #endif
 
-    private static async Task<bool> RunSingleUninstallAsync(InstalledAppItem app, bool preferUnattended)
+    private enum UninstallResult { Failed, Removed, Unconfirmed }
+
+    private static async Task<UninstallResult> RunSingleUninstallAsync(InstalledAppItem app, bool preferUnattended)
     {
 #if PURGE_UX_TEST
-        if (TestUninstall is { } test) return test(app);
+        if (TestUninstallExit is { } exit && !await exit()) return UninstallResult.Unconfirmed;
+        if (TestUninstall is { } test) return test(app) ? UninstallResult.Removed : UninstallResult.Failed;
 #endif
         Process? proc = null;
         try
@@ -326,30 +342,31 @@ public sealed partial class PurgeStore
             if (!string.IsNullOrWhiteSpace(app.UninstallString))
             {
                 try { proc = Process.Start(UninstallCommand.CreateStartInfo(app.UninstallString)); }
-                catch (Exception ex) { App.LogCrash("Fallback uninstaller start", ex); return false; }
+                catch (Exception ex) { App.LogCrash("Fallback uninstaller start", ex); return UninstallResult.Failed; }
             }
-            else return false;
+            else return UninstallResult.Failed;
         }
 
-        if (proc is null) return false;
-        var sw = Stopwatch.StartNew();
-        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-        try { await proc.WaitForExitAsync(cts.Token); } catch { }
-
-        bool EntryGone() => UninstallLeftoverRules.IsUninstallConfirmed(UninstallScanner.RegistrySubKeyExists(app.Key));
-
-        if (EntryGone()) return true;
-
-        // Many Windows uninstallers (NSIS, Squirrel, Electron) spawn a child
-        // process in %TEMP% and exit the initial process within 1-2 seconds.
-        // Poll until the registry entry disappears or up to 60 seconds.
-        int maxPolls = sw.Elapsed < TimeSpan.FromSeconds(4) ? 120 : 20;
-        for (int p = 0; p < maxPolls; p++)
+        if (proc is null) return UninstallResult.Unconfirmed;
+        using (proc)
+        using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5)))
         {
-            await Task.Delay(500);
-            if (EntryGone()) return true;
+            try { await proc.WaitForExitAsync(cts.Token); }
+            catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException
+                or System.ComponentModel.Win32Exception)
+            {
+                return UninstallResult.Unconfirmed;
+            }
         }
 
-        return EntryGone();
+        // A launcher may exit before its child. A remaining registration means
+        // completion is still uncertain, even after the parent has exited.
+        for (int p = 0; p <= 120; p++)
+        {
+            if (UninstallLeftoverRules.IsUninstallConfirmed(UninstallScanner.RegistrySubKeyExists(app.Key)))
+                return UninstallResult.Removed;
+            if (p < 120) await Task.Delay(500);
+        }
+        return UninstallResult.Unconfirmed;
     }
 }

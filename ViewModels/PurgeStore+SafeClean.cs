@@ -261,6 +261,7 @@ public sealed partial class PurgeStore
             var devPaths = approved.Where(target => target.Target.Source == PermanentSource.DevCatalog)
                 .Select(target => (target.Target.DisplayTitle, target.Target.TargetPath)).ToList();
             var targetPaths = approved.Select(target => target.Target.TargetPath).ToArray();
+            var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             CleanOutcome outcome;
             IReadOnlyList<VolumeSpaceDelta> volumes = [];
             try
@@ -272,11 +273,12 @@ public sealed partial class PurgeStore
                 {
                     admission.BeginWrite();
                     outcome = await Task.Run(
-                        () => PermanentDeleter.ExecuteBatch(approved, run, context.Token, QueryEdgeIdleState),
+                        () => PermanentDeleter.ExecuteBatch(approved, run, context.Token, QueryEdgeIdleState, path => deleted.Add(path)),
                         context.Token);
                 }
                 finally
                 {
+                    CommitMovedRows(deleted);
                     try { volumes = volumeSession?.Complete() ?? []; }
                     catch { volumes = []; }
                 }
@@ -287,7 +289,6 @@ public sealed partial class PurgeStore
                     Cancelled = outcome.Cancelled || context.Token.IsCancellationRequested,
                 };
                 run.SetStage(CleanStage.Refreshing);
-                CommitMovedRows(outcome);
                 RecordOutcome(outcome, trigger, showCelebration: false, refreshDisk: false);
                 if (!context.Token.IsCancellationRequested) ClearSelections();
             }
