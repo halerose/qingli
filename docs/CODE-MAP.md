@@ -31,7 +31,7 @@
 
 ## 清理执行、安全模式与分账
 
-- 谨慎模式回收与适配器：`Services/FileDeleter.cs`、`Services/FileDeleter+Temporary.cs`、`Services/CarefulRecycleAdapter.cs`、`Services/RecycleBin.cs`、`Services/RecycleBin+Actions.cs`、`Services/RecycleErrorText.cs`、`Services/CleanTargetIdentity.cs`
+- 谨慎模式回收与适配器：`Services/FileDeleter.cs`、`Services/FileDeleter+Temporary.cs`、`Services/CarefulRecycleAdapter.cs`、`Services/RecycleBin.cs`、`Services/RecycleBin+Actions.cs`、`Services/RecycleBin+RestoreTargets.cs`、`Services/RecycleErrorText.cs`、`Services/CleanTargetIdentity.cs`
 - 会话模式与入口策略：`Models/CleanupMode.cs`、`Services/CleanupModeState.cs`、`Services/CleanupModeText.cs`、`Services/CleanupEntryPointPolicy.cs`、`Services/AutomaticCleanupPolicy.cs`
 - 安全模式永久删除：`Services/PermanentPolicy.cs`、`Services/PermanentCleanPlanner.cs`、`Services/PermanentDeleter.cs`、`Services/NtfsTree.cs`
 - 结果、历史与卷实测：`Models/CleanOutcome.cs`、`Services/CleanAccounting.cs`、`Services/CleanResultCta.cs`、`Services/CleanResultText.cs`、`Services/CleanProgress.cs`、`Services/VolumeSpaceSampler.cs`、`Services/CleanScanState.cs`、`Services/ScopeSession.cs`、`Services/ScopeSnapshotCache.cs`、`Services/CleanupEstimate.cs`、`Services/AppData.cs`、`Services/SettingsModels.cs`、`Services/SettingsDisplay.cs`
