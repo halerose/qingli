@@ -12,6 +12,13 @@ internal sealed class TreeRead<T>(Func<IEnumerable<T>> open, CancellationToken t
     private volatile bool complete;
     public bool Complete => complete;
 
+    internal IReadOnlyList<T> Committed()
+    {
+        var items = this.ToList();
+        token.ThrowIfCancellationRequested();
+        return Complete ? items : [];
+    }
+
     public IEnumerator<T> GetEnumerator()
     {
         if (Interlocked.Exchange(ref started, 1) != 0)
@@ -29,7 +36,8 @@ internal static class TreeCandidates
 {
     // Keep only candidates, never publish descendants or mutate deduplication state before EOF.
     internal static IEnumerable<FileSystemInfo> Committed(this TreeRead<FileSystemInfo> read,
-        long minimumBytes, ISet<string> excluded, ISet<string> skippedDirs, CancellationToken token)
+        long minimumBytes, ISet<string> excluded, ISet<string> skippedDirs, CancellationToken token,
+        Func<FileInfo, long>? readLength = null)
     {
         var candidates = new List<FileSystemInfo>();
         foreach (var entry in read)
@@ -39,11 +47,15 @@ internal static class TreeCandidates
             {
                 if (excluded.Contains(entry.FullName) || PathExpander.IsReparseLink(entry)) continue;
                 if (entry is DirectoryInfo dir && !dir.Name.StartsWith('.') && !skippedDirs.Contains(dir.Name)
-                    || entry is FileInfo file && file.Length >= minimumBytes)
+                    || entry is FileInfo file && (readLength?.Invoke(file) ?? file.Length) >= minimumBytes)
                     candidates.Add(entry);
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Early disposal leaves Complete false, including when the last candidate failed.
+                token.ThrowIfCancellationRequested();
+                return [];
+            }
         }
         return read.Complete ? candidates : [];
     }

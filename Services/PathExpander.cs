@@ -43,29 +43,30 @@ public static class PathExpander
         if (expanded.Contains('%')) yield break; // unknown variable: never guess
         var parts = expanded.Split('\\', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2) yield break;
-        IEnumerable<string> roots = [parts[0] + "\\"];
+        // A later parent can fail after an earlier one matched. Publish only the whole template.
+        var roots = new List<string> { parts[0] + "\\" };
         foreach (var part in parts.Skip(1))
-            roots = roots.SelectMany(root => ExpandPart(root, part, open));
+        {
+            var next = new List<string>();
+            foreach (var root in roots)
+            {
+                if (part.Contains('*'))
+                {
+                    bool failed = false;
+                    foreach (var dir in Stream(() => open(root, part), onError: _ => failed = true))
+                        if (!IsReparsePoint(dir)) next.Add(dir);
+                    if (failed) yield break;
+                }
+                else
+                {
+                    var candidate = Path.Combine(root, part);
+                    if (Directory.Exists(candidate) && !IsReparsePoint(candidate)) next.Add(candidate);
+                }
+            }
+            if (next.Count == 0) yield break;
+            roots = next;
+        }
         foreach (var root in roots) yield return Path.GetFullPath(root);
-    }
-
-    private static IEnumerable<string> ExpandPart(string root, string part, Func<string, string, IEnumerable<string>> open)
-    {
-        if (part.Contains('*'))
-        {
-            // A wildcard match becomes a cleanup root. Commit a sibling set only after EOF.
-            var matches = new List<string>();
-            bool failed = false;
-            foreach (var dir in Stream(() => open(root, part), onError: _ => failed = true))
-                if (!IsReparsePoint(dir)) matches.Add(dir);
-            if (!failed)
-                foreach (var match in matches) yield return match;
-        }
-        else
-        {
-            var candidate = Path.Combine(root, part);
-            if (Directory.Exists(candidate) && !IsReparsePoint(candidate)) yield return candidate;
-        }
     }
 
     /// <summary>Returns true if the reparse tag represents an in-place OS filter

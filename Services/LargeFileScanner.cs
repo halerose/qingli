@@ -55,7 +55,8 @@ public static class LargeFileScanner
         return results.OrderByDescending(i => i.Bytes).ToList();
     }
 
-    private static IEnumerable<(string Path, string LabelFr, string LabelEn, int MaxDepth)> GetScanRoots(IReadOnlyList<string> activeDrives, CancellationToken token)
+    internal static IEnumerable<(string Path, string LabelFr, string LabelEn, int MaxDepth)> GetScanRoots(
+        IReadOnlyList<string> activeDrives, CancellationToken token, ITreeSource? source = null)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var list = new List<(string Path, string LabelFr, string LabelEn, int MaxDepth)>
@@ -75,8 +76,9 @@ public static class LargeFileScanner
         {
             if (string.Equals(drive, sysRoot, StringComparison.OrdinalIgnoreCase)) continue;
             if (!Directory.Exists(drive)) continue;
-            foreach (var sub in FileSystemTreeSource.Instance.Directories(drive, "*", token))
+            foreach (var sub in (source ?? FileSystemTreeSource.Instance).Directories(drive, "*", token).Committed())
             {
+                token.ThrowIfCancellationRequested();
                 var name = Path.GetFileName(sub);
                 if (name.StartsWith('$') || name.StartsWith('.') || SkippedDirs.Contains(name)) continue;
                 var label = $"{drive.TrimEnd('\\')}\\{name}";

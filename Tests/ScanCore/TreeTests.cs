@@ -3,13 +3,14 @@ using PurgeWin.Services;
 using PurgeWin.Models;
 internal static partial class Program
 {
-    private sealed class InjectedSource(Func<IEnumerable<FileSystemInfo>> open) : ITreeSource
+    private sealed class InjectedSource(Func<IEnumerable<FileSystemInfo>> open,
+        Func<IEnumerable<string>>? directories = null) : ITreeSource
     {
         public TreeRead<FileSystemInfo> Entries(string directory, EnumerationOptions options, CancellationToken token) =>
             new(open, token);
 
         public TreeRead<string> Directories(string directory, string pattern, CancellationToken token) =>
-            throw new NotSupportedException();
+            new(directories ?? throw new NotSupportedException(), token);
     }
 
     private static void CheckIncompleteScans(DirectoryInfo dir, FileInfo file)
@@ -37,17 +38,34 @@ internal static partial class Program
             Check(large.Count == expected && cloud.Count == expected);
             Check(seenLarge.Count == expected && seenCloud.Count == expected);
         }
-        Check(FolderSizing.Measure(dir.FullName, default, null, _ => Fault()) == (0L, DateTime.MinValue));
-        bool incomplete = false;
-        Check(FolderSizing.Measure(dir.FullName, default, () => incomplete = true, _ => Fault()).Bytes == 0 && incomplete);
+        foreach (var error in new Exception[] { new IOException(), new UnauthorizedAccessException() })
+        {
+            var read = new TreeRead<FileSystemInfo>(() => [file, file], default);
+            int lengths = 0;
+            var committed = read.Committed(1, new HashSet<string>(), new HashSet<string>(), default,
+                candidate => ++lengths == 1 ? candidate.Length : throw error);
+            Check(!committed.Any() && lengths == 2 && !read.Complete);
+        }
+
+        int failures = 0;
+        Check(FolderSizing.Measure(dir.FullName, default, () => failures++, _ => Fault()) == (0L, DateTime.MinValue));
+        Check(failures == 1);
+        var visible = Path.Combine(dir.FullName, "visible");
+        File.WriteAllBytes(visible, [1, 2, 3]);
         file.Attributes |= FileAttributes.Hidden | FileAttributes.System;
         try
         {
-            Check(FolderSizing.Measure(dir.FullName).Bytes == file.Length);
-            Check(FolderSizing.Measure(dir.FullName, default, () => throw new InvalidOperationException()).Bytes == file.Length);
+            Check(FolderSizing.Measure(dir.FullName).Bytes == 3);
+            Check(FolderSizing.Measure(dir.FullName, default, () => failures++).Bytes == file.Length + 3);
+            Check(failures == 1);
         }
-        finally { file.Attributes = FileAttributes.Normal; }
+        finally
+        {
+            file.Attributes = FileAttributes.Normal;
+            File.Delete(visible);
+        }
 
+        CheckDirectoryReads(dir);
         var match = dir.CreateSubdirectory("match");
         IEnumerable<string> BrokenWildcard(string root, string pattern)
         {
@@ -57,7 +75,64 @@ internal static partial class Program
         string template = Path.Combine(dir.FullName, "mat*");
         Check(!PathExpander.Expand(template, BrokenWildcard).Any());
         Check(PathExpander.Expand(template).Single() == match.FullName);
-        match.Delete();
+        var other = dir.CreateSubdirectory("match2");
+        var first = match.CreateSubdirectory("child");
+        var second = other.CreateSubdirectory("child");
+        IEnumerable<string> TwoLevels(string root, string pattern)
+        {
+            if (pattern == "mat*")
+            {
+                yield return match.FullName;
+                yield return other.FullName;
+                yield break;
+            }
+            if (root == match.FullName) yield return first.FullName;
+            else
+            {
+                yield return second.FullName;
+                throw new IOException();
+            }
+        }
+        var twoLevels = Path.Combine(template, "chi*");
+        Check(!PathExpander.Expand(twoLevels, TwoLevels).Any());
+        Check(PathExpander.Expand(twoLevels).Count() == 2);
+        try
+        {
+            _ = PathExpander.Expand(template, (_, _) => throw new OperationCanceledException()).Any();
+            throw new InvalidOperationException();
+        }
+        catch (OperationCanceledException) { }
+        match.Delete(true);
+        other.Delete(true);
+    }
+
+    private static void CheckDirectoryReads(DirectoryInfo dir)
+    {
+        var model = dir.CreateSubdirectory("models--sample");
+        using (var output = File.Create(Path.Combine(model.FullName, "weights")))
+            output.SetLength(LargeFileScanner.MinimumBytes);
+        IEnumerable<string> Fault()
+        {
+            yield return model.FullName;
+            throw new IOException();
+        }
+
+        var previous = Environment.GetEnvironmentVariable("HF_HUB_CACHE");
+        try
+        {
+            Environment.SetEnvironmentVariable("HF_HUB_CACHE", dir.FullName);
+            var scope = new PathScope([dir.FullName]);
+            var bad = new InjectedSource(() => [], Fault);
+            Check(!DuplicateAndAiScanner.ScanAiModels(new HashSet<string>(), default, scope, bad).Any());
+            Check(DuplicateAndAiScanner.ScanAiModels(new HashSet<string>(), default, scope).Single().FullPath == model.FullName);
+            Check(!LargeFileScanner.GetScanRoots([dir.FullName], default, bad).Any(r => r.Path == model.FullName));
+            Check(LargeFileScanner.GetScanRoots([dir.FullName], default).Any(r => r.Path == model.FullName));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HF_HUB_CACHE", previous);
+            model.Delete(true);
+        }
     }
 
     private static void TreeTests()
@@ -145,16 +220,6 @@ internal static partial class Program
     }
 }
 
-// The console target exercises the real directory walkers without WinUI or an AI catalog scan.
-namespace PurgeWin.Services
-{
-    internal static class DuplicateAndAiScanner
-    {
-        internal static IEnumerable<LargeFileItem> ScanAiModels(ISet<string> excluded, CancellationToken token, PathScope scope)
-            => throw new NotSupportedException();
-    }
-}
-
 namespace PurgeWin.Models
 {
     public enum OneDriveSyncState { Local, Pinned, CloudOnly }
@@ -163,6 +228,7 @@ namespace PurgeWin.Models
     {
         public string FullPath { get; init; } = "";
         public string Name { get; init; } = "";
+        public string? NameEn { get; init; }
         public string FolderDisplay { get; init; } = "";
         public string? FolderDisplayEn { get; init; }
         public string? FolderPath { get; init; }
@@ -173,6 +239,10 @@ namespace PurgeWin.Models
         public string? SpecialLabelEn { get; init; }
         public string? SpecialExplanation { get; init; }
         public string? SpecialExplanationEn { get; init; }
+        public string? DuplicateGroupId { get; set; }
+        public bool IsDuplicateKeeper { get; set; }
+        public int DuplicateGroupCount { get; set; }
+        public bool IsDuplicate => !string.IsNullOrEmpty(DuplicateGroupId);
         public bool IsOneDriveSynced { get; init; }
     }
 

@@ -7,7 +7,11 @@ namespace PurgeWin.Services;
 /// 2) Groups byte-identical files (size -> first/last 16 KB -> SHA-256) and suggests a keeper.
 public static class DuplicateAndAiScanner
 {
-    public static List<LargeFileItem> ScanAiModels(ISet<string> excluded, CancellationToken token, PathScope? scope = null)
+    public static List<LargeFileItem> ScanAiModels(ISet<string> excluded, CancellationToken token, PathScope? scope = null) =>
+        ScanAiModels(excluded, token, scope, FileSystemTreeSource.Instance);
+
+    internal static List<LargeFileItem> ScanAiModels(ISet<string> excluded, CancellationToken token,
+        PathScope? scope, ITreeSource source)
     {
         var list = new List<LargeFileItem>();
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -17,12 +21,13 @@ public static class DuplicateAndAiScanner
             ?? Path.Combine(home, ".cache", "huggingface", "hub");
         if (Directory.Exists(hfRoot) && (scope == null || scope.Allows(hfRoot)))
         {
-            foreach (var dir in FileSystemTreeSource.Instance.Directories(hfRoot, "models--*", token))
+            foreach (var dir in source.Directories(hfRoot, "models--*", token).Committed())
             {
                 token.ThrowIfCancellationRequested();
                 if (excluded.Contains(dir) || scope?.CanDelete(dir) == false) continue;
-                var (bytes, mod) = FolderSizing.Measure(dir, token);
-                if (bytes < LargeFileScanner.MinimumBytes) continue;
+                bool incomplete = false;
+                var (bytes, mod) = FolderSizing.Measure(dir, token, () => incomplete = true);
+                if (incomplete || bytes < LargeFileScanner.MinimumBytes) continue;
                 var modelName = Path.GetFileName(dir).Replace("models--", "").Replace("--", "/");
                 list.Add(new LargeFileItem
                 {
@@ -38,8 +43,9 @@ public static class DuplicateAndAiScanner
         var ollamaBlobs = Path.Combine(home, ".ollama", "models", "blobs");
         if (Directory.Exists(ollamaBlobs) && !excluded.Contains(ollamaBlobs) && scope?.CanDelete(ollamaBlobs) != false)
         {
-            var (bytes, mod) = FolderSizing.Measure(ollamaBlobs, token);
-            if (bytes >= LargeFileScanner.MinimumBytes)
+            bool incomplete = false;
+            var (bytes, mod) = FolderSizing.Measure(ollamaBlobs, token, () => incomplete = true);
+            if (!incomplete && bytes >= LargeFileScanner.MinimumBytes)
             {
                 list.Add(new LargeFileItem
                 {

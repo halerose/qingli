@@ -4,6 +4,8 @@ namespace PurgeWin.Services;
 /// skipping reparse points so a junction can never inflate or redirect a size.
 public static class FolderSizing
 {
+    // Legacy callers (DevScanner, UninstallScanner) expect a best-effort visible-file estimate.
+    private static readonly EnumerationOptions VisibleOptions = new() { IgnoreInaccessible = true };
     private static readonly EnumerationOptions StrictOptions = new()
     {
         IgnoreInaccessible = false,
@@ -11,10 +13,16 @@ public static class FolderSizing
     };
 
     public static (long Bytes, DateTime LastModified) Measure(string path, CancellationToken token = default) =>
-        Measure(path, token, null);
+        MeasureCore(path, token, VisibleOptions, null, null);
 
-    internal static (long Bytes, DateTime LastModified) Measure(string path, CancellationToken token, Action? incomplete,
-        Func<DirectoryInfo, IEnumerable<FileSystemInfo>>? open = null)
+    // Cleanup and AI model callers must discard the entire estimate on any read failure.
+    internal static (long Bytes, DateTime LastModified) Measure(string path, CancellationToken token, Action incomplete,
+        Func<DirectoryInfo, IEnumerable<FileSystemInfo>>? open = null) =>
+        MeasureCore(path, token, StrictOptions, incomplete, open);
+
+    private static (long Bytes, DateTime LastModified) MeasureCore(string path, CancellationToken token,
+        EnumerationOptions options, Action? incomplete,
+        Func<DirectoryInfo, IEnumerable<FileSystemInfo>>? open)
     {
         token.ThrowIfCancellationRequested();
         bool failed = false;
@@ -23,7 +31,7 @@ public static class FolderSizing
         try
         {
             var root = new DirectoryInfo(path);
-            if (!root.Exists) { incomplete?.Invoke(); return (0, newest); }
+            if (!root.Exists) throw new DirectoryNotFoundException(path);
             newest = root.LastWriteTime;
             var stack = new Stack<DirectoryInfo>();
             stack.Push(root);
@@ -32,8 +40,8 @@ public static class FolderSizing
                 token.ThrowIfCancellationRequested();
                 var current = stack.Pop();
                 foreach (var entry in PathExpander.Stream(() => open is null
-                             ? current.EnumerateFileSystemInfos("*", StrictOptions) : open(current),
-                             token, _ => failed = true))
+                             ? current.EnumerateFileSystemInfos("*", options) : open(current),
+                             token, _ => failed = incomplete is not null))
                 {
                     token.ThrowIfCancellationRequested();
                     try
@@ -47,15 +55,20 @@ public static class FolderSizing
                         else if (entry is DirectoryInfo sub) stack.Push(sub);
                     }
                     catch (OperationCanceledException) { throw; }
-                    catch { failed = true; break; }
+                    catch
+                    {
+                        if (incomplete is null) continue;
+                        failed = true;
+                        break;
+                    }
                 }
             }
         }
         catch (OperationCanceledException) { throw; }
         catch { failed = true; }
         token.ThrowIfCancellationRequested();
-        if (!failed) return (total, newest);
-        incomplete?.Invoke();
+        if (!failed || incomplete is null) return (total, newest);
+        incomplete();
         return (0, DateTime.MinValue);
     }
 
