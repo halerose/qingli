@@ -272,6 +272,57 @@ internal static class ModeAndOutcomeTests
         var once = RecycleBin.EmptyVolumes(roots, Read, _ => { calls++; return 0; }, [first, alias],
             _ => Probe(first.RootPath));
         check("Two letters with one volume empty only once", once.Requested == 1 && calls == 1);
+
+        var stampC = new RecycleBinVolumeStamp(@"C:\", @"\\?\Volume{c}\", 11, "");
+        var stampD = stampC with { RootPath = @"D:\" };
+        var stampE = new RecycleBinVolumeStamp(@"E:\", @"\\?\Volume{e}\", 22, "");
+        VolumeSpaceProbe AliasProbe(string root, bool swappedD) =>
+            root == stampD.RootPath && swappedD
+                ? new(@"\\?\Volume{swapped}\", 99, 100)
+                : root == stampE.RootPath
+                    ? new(stampE.VolumeGuid, stampE.SerialNumber, 200)
+                    : new(stampC.VolumeGuid, stampC.SerialNumber, 100);
+
+        var ordered = new List<string>();
+        bool swappedD = false;
+        var aliasSwap = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+            root => new(ordered.Contains(root) ? (0, 0) : (16, 1), 0),
+            root => { ordered.Add(root); if (root == stampC.RootPath) swappedD = true; return 0; },
+            [stampC, stampD, stampE],
+            root => AliasProbe(root, swappedD));
+        check("A deduplicated alias drive swapped while an earlier drive empties stops later volumes",
+            aliasSwap.Requested == 1 && ordered.SequenceEqual([stampC.RootPath])
+            && aliasSwap.Volumes.Any(volume => volume.Stamp.RootPath == stampD.RootPath
+                && volume is { Called: false, Status: TrashVolumeStatus.VolumeChanged })
+            && aliasSwap.Volumes.All(volume => volume.Stamp.RootPath != stampE.RootPath)
+            && aliasSwap.Failures.Single().Contains(stampD.RootPath));
+
+        ordered.Clear();
+        swappedD = false;
+        var aliasSwapAtEnd = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+            root => new(ordered.Contains(root) ? (0, 0) : (16, 1), 0),
+            root => { ordered.Add(root); if (root == stampE.RootPath) swappedD = true; return 0; },
+            [stampC, stampD, stampE],
+            root => AliasProbe(root, swappedD));
+        check("A deduplicated alias drive swapped during the last volume is reported before the batch ends",
+            aliasSwapAtEnd.Requested == 2 && ordered.SequenceEqual([stampC.RootPath, stampE.RootPath])
+            && aliasSwapAtEnd.Volumes.Any(volume => volume.Stamp.RootPath == stampD.RootPath
+                && volume.Status == TrashVolumeStatus.VolumeChanged)
+            && aliasSwapAtEnd.Failures.Single().Contains(stampD.RootPath));
+
+        ordered.Clear();
+        swappedD = false;
+        var aliasSwapBeforeNext = RecycleBin.EmptyVolumes([stampE.RootPath, stampC.RootPath, stampD.RootPath],
+            root => new(ordered.Contains(root) ? (0, 0) : (16, 1), 0),
+            root => { ordered.Add(root); if (root == stampE.RootPath) swappedD = true; return 0; },
+            [stampE, stampC, stampD],
+            root => AliasProbe(root, swappedD));
+        check("A swapped alias blocks the next physical volume even when it belongs to a later drive",
+            aliasSwapBeforeNext.Requested == 1 && ordered.SequenceEqual([stampE.RootPath])
+            && aliasSwapBeforeNext.Volumes.Any(volume => volume.Stamp.RootPath == stampD.RootPath
+                && volume.Status == TrashVolumeStatus.VolumeChanged)
+            && aliasSwapBeforeNext.Failures.Single().Contains(stampD.RootPath));
+
         calls = 0;
         using var cancel = new CancellationTokenSource();
         var cancelled = RecycleBin.EmptyVolumes(roots, Read, _ => { calls++; cancel.Cancel(); return 0; },

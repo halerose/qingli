@@ -202,6 +202,13 @@ public static partial class RecycleBin
         var volumes = new List<TrashVolumeResult>();
         var failures = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var aliases = new List<RecycleBinVolumeStamp>();
+        var primary = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in roots)
+        {
+            var stamp = byRoot[root];
+            if (!primary.Add(VolumeKey(stamp))) aliases.Add(stamp);
+        }
         int completed = 0;
         TrashActionResult Finish() => new(completed, failures) { Volumes = volumes, Cancelled = cancellationToken.IsCancellationRequested };
         if (cancellationToken.IsCancellationRequested) return Finish();
@@ -228,19 +235,39 @@ public static partial class RecycleBin
         failures.AddRange(preflight);
         if (failures.Count != 0) return Finish();
 
+        bool RecheckAliases()
+        {
+            foreach (var alias in aliases)
+            {
+                var t = VolumeSpaceSampler.Freeze(alias.RootPath, probe);
+                var current = new RecycleBinVolumeStamp(alias.RootPath, t.VolumeGuid ?? "", t.SerialNumber, "");
+                if (MatchesStamp(alias, current)) continue;
+                var target = new VolumeSpaceTarget(alias.RootPath, alias.VolumeGuid, alias.SerialNumber, null);
+                var result = new TrashVolumeResult(alias, null, null, false, null, TrashVolumeStatus.VolumeChanged,
+                    VolumeSpaceSampler.ToDelta(target, new(t.VolumeGuid, t.SerialNumber, t.BeforeFreeBytes)), null, null);
+                Report(result);
+                failures.Add($"{alias.RootPath} — {result.Message}");
+                return false;
+            }
+            return true;
+        }
+
+        var stopped = false;
         foreach (var root in roots)
         {
             if (cancellationToken.IsCancellationRequested) break;
             var stamp = byRoot[root];
             if (!seen.Add(VolumeKey(stamp))) continue;
+            if (!RecheckAliases()) { stopped = true; break; }
             var result = EmptyVolume(stamp, query, empty, probe, cancellationToken);
             if (result is null) break;
             Report(result);
             if (result.Status == TrashVolumeStatus.Emptied) completed++;
             else if (result.Status is not (TrashVolumeStatus.AlreadyEmpty or TrashVolumeStatus.CurrentlyEmpty))
                 failures.Add($"{root} — {result.Message}");
-            if (result.Status == TrashVolumeStatus.VolumeChanged) break;
+            if (result.Status == TrashVolumeStatus.VolumeChanged) { stopped = true; break; }
         }
+        if (!stopped && !cancellationToken.IsCancellationRequested) RecheckAliases();
         return Finish();
     }
 
