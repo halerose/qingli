@@ -41,20 +41,21 @@ public static class StartupManagerService
         {
             using var reads = AcquireScanReads(token);
             token = reads.Token;
+            var scope = new PathScope(ScanRoots());
             var items = new List<StartupAppItem>();
             bool admin = IsElevated;
 
             ReadRegistryRun(items, RegistryHive.CurrentUser, RegistryView.Default,
-                StartupApproval.RunSubKey, StartupSourceKind.CurrentUserRun, requiresElevation: false, token);
+                StartupApproval.RunSubKey, StartupSourceKind.CurrentUserRun, requiresElevation: false, scope, token);
             ReadRegistryRun(items, RegistryHive.LocalMachine, RegistryView.Registry64,
-                StartupApproval.RunSubKey, StartupSourceKind.LocalMachineRun, requiresElevation: !admin, token);
+                StartupApproval.RunSubKey, StartupSourceKind.LocalMachineRun, requiresElevation: !admin, scope, token);
             ReadRegistryRun(items, RegistryHive.LocalMachine, RegistryView.Registry32,
-                StartupApproval.Run32SubKey, StartupSourceKind.LocalMachineRun32, requiresElevation: !admin, token);
+                StartupApproval.Run32SubKey, StartupSourceKind.LocalMachineRun32, requiresElevation: !admin, scope, token);
 
             ReadStartupFolder(items, Environment.GetFolderPath(Environment.SpecialFolder.Startup),
-                RegistryHive.CurrentUser, StartupSourceKind.UserStartupFolder, requiresElevation: false, token);
+                RegistryHive.CurrentUser, StartupSourceKind.UserStartupFolder, requiresElevation: false, scope, token);
             ReadStartupFolder(items, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup),
-                RegistryHive.LocalMachine, StartupSourceKind.CommonStartupFolder, requiresElevation: !admin, token);
+                RegistryHive.LocalMachine, StartupSourceKind.CommonStartupFolder, requiresElevation: !admin, scope, token);
             await PackagedStartupTaskService.ScanAsync(items, token);
 
             return items
@@ -115,7 +116,7 @@ public static class StartupManagerService
 
     private static void ReadRegistryRun(
         List<StartupAppItem> list, RegistryHive hive, RegistryView view,
-        string approvedSubKey, StartupSourceKind kind, bool requiresElevation, CancellationToken token)
+        string approvedSubKey, StartupSourceKind kind, bool requiresElevation, PathScope scope, CancellationToken token)
     {
         try
         {
@@ -135,7 +136,7 @@ public static class StartupManagerService
 
                 var exePath = ExtractExecutablePath(cmd);
                 var (friendlyName, publisher) = ReadFileMetadata(exePath, valueName);
-                var icon = exePath is null ? null : AppIconService.ReadStartupIcon(StartupShortcut.GetTargetPath(exePath) ?? exePath);
+                var icon = exePath is null ? null : AppIconService.ReadStartupIcon(StartupShortcut.GetTargetPath(exePath) ?? exePath, scope);
                 bool isEnabled = IsStartupApproved(approvedKey, valueName);
 
                 list.Add(new StartupAppItem
@@ -160,7 +161,7 @@ public static class StartupManagerService
 
     private static void ReadStartupFolder(
         List<StartupAppItem> list, string folder, RegistryHive approvedHive,
-        StartupSourceKind kind, bool requiresElevation, CancellationToken token)
+        StartupSourceKind kind, bool requiresElevation, PathScope scope, CancellationToken token)
     {
         if (StartupScanPath.GetLocalPath(folder) is not { } localFolder || !Directory.Exists(localFolder)) return;
         try
@@ -177,7 +178,7 @@ public static class StartupManagerService
                 var displayName = Path.GetFileNameWithoutExtension(file);
                 var (_, publisher) = ReadFileMetadata(file, displayName);
                 var targetPath = StartupShortcut.GetTargetPath(file) ?? file;
-                var icon = AppIconService.ReadStartupIcon(targetPath);
+                var icon = AppIconService.ReadStartupIcon(targetPath, scope);
                 bool isEnabled = IsStartupApproved(approvedKey, fileName);
 
                 list.Add(new StartupAppItem

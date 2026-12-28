@@ -117,9 +117,13 @@ public static class DuplicateCheck
         token.ThrowIfCancellationRequested();
         try
         {
+#if SCAN_CORE_TEST
+            var readToken = token;
+#else
             using var readLease = VolumeIoGate.Shared.AcquireRead(VolumeIoGate.Shared.Resolve(file.Path), token);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, readLease.Token);
             var readToken = linked.Token;
+#endif
             using var stream = OpenVerified(file);
             var buffer = new byte[SampleBytes * 2];
             int read = ReadFully(stream, buffer, 0, SampleBytes, readToken);
@@ -144,9 +148,13 @@ public static class DuplicateCheck
         token.ThrowIfCancellationRequested();
         try
         {
+#if SCAN_CORE_TEST
+            var readToken = token;
+#else
             using var readLease = VolumeIoGate.Shared.AcquireRead(VolumeIoGate.Shared.Resolve(file.Path), token);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, readLease.Token);
             var readToken = linked.Token;
+#endif
             using var stream = OpenVerified(file);
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = new byte[BufferBytes];
@@ -201,6 +209,11 @@ public static class DuplicateCheck
 #endif
     private static void VerifyMetadata(DuplicateCheckFile file, CancellationToken token)
     {
+#if SCAN_CORE_TEST
+        token.ThrowIfCancellationRequested();
+        VerifySnapshot(file);
+        token.ThrowIfCancellationRequested();
+#else
         using var read = VolumeIoGate.Shared.AcquireRead(VolumeIoGate.Shared.Resolve(file.Path), token);
 #if PURGE_CONSOLE_TEST
         TestMetadataRead?.Invoke(file.Path);
@@ -208,6 +221,7 @@ public static class DuplicateCheck
         read.Token.ThrowIfCancellationRequested();
         VerifySnapshot(file);
         read.Token.ThrowIfCancellationRequested();
+#endif
     }
 
     private static void VerifySnapshot(DuplicateCheckFile file)

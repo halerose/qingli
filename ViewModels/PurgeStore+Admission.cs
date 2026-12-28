@@ -11,17 +11,34 @@ namespace PurgeWin.ViewModels;
 
 public sealed partial class PurgeStore
 {
+    private static readonly CleanCategory[] TrackedSelectionCategories =
+    [
+        CleanCategory.AppCaches,
+        CleanCategory.DevGlobalCaches,
+        CleanCategory.DevDeep,
+        CleanCategory.LargeFiles,
+        CleanCategory.OneDrive,
+        CleanCategory.Uninstaller,
+    ];
+
     private readonly object _selectionTrackingSync = new();
     private readonly ConditionalWeakTable<INotifyPropertyChanged, object> _selectionHooked = new();
-    private long _selectionRevision;
-    private string _selectionFingerprint = "";
+    private readonly Dictionary<CleanCategory, string> _selectionCategoryFingerprints = new();
+    private readonly Dictionary<CleanCategory, long> _selectionCategoryRevisions = new();
     private int _selectionFingerprintBusy;
-
-    internal long SelectionRevision => Volatile.Read(ref _selectionRevision);
 
     internal void InitializeSelectionTracking()
     {
-        _selectionFingerprint = ComputeCurrentSelectionFingerprint();
+        lock (_selectionTrackingSync)
+        {
+            _selectionCategoryFingerprints.Clear();
+            _selectionCategoryRevisions.Clear();
+            foreach (var category in TrackedSelectionCategories)
+            {
+                _selectionCategoryFingerprints[category] = ComputeCategorySelectionFingerprint(category);
+                _selectionCategoryRevisions[category] = 0;
+            }
+        }
         SubscribeSelectionCollection(CacheItems);
         SubscribeSelectionCollection(DevItems);
         SubscribeSelectionCollection(LargeFileItems);
@@ -105,12 +122,23 @@ public sealed partial class PurgeStore
         if (Interlocked.Exchange(ref _selectionFingerprintBusy, 1) != 0) return;
         try
         {
-            var fingerprint = ComputeCurrentSelectionFingerprint();
+            var fingerprints = new (CleanCategory Category, string Fingerprint)[TrackedSelectionCategories.Length];
+            for (int i = 0; i < TrackedSelectionCategories.Length; i++)
+            {
+                var category = TrackedSelectionCategories[i];
+                fingerprints[i] = (category, ComputeCategorySelectionFingerprint(category));
+            }
             lock (_selectionTrackingSync)
             {
-                if (string.Equals(fingerprint, _selectionFingerprint, StringComparison.Ordinal)) return;
-                _selectionFingerprint = fingerprint;
-                _selectionRevision++;
+                foreach (var (category, fingerprint) in fingerprints)
+                {
+                    if (_selectionCategoryFingerprints.TryGetValue(category, out var existing)
+                        && string.Equals(existing, fingerprint, StringComparison.Ordinal))
+                        continue;
+                    _selectionCategoryFingerprints[category] = fingerprint;
+                    _selectionCategoryRevisions[category] =
+                        _selectionCategoryRevisions.GetValueOrDefault(category) + 1;
+                }
             }
         }
         finally
@@ -119,41 +147,81 @@ public sealed partial class PurgeStore
         }
     }
 
-
-    private string ComputeCurrentSelectionFingerprint()
+    private string ComputeCategorySelectionFingerprint(CleanCategory category)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Add(string value)
         {
-            var bytes = Encoding.UTF8.GetBytes(value);
-            hash.AppendData(bytes);
+            hash.AppendData(Encoding.UTF8.GetBytes(value));
             hash.AppendData([0]);
         }
-        foreach (var item in CacheItems)
+        switch (category)
         {
-            if (!item.IsSelected) continue;
-            Add($"c|{item.Entry.Key}|{string.Join("|", item.Paths)}");
+            case CleanCategory.AppCaches:
+                foreach (var item in CacheItems)
+                {
+                    if (!item.IsSelected) continue;
+                    Add($"c|{item.Entry.Key}|{string.Join("|", item.Paths)}");
+                }
+                break;
+            case CleanCategory.DevGlobalCaches:
+                foreach (var item in DevItems)
+                {
+                    if (!item.IsSelected || item.Section != DevSectionKind.GlobalCache) continue;
+                    Add($"d|{item.Section}|{item.Id}|{string.Join("|", item.Paths)}");
+                }
+                break;
+            case CleanCategory.DevDeep:
+                foreach (var item in DevItems)
+                {
+                    if (!item.IsSelected || item.Section == DevSectionKind.GlobalCache) continue;
+                    Add($"d|{item.Section}|{item.Id}|{string.Join("|", item.Paths)}");
+                }
+                break;
+            case CleanCategory.LargeFiles:
+                foreach (var item in LargeFileItems)
+                    if (item.IsSelected) Add($"l|{item.FullPath}");
+                break;
+            case CleanCategory.OneDrive:
+                foreach (var item in OneDriveItems)
+                    if (item.IsSelected) Add($"o|{item.FullPath}");
+                break;
+            case CleanCategory.Uninstaller:
+                foreach (var item in InstalledApps)
+                {
+                    if (!item.IsSelected) continue;
+                    var leftovers = string.Join("|", item.Leftovers.Select(leftover => leftover.Path));
+                    Add($"a|{item.Key}|{item.InstallLocation}|{leftovers}");
+                }
+                foreach (var item in OrphanLeftovers)
+                    if (item.IsSelected) Add($"r|{item.FullPath}");
+                foreach (var item in CliTools)
+                    if (item.IsSelected) Add($"t|{item.Path}");
+                break;
         }
-        foreach (var item in DevItems)
-        {
-            if (!item.IsSelected) continue;
-            Add($"d|{item.Section}|{item.Id}|{string.Join("|", item.Paths)}");
-        }
-        foreach (var item in LargeFileItems)
-            if (item.IsSelected) Add($"l|{item.FullPath}");
-        foreach (var item in OneDriveItems)
-            if (item.IsSelected) Add($"o|{item.FullPath}");
-        foreach (var item in InstalledApps)
-        {
-            if (!item.IsSelected) continue;
-            var leftovers = string.Join("|", item.Leftovers.Select(leftover => leftover.Path));
-            Add($"a|{item.Key}|{item.InstallLocation}|{leftovers}");
-        }
-        foreach (var item in OrphanLeftovers)
-            if (item.IsSelected) Add($"r|{item.FullPath}");
-        foreach (var item in CliTools)
-            if (item.IsSelected) Add($"t|{item.Path}");
         return Convert.ToHexString(hash.GetHashAndReset());
+    }
+
+    private static CleanCategory[] NormalizeSelectionCategories(IEnumerable<CleanCategory>? categories) =>
+        (categories ?? []).Distinct().OrderBy(category => (int)category).ToArray();
+
+    private (string Fingerprint, long Revision) CaptureSelectionState(IEnumerable<CleanCategory>? categories)
+    {
+        EnsureSelectionFingerprint();
+        var normalized = NormalizeSelectionCategories(categories);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        long revision = 0;
+        lock (_selectionTrackingSync)
+        {
+            foreach (var category in normalized)
+            {
+                var fingerprint = _selectionCategoryFingerprints.GetValueOrDefault(category, "");
+                revision = unchecked(revision * 31 + _selectionCategoryRevisions.GetValueOrDefault(category));
+                hash.AppendData(Encoding.UTF8.GetBytes($"{(int)category}:{fingerprint}"));
+                hash.AppendData([0]);
+            }
+        }
+        return (Convert.ToHexString(hash.GetHashAndReset()), revision);
     }
 
     private static IReadOnlyList<VolumeIdentity> NormalizeAdmissionVolumes(IEnumerable<VolumeIdentity> volumes) =>
@@ -236,7 +304,6 @@ public sealed partial class PurgeStore
         bool trackSelection,
         bool unknownWriteSet = false)
     {
-        EnsureSelectionFingerprint();
         var context = CurrentScanContext;
         var categoryList = (categories ?? []).Distinct().OrderBy(category => (int)category).ToArray();
         var pathList = (targetPaths ?? []).Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
@@ -244,11 +311,10 @@ public sealed partial class PurgeStore
         var volumeKeys = volumes.Select(volume => volume.Key).ToArray();
         TryGetCompletedScanVector(context.Key, volumeKeys, categoryList, out var vector);
         var targetFingerprint = FingerprintAdmissionTargets(targetValues ?? pathList, volumes);
-        var selectionFingerprint = trackSelection ? Volatile.Read(ref _selectionFingerprint) : "";
-        var selectionRevision = trackSelection ? SelectionRevision : 0;
+        var selection = trackSelection ? CaptureSelectionState(categoryList) : ("", 0L);
         return ConfirmationSnapshot.CaptureWithVector(ScopeRevision, context, ModeRevision, Mode,
-            PermanentPolicy.CategoryVersion, trackSelection, selectionRevision, targetFingerprint,
-            selectionFingerprint, vector);
+            PermanentPolicy.CategoryVersion, trackSelection, selection.Item2, targetFingerprint,
+            selection.Item1, vector);
     }
 
     internal bool ValidateConfirmationSnapshot(ConfirmationSnapshot snapshot, IReadOnlyList<string> targetPaths,
@@ -278,9 +344,13 @@ public sealed partial class PurgeStore
             || snapshot.CategoryVersion != PermanentPolicy.CategoryVersion)
             return false;
         if (trackSelection != snapshot.TrackSelection) return false;
-        if (trackSelection && (snapshot.SelectionRevision != SelectionRevision
-            || !string.Equals(snapshot.SelectionFingerprint, Volatile.Read(ref _selectionFingerprint), StringComparison.Ordinal)))
-            return false;
+        if (trackSelection)
+        {
+            var selection = CaptureSelectionState(snapshot.ScanVersions?.Categories ?? requiredCategories);
+            if (snapshot.SelectionRevision != selection.Revision
+                || !string.Equals(snapshot.SelectionFingerprint, selection.Fingerprint, StringComparison.Ordinal))
+                return false;
+        }
         var fingerprint = FingerprintAdmissionTargets(targetValues, freshVolumes);
         if (!string.Equals(snapshot.TargetFingerprint, fingerprint, StringComparison.Ordinal)) return false;
         if (snapshot.ScanVersions is not { Complete: true } frozen) return false;

@@ -71,6 +71,8 @@ internal static class VolumeIoGateTests
         var secondRoot = Directory.CreateTempSubdirectory("Purge-restore-pin-b-");
         var previousResolver = VolumeIoGate.TestVolumeResolver;
         var previousHandleSerial = RecycleBin.TestHandleVolumeSerial;
+        var previousHandleGuid = RecycleBin.TestHandleVolumeGuid;
+        string? secondDrive = null;
         try
         {
             static bool Under(string path, string parent) =>
@@ -105,67 +107,236 @@ internal static class VolumeIoGateTests
             var volume = new VolumeIdentity("restore-pin-volume", @"\\?\Volume{restore-pin-volume}", serial, root.FullName);
             var second = new VolumeIdentity("restore-pin-second", @"\\?\Volume{restore-pin-second}", secondSerial, secondRoot.FullName);
             var other = new VolumeIdentity("restore-pin-other", @"\\?\Volume{restore-pin-other}", thirdSerial, root.FullName);
+            RecycleBin.TestHandleVolumeSerial = (_, real) => real;
+            RecycleBin.TestHandleVolumeGuid = (_, _) => volume.VolumeGuid;
             VolumeIoGate.TestVolumeResolver = path =>
                 Under(path, secondRoot.FullName) ? second
                 : Under(path, root.FullName) ? volume : null;
+
             var baseDir = Directory.CreateDirectory(Path.Combine(root.FullName, "base")).FullName;
             var parent = Directory.CreateDirectory(Path.Combine(baseDir, "parent")).FullName;
             var parentMoved = parent + "-moved";
             var baseMoved = baseDir + "-moved";
-            using (var pins = RecycleBin.PinRestoreParents([parent]))
+            using (var pins = RecycleBin.PinRestoreParents([parent], [volume]))
                 check("Restore parent pins block renaming existing destination ancestors",
                     pins is not null && RenameBlocked(parent, parentMoved) && RenameBlocked(baseDir, baseMoved));
             bool released = RoundTripRename(parent, parentMoved) && RoundTripRename(baseDir, baseMoved);
-            var missingParent = Path.Combine(baseDir, "missing", "nested");
-            bool missingAncestorBlocked;
-            using (var pins = RecycleBin.PinRestoreParents([missingParent]))
-                missingAncestorBlocked = pins is not null && RenameBlocked(baseDir, baseMoved);
-            bool missingReleased = RoundTripRename(baseDir, baseMoved);
-            check("Restore parent pins block and release the nearest existing ancestor when the parent is missing",
-                released && missingAncestorBlocked && missingReleased);
-            VolumeIoGate.TestVolumeResolver = path =>
-                string.Equals(path, missingParent, StringComparison.OrdinalIgnoreCase) ? other
-                : Under(path, secondRoot.FullName) ? second
-                : Under(path, root.FullName) ? volume : null;
-            check("Restore parent pins reject a physical volume mismatch between ancestor and destination",
-                RecycleBin.PinRestoreParents([missingParent]) is null);
 
-            var baseC = Directory.CreateDirectory(Path.Combine(root.FullName, "multi")).FullName;
-            var parentC = Directory.CreateDirectory(Path.Combine(baseC, "parent")).FullName;
-            var baseD = Directory.CreateDirectory(Path.Combine(secondRoot.FullName, "multi")).FullName;
-            var parentD = Directory.CreateDirectory(Path.Combine(baseD, "parent")).FullName;
-            var baseCMoved = baseC + "-moved";
-            var parentCMoved = parentC + "-moved";
-            var baseDMoved = baseD + "-moved";
-            var parentDMoved = parentD + "-moved";
-            RecycleBin.TestHandleVolumeSerial = (path, _) =>
-                Under(path, secondRoot.FullName) ? secondSerial : serial;
-            using (var pins = RecycleBin.PinRestoreParents([parentC, parentD]))
+            var missingBase = Directory.CreateDirectory(Path.Combine(root.FullName, "missing-base")).FullName;
+            var missingParent = Path.Combine(missingBase, "missing", "nested");
+            bool missingCreated = false, missingBlocked = false, missingReleased = false;
+            using (var pins = RecycleBin.PinRestoreParents([missingParent], [volume]))
             {
-                bool blocksParents = RenameBlocked(parentC, parentCMoved) && RenameBlocked(parentD, parentDMoved);
-                bool blocksAncestors = RenameBlocked(baseC, baseCMoved) && RenameBlocked(baseD, baseDMoved);
-                check("Restore parent pins support multiple physical volumes and block both destination chains",
-                    pins is not null && blocksParents && blocksAncestors);
+                missingCreated = pins is not null
+                    && Directory.Exists(Path.Combine(missingBase, "missing"))
+                    && Directory.Exists(missingParent);
+                missingBlocked = pins is not null
+                    && RenameBlocked(missingParent, missingParent + "-moved")
+                    && RenameBlocked(Path.Combine(missingBase, "missing"), Path.Combine(missingBase, "missing") + "-moved")
+                    && RenameBlocked(missingBase, missingBase + "-moved");
             }
-            bool multiReleased = RoundTripRename(parentC, parentCMoved) && RoundTripRename(baseC, baseCMoved)
-                && RoundTripRename(parentD, parentDMoved) && RoundTripRename(baseD, baseDMoved);
-            check("Restore parent pins release ancestors on every volume after restore", multiReleased);
+            missingReleased = !Directory.Exists(Path.Combine(missingBase, "missing"))
+                && !Directory.Exists(missingParent) && Directory.Exists(missingBase)
+                && RoundTripRename(missingBase, missingBase + "-moved");
+            check("Restore parent pins safely create and pin missing parent levels, then clean empty ones",
+                released && missingCreated && missingBlocked && missingReleased);
+
+            var keepBase = Directory.CreateDirectory(Path.Combine(root.FullName, "keep-base")).FullName;
+            var keepParent = Path.Combine(keepBase, "restored", "deep");
+            bool keepCreated = false;
+            using (var pins = RecycleBin.PinRestoreParents([keepParent], [volume]))
+            {
+                keepCreated = pins is not null && Directory.Exists(keepParent);
+                if (pins is not null)
+                {
+                    File.WriteAllText(Path.Combine(keepParent, "restored.bin"), "restored");
+                }
+            }
+            bool keepPreserved = keepCreated && Directory.Exists(keepParent)
+                && File.Exists(Path.Combine(keepParent, "restored.bin"));
+            bool keepReleased = RoundTripRename(keepParent, keepParent + "-moved");
+            check("Restore parent pins keep pre-created directories that contain restored files and release them",
+                keepPreserved && keepReleased);
+
+            var raceBase = Directory.CreateDirectory(Path.Combine(root.FullName, "race-base")).FullName;
+            var raceOutside = Directory.CreateDirectory(Path.Combine(root.FullName, "race-outside")).FullName;
+            var raceJunction = Path.Combine(raceBase, "missing");
+            bool junctionCreated = RunCmd($"mklink /J \"{raceJunction}\" \"{raceOutside}\"")
+                && Directory.Exists(raceJunction);
+            var raceParent = Path.Combine(raceJunction, "nested");
+            bool raceRejected = junctionCreated && RecycleBin.PinRestoreParents([raceParent], [volume]) is null;
+            bool raceNoGarbage = raceRejected && !Directory.Exists(raceParent)
+                && Directory.GetFileSystemEntries(raceBase).Length == 1;
+            if (junctionCreated) RunCmd($"rmdir \"{raceJunction}\"");
+            check("Restore parent pre-creation rejects a raced junction without creating garbage directories",
+                junctionCreated && raceRejected && raceNoGarbage);
+
+            var rollbackBase = Directory.CreateDirectory(Path.Combine(root.FullName, "rollback-base")).FullName;
+            var rollbackParent = Path.Combine(rollbackBase, "a", "b");
+            RecycleBin.TestHandleVolumeGuid = (path, _) =>
+                string.Equals(path, rollbackParent, StringComparison.OrdinalIgnoreCase) ? other.VolumeGuid : volume.VolumeGuid;
+            RecycleBin.TestHandleVolumeSerial = (path, real) =>
+                string.Equals(path, rollbackParent, StringComparison.OrdinalIgnoreCase) ? other.SerialNumber : real;
+            bool rollbackRejected = RecycleBin.PinRestoreParents([rollbackParent], [volume]) is null;
+            bool rolledBack = rollbackRejected && !Directory.Exists(Path.Combine(rollbackBase, "a"))
+                && !Directory.Exists(rollbackParent) && Directory.Exists(rollbackBase);
+            RecycleBin.TestHandleVolumeGuid = (_, _) => volume.VolumeGuid;
+            RecycleBin.TestHandleVolumeSerial = (_, real) => real;
+            check("Restore parent pre-creation rolls back empty directories when handle volume verification fails",
+                rolledBack);
+
+            var swapBase = Directory.CreateDirectory(Path.Combine(root.FullName, "swap-base")).FullName;
+            var swapParent = Path.Combine(swapBase, "missing-parent");
             VolumeIoGate.TestVolumeResolver = path =>
-                string.Equals(path, parentD, StringComparison.OrdinalIgnoreCase) ? other
-                : Under(path, secondRoot.FullName) ? second
+                string.Equals(path, swapParent, StringComparison.OrdinalIgnoreCase) ? other
                 : Under(path, root.FullName) ? volume : null;
-            check("Restore parent pins reject a parent whose handles do not match its own resolved physical volume",
-                RecycleBin.PinRestoreParents([parentC, parentD]) is null
-                && RecycleBin.PinRestoreParents([parentD]) is null);
+            bool swapRejected = RecycleBin.PinRestoreParents([swapParent], [volume]) is null
+                && !Directory.Exists(swapParent);
+            VolumeIoGate.TestVolumeResolver = path => Under(path, root.FullName) ? volume : null;
+            check("Restore parent pins reject a destination that resolves to a non-admitted physical volume",
+                swapRejected);
+
+            var sharedBase = Directory.CreateDirectory(Path.Combine(root.FullName, "shared-base")).FullName;
+            var sharedParent = Directory.CreateDirectory(Path.Combine(sharedBase, "shared")).FullName;
+            var branchA = Directory.CreateDirectory(Path.Combine(sharedParent, "branch-a")).FullName;
+            var branchB = Directory.CreateDirectory(Path.Combine(sharedParent, "branch-b")).FullName;
+            using (var pins = RecycleBin.PinRestoreParents([branchA, branchB], [volume]))
+                check("Shared pinned ancestors keep both parent branches locked",
+                    pins is not null
+                    && RenameBlocked(sharedParent, sharedParent + "-moved")
+                    && RenameBlocked(branchA, branchA + "-moved")
+                    && RenameBlocked(branchB, branchB + "-moved"));
+            bool sharedReleased = RoundTripRename(sharedParent, sharedParent + "-moved")
+                && RoundTripRename(branchA, branchA + "-moved")
+                && RoundTripRename(branchB, branchB + "-moved");
+            RecycleBin.TestHandleVolumeGuid = (path, _) =>
+                string.Equals(path, branchB, StringComparison.OrdinalIgnoreCase) ? other.VolumeGuid : volume.VolumeGuid;
+            RecycleBin.TestHandleVolumeSerial = (path, real) =>
+                string.Equals(path, branchB, StringComparison.OrdinalIgnoreCase) ? other.SerialNumber : real;
+            bool sharedMismatchRejected = RecycleBin.PinRestoreParents([branchA, branchB], [volume]) is null;
+            bool sharedMismatchReleased = RoundTripRename(branchA, branchA + "-moved");
+            RecycleBin.TestHandleVolumeGuid = (_, _) => volume.VolumeGuid;
+            RecycleBin.TestHandleVolumeSerial = (_, real) => real;
+            check("Shared pinned ancestors participate in each parent's physical-volume chain verification",
+                sharedReleased && sharedMismatchRejected && sharedMismatchReleased);
+
+            var swapDuringBase = Directory.CreateDirectory(Path.Combine(root.FullName, "swap-during-base")).FullName;
+            var swapDuringParent = Directory.CreateDirectory(Path.Combine(swapDuringBase, "parent")).FullName;
+            int parentResolves = 0;
+            var rootResolver = VolumeIoGate.TestVolumeResolver;
+            VolumeIoGate.TestVolumeResolver = path =>
+            {
+                if (string.Equals(path, swapDuringParent, StringComparison.OrdinalIgnoreCase))
+                {
+                    int call = Interlocked.Increment(ref parentResolves);
+                    return call == 1 ? volume : other;
+                }
+                return rootResolver?.Invoke(path);
+            };
+            bool swapDuringRejected = RecycleBin.PinRestoreParents([swapDuringParent], [volume]) is null;
+            bool swapDuringReleased = RoundTripRename(swapDuringParent, swapDuringParent + "-moved");
+            VolumeIoGate.TestVolumeResolver = rootResolver;
+            check("Restore parent pins release handles when the path volume changes after pinning",
+                swapDuringRejected && swapDuringReleased && parentResolves >= 2);
+
+            RecycleBin.TestHandleVolumeGuid = (path, _) =>
+                string.Equals(path, swapDuringParent, StringComparison.OrdinalIgnoreCase) ? other.VolumeGuid : volume.VolumeGuid;
+            RecycleBin.TestHandleVolumeSerial = (path, real) =>
+                string.Equals(path, swapDuringParent, StringComparison.OrdinalIgnoreCase) ? other.SerialNumber : real;
+            bool handleMismatchRejected = RecycleBin.PinRestoreParents([swapDuringParent], [volume]) is null;
+            bool handleMismatchReleased = RoundTripRename(swapDuringParent, swapDuringParent + "-moved");
+            RecycleBin.TestHandleVolumeGuid = (_, _) => volume.VolumeGuid;
+            RecycleBin.TestHandleVolumeSerial = (_, real) => real;
+            check("Restore parent pins reject handles that do not match the admitted write-lease volume",
+                handleMismatchRejected && handleMismatchReleased);
+
+            secondDrive = MapDrive(secondRoot.FullName);
+            if (secondDrive is not null)
+            {
+                var baseC = Directory.CreateDirectory(Path.Combine(root.FullName, "multi")).FullName;
+                var parentC = Directory.CreateDirectory(Path.Combine(baseC, "parent")).FullName;
+                var baseD = Directory.CreateDirectory(Path.Combine(secondDrive, "multi")).FullName;
+                var parentD = Directory.CreateDirectory(Path.Combine(baseD, "parent")).FullName;
+                var baseCMoved = baseC + "-moved";
+                var parentCMoved = parentC + "-moved";
+                var baseDMoved = baseD + "-moved";
+                var parentDMoved = parentD + "-moved";
+                VolumeIoGate.TestVolumeResolver = path =>
+                    Under(path, secondDrive) ? second
+                    : Under(path, root.FullName) ? volume : null;
+                RecycleBin.TestHandleVolumeSerial = (path, real) =>
+                    Under(path, secondDrive) ? secondSerial : real;
+                RecycleBin.TestHandleVolumeGuid = (path, _) =>
+                    Under(path, secondDrive) ? second.VolumeGuid : volume.VolumeGuid;
+                using (var pins = RecycleBin.PinRestoreParents([parentC, parentD], [volume, second]))
+                {
+                    bool blocksParents = RenameBlocked(parentC, parentCMoved) && RenameBlocked(parentD, parentDMoved);
+                    bool blocksAncestors = RenameBlocked(baseC, baseCMoved) && RenameBlocked(baseD, baseDMoved);
+                    check("Restore parent pins support multiple physical volumes and block both destination chains",
+                        pins is not null && blocksParents && blocksAncestors);
+                }
+                bool multiReleased = RoundTripRename(parentC, parentCMoved) && RoundTripRename(baseC, baseCMoved)
+                    && RoundTripRename(parentD, parentDMoved) && RoundTripRename(baseD, baseDMoved);
+                check("Restore parent pins release ancestors on every volume after restore", multiReleased);
+                var multiResolver = VolumeIoGate.TestVolumeResolver;
+                VolumeIoGate.TestVolumeResolver = path =>
+                    string.Equals(path, parentD, StringComparison.OrdinalIgnoreCase) ? other : multiResolver?.Invoke(path);
+                check("Restore parent pins reject a parent whose resolved volume is outside the write lease",
+                    RecycleBin.PinRestoreParents([parentC, parentD], [volume, second]) is null
+                    && RecycleBin.PinRestoreParents([parentD], [volume, second]) is null);
+                VolumeIoGate.TestVolumeResolver = multiResolver;
+            }
+            else
+            {
+                check("Restore parent pins support multiple physical volumes and block both destination chains", false);
+            }
         }
         finally
         {
             gate.TestReset();
             RecycleBin.TestHandleVolumeSerial = previousHandleSerial;
+            RecycleBin.TestHandleVolumeGuid = previousHandleGuid;
             VolumeIoGate.TestVolumeResolver = previousResolver;
+            if (secondDrive is not null) RunCmd($"subst {secondDrive.TrimEnd(':')}: /D");
             try { root.Delete(true); } catch { }
             try { secondRoot.Delete(true); } catch { }
         }
+    }
+
+    private static bool RunCmd(string command)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(
+                Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c " + command)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            });
+            if (process is null) return false;
+            process.WaitForExit(10000);
+            return process.HasExited && process.ExitCode == 0;
+        }
+        catch { return false; }
+    }
+
+    private static string? MapDrive(string target)
+    {
+        var used = DriveInfo.GetDrives().Select(drive => char.ToUpperInvariant(drive.Name[0])).ToHashSet();
+        for (char letter = 'Z'; letter >= 'D'; letter--)
+        {
+            if (used.Contains(letter)) continue;
+            var root = $"{letter}:";
+            if (!RunCmd($"subst {root} \"{target}\"") || !Directory.Exists(root + "\\"))
+            {
+                RunCmd($"subst {root} /D");
+                continue;
+            }
+            return root;
+        }
+        return null;
     }
 
     private static async Task RunGitWorktreeIsolationChecksAsync(Action<string, bool> check)
@@ -178,31 +349,120 @@ internal static class VolumeIoGateTests
         try
         {
             var fakeVolume = Vol("git-worktree-volume");
+            var commonVolume = Vol("git-common-volume");
             VolumeIoGate.TestVolumeResolver = path => path.StartsWith(root.FullName, StringComparison.OrdinalIgnoreCase)
                 ? fakeVolume : null;
             var worktree = Directory.CreateDirectory(Path.Combine(root.FullName, "tree")).FullName;
-            Directory.CreateDirectory(Path.Combine(worktree, ".git"));
-            GitWorktreeInspector.TestRunGit = start =>
+            var gitDir = Directory.CreateDirectory(Path.Combine(worktree, ".git")).FullName;
+            void SuccessfulGit(string? expectedWorktree = null)
             {
-                starts.Add(start);
-                if (start.ArgumentList.Contains("status")) return "";
-                if (start.ArgumentList.Contains("worktree")) return $"worktree {worktree}\n";
-                return null;
-            };
+                var reported = expectedWorktree ?? worktree;
+                GitWorktreeInspector.TestRunGit = start =>
+                {
+                    starts.Add(start);
+                    if (start.ArgumentList.Contains("status")) return "";
+                    if (start.ArgumentList.Contains("worktree")) return $"worktree {reported}\n";
+                    return null;
+                };
+            }
+            SuccessfulGit();
             var state = await Task.Run(() => GitWorktreeInspector.Inspect(worktree))
                 .WaitAsync(TimeSpan.FromSeconds(10));
             bool isolated = starts.Count == 2 && starts.All(start =>
                 !start.UseShellExecute
                 && start.Environment.TryGetValue("GIT_CONFIG_NOSYSTEM", out var noSystem) && noSystem == "1"
                 && start.Environment.TryGetValue("GIT_CONFIG_GLOBAL", out var global) && global == "NUL"
-                && start.ArgumentList.Count >= 5
+                && start.ArgumentList.Count >= 9
                 && start.ArgumentList[0] == "-C" && start.ArgumentList[1] == worktree
-                && start.ArgumentList[2] == "-c" && start.ArgumentList[3] == "core.fsmonitor=false");
+                && start.ArgumentList[2] == "-c" && start.ArgumentList[3] == "core.fsmonitor=false"
+                && start.ArgumentList[4] == "-c" && start.ArgumentList[5] == "core.excludesFile="
+                && start.ArgumentList[6] == "-c" && start.ArgumentList[7] == "core.attributesFile=");
             bool commands = isolated
-                && starts[0].ArgumentList.Skip(4).SequenceEqual(["status", "--porcelain=v1", "--untracked-files=all"])
-                && starts[1].ArgumentList.Skip(4).SequenceEqual(["worktree", "list", "--porcelain"]);
-            check("Git worktree inspection disables global/system config and fsmonitor for status and worktree list",
+                && starts[0].ArgumentList.Skip(8).SequenceEqual(["status", "--porcelain=v1", "--untracked-files=all"])
+                && starts[1].ArgumentList.Skip(8).SequenceEqual(["worktree", "list", "--porcelain"]);
+            check("Git worktree inspection disables global/system config, fsmonitor, excludes and attributes for status and worktree list",
                 state == GitWorktreeState.Registered && commands);
+
+            var outside = Path.Combine(root.FullName, "outside-config");
+            File.WriteAllText(outside, "[core]\n\tbare = false\n");
+            var config = Path.Combine(gitDir, "config");
+            File.WriteAllText(config, $"[include]\n\tpath = {outside}\n");
+            starts.Clear();
+            var includeState = await Task.Run(() => GitWorktreeInspector.Inspect(worktree)).WaitAsync(TimeSpan.FromSeconds(10));
+            check("Git local config include sections are rejected without starting git",
+                includeState == GitWorktreeState.Unknown && starts.Count == 0);
+            File.Delete(config);
+
+            var worktreeConfig = Path.Combine(gitDir, "config.worktree");
+            File.WriteAllText(worktreeConfig, $"[includeIf \"gitdir:C:/\"]\n\tpath = {outside}\n");
+            starts.Clear();
+            var includeIfState = await Task.Run(() => GitWorktreeInspector.Inspect(worktree)).WaitAsync(TimeSpan.FromSeconds(10));
+            check("Git local config.worktree includeIf sections are rejected without starting git",
+                includeIfState == GitWorktreeState.Unknown && starts.Count == 0);
+            File.Delete(worktreeConfig);
+
+            File.WriteAllText(config, $"[core]\n\trepositoryformatversion = 0\n\texcludesFile = {outside}\n");
+            starts.Clear();
+            var excludesState = await Task.Run(() => GitWorktreeInspector.Inspect(worktree)).WaitAsync(TimeSpan.FromSeconds(10));
+            check("Git local config excludesFile pointing outside is rejected without starting git",
+                excludesState == GitWorktreeState.Unknown && starts.Count == 0);
+            File.Delete(config);
+
+            var alternates = Path.Combine(gitDir, "objects", "info", "alternates");
+            Directory.CreateDirectory(Path.GetDirectoryName(alternates)!);
+            File.WriteAllText(alternates, @"D:\outside-objects");
+            starts.Clear();
+            var alternatesState = await Task.Run(() => GitWorktreeInspector.Inspect(worktree)).WaitAsync(TimeSpan.FromSeconds(10));
+            check("Git local alternates pointing outside are rejected without starting git",
+                alternatesState == GitWorktreeState.Unknown && starts.Count == 0);
+            File.Delete(alternates);
+
+            var reparseTarget = Directory.CreateDirectory(Path.Combine(root.FullName, "reparse-target")).FullName;
+            bool configReparseCreated = RunCmd($"mklink /J \"{config}\" \"{reparseTarget}\"");
+            starts.Clear();
+            var reparseState = configReparseCreated
+                ? await Task.Run(() => GitWorktreeInspector.Inspect(worktree)).WaitAsync(TimeSpan.FromSeconds(10))
+                : GitWorktreeState.Unknown;
+            if (configReparseCreated) RunCmd($"rmdir \"{config}\"");
+            check("Git local config reparse points are rejected without starting git",
+                configReparseCreated && reparseState == GitWorktreeState.Unknown && starts.Count == 0);
+
+            File.WriteAllText(config, "[core]\n\trepositoryformatversion = 0\n\tbare = false\n");
+            SuccessfulGit();
+            starts.Clear();
+            var normalState = await Task.Run(() => GitWorktreeInspector.Inspect(worktree)).WaitAsync(TimeSpan.FromSeconds(10));
+            check("Git worktree with ordinary local config still inspects normally",
+                normalState == GitWorktreeState.Registered && starts.Count == 2);
+            File.Delete(config);
+
+            var linkedTree = Directory.CreateDirectory(Path.Combine(root.FullName, "linked-tree")).FullName;
+            var linkedGitDir = Directory.CreateDirectory(Path.Combine(root.FullName, "linked-git")).FullName;
+            var commonDir = Directory.CreateDirectory(Path.Combine(root.FullName, "linked-common")).FullName;
+            File.WriteAllText(Path.Combine(linkedTree, ".git"), "gitdir: " + linkedGitDir);
+            File.WriteAllText(Path.Combine(linkedGitDir, "commondir"), commonDir);
+            File.WriteAllText(Path.Combine(commonDir, "config"), $"[include]\n\tpath = {outside}\n");
+            starts.Clear();
+            var commonIncludeState = await Task.Run(() => GitWorktreeInspector.Inspect(linkedTree)).WaitAsync(TimeSpan.FromSeconds(10));
+            check("Git commondir config include sections are rejected without starting git",
+                commonIncludeState == GitWorktreeState.Unknown && starts.Count == 0);
+
+            VolumeIoGate.TestVolumeResolver = path =>
+                path.StartsWith(commonDir, StringComparison.OrdinalIgnoreCase) ? commonVolume
+                : path.StartsWith(root.FullName, StringComparison.OrdinalIgnoreCase) ? fakeVolume : null;
+            File.WriteAllText(Path.Combine(commonDir, "config"), "[core]\n\tbare = false\n");
+            bool commonLeased = false;
+            GitWorktreeInspector.TestRunGit = start =>
+            {
+                starts.Add(start);
+                commonLeased = gate.TestActiveReadCount(commonDir) > 0;
+                if (start.ArgumentList.Contains("status")) return "";
+                if (start.ArgumentList.Contains("worktree")) return $"worktree {linkedTree}\n";
+                return null;
+            };
+            starts.Clear();
+            var linkedState = await Task.Run(() => GitWorktreeInspector.Inspect(linkedTree)).WaitAsync(TimeSpan.FromSeconds(10));
+            check("Git commondir on another physical volume is read-leased before git starts",
+                linkedState == GitWorktreeState.Registered && starts.Count == 2 && commonLeased);
         }
         finally
         {

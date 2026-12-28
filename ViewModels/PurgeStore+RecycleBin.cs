@@ -120,7 +120,7 @@ public sealed partial class PurgeStore
             RecycleBin.RestoreParentPins? restorePins = null;
             if (restore)
             {
-                restorePins = RecycleBin.PinRestoreParents(parents);
+                restorePins = RecycleBin.PinRestoreParents(parents, admission.Volumes);
                 if (restorePins is null) return UnsafeRestore();
             }
             TrashActionResult result;

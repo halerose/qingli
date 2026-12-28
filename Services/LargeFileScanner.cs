@@ -24,8 +24,12 @@ public static class LargeFileScanner
         var scope = new PathScope(activeDrives, excluded);
         await Task.Run(() =>
         {
+#if SCAN_CORE_TEST
+            var readToken = token;
+#else
             using var reads = VolumeIoGate.Shared.AcquireReads(scope.Roots, token);
             var readToken = reads.Token;
+#endif
             bool OnActiveDrive(string p) =>
                 scope.CanDelete(p);
 

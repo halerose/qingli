@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace PurgeWin.Services;
@@ -15,9 +16,12 @@ public static partial class RecycleBin
     private const uint PinAttributeReparsePoint = 0x00000400;
     private const int PinErrorFileNotFound = 2;
     private const int PinErrorPathNotFound = 3;
+    private const int PinErrorAlreadyExists = 183;
+    private const uint PinVolumeNameGuid = 0x00000001;
 
 #if PURGE_CONSOLE_TEST || PURGE_UX_TEST
     internal static Func<string, uint, uint>? TestHandleVolumeSerial { get; set; }
+    internal static Func<string, string?, string?>? TestHandleVolumeGuid { get; set; }
 #endif
 
     [StructLayout(LayoutKind.Sequential)]
@@ -40,47 +44,75 @@ public static partial class RecycleBin
         uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition,
         uint dwFlagsAndAttributes, IntPtr hTemplateFile);
 
+    [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateDirectoryForPin(string lpPathName, IntPtr lpSecurityAttributes);
+
+    [DllImport("kernel32.dll", EntryPoint = "RemoveDirectoryW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool RemoveDirectoryForPin(string lpPathName);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle hFile, out PinFileInformation lpFileInformation);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleForPin(SafeFileHandle hFile, StringBuilder lpszFilePath,
+        uint cchFilePath, uint dwFlags);
+
+    private readonly record struct PinnedHandleVolume(string VolumeGuid, uint SerialNumber);
 
     internal sealed class RestoreParentPins : IDisposable
     {
         private readonly List<SafeFileHandle> _handles;
+        private readonly List<string> _createdDirectories;
         private int _disposed;
 
-        internal RestoreParentPins(List<SafeFileHandle> handles) => _handles = handles;
+        internal RestoreParentPins(List<SafeFileHandle> handles, List<string> createdDirectories)
+        {
+            _handles = handles;
+            _createdDirectories = createdDirectories;
+        }
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            foreach (var handle in _handles) handle.Dispose();
+            for (int i = _handles.Count - 1; i >= 0; i--) _handles[i].Dispose();
             _handles.Clear();
+            RemoveCreatedDirectories(_createdDirectories);
+            _createdDirectories.Clear();
         }
     }
 
-    internal static RestoreParentPins? PinRestoreParents(IEnumerable<string> parents)
+    internal static RestoreParentPins? PinRestoreParents(IEnumerable<string> parents,
+        IReadOnlyList<VolumeIdentity> admittedVolumes)
     {
+        if (admittedVolumes is null || admittedVolumes.Count == 0
+            || admittedVolumes.Any(volume => !volume.HasPhysicalIdentity))
+            return null;
         var handles = new List<SafeFileHandle>();
-        var pinned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var createdDirectories = new List<string>();
+        var pinned = new Dictionary<string, (SafeFileHandle Handle, PinnedHandleVolume Volume)>(
+            StringComparer.OrdinalIgnoreCase);
+        var parentResults = new List<(string Parent, PinnedHandleVolume Volume)>();
         try
         {
             foreach (var rawParent in parents)
             {
                 if (string.IsNullOrWhiteSpace(rawParent) || !Path.IsPathFullyQualified(rawParent)
                     || rawParent.StartsWith(@"\\", StringComparison.Ordinal))
-                    return FailPins(handles);
+                    return FailPins(handles, createdDirectories);
                 string fullParent;
                 try { fullParent = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rawParent)); }
                 catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
                 {
-                    return FailPins(handles);
+                    return FailPins(handles, createdDirectories);
                 }
                 if (fullParent.Length == 0 || !Path.IsPathFullyQualified(fullParent)
                     || fullParent.StartsWith(@"\\", StringComparison.Ordinal))
-                    return FailPins(handles);
+                    return FailPins(handles, createdDirectories);
 
                 var destinationVolume = VolumeIoGate.Shared.ResolveFresh(fullParent);
-                if (!destinationVolume.HasPhysicalIdentity) return FailPins(handles);
+                if (!destinationVolume.HasPhysicalIdentity
+                    || !IsAdmittedVolume(destinationVolume.VolumeGuid, destinationVolume.SerialNumber, admittedVolumes))
+                    return FailPins(handles, createdDirectories);
 
                 var chain = new List<string>();
                 for (string? path = fullParent; path is not null; path = Path.GetDirectoryName(path))
@@ -90,68 +122,187 @@ public static partial class RecycleBin
                 }
                 chain.Reverse();
 
-                uint? chainVolumeSerial = null;
+                PinnedHandleVolume? chainVolume = null;
                 string? anchor = null;
                 foreach (var path in chain)
                 {
-                    if (pinned.Contains(path))
+                    if (pinned.TryGetValue(path, out var shared))
                     {
+                        if (chainVolume is not null && !SamePinnedVolume(chainVolume.Value, shared.Volume))
+                            return FailPins(handles, createdDirectories);
+                        chainVolume = shared.Volume;
                         anchor = path;
                         continue;
                     }
+
                     var handle = CreateFileForPin(path, PinReadAttributes | PinTraverse, PinShareReadWrite, IntPtr.Zero,
                         PinOpenExisting, PinBackupSemantics | PinOpenReparsePoint, IntPtr.Zero);
                     if (handle.IsInvalid)
                     {
                         int error = Marshal.GetLastWin32Error();
                         handle.Dispose();
-                        if (error is PinErrorFileNotFound or PinErrorPathNotFound) break;
-                        return FailPins(handles);
+                        if (error is not (PinErrorFileNotFound or PinErrorPathNotFound))
+                            return FailPins(handles, createdDirectories);
+                        var previous = Path.GetDirectoryName(path);
+                        if (previous is null || !pinned.ContainsKey(previous))
+                            return FailPins(handles, createdDirectories);
+                        if (!TryCreateMissingDirectory(path, createdDirectories))
+                            return FailPins(handles, createdDirectories);
+                        handle = CreateFileForPin(path, PinReadAttributes | PinTraverse, PinShareReadWrite, IntPtr.Zero,
+                            PinOpenExisting, PinBackupSemantics | PinOpenReparsePoint, IntPtr.Zero);
+                        if (handle.IsInvalid)
+                        {
+                            handle.Dispose();
+                            return FailPins(handles, createdDirectories);
+                        }
                     }
-                    if (!GetFileInformationByHandle(handle, out var info)
-                        || (info.FileAttributes & PinAttributeDirectory) == 0
-                        || (info.FileAttributes & PinAttributeReparsePoint) != 0)
-                    {
-                        handle.Dispose();
-                        return FailPins(handles);
-                    }
-#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
-                    var handleVolumeSerial = TestHandleVolumeSerial?.Invoke(path, info.VolumeSerialNumber)
-                        ?? info.VolumeSerialNumber;
-#else
-                    var handleVolumeSerial = info.VolumeSerialNumber;
-#endif
-                    if (chainVolumeSerial is null) chainVolumeSerial = handleVolumeSerial;
-                    else if (chainVolumeSerial != handleVolumeSerial)
-                    {
-                        handle.Dispose();
-                        return FailPins(handles);
-                    }
-                    pinned.Add(path);
-                    handles.Add(handle);
-                    anchor = path;
-                }
-                if (anchor is null
-                    || (chainVolumeSerial is not null && chainVolumeSerial != destinationVolume.SerialNumber))
-                    return FailPins(handles);
 
-                var anchorVolume = VolumeIoGate.Shared.ResolveFresh(anchor);
-                if (!anchorVolume.HasPhysicalIdentity
-                    || !string.Equals(destinationVolume.Key, anchorVolume.Key, StringComparison.OrdinalIgnoreCase))
-                    return FailPins(handles);
+                    bool pinnedHandle = false;
+                    try
+                    {
+                        if (!GetFileInformationByHandle(handle, out var info)
+                            || !TryReadHandleVolume(path, handle, info, out var handleVolume))
+                        {
+                            handle.Dispose();
+                            return FailPins(handles, createdDirectories);
+                        }
+                        if (chainVolume is not null && !SamePinnedVolume(chainVolume.Value, handleVolume))
+                        {
+                            handle.Dispose();
+                            return FailPins(handles, createdDirectories);
+                        }
+                        chainVolume = handleVolume;
+                        pinned.Add(path, (handle, handleVolume));
+                        handles.Add(handle);
+                        pinnedHandle = true;
+                        anchor = path;
+                    }
+                    finally
+                    {
+                        if (!pinnedHandle) handle.Dispose();
+                    }
+                }
+                if (anchor is null || chainVolume is null
+                    || !string.Equals(anchor, fullParent, StringComparison.OrdinalIgnoreCase)
+                    || !PinnedMatchesVolume(chainVolume.Value, destinationVolume))
+                    return FailPins(handles, createdDirectories);
+                parentResults.Add((fullParent, chainVolume.Value));
             }
-            return new RestoreParentPins(handles);
+
+            // Handles stay locked while every final parent volume is re-checked
+            // against the write lease and the current drive-letter mapping.
+            foreach (var (fullParent, pinnedVolume) in parentResults)
+            {
+                if (!IsAdmittedVolume(pinnedVolume.VolumeGuid, pinnedVolume.SerialNumber, admittedVolumes))
+                    return FailPins(handles, createdDirectories);
+                var fresh = VolumeIoGate.Shared.ResolveFresh(fullParent);
+                if (!fresh.HasPhysicalIdentity
+                    || !IsAdmittedVolume(fresh.VolumeGuid, fresh.SerialNumber, admittedVolumes)
+                    || !PinnedMatchesVolume(pinnedVolume, fresh))
+                    return FailPins(handles, createdDirectories);
+            }
+            return new RestoreParentPins(handles, createdDirectories);
         }
         catch (Exception)
         {
-            return FailPins(handles);
+            return FailPins(handles, createdDirectories);
         }
     }
 
-    private static RestoreParentPins? FailPins(List<SafeFileHandle> handles)
+    private static bool TryReadHandleVolume(string path, SafeFileHandle handle, PinFileInformation info,
+        out PinnedHandleVolume volume)
     {
-        foreach (var handle in handles) handle.Dispose();
+        volume = default;
+        if ((info.FileAttributes & PinAttributeDirectory) == 0
+            || (info.FileAttributes & PinAttributeReparsePoint) != 0)
+            return false;
+        var guid = ReadFinalVolumeGuid(handle);
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+        if (TestHandleVolumeGuid is { } testGuid) guid = testGuid(path, guid);
+        var serial = TestHandleVolumeSerial?.Invoke(path, info.VolumeSerialNumber) ?? info.VolumeSerialNumber;
+#else
+        var serial = info.VolumeSerialNumber;
+#endif
+        if (string.IsNullOrWhiteSpace(guid) || serial == 0) return false;
+        volume = new PinnedHandleVolume(guid, serial);
+        return true;
+    }
+
+    private static string? ReadFinalVolumeGuid(SafeFileHandle handle)
+    {
+        const int initialCapacity = 512;
+        var buffer = new StringBuilder(initialCapacity);
+        var length = GetFinalPathNameByHandleForPin(handle, buffer, (uint)initialCapacity, PinVolumeNameGuid);
+        if (length == 0) return null;
+        if (length >= initialCapacity)
+        {
+            buffer = new StringBuilder((int)length + 1);
+            length = GetFinalPathNameByHandleForPin(handle, buffer, (uint)buffer.Capacity, PinVolumeNameGuid);
+            if (length == 0) return null;
+        }
+        var path = buffer.ToString();
+        if (!path.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase)) return null;
+        int close = path.IndexOf('}');
+        if (close < 0) return null;
+        return path[..(close + 1)];
+    }
+
+    private static bool IsAdmittedVolume(string? volumeGuid, uint serialNumber,
+        IReadOnlyList<VolumeIdentity> admittedVolumes)
+    {
+        var normalized = VolumeSpaceSampler.NormalizeVolumeGuid(volumeGuid);
+        if (string.IsNullOrWhiteSpace(normalized) || serialNumber == 0) return false;
+        foreach (var volume in admittedVolumes)
+        {
+            if (!volume.HasPhysicalIdentity || volume.SerialNumber != serialNumber) continue;
+            if (string.Equals(VolumeSpaceSampler.NormalizeVolumeGuid(volume.VolumeGuid), normalized,
+                    StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool PinnedMatchesVolume(PinnedHandleVolume pinned, VolumeIdentity volume) =>
+        volume.HasPhysicalIdentity && pinned.SerialNumber == volume.SerialNumber
+        && string.Equals(VolumeSpaceSampler.NormalizeVolumeGuid(pinned.VolumeGuid),
+            VolumeSpaceSampler.NormalizeVolumeGuid(volume.VolumeGuid), StringComparison.OrdinalIgnoreCase);
+
+    private static bool SamePinnedVolume(PinnedHandleVolume left, PinnedHandleVolume right) =>
+        left.SerialNumber == right.SerialNumber
+        && string.Equals(VolumeSpaceSampler.NormalizeVolumeGuid(left.VolumeGuid),
+            VolumeSpaceSampler.NormalizeVolumeGuid(right.VolumeGuid), StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryCreateMissingDirectory(string path, List<string> createdDirectories)
+    {
+        if (CreateDirectoryForPin(path, IntPtr.Zero))
+        {
+            createdDirectories.Add(path);
+            return true;
+        }
+        return Marshal.GetLastWin32Error() == PinErrorAlreadyExists;
+    }
+
+    private static void RemoveCreatedDirectories(List<string> createdDirectories)
+    {
+        for (int i = createdDirectories.Count - 1; i >= 0; i--)
+        {
+            try
+            {
+                var attributes = File.GetAttributes(createdDirectories[i]);
+                if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    continue;
+                RemoveDirectoryForPin(createdDirectories[i]);
+            }
+            catch (Exception) { }
+        }
+    }
+
+    private static RestoreParentPins? FailPins(List<SafeFileHandle> handles, List<string> createdDirectories)
+    {
+        for (int i = handles.Count - 1; i >= 0; i--) handles[i].Dispose();
         handles.Clear();
+        RemoveCreatedDirectories(createdDirectories);
+        createdDirectories.Clear();
         return null;
     }
 

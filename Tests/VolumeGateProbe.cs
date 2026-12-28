@@ -1,5 +1,6 @@
 #if PURGE_UX_TEST
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using PurgeWin.Models;
@@ -22,6 +23,7 @@ internal static class VolumeGateProbe
         var originalMove = FileDeleter.TestMoveDetailed;
         var originalEntries = CacheCatalog.TestEntries;
         var originalHandleVolumeSerial = RecycleBin.TestHandleVolumeSerial;
+        var originalHandleVolumeGuid = RecycleBin.TestHandleVolumeGuid;
         var originalProtectionRootExists = UninstallScanner.TestProtectionRootExists;
         var originalProtectionIndexEntered = UninstallScanner.TestProtectionIndexEntered;
         var originalDrive = store.Settings.SelectedDrive;
@@ -326,6 +328,53 @@ internal static class VolumeGateProbe
                     writer is not null && AppIconService.ReadAppIcon("probe", png, null, dScope) is { Length: > 0 }
                     && AppIconService.ReadAppIcon("probe", cPath, rootC, dScope) is null;
 
+            var iconScopeDir = Directory.CreateDirectory(Path.Combine(rootD, "icon-scope")).FullName;
+            var iconOutsideDir = Directory.CreateDirectory(Path.Combine(rootC, "icon-outside")).FullName;
+            var iconInside = Path.Combine(iconScopeDir, "inside.png");
+            File.Copy(png, iconInside);
+            var iconOutside = Path.Combine(iconOutsideDir, "outside.png");
+            File.Copy(png, iconOutside);
+            var iconScope = new PathScope([iconScopeDir]);
+            var iconScopeVolume = new VolumeIdentity("icon-scope-volume", @"\\?\Volume{icon-scope}\", 8101, iconScopeDir);
+            var iconOutsideVolume = new VolumeIdentity("icon-outside-volume", @"\\?\Volume{icon-outside}\", 8102, iconOutsideDir);
+            var iconBaseResolver = VolumeIoGate.TestVolumeResolver;
+            var iconExe = Path.Combine(iconScopeDir, "sample.exe");
+            try
+            {
+                VolumeIoGate.TestVolumeResolver = null;
+                bool iconRealExtracted = AppIconService.ReadAppIcon("probe", iconInside, null, iconScope) is { Length: > 0 };
+                bool iconRealOutsideRejected = AppIconService.ReadAppIcon("probe", iconOutside, null, iconScope) is null;
+                File.Copy(Path.Combine(Environment.SystemDirectory, "where.exe"), iconExe);
+                bool iconExeRealExtracted = AppIconService.ReadAppIcon("probe", iconExe, null, iconScope) is { Length: > 0 };
+                var iconJunction = Path.Combine(iconScopeDir, "redirect");
+                using var iconMklink = Process.Start(new ProcessStartInfo(
+                    Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /c mklink /J \"{iconJunction}\" \"{iconOutsideDir}\"")
+                    { UseShellExecute = false, CreateNoWindow = true });
+                await iconMklink!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                bool iconJunctionCreated = iconMklink.ExitCode == 0 && Directory.Exists(iconJunction);
+                VolumeIoGate.TestVolumeResolver = path =>
+                    Under(path, iconOutsideDir) ? iconOutsideVolume
+                    : Under(path, iconScopeDir) ? iconScopeVolume
+                    : iconBaseResolver?.Invoke(path);
+                bool iconJunctionRejected = iconJunctionCreated
+                    && AppIconService.ReadAppIcon("probe", Path.Combine(iconJunction, "outside.png"), null, iconScope) is null;
+                bool iconNormalExtracted = AppIconService.ReadAppIcon("probe", iconInside + ",0", null, iconScope) is { Length: > 0 };
+                bool iconExeNormalExtracted = AppIconService.ReadAppIcon("probe", iconExe, null, iconScope) is { Length: > 0 };
+                VolumeIoGate.TestVolumeResolver = path =>
+                    string.Equals(PathScope.Normalize(path), PathScope.Normalize(iconScopeDir), StringComparison.OrdinalIgnoreCase)
+                        ? iconScopeVolume
+                    : Under(path, iconScopeDir) ? iconOutsideVolume
+                    : iconBaseResolver?.Invoke(path);
+                bool iconMismatchRejected = AppIconService.ReadAppIcon("probe", iconInside, null, iconScope) is null;
+                bool iconExeMismatchRejected = AppIconService.ReadAppIcon("probe", iconExe, null, iconScope) is null;
+                results["Icon reads reject cross-volume links and outside physical volumes while same-volume icons extract"] =
+                    iconRealExtracted && iconRealOutsideRejected && iconExeRealExtracted && iconJunctionRejected
+                    && iconNormalExtracted && iconExeNormalExtracted && iconMismatchRejected && iconExeMismatchRejected;
+                metrics["icon"] = $"real={iconRealExtracted};exe={iconExeRealExtracted};outside={iconRealOutsideRejected};junction={iconJunctionRejected};normal={iconNormalExtracted};exeNormal={iconExeNormalExtracted};mismatch={iconMismatchRejected};exeMismatch={iconExeMismatchRejected}";
+                if (iconJunctionCreated) Directory.Delete(iconJunction);
+            }
+            finally { VolumeIoGate.TestVolumeResolver = iconBaseResolver; }
+
             var launcher = new System.Diagnostics.ProcessStartInfo(
                 Path.Combine(Environment.SystemDirectory, "cmd.exe"),
                 @"/d /c start """" /b powershell.exe -NoProfile -Command ""Start-Sleep -Seconds 3""");
@@ -372,6 +421,7 @@ internal static class VolumeGateProbe
             var restoreVolumes = new ConcurrentQueue<string>();
             var pinVolumeSerialD = volD.SerialNumber;
             RecycleBin.TestHandleVolumeSerial = (_, _) => pinVolumeSerialD;
+            RecycleBin.TestHandleVolumeGuid = (_, _) => volD.VolumeGuid;
             store.TestLargeFilesScan = (_, ctx, _) =>
             {
                 bool isC = ctx.Scope.Roots.Any(root => Under(root, rootC));
@@ -452,17 +502,57 @@ internal static class VolumeGateProbe
 
             var missingBase = Directory.CreateDirectory(Path.Combine(rootD, "pin-missing-base")).FullName;
             var missingBaseMoved = missingBase + "-moved";
-            bool missingAncestorBlocked = false;
-            store.TestRestorePaths = [Path.Combine(missingBase, "missing", "nested", "restored.bin")];
+            var missingDir = Path.Combine(missingBase, "missing");
+            var missingDeep = Path.Combine(missingDir, "nested");
+            bool missingAncestorBlocked = false, missingCreated = false, missingDeepBlocked = false;
+            store.TestRestorePaths = [Path.Combine(missingDeep, "restored.bin")];
             store.TestRestoreTrash = _ =>
             {
                 missingAncestorBlocked = RenameBlocked(missingBase, missingBaseMoved);
+                missingCreated = Directory.Exists(missingDir) && Directory.Exists(missingDeep);
+                missingDeepBlocked = RenameBlocked(missingDir, missingDir + "-moved")
+                    && RenameBlocked(missingDeep, missingDeep + "-moved");
                 return Task.FromResult(new TrashActionResult(1, []));
             };
             var missingPinned = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
             bool missingAncestorReleased = RoundTripRename(missingBase, missingBaseMoved);
-            results["Restore pins the nearest existing ancestor when the parent directory is missing"] =
-                missingPinned?.Requested == 1 && missingAncestorBlocked && missingAncestorReleased;
+            bool missingCleaned = !Directory.Exists(missingDir) && !Directory.Exists(missingDeep);
+            results["Restore pins and safely pre-creates missing parent levels, then cleans them when empty"] =
+                missingPinned?.Requested == 1 && missingAncestorBlocked && missingCreated && missingDeepBlocked
+                && missingAncestorReleased && missingCleaned;
+
+            var keepBase = Directory.CreateDirectory(Path.Combine(rootD, "pin-keep-base")).FullName;
+            var keepParent = Path.Combine(keepBase, "restored", "deep");
+            store.TestRestorePaths = [Path.Combine(keepParent, "restored.bin")];
+            store.TestRestoreTrash = _ =>
+            {
+                Directory.CreateDirectory(keepParent);
+                File.WriteAllText(Path.Combine(keepParent, "restored.bin"), "restored");
+                return Task.FromResult(new TrashActionResult(1, []));
+            };
+            var kept = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
+            bool keptPreserved = kept?.Requested == 1 && File.Exists(Path.Combine(keepParent, "restored.bin"));
+            bool keptReleased = RoundTripRename(keepParent, keepParent + "-moved");
+            results["Restore keeps pre-created directories containing restored files and releases their handles"] =
+                keptPreserved && keptReleased;
+
+            var raceBase = Directory.CreateDirectory(Path.Combine(rootD, "pin-race-base")).FullName;
+            var raceJunction = Path.Combine(raceBase, "missing");
+            using (var mklink = Process.Start(new ProcessStartInfo(
+                Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /c mklink /J \"{raceJunction}\" \"{rootC}\"")
+                { UseShellExecute = false, CreateNoWindow = true }))
+            {
+                await mklink!.WaitForExitAsync().WaitAsync(limit);
+                bool raceCalled = false;
+                store.TestRestorePaths = [Path.Combine(raceJunction, "nested", "restored.bin")];
+                store.TestRestoreTrash = _ => { raceCalled = true; return Task.FromResult(new TrashActionResult(1, [])); };
+                var raceDenied = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
+                bool raceNoGarbage = !Directory.Exists(Path.Combine(raceJunction, "nested"))
+                    && Directory.GetFileSystemEntries(raceBase).Length == 1;
+                results["Restore rejects a raced junction at a missing parent level without leftovers"] =
+                    mklink.ExitCode == 0 && !raceCalled && raceDenied?.Requested == 0 && raceNoGarbage;
+                if (mklink.ExitCode == 0) Directory.Delete(raceJunction);
+            }
 
             var mismatchBase = Directory.CreateDirectory(Path.Combine(rootD, "pin-mismatch-base")).FullName;
             var mismatchParent = Path.Combine(mismatchBase, "missing", "nested");
@@ -481,38 +571,54 @@ internal static class VolumeGateProbe
             results["Restore rejects a pinned ancestor that resolves to a different physical volume"] =
                 !mismatchRestoreCalled && mismatch?.Requested == 0;
 
+            var pinVolumeSerialC = volC.SerialNumber;
             var multiBaseC = Directory.CreateDirectory(Path.Combine(rootC, "multi-pin-base")).FullName;
             var multiParentC = Directory.CreateDirectory(Path.Combine(multiBaseC, "parent")).FullName;
-            var multiBaseD = Directory.CreateDirectory(Path.Combine(rootD, "multi-pin-base")).FullName;
-            var multiParentD = Directory.CreateDirectory(Path.Combine(multiBaseD, "parent")).FullName;
+            var multiDrive = MapProbeDrive(rootD);
+            var multiBaseD = multiDrive is null ? "" : Directory.CreateDirectory(Path.Combine(multiDrive, "multi-pin-base")).FullName;
+            var multiParentD = multiDrive is null ? "" : Directory.CreateDirectory(Path.Combine(multiBaseD, "parent")).FullName;
             var multiBaseCMoved = multiBaseC + "-moved";
             var multiParentCMoved = multiParentC + "-moved";
             var multiBaseDMoved = multiBaseD + "-moved";
             var multiParentDMoved = multiParentD + "-moved";
-            var pinVolumeSerialC = volC.SerialNumber;
-            RecycleBin.TestHandleVolumeSerial = (path, _) => Under(path, rootD) ? pinVolumeSerialD : pinVolumeSerialC;
             bool multiParentsBlocked = false, multiAncestorsBlocked = false;
-            store.TestRestorePaths =
-            [
-                Path.Combine(multiParentC, "restored-c.bin"),
-                Path.Combine(multiParentD, "restored-d.bin"),
-            ];
-            store.TestRestoreTrash = _ =>
+            TrashActionResult? multiRestored = null;
+            bool multiReleased = false;
+            var multiBaseResolver = VolumeIoGate.TestVolumeResolver;
+            if (multiDrive is not null)
             {
-                multiParentsBlocked = RenameBlocked(multiParentC, multiParentCMoved)
-                    && RenameBlocked(multiParentD, multiParentDMoved);
-                multiAncestorsBlocked = RenameBlocked(multiBaseC, multiBaseCMoved)
-                    && RenameBlocked(multiBaseD, multiBaseDMoved);
-                return Task.FromResult(new TrashActionResult(2, []));
-            };
-            var multiRestored = await store.ActOnTrashAsync(true, [rootC, rootD], null).WaitAsync(limit);
-            bool multiReleased = RoundTripRename(multiParentC, multiParentCMoved)
-                && RoundTripRename(multiBaseC, multiBaseCMoved)
-                && RoundTripRename(multiParentD, multiParentDMoved)
-                && RoundTripRename(multiBaseD, multiBaseDMoved);
+                VolumeIoGate.TestVolumeResolver = path =>
+                    Under(path, multiDrive) ? volD : multiBaseResolver?.Invoke(path);
+                RecycleBin.TestHandleVolumeSerial = (path, _) =>
+                    Under(path, multiDrive) ? pinVolumeSerialD : pinVolumeSerialC;
+                RecycleBin.TestHandleVolumeGuid = (path, _) =>
+                    Under(path, multiDrive) ? volD.VolumeGuid : volC.VolumeGuid;
+                store.TestRestorePaths =
+                [
+                    Path.Combine(multiParentC, "restored-c.bin"),
+                    Path.Combine(multiParentD, "restored-d.bin"),
+                ];
+                store.TestRestoreTrash = _ =>
+                {
+                    multiParentsBlocked = RenameBlocked(multiParentC, multiParentCMoved)
+                        && RenameBlocked(multiParentD, multiParentDMoved);
+                    multiAncestorsBlocked = RenameBlocked(multiBaseC, multiBaseCMoved)
+                        && RenameBlocked(multiBaseD, multiBaseDMoved);
+                    return Task.FromResult(new TrashActionResult(2, []));
+                };
+                multiRestored = await store.ActOnTrashAsync(true, [rootC, rootD], null).WaitAsync(limit);
+                multiReleased = RoundTripRename(multiParentC, multiParentCMoved)
+                    && RoundTripRename(multiBaseC, multiBaseCMoved)
+                    && RoundTripRename(multiParentD, multiParentDMoved)
+                    && RoundTripRename(multiBaseD, multiBaseDMoved);
+                VolumeIoGate.TestVolumeResolver = multiBaseResolver;
+            }
             results["Restore pins and releases ancestors across multiple physical volumes"] =
-                multiRestored?.Requested == 2 && multiParentsBlocked && multiAncestorsBlocked && multiReleased;
+                multiDrive is not null && multiRestored?.Requested == 2 && multiParentsBlocked
+                && multiAncestorsBlocked && multiReleased;
+            if (multiDrive is not null) RunProbeCommand($"subst {multiDrive} /D");
             RecycleBin.TestHandleVolumeSerial = null;
+            RecycleBin.TestHandleVolumeGuid = null;
 
             store.TestRestorePaths = null;
             store.TestRestoreTrash = null;
@@ -650,6 +756,82 @@ internal static class VolumeGateProbe
             results["Interrupted scope-wide startup resumes after write"] =
                 resumed && starts == 2 && store.OptimizationPhase == ScanPhase.Done;
 
+            var savedB31Dev = store.TestDevGlobalScan;
+            var savedB31Large = store.TestLargeFilesScan;
+            var b31LargePath = Path.Combine(rootC, "b31-large.bin");
+            File.WriteAllBytes(b31LargePath, new byte[128]);
+            var b31DevC = new DevItem
+            {
+                Id = "b31-dev", Title = "B31 Dev", Subtitle = "", Explanation = "",
+                Paths = [Path.Combine(rootC, "b31-dev-cache")], Bytes = 1024, LastModified = DateTime.Now,
+                Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache,
+            };
+            var b31DevD = new DevItem
+            {
+                Id = "b31-dev", Title = "B31 Dev", Subtitle = "", Explanation = "",
+                Paths = [Path.Combine(rootD, "b31-dev-cache")], Bytes = 2048, LastModified = DateTime.Now,
+                Level = SafetyLevel.Safe, Section = DevSectionKind.GlobalCache,
+            };
+            try
+            {
+                store.TestDevGlobalScan = (ctx, _) =>
+                    Task.FromResult(new List<DevItem> { ctx.Scope.Roots.Any(root => Under(root, rootC)) ? b31DevC : b31DevD });
+                store.TestLargeFilesScan = (_, ctx, _) =>
+                    Task.FromResult<List<LargeFileItem>>(ctx.Scope.Roots.Any(root => Under(root, rootC))
+                        ? [Large(b31LargePath, 128)] : []);
+                await store.TestScanVolumeAsync(volC.Key, CleanCategory.DevGlobalCaches).WaitAsync(limit);
+                await store.TestScanVolumeAsync(volC.Key, CleanCategory.LargeFiles).WaitAsync(limit);
+                foreach (var item in store.LargeFileItems) item.IsSelected = false;
+                var b31DevRow = store.DevItems.Single(item => item.Id == "b31-dev");
+                var b31LargeRow = store.LargeFileItems.Single(item => item.FullPath == b31LargePath);
+                b31DevRow.IsSelected = true;
+                b31LargeRow.IsSelected = true;
+                store.NotifySelection();
+                var b31BeforePaths = b31DevRow.Paths.ToArray();
+                var b31Selected = store.LargeFileItems.Where(i => i.IsSelected).ToList();
+                var b31Targets = b31Selected.Select(i => i.FullPath).ToList();
+                using var b31Guard = new ConfirmationGuard(store, () =>
+                    b31Selected.SequenceEqual(store.LargeFileItems.Where(i => i.IsSelected)),
+                    b31Targets, [CleanCategory.LargeFiles]);
+                b31Guard.Watch(store.LargeFileItems, selections: true);
+                bool b31InitiallyValid = b31Guard.IsValid();
+                await store.TestScanVolumeAsync(volD.Key, CleanCategory.DevGlobalCaches).WaitAsync(limit);
+                var b31Merged = store.DevItems.Single(item => item.Id == "b31-dev");
+                bool b31MergedChanged = b31Merged.Paths.Count == 2 && b31Merged.IsSelected
+                    && !b31Merged.Paths.SequenceEqual(b31BeforePaths, StringComparer.OrdinalIgnoreCase);
+                bool b31GuardStillValid = b31Guard.IsValid();
+                bool b31AdmissionStillValid = store.ValidateConfirmationSnapshot(
+                    b31Guard.Expected, b31Targets, [CleanCategory.LargeFiles]);
+                results["Unrelated category scan merge keeps the large-file confirmation valid"] =
+                    b31InitiallyValid && b31MergedChanged && b31GuardStillValid && b31AdmissionStillValid;
+                metrics["b31"] = $"initial={b31InitiallyValid};merged={b31MergedChanged};guard={b31GuardStillValid};admission={b31AdmissionStillValid}";
+                b31LargeRow.IsSelected = false;
+                store.NotifySelection();
+                bool b31SameCategoryInvalid = !b31Guard.IsValid()
+                    && !store.ValidateConfirmationSnapshot(b31Guard.Expected, b31Targets, [CleanCategory.LargeFiles]);
+                results["Same-category large-file selection change still invalidates the confirmation"] =
+                    b31SameCategoryInvalid;
+                b31LargeRow.IsSelected = true;
+                store.NotifySelection();
+                var b31FreshSelected = store.LargeFileItems.Where(i => i.IsSelected).ToList();
+                var b31FreshTargets = b31FreshSelected.Select(i => i.FullPath).ToList();
+                using var b31FreshGuard = new ConfirmationGuard(store, () =>
+                    b31FreshSelected.SequenceEqual(store.LargeFileItems.Where(i => i.IsSelected)),
+                    b31FreshTargets, [CleanCategory.LargeFiles]);
+                b31FreshGuard.Watch(store.LargeFileItems, selections: true);
+                bool b31FreshValid = b31FreshGuard.IsValid();
+                store.TestPublishCleanSlot(CleanCategory.LargeFiles);
+                bool b31VersionInvalid = !b31FreshGuard.IsValid()
+                    && !store.ValidateConfirmationSnapshot(b31FreshGuard.Expected, b31FreshTargets, [CleanCategory.LargeFiles]);
+                results["Large-file scan version change still invalidates the confirmation"] =
+                    b31FreshValid && b31VersionInvalid;
+            }
+            finally
+            {
+                store.TestDevGlobalScan = savedB31Dev;
+                store.TestLargeFilesScan = savedB31Large;
+            }
+
             bool removeD = false;
             store.TestAppCachesScan = (ctx, _) =>
             {
@@ -765,6 +947,7 @@ internal static class VolumeGateProbe
             store.TestRestorePaths = null;
             store.TestUninstallPlanGate = null;
             RecycleBin.TestHandleVolumeSerial = originalHandleVolumeSerial;
+            RecycleBin.TestHandleVolumeGuid = originalHandleVolumeGuid;
             UninstallScanner.TestProtectionRootExists = originalProtectionRootExists;
             UninstallScanner.TestProtectionIndexEntered = originalProtectionIndexEntered;
             store.TestUninstallScan = null;
@@ -796,6 +979,42 @@ internal static class VolumeGateProbe
             JsonSerializer.Serialize(new { results, metrics }, new JsonSerializerOptions { WriteIndented = true }));
         Environment.ExitCode = results.Count > 0 && results.Values.All(value => value) ? 0 : 1;
         window.Close();
+    }
+
+    private static bool RunProbeCommand(string command)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(
+                Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c " + command)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            });
+            if (process is null) return false;
+            process.WaitForExit(10000);
+            return process.HasExited && process.ExitCode == 0;
+        }
+        catch { return false; }
+    }
+
+    private static string? MapProbeDrive(string target)
+    {
+        var used = DriveInfo.GetDrives().Select(drive => char.ToUpperInvariant(drive.Name[0])).ToHashSet();
+        for (char letter = 'Z'; letter >= 'D'; letter--)
+        {
+            if (used.Contains(letter)) continue;
+            var root = $"{letter}:";
+            if (!RunProbeCommand($"subst {root} \"{target}\"") || !Directory.Exists(root + "\\"))
+            {
+                RunProbeCommand($"subst {root} /D");
+                continue;
+            }
+            return root;
+        }
+        return null;
     }
 }
 #endif

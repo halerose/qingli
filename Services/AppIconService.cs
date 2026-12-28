@@ -2,7 +2,9 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
 using Windows.ApplicationModel;
 using Windows.Storage.Streams;
 
@@ -11,6 +13,139 @@ namespace PurgeWin.Services;
 /// Resolves and extracts high-fidelity Windows application icons.
 public static class AppIconService
 {
+    private const uint IconReadData = 0x00000001;
+    private const uint IconReadAttributes = 0x0080;
+    private const uint IconShareReadWriteDelete = 0x00000001 | 0x00000002 | 0x00000004;
+    private const uint IconOpenExisting = 3;
+    private const uint IconBackupSemantics = 0x02000000;
+    private const uint IconOpenReparsePoint = 0x00200000;
+    private const uint IconAttributeDirectory = 0x00000010;
+    private const uint IconAttributeReparsePoint = 0x00000400;
+    private const uint IconVolumeNameDos = 0x00000000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IconFileInformation
+    {
+        public uint FileAttributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateIconFileHandle(string lpFileName, uint dwDesiredAccess,
+        uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition,
+        uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle hFile, out IconFileInformation lpFileInformation);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle hFile, StringBuilder lpszFilePath,
+        uint cchFilePath, uint dwFlags);
+
+    private sealed class IconPathGuard
+    {
+        private readonly PathScope _scope;
+        private readonly List<VolumeIdentity> _volumes = [];
+
+        internal IconPathGuard(PathScope scope)
+        {
+            _scope = scope;
+            foreach (var root in scope.Roots)
+            {
+                var volume = VolumeIoGate.Shared.ResolveFresh(root);
+                if (volume.HasPhysicalIdentity && !_volumes.Any(existing => SamePhysicalVolume(existing, volume)))
+                    _volumes.Add(volume);
+            }
+        }
+
+        internal bool AllowsLocalPath(string path, bool requireDirectory = false)
+        {
+            if (_volumes.Count == 0) return false;
+            var normalized = PathScope.Normalize(path);
+            if (normalized is null || normalized.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+            if (!_scope.Allows(normalized)) return false;
+            if (PathExpander.HasReparsePointAncestor(normalized) || PathExpander.IsReparsePoint(normalized))
+                return false;
+            if (requireDirectory && !Directory.Exists(normalized)) return false;
+            var volume = VolumeIoGate.Shared.ResolveFresh(normalized);
+            return volume.HasPhysicalIdentity
+                && _volumes.Any(allowed => SamePhysicalVolume(allowed, volume));
+        }
+
+        internal bool TryOpenVerifiedFile(string path, out string fullPath, out SafeFileHandle handle)
+        {
+            fullPath = "";
+            handle = null!;
+            if (!AllowsLocalPath(path)) return false;
+            var normalized = PathScope.Normalize(path)!;
+            if (!File.Exists(normalized)) return false;
+            var candidate = CreateIconFileHandle(normalized, IconReadData | IconReadAttributes,
+                IconShareReadWriteDelete, IntPtr.Zero, IconOpenExisting,
+                IconBackupSemantics | IconOpenReparsePoint, IntPtr.Zero);
+            if (candidate.IsInvalid)
+            {
+                candidate.Dispose();
+                return false;
+            }
+            var keep = false;
+            try
+            {
+                if (!GetFileInformationByHandle(candidate, out var info)
+                    || (info.FileAttributes & IconAttributeDirectory) != 0
+                    || (info.FileAttributes & IconAttributeReparsePoint) != 0)
+                    return false;
+                var finalPath = ReadFinalPath(candidate);
+                if (finalPath is null) return false;
+                var finalVolume = VolumeIoGate.Shared.ResolveFresh(finalPath);
+                if (!finalVolume.HasPhysicalIdentity
+                    || !_volumes.Any(allowed => SamePhysicalVolume(allowed, finalVolume)))
+                    return false;
+                fullPath = normalized;
+                handle = candidate;
+                keep = true;
+                return true;
+            }
+            finally
+            {
+                if (!keep) candidate.Dispose();
+            }
+        }
+
+        private static string? ReadFinalPath(SafeFileHandle handle)
+        {
+            int capacity = 512;
+            while (capacity <= 32768)
+            {
+                var buffer = new StringBuilder(capacity);
+                var length = GetFinalPathNameByHandleW(handle, buffer, (uint)capacity, IconVolumeNameDos);
+                if (length == 0) return null;
+                if (length < capacity)
+                {
+                    var value = buffer.ToString();
+                    if (value.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return null;
+                    if (value.StartsWith(@"\\?\", StringComparison.Ordinal)) value = value[4..];
+                    return PathScope.Normalize(value);
+                }
+                capacity = Math.Min(capacity * 2, 32768);
+            }
+            return null;
+        }
+    }
+
+    private static bool SamePhysicalVolume(VolumeIdentity left, VolumeIdentity right) =>
+        left.HasPhysicalIdentity && right.HasPhysicalIdentity
+        && left.SerialNumber == right.SerialNumber
+        && string.Equals(VolumeSpaceSampler.NormalizeVolumeGuid(left.VolumeGuid),
+            VolumeSpaceSampler.NormalizeVolumeGuid(right.VolumeGuid), StringComparison.OrdinalIgnoreCase);
+
     private static readonly Dictionary<string, string> BrandAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["code"] = "vscode", ["visualstudiocode"] = "vscode",
@@ -31,26 +166,27 @@ public static class AppIconService
     // upgrading to a writer on the user's AppData drive.
     internal static byte[]? ReadAppIcon(string appName, string? displayIcon, string? installLoc, PathScope scope)
     {
+        var guard = new IconPathGuard(scope);
         if (!string.IsNullOrWhiteSpace(displayIcon))
         {
             var icon = CleanIconPath(displayIcon);
-            if (scope.Allows(icon) && TryExtract(icon) is { } bytes) return bytes;
+            if (TryExtract(icon, guard) is { } bytes) return bytes;
         }
-        if (!string.IsNullOrWhiteSpace(installLoc) && scope.Allows(installLoc)
-            && FindMainExe(installLoc, appName) is { } exe && TryExtract(exe) is { } installed)
+        if (!string.IsNullOrWhiteSpace(installLoc) && guard.AllowsLocalPath(installLoc, requireDirectory: true)
+            && FindMainExe(installLoc, appName) is { } exe && TryExtract(exe, guard) is { } installed)
             return installed;
-        if (FindStartMenuShortcut(appName, scope) is { } shortcut && TryExtract(shortcut) is { } menu)
+        if (FindStartMenuShortcut(appName, guard) is { } shortcut && TryExtract(shortcut, guard) is { } menu)
             return menu;
-        return scope.Allows(AppContext.BaseDirectory) && FindBrandIcon(appName) is { } brand
-            ? TryExtract(brand) : null;
+        return guard.AllowsLocalPath(AppContext.BaseDirectory, requireDirectory: true) && FindBrandIcon(appName) is { } brand
+            ? TryExtract(brand, guard) : null;
     }
 
-    internal static byte[]? ReadStartupIcon(string? sourcePath)
+    internal static byte[]? ReadStartupIcon(string? sourcePath, PathScope scope)
     {
         if (StartupScanPath.GetLocalPath(sourcePath) is not { } localPath
             || Path.GetExtension(localPath).ToLowerInvariant() is ".lnk" or ".url" or ".website" or ".appref-ms")
             return null;
-        return TryExtract(localPath);
+        return TryExtract(localPath, new IconPathGuard(scope));
     }
 
     internal static async Task<byte[]?> ReadPackagedIconAsync(Package package, string? applicationId, CancellationToken token)
@@ -164,29 +300,49 @@ public static class AppIconService
         return Environment.ExpandEnvironmentVariables(cleaned);
     }
 
-    private static byte[]? TryExtract(string sourcePath)
+    private static byte[]? TryExtract(string sourcePath, IconPathGuard guard, int depth = 0)
     {
-        if (!File.Exists(sourcePath)) return null;
+        if (depth > 2) return null;
+        if (!guard.TryOpenVerifiedFile(sourcePath, out var fullPath, out var handle)) return null;
         try
         {
-            var ext = Path.GetExtension(sourcePath).ToLowerInvariant();
+            var ext = Path.GetExtension(fullPath).ToLowerInvariant();
+            if (ext == ".lnk")
+            {
+                var target = StartupShortcut.GetTargetPath(fullPath);
+                return target is null ? null : TryExtract(target, guard, depth + 1);
+            }
             if (ext == ".png")
             {
-                using var file = File.OpenRead(sourcePath);
+                using var file = new FileStream(handle, FileAccess.Read, 4096, isAsync: false);
                 if (file.Length > 1024 * 1024) return null;
                 using var data = new MemoryStream();
                 file.CopyTo(data);
                 data.Position = 0;
                 return NormalizePackagedLogo(data);
             }
-            using var icon = ext == ".ico" ? new Icon(sourcePath, 64, 64) : Icon.ExtractAssociatedIcon(sourcePath);
-            if (icon is null) return null;
-            using var bitmap = icon.ToBitmap();
-            using var png = new MemoryStream();
-            bitmap.Save(png, ImageFormat.Png);
-            return png.ToArray();
+            if (ext == ".ico")
+            {
+                using var file = new FileStream(handle, FileAccess.Read, 4096, isAsync: false);
+                if (file.Length > 4 * 1024 * 1024) return null;
+                using var data = new MemoryStream();
+                file.CopyTo(data);
+                data.Position = 0;
+                using var icon = new Icon(data, 64, 64);
+                using var bitmap = icon.ToBitmap();
+                using var png = new MemoryStream();
+                bitmap.Save(png, ImageFormat.Png);
+                return png.ToArray();
+            }
+            using var associated = Icon.ExtractAssociatedIcon(fullPath);
+            if (associated is null) return null;
+            using var extracted = associated.ToBitmap();
+            using var output = new MemoryStream();
+            extracted.Save(output, ImageFormat.Png);
+            return output.ToArray();
         }
         catch { return null; }
+        finally { handle.Dispose(); }
     }
 
     private static string? FindMainExe(string dir, string appName)
@@ -204,7 +360,7 @@ public static class AppIconService
         catch { return null; }
     }
 
-    private static string? FindStartMenuShortcut(string appName, PathScope scope)
+    private static string? FindStartMenuShortcut(string appName, IconPathGuard guard)
     {
         string[] searchDirs =
         [
@@ -214,7 +370,7 @@ public static class AppIconService
         string cleanName = Regex.Replace(appName, @"[^a-zA-Z0-9]", "");
         foreach (var d in searchDirs)
         {
-            if (!scope.Allows(d) || !Directory.Exists(d)) continue;
+            if (!guard.AllowsLocalPath(d, requireDirectory: true)) continue;
             try
             {
                 var lnks = Directory.GetFiles(d, "*.lnk", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint });
