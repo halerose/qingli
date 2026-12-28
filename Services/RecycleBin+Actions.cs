@@ -135,7 +135,12 @@ public static partial class RecycleBin
         var stamps = frozenStamps?.ToArray();
         if (requested.Length == 0) return new(0, []);
         if (!HasExactConfirmation(requested, stamps)) return InvalidConfirmation();
-        if (cancellationToken.IsCancellationRequested) return new(0, []) { Cancelled = true };
+        TrashActionResult RunEmpty() => EmptyVolumes(requested, root =>
+        {
+            var data = Query(root, out var hr);
+            return new(data, hr);
+        }, root => SHEmptyRecycleBin(IntPtr.Zero, root, 1 | 2 | 4), stamps!, ProbeVolume, progress, cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return RunEmpty();
 
         var keys = stamps!.Select(VolumeKey).ToArray();
         lock (Emptying)
@@ -149,12 +154,7 @@ public static partial class RecycleBin
 #if PURGE_UX_TEST
             if (TestEmptyAsync is { } test) return await test(requested).ConfigureAwait(false);
 #endif
-            return await Task.Run(() => EmptyVolumes(requested, root =>
-            {
-                var data = Query(root, out var hr);
-                return new(data, hr);
-            }, root => SHEmptyRecycleBin(IntPtr.Zero, root, 1 | 2 | 4), stamps!, ProbeVolume, progress, cancellationToken))
-                .ConfigureAwait(false);
+            return await Task.Run(RunEmpty).ConfigureAwait(false);
         }
         finally
         {
@@ -210,14 +210,38 @@ public static partial class RecycleBin
             if (!primary.Add(VolumeKey(stamp))) aliases.Add(stamp);
         }
         int completed = 0;
-        TrashActionResult Finish() => new(completed, failures) { Volumes = volumes, Cancelled = cancellationToken.IsCancellationRequested };
-        if (cancellationToken.IsCancellationRequested) return Finish();
+        var reportedChanged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Report(TrashVolumeResult result)
         {
             volumes.Add(result);
             try { progress?.Report(result); }
             catch (Exception) { /* Observer failure must not invalidate a completed Shell operation. */ }
         }
+        bool RecheckAliases()
+        {
+            var allMatched = true;
+            foreach (var alias in aliases)
+            {
+                if (reportedChanged.Contains(alias.RootPath)) continue;
+                var t = VolumeSpaceSampler.Freeze(alias.RootPath, probe);
+                var current = new RecycleBinVolumeStamp(alias.RootPath, t.VolumeGuid ?? "", t.SerialNumber, "");
+                if (MatchesStamp(alias, current)) continue;
+                var target = new VolumeSpaceTarget(alias.RootPath, alias.VolumeGuid, alias.SerialNumber, null);
+                var result = new TrashVolumeResult(alias, null, null, false, null, TrashVolumeStatus.VolumeChanged,
+                    VolumeSpaceSampler.ToDelta(target, new(t.VolumeGuid, t.SerialNumber, t.BeforeFreeBytes)), null, null);
+                Report(result);
+                failures.Add($"{alias.RootPath} — {result.Message}");
+                reportedChanged.Add(alias.RootPath);
+                allMatched = false;
+            }
+            return allMatched;
+        }
+        TrashActionResult Finish()
+        {
+            RecheckAliases();
+            return new(completed, failures) { Volumes = volumes, Cancelled = cancellationToken.IsCancellationRequested };
+        }
+        if (cancellationToken.IsCancellationRequested) return Finish();
 
         var preflight = VerifyVolumeStamps(stamps, root =>
         {
@@ -229,32 +253,12 @@ public static partial class RecycleBin
                 var target = new VolumeSpaceTarget(root, expected.VolumeGuid, expected.SerialNumber, null);
                 Report(new(expected, null, null, false, null, TrashVolumeStatus.VolumeChanged,
                     VolumeSpaceSampler.ToDelta(target, new(t.VolumeGuid, t.SerialNumber, t.BeforeFreeBytes)), null, null));
+                reportedChanged.Add(root);
             }
             return current;
         });
         failures.AddRange(preflight);
-        if (failures.Count != 0) return Finish();
-
-        var reportedAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        bool RecheckAliases()
-        {
-            var allMatched = true;
-            foreach (var alias in aliases)
-            {
-                if (reportedAliases.Contains(alias.RootPath)) continue;
-                var t = VolumeSpaceSampler.Freeze(alias.RootPath, probe);
-                var current = new RecycleBinVolumeStamp(alias.RootPath, t.VolumeGuid ?? "", t.SerialNumber, "");
-                if (MatchesStamp(alias, current)) continue;
-                var target = new VolumeSpaceTarget(alias.RootPath, alias.VolumeGuid, alias.SerialNumber, null);
-                var result = new TrashVolumeResult(alias, null, null, false, null, TrashVolumeStatus.VolumeChanged,
-                    VolumeSpaceSampler.ToDelta(target, new(t.VolumeGuid, t.SerialNumber, t.BeforeFreeBytes)), null, null);
-                Report(result);
-                failures.Add($"{alias.RootPath} — {result.Message}");
-                reportedAliases.Add(alias.RootPath);
-                allMatched = false;
-            }
-            return allMatched;
-        }
+        if (failures.Count != 0 || cancellationToken.IsCancellationRequested) return Finish();
 
         foreach (var root in roots)
         {
@@ -262,6 +266,7 @@ public static partial class RecycleBin
             var stamp = byRoot[root];
             if (!seen.Add(VolumeKey(stamp))) continue;
             if (!RecheckAliases()) break;
+            if (cancellationToken.IsCancellationRequested) break;
             var result = EmptyVolume(stamp, query, empty, probe, cancellationToken);
             if (result is null) break;
             Report(result);
@@ -270,7 +275,6 @@ public static partial class RecycleBin
                 failures.Add($"{root} — {result.Message}");
             if (result.Status == TrashVolumeStatus.VolumeChanged) break;
         }
-        RecheckAliases();
         return Finish();
     }
 
