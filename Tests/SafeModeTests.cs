@@ -5,6 +5,184 @@ using PurgeWin.Utilities;
 
 internal static class SafeModeTests
 {
+    private static void CheckQueuedTargets(Action<string, bool> check, string root, PathScope scope)
+    {
+        var originalOperation = CarefulRecycleAdapter.TestRecycleOperation!;
+        var originalPolicy = CarefulRecycleAdapter.TestVolumePolicyProbe;
+        var queue = CarefulRecycleAdapter.Worker;
+        using var gate = new ManualResetEventSlim();
+        using var started = new ManualResetEventSlim();
+        var blocker = queue.Enqueue(() => { started.Set(); return gate.Wait(15000); });
+        var growing = Path.Combine(root, "growing.bin");
+        var folder = Directory.CreateDirectory(Path.Combine(root, "queued")).FullName;
+        var entry = new CatalogEntry { Key = "queue", Tag = "safe", Mode = "contents", MinAgeHours = 0, Paths = [root, folder] };
+        var child = Path.Combine(folder, "child");
+        var replaced = Path.Combine(root, "replaced");
+        File.WriteAllText(child, "child");
+        File.WriteAllText(replaced, "original");
+        using (var stream = File.Create(growing)) stream.SetLength(1L << 20);
+        var calls = new List<string>();
+        CarefulRecycleAdapter.TestVolumePolicyProbe = _ => new(3, 0, 8);
+        CarefulRecycleAdapter.TestRecycleOperation = path =>
+        {
+            calls.Add(path);
+            if (path == folder) Directory.Move(folder, folder + ".moved");
+            return originalOperation(path);
+        };
+        var tasks = new List<Task<CarefulRecycleResult>>();
+        Task<CarefulRecycleResult> Submit(string path)
+        {
+            var task = Task.Factory.StartNew(() => CarefulRecycleAdapter.Recycle(path, entry, scope),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            tasks.Add(task);
+            if (!SpinWait.SpinUntil(() => queue.PendingCount == tasks.Count, 3000))
+                throw new TimeoutException("Recycle request did not enter the blocked queue.");
+            return task;
+        }
+        try
+        {
+            check("The STA is occupied before targets queue", started.Wait(3000));
+            var growth = Submit(growing);
+            var parent = Submit(folder);
+            var nested = Submit(child);
+            var swap = Submit(replaced);
+            using (var stream = File.OpenWrite(growing)) stream.SetLength(32L << 20);
+            File.WriteAllBytes(child, new byte[256]);
+            File.Move(replaced, replaced + ".saved");
+            File.WriteAllText(replaced, "replacement");
+            gate.Set();
+            check("Queued operations drain without deadlock", Task.WaitAll(tasks.ToArray(), 10000) && blocker.Result);
+            check("Queued growth from 1 to 32 MiB exceeds the 8 MiB gate without credit or deletion",
+                growth.Result is { Error: CarefulRecycleError.RecycleBinCapacityExceeded, MeasuredBytes: 0 } &&
+                !calls.Contains(growing) && new FileInfo(growing).Length == 32L << 20);
+            check("A queued child cannot pin the earlier parent and cannot run after its move",
+                parent.Result is { Success: true, MeasuredBytes: 256 } && nested.Result.Error == CarefulRecycleError.NotFound &&
+                calls.SequenceEqual([folder]) && File.Exists(Path.Combine(folder + ".moved", "child")));
+            using (var writer = File.OpenWrite(growing))
+                check("An active writer prevents trusting the measured file length",
+                    CarefulRecycleAdapter.Recycle(growing, entry, scope).Error == CarefulRecycleError.PathUnverifiable &&
+                    !calls.Contains(growing));
+            check("Queued path replacement cannot inherit authorization",
+                swap.Result.Error == CarefulRecycleError.PreDeleteTargetMismatch && !calls.Contains(replaced));
+        }
+        finally
+        {
+            gate.Set();
+            Task.WaitAll(tasks.ToArray(), 10000);
+            CarefulRecycleAdapter.TestRecycleOperation = originalOperation;
+            CarefulRecycleAdapter.TestVolumePolicyProbe = originalPolicy;
+        }
+    }
+
+    private static void CheckDirectoryWriters(Action<string, bool> check, string root, CatalogEntry entry, PathScope scope)
+    {
+        var folder = Path.Combine(root, "writer-test");
+        var nested = Directory.CreateDirectory(Path.Combine(folder, "nested")).FullName;
+        var child = Path.Combine(nested, "data.bin");
+        File.WriteAllBytes(child, new byte[64]);
+        var operation = CarefulRecycleAdapter.TestRecycleOperation!;
+        var usage = CarefulRecycleAdapter.TestRecycleBinUsageProbe;
+        int calls = 0;
+        FileStream OpenWriter() => new(child, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        CarefulRecycleAdapter.TestRecycleOperation = path =>
+        {
+            calls++;
+            using var exclusive = File.Open(child, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return operation(path);
+        };
+        try
+        {
+            foreach (int startAt in new[] { 0, 2 })
+            {
+                int probes = 0;
+                FileStream? writer = startAt == 0 ? OpenWriter() : null;
+                try
+                {
+                    CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ =>
+                    {
+                        if (++probes == startAt) writer = OpenWriter();
+                        return new(true, 0, 0);
+                    };
+                    var result = CarefulRecycleAdapter.Recycle(folder, entry, scope, out var bytes);
+                    check($"Directory child writer at gate {startAt} refuses recycling and credits no bytes",
+                        writer != null && result is { Error: CarefulRecycleError.PathUnverifiable, MeasuredBytes: 0 } &&
+                        bytes == 0 && calls == 0 && File.Exists(child) && writer.Length == 64);
+                }
+                finally { writer?.Dispose(); }
+            }
+            int reads = 0;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ =>
+            {
+                if (++reads == 2) File.WriteAllBytes(child, new byte[128]);
+                return new(true, 0, 0);
+            };
+            var changed = CarefulRecycleAdapter.Recycle(folder, entry, scope);
+            check("Directory size changed before execution cannot receive stale credit",
+                changed is { Error: CarefulRecycleError.PathUnverifiable, MeasuredBytes: 0 } &&
+                calls == 0 && new FileInfo(child).Length == 128);
+            reads = 0;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new(true, ++reads == 3 ? 4096L << 20 : 0, 0);
+            var full = CarefulRecycleAdapter.Recycle(folder, entry, scope);
+            check("Directory traversal cannot outlive the final capacity check",
+                full is { Error: CarefulRecycleError.RecycleBinCapacityExceeded, MeasuredBytes: 0 } &&
+                calls == 0 && File.Exists(child));
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = usage;
+            var stable = CarefulRecycleAdapter.Recycle(folder, entry, scope);
+            check("Directory releases child handles before Shell execution and credits once",
+                stable is { Success: true, MeasuredBytes: 128 } && calls == 1);
+        }
+        finally
+        {
+            CarefulRecycleAdapter.TestRecycleOperation = operation;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = usage;
+        }
+    }
+
+    private static void CheckStaQueue(Action<string, bool> check)
+    {
+        var production = CarefulRecycleAdapter.Worker;
+        using var stopGate = new ManualResetEventSlim();
+        using var active = new ManualResetEventSlim();
+        var running = production.Enqueue(() => { active.Set(); return stopGate.Wait(5000); });
+        var pending = production.Enqueue(() => 42);
+        try
+        {
+            bool entered = active.Wait(3000);
+            bool timedOut = !CarefulRecycleAdapter.Shutdown(TimeSpan.Zero);
+            bool rejected = false;
+            try { _ = production.Enqueue(() => 0); } catch (ObjectDisposedException) { rejected = true; }
+            check("Shutdown of the static STA is bounded and rejects new work", entered && timedOut && rejected && !pending.IsCompleted);
+        }
+        finally { stopGate.Set(); }
+        check("Shutdown of the static STA drains accepted work and is idempotent",
+            CarefulRecycleAdapter.Shutdown(TimeSpan.FromSeconds(5)) &&
+            CarefulRecycleAdapter.Shutdown(TimeSpan.Zero) && running.Result && pending.Result == 42);
+        CarefulRecycleAdapter.Worker = new();
+
+        using var queue = new CarefulRecycleAdapter.StaQueue(100);
+        using var gate = new ManualResetEventSlim();
+        int runs = 0;
+        var first = queue.Enqueue(() =>
+        {
+            gate.Wait(5000);
+            return Thread.CurrentThread;
+        });
+        var failed = queue.Enqueue<int>(() => { runs++; throw new IOException(); });
+        var last = queue.Enqueue(() => Thread.CurrentThread);
+        var closing = Task.Run(queue.Dispose);
+        bool stopping = SpinWait.SpinUntil(() => queue.IsStopping, 3000);
+        bool refused = false;
+        try { _ = queue.Enqueue(() => 1); } catch (ObjectDisposedException) { refused = true; }
+        check("Shutdown rejects new work and waits for pending work", stopping && refused && !last.IsCompleted);
+        gate.Set();
+        check("One STA drains in order and never repeats a failed operation",
+            closing.Wait(5000) && first.Result == last.Result && runs == 1 && failed.Exception?.InnerException is IOException);
+        using var lazy = new CarefulRecycleAdapter.StaQueue(50);
+        var original = lazy.Enqueue(() => (Thread.CurrentThread, Thread.CurrentThread.GetApartmentState())).Result;
+        check("Idle STA retires and restarts safely", original.Item2 == ApartmentState.STA &&
+            SpinWait.SpinUntil(() => !lazy.IsRunning, 3000) && original.Item1 != lazy.Enqueue(() => Thread.CurrentThread).Result);
+    }
+
     public static void Run(Action<string, bool> check)
     {
         var originalLanguage = Loc.CurrentLanguage;
@@ -12,6 +190,7 @@ internal static class SafeModeTests
         {
             Loc.SetLanguage("zh");
             using var sandbox = new Sandbox();
+            CheckStaQueue(check);
             CheckPlannerAllowlist(check, sandbox);
             CheckApprovalConsumptionAndSwitch(check, sandbox);
             CheckEdgeRecheckBeforeExecution(check, sandbox);
@@ -513,6 +692,20 @@ internal static class SafeModeTests
                 Key = "fixture-volume", Tag = "safe", Mode = "contents", MinAgeHours = 0, Paths = [fixtureDir],
             };
             var adapterScope = new PathScope([fixtureDir]);
+            CheckQueuedTargets(check, fixtureDir, adapterScope);
+            CheckDirectoryWriters(check, fixtureDir, entry, adapterScope);
+            var folder = Directory.CreateDirectory(Path.Combine(fixtureDir, "nested")).FullName;
+            File.WriteAllBytes(Path.Combine(folder, "a"), new byte[17]);
+            File.WriteAllBytes(Path.Combine(folder, "b"), new byte[26]);
+            int measurements = 0;
+            CarefulRecycleAdapter.TestMeasurementStarted = _ => measurements++;
+            try
+            {
+                var moved = CarefulRecycleAdapter.Recycle(folder, entry, adapterScope, out var bytes);
+                check("Adapter measures and rechecks the directory but credits its verified bytes only once",
+                    moved.Success && bytes == 43 && moved.MeasuredBytes == bytes && measurements == 2);
+            }
+            finally { CarefulRecycleAdapter.TestMeasurementStarted = null; }
             var result = CarefulRecycleAdapter.Recycle(fixtureFile, entry, adapterScope);
             var realProbe = VolumeSpaceSampler.DefaultProbe(root);
             var execution = result.VolumeIdentity;
@@ -540,6 +733,29 @@ internal static class SafeModeTests
             CarefulRecycleAdapter.TestRecycleOperation = _ =>
                 CarefulRecycleResult.Fail(CarefulRecycleError.OperationFailed, unchecked((int)0x80004005), "fixture");
             var uncertain = CarefulRecycleAdapter.Recycle(fixtureFile, entry, adapterScope);
+            CarefulRecycleAdapter.TestRecycleOperation = _ => new(true, false, CarefulRecycleError.RecycleTargetMissing, 0, "");
+            var noReceipt = CarefulRecycleAdapter.Recycle(fixtureFile, entry, adapterScope, out var unverified);
+            check("Missing receipt never credits bytes or deletes the source",
+                !noReceipt.Success && unverified == 0 && File.Exists(fixtureFile));
+            int reads = 0, calls = 0;
+            CarefulRecycleAdapter.TestRecycleOperation = _ => { calls++; return result; };
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ => new(true, reads++ == 0 ? 0 : 4096L << 20, 0);
+            check("Last minute usage change refuses the move",
+                CarefulRecycleAdapter.Recycle(fixtureFile, entry, adapterScope).Error == CarefulRecycleError.RecycleBinCapacityExceeded &&
+                calls == 0 && File.Exists(fixtureFile));
+            reads = 0;
+            CarefulRecycleAdapter.TestRecycleBinUsageProbe = _ =>
+            {
+                if (++reads == 2)
+                {
+                    File.Move(fixtureFile, fixtureFile + ".saved");
+                    File.WriteAllText(fixtureFile, "replacement");
+                }
+                return new(true, 0, 0);
+            };
+            check("Last minute replacement refuses the move and preserves both files",
+                CarefulRecycleAdapter.Recycle(fixtureFile, entry, adapterScope).Error == CarefulRecycleError.PreDeleteTargetMismatch &&
+                calls == 0 && File.Exists(fixtureFile + ".saved") && File.Exists(fixtureFile));
             check("CarefulRecycleAdapter also returns the verified volume identity on a partially uncertain result",
                 !uncertain.Success && uncertain.Error == CarefulRecycleError.OperationFailed
                 && uncertain.VolumeIdentity is { HasIdentity: true } uncertainVolume

@@ -105,8 +105,8 @@ public static partial class RecycleBin
             "Canceled: the item could not be moved to the Recycle Bin");
         // Do not claim success just because the original path disappeared:
         // Windows may have completed only part of a failing shell operation.
-        if (move.ErrorCode != 0) return Loc.Format($"Impossible de déplacer (code 0x{move.ErrorCode:X})",
-            $"Could not move to Recycle Bin (code 0x{move.ErrorCode:X})");
+        if (move.ErrorCode != 0) return Loc.T("Impossible de déplacer vers la Corbeille",
+            "Could not move to the Recycle Bin", "无法移入回收站");
         if (move.SourceRemains)
         {
             return Loc.T("L'élément reste présent ; déplacement peut-être partiel",
@@ -138,14 +138,31 @@ public static partial class RecycleBin
 
     internal static long? CountKnown(string rootPath) => Query(rootPath)?.Count;
 
-    internal static (long Bytes, long Count) Summarize(IEnumerable<string> roots, Func<string, (long Bytes, long Count)?> query)
+    internal sealed record Summary(long KnownBytes, long KnownCount, IReadOnlyList<string> UnknownRoots)
+    {
+        public long Bytes => KnownBytes;
+        public long Count => KnownCount;
+        public bool IsComplete => UnknownRoots.Count == 0;
+        public bool IsEmpty => IsComplete && KnownCount == 0 && KnownBytes == 0;
+    }
+
+    internal static Summary Summarize(IEnumerable<string> roots, Func<string, (long Bytes, long Count)?> query)
     {
         long bytes = 0, count = 0;
-        foreach (string root in roots)
+        var unknown = new List<string>();
+        foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            var result = query(root);
-            if (result is { } item) { checked { bytes += item.Bytes; count += item.Count; } }
+            try
+            {
+                if (query(root) is { Bytes: >= 0, Count: >= 0 } item)
+                {
+                    (bytes, count) = (checked(bytes + item.Bytes), checked(count + item.Count));
+                    continue;
+                }
+            }
+            catch (Exception) { /* Keep known totals and mark this root unknown. */ }
+            unknown.Add(root);
         }
-        return (bytes, count);
+        return new(bytes, count, unknown);
     }
 }

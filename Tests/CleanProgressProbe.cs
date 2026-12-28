@@ -7956,7 +7956,7 @@ public sealed partial class MainWindow
             var executed = new List<string>();
             bool secondQueried = false;
             var swap = RecycleBin.EmptyCore([first.RootPath, second.RootPath],
-                path => { secondQueried = path == second.RootPath; return 1; },
+                path => { secondQueried = path == second.RootPath; return executed.Contains(path) ? 0 : 1; },
                 path => { executed.Add(path); return 0; }, [first, second],
                 path => path == first.RootPath ? first : secondQueried ? second with { SerialNumber = 3 } : second);
             check(swap.Requested == 1 && swap.Failures.Count == 1 && executed.SequenceEqual([first.RootPath]),
