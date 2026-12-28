@@ -2,8 +2,19 @@ using System.Runtime.InteropServices;
 
 namespace PurgeWin.Services;
 
+internal enum ReparseLinkKind
+{
+    Normal,
+    Link,
+    QueryFailed,
+}
+
 public static class PathExpander
 {
+#if SCAN_CORE_TEST
+    internal static Func<string, bool>? FailReparseTagQuery { get; set; }
+#endif
+
     private const uint IO_REPARSE_TAG_SURROGATE_BIT = 0x20000000u;
     private const uint IO_REPARSE_TAG_CLOUD_MASK = 0xFFFF0FFFu;
     private const uint IO_REPARSE_TAG_CLOUD = 0x9000001Au;
@@ -50,12 +61,17 @@ public static class PathExpander
         return Expand(template);
     }
 
-    public static IEnumerable<string> Expand(string template)
+    public static IEnumerable<string> Expand(string template) =>
+        Expand(template, (root, pattern) => Directory.EnumerateDirectories(root, pattern,
+            new EnumerationOptions { IgnoreInaccessible = false }));
+
+    internal static IEnumerable<string> Expand(string template, Func<string, string, IEnumerable<string>> open)
     {
         var expanded = Environment.ExpandEnvironmentVariables(template);
         if (expanded.Contains('%')) yield break; // unknown variable: never guess
         var parts = expanded.Split('\\', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2) yield break;
+        // A later parent can fail after an earlier one matched. Publish only the whole template.
         var roots = new List<string> { parts[0] + "\\" };
         foreach (var part in parts.Skip(1))
         {
@@ -64,18 +80,32 @@ public static class PathExpander
             {
                 if (part.Contains('*'))
                 {
-                    foreach (var dir in SafeDirectories(root, part)) next.Add(dir);
+                    bool failed = false;
+                    foreach (var dir in Stream(() => open(root, part), onError: _ => failed = true))
+                    {
+                        var kind = ClassifyReparsePoint(dir);
+                        if (kind == ReparseLinkKind.QueryFailed)
+                        {
+                            failed = true;
+                            break;
+                        }
+                        if (kind == ReparseLinkKind.Normal) next.Add(dir);
+                    }
+                    if (failed) yield break;
                 }
                 else
                 {
                     var candidate = Path.Combine(root, part);
-                    if (Directory.Exists(candidate) && !IsReparsePoint(candidate)) next.Add(candidate);
+                    if (!Directory.Exists(candidate)) continue;
+                    var kind = ClassifyReparsePoint(candidate);
+                    if (kind == ReparseLinkKind.QueryFailed) yield break;
+                    if (kind == ReparseLinkKind.Normal) next.Add(candidate);
                 }
             }
+            if (next.Count == 0) yield break;
             roots = next;
-            if (roots.Count == 0) yield break;
         }
-        foreach (var r in roots) yield return Path.GetFullPath(r);
+        foreach (var root in roots) yield return Path.GetFullPath(root);
     }
 
     /// <summary>Returns true if the reparse tag represents an in-place OS filter
@@ -87,24 +117,40 @@ public static class PathExpander
             tag == IO_REPARSE_TAG_WOF ||
             tag == IO_REPARSE_TAG_DEDUP);
 
-    public static bool IsReparseLink(FileSystemInfo info) =>
-        (info.Attributes & FileAttributes.ReparsePoint) != 0 && IsReparsePoint(info.FullName);
+    internal static ReparseLinkKind ClassifyReparseLink(FileSystemInfo info)
+    {
+        try
+        {
+            if ((info.Attributes & FileAttributes.ReparsePoint) == 0) return ReparseLinkKind.Normal;
+            return ClassifyReparsePoint(info.FullName);
+        }
+        catch { return ReparseLinkKind.QueryFailed; }
+    }
 
-    public static bool IsReparsePoint(string path)
+    internal static ReparseLinkKind ClassifyReparsePoint(string path)
     {
         try
         {
             var attrs = File.GetAttributes(path);
-            if ((attrs & FileAttributes.ReparsePoint) == 0) return false;
+            if ((attrs & FileAttributes.ReparsePoint) == 0) return ReparseLinkKind.Normal;
             var trimmed = path.TrimEnd('\\', '/');
-            if (string.IsNullOrEmpty(trimmed) || trimmed.EndsWith(':')) return false;
+            if (string.IsNullOrEmpty(trimmed) || trimmed.EndsWith(':')) return ReparseLinkKind.Normal;
+#if SCAN_CORE_TEST
+            if (FailReparseTagQuery?.Invoke(trimmed) == true) return ReparseLinkKind.QueryFailed;
+#endif
             var handle = FindFirstFileW(trimmed, out var data);
-            if (handle == IntPtr.Zero || handle == new IntPtr(-1)) return true;
-            try { return !IsBenignReparseTag(data.dwReserved0); }
+            if (handle == IntPtr.Zero || handle == new IntPtr(-1)) return ReparseLinkKind.QueryFailed;
+            try { return IsBenignReparseTag(data.dwReserved0) ? ReparseLinkKind.Normal : ReparseLinkKind.Link; }
             finally { FindClose(handle); }
         }
-        catch { return true; } // unreadable counts as unsafe
+        catch { return ReparseLinkKind.QueryFailed; }
     }
+
+    public static bool IsReparseLink(FileSystemInfo info) =>
+        ClassifyReparseLink(info) != ReparseLinkKind.Normal;
+
+    public static bool IsReparsePoint(string path) =>
+        ClassifyReparsePoint(path) != ReparseLinkKind.Normal;
 
     /// <summary>Reject paths whose ancestor passes through a junction or
     /// symlink, even if the final file itself is not a reparse point.</summary>
@@ -121,15 +167,45 @@ public static class PathExpander
         return false;
     }
 
-    private static IEnumerable<string> SafeDirectories(string root, string pattern)
+    // Also linked by the standalone cleanup and performance test projects.
+    internal static IEnumerable<T> Stream<T>(Func<IEnumerable<T>> open, CancellationToken token = default,
+        Action<Exception>? onError = null)
     {
-        try
+        token.ThrowIfCancellationRequested();
+        IEnumerator<T> iterator;
+        try { iterator = open().GetEnumerator(); }
+        catch (Exception ex) when (IsEnumerationError(ex))
         {
-            return Directory.EnumerateDirectories(root, pattern, new EnumerationOptions
-            {
-                IgnoreInaccessible = true,
-            }).Where(d => !IsReparsePoint(d)).ToList();
+            token.ThrowIfCancellationRequested();
+            onError?.Invoke(ex);
+            yield break;
         }
-        catch { return []; }
+
+        using (iterator)
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                T item;
+                try
+                {
+                    bool more = iterator.MoveNext();
+                    token.ThrowIfCancellationRequested();
+                    if (!more) yield break;
+                    item = iterator.Current;
+                }
+                catch (Exception ex) when (IsEnumerationError(ex))
+                {
+                    token.ThrowIfCancellationRequested();
+                    onError?.Invoke(ex);
+                    yield break;
+                }
+                yield return item;
+            }
+        }
     }
+
+    private static bool IsEnumerationError(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
+            or System.Security.SecurityException;
 }
