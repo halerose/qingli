@@ -151,7 +151,7 @@ internal static partial class Program
     private static void CheckReparseQueryFailures()
     {
         var root = Directory.CreateTempSubdirectory();
-        string junction = "", modelJunction = "";
+        string junction = "", contentsJunction = "", modelJunction = "";
         try
         {
             var visible = Path.Combine(root.FullName, "visible.bin");
@@ -185,6 +185,112 @@ internal static partial class Program
                 var read = new TreeRead<FileSystemInfo>(() => [cached, big], default);
                 var committed = read.Committed(LargeFileScanner.MinimumBytes, new HashSet<string>(), new HashSet<string>(), default);
                 Check(!committed.Any() && !read.Complete);
+
+                using (var cancelRead = new CancellationTokenSource())
+                {
+                    var token = cancelRead.Token;
+                    PathExpander.FailReparseTagQuery = path =>
+                    {
+                        if (!string.Equals(path, junction, StringComparison.OrdinalIgnoreCase)) return false;
+                        cancelRead.Cancel();
+                        return true;
+                    };
+                    var canceledRead = new TreeRead<FileSystemInfo>(() => [cached, big], token);
+                    try
+                    {
+                        _ = canceledRead.Committed(LargeFileScanner.MinimumBytes, new HashSet<string>(),
+                            new HashSet<string>(), token);
+                        throw new InvalidOperationException();
+                    }
+                    catch (OperationCanceledException ex) { Check(ex.CancellationToken == token); }
+                }
+
+                using (var cancelLarge = new CancellationTokenSource())
+                {
+                    var token = cancelLarge.Token;
+                    PathExpander.FailReparseTagQuery = path =>
+                    {
+                        if (!string.Equals(path, junction, StringComparison.OrdinalIgnoreCase)) return false;
+                        cancelLarge.Cancel();
+                        return true;
+                    };
+                    var largeItems = new List<LargeFileItem>();
+                    var largeSeen = new HashSet<string>();
+                    try
+                    {
+                        LargeFileScanner.WalkFolder(root.FullName, "x", "x", null, new HashSet<string>(), 0, 1,
+                            largeSeen, largeItems.Add, token, new InjectedSource(() => [cached, big]));
+                        throw new InvalidOperationException();
+                    }
+                    catch (OperationCanceledException ex) { Check(ex.CancellationToken == token); }
+                    Check(largeItems.Count == 0 && largeSeen.Count == 0);
+                }
+
+                using (var cancelCloud = new CancellationTokenSource())
+                {
+                    var token = cancelCloud.Token;
+                    PathExpander.FailReparseTagQuery = path =>
+                    {
+                        if (!string.Equals(path, junction, StringComparison.OrdinalIgnoreCase)) return false;
+                        cancelCloud.Cancel();
+                        return true;
+                    };
+                    var cloudItems = new List<OneDriveFileItem>();
+                    var cloudSeen = new HashSet<string>();
+                    try
+                    {
+                        OneDriveScanner.WalkRoot(root.FullName, root.FullName, new HashSet<string>(),
+                            new PathScope([root.FullName]), 0, 1, cloudSeen, cloudItems, token,
+                            new InjectedSource(() => [cached, big]));
+                        throw new InvalidOperationException();
+                    }
+                    catch (OperationCanceledException ex) { Check(ex.CancellationToken == token); }
+                    Check(cloudItems.Count == 0 && cloudSeen.Count == 0);
+                }
+
+                using (var cancelStrict = new CancellationTokenSource())
+                {
+                    var token = cancelStrict.Token;
+                    PathExpander.FailReparseTagQuery = path =>
+                    {
+                        if (!string.Equals(path, junction, StringComparison.OrdinalIgnoreCase)) return false;
+                        cancelStrict.Cancel();
+                        return true;
+                    };
+                    try
+                    {
+                        _ = FolderSizing.Measure(root.FullName, token, () => failures++);
+                        throw new InvalidOperationException();
+                    }
+                    catch (OperationCanceledException ex) { Check(ex.CancellationToken == token); }
+                }
+
+                PathExpander.FailReparseTagQuery = path => string.Equals(path, junction, StringComparison.OrdinalIgnoreCase);
+                Check(!PathExpander.Expand(Path.Combine(root.FullName, "*")).Any());
+
+                var contentsRoot = root.CreateSubdirectory("contents");
+                var keep = new FileInfo(Path.Combine(contentsRoot.FullName, "keep.bin"));
+                File.WriteAllBytes(keep.FullName, [4, 5, 6]);
+                keep.Refresh();
+                contentsJunction = Path.Combine(contentsRoot.FullName, "link");
+                CreateJunction(contentsJunction, target.FullName);
+                var cachedContentsLink = new DirectoryInfo(contentsRoot.FullName).EnumerateFileSystemInfos()
+                    .Single(e => e.Name == "link");
+                var contentsEntry = new PurgeWin.Models.CatalogEntry { Mode = "contents" };
+                var scope = new PathScope([root.FullName]);
+                PathExpander.FailReparseTagQuery = path =>
+                    string.Equals(path, contentsJunction, StringComparison.OrdinalIgnoreCase);
+                var invalid = CleanupEstimate.MeasureCacheTargets(contentsEntry, [contentsRoot.FullName], scope,
+                    default, _ => [keep, cachedContentsLink]);
+                Check(invalid.Bytes == 0 && invalid.Targets.Count == 0 && invalid.LastModified == DateTime.MinValue);
+                int agedErrors = 0;
+                Check(!FolderSizing.PlanChildren(contentsRoot.FullName, 0, (_, _) => agedErrors++,
+                    () => [keep, cachedContentsLink]).Any());
+                Check(agedErrors == 1);
+                PathExpander.FailReparseTagQuery = null;
+                var recoveredContents = CleanupEstimate.MeasureCacheTargets(contentsEntry, [contentsRoot.FullName], scope,
+                    default, _ => [keep, cachedContentsLink]);
+                Check(recoveredContents.Bytes == 3 && recoveredContents.Targets.Count == 1);
             }
             finally { PathExpander.FailReparseTagQuery = null; }
 
@@ -240,6 +346,7 @@ internal static partial class Program
         {
             PathExpander.FailReparseTagQuery = null;
             if (junction.Length > 0 && Directory.Exists(junction)) Directory.Delete(junction);
+            if (contentsJunction.Length > 0 && Directory.Exists(contentsJunction)) Directory.Delete(contentsJunction);
             if (modelJunction.Length > 0 && Directory.Exists(modelJunction)) Directory.Delete(modelJunction);
             root.Delete(true);
         }

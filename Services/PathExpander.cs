@@ -65,13 +65,24 @@ public static class PathExpander
                 {
                     bool failed = false;
                     foreach (var dir in Stream(() => open(root, part), onError: _ => failed = true))
-                        if (!IsReparsePoint(dir)) next.Add(dir);
+                    {
+                        var kind = ClassifyReparsePoint(dir);
+                        if (kind == ReparseLinkKind.QueryFailed)
+                        {
+                            failed = true;
+                            break;
+                        }
+                        if (kind == ReparseLinkKind.Normal) next.Add(dir);
+                    }
                     if (failed) yield break;
                 }
                 else
                 {
                     var candidate = Path.Combine(root, part);
-                    if (Directory.Exists(candidate) && !IsReparsePoint(candidate)) next.Add(candidate);
+                    if (!Directory.Exists(candidate)) continue;
+                    var kind = ClassifyReparsePoint(candidate);
+                    if (kind == ReparseLinkKind.QueryFailed) yield break;
+                    if (kind == ReparseLinkKind.Normal) next.Add(candidate);
                 }
             }
             if (next.Count == 0) yield break;

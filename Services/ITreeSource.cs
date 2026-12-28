@@ -47,7 +47,11 @@ internal static class TreeCandidates
             {
                 if (excluded.Contains(entry.FullName)) continue;
                 var reparse = PathExpander.ClassifyReparseLink(entry);
-                if (reparse == ReparseLinkKind.QueryFailed) return [];
+                if (reparse == ReparseLinkKind.QueryFailed)
+                {
+                    token.ThrowIfCancellationRequested();
+                    return [];
+                }
                 if (reparse == ReparseLinkKind.Link) continue;
                 if (entry is DirectoryInfo dir && !dir.Name.StartsWith('.') && !skippedDirs.Contains(dir.Name)
                     || entry is FileInfo file && (readLength?.Invoke(file) ?? file.Length) >= minimumBytes)
@@ -60,6 +64,7 @@ internal static class TreeCandidates
                 return [];
             }
         }
+        token.ThrowIfCancellationRequested();
         return read.Complete ? candidates : [];
     }
 }

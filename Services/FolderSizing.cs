@@ -49,6 +49,7 @@ public static class FolderSizing
                         var reparse = PathExpander.ClassifyReparseLink(entry);
                         if (reparse == ReparseLinkKind.QueryFailed)
                         {
+                            token.ThrowIfCancellationRequested();
                             if (incomplete is null) continue;
                             failed = true;
                             break;
@@ -126,10 +127,19 @@ public static class FolderSizing
         });
         foreach (var child in children)
         {
+            token.ThrowIfCancellationRequested();
+            var reparse = PathExpander.ClassifyReparseLink(child);
+            if (reparse == ReparseLinkKind.QueryFailed)
+            {
+                token.ThrowIfCancellationRequested();
+                incomplete?.Invoke();
+                onError?.Invoke(child.FullName, new IOException("Could not query reparse point metadata."));
+                yield break;
+            }
+            if (reparse == ReparseLinkKind.Link) continue;
             DateTime modified;
             try
             {
-                if (PathExpander.IsReparseLink(child)) continue;
                 modified = child.LastWriteTime;
             }
             catch (FileNotFoundException) { continue; }
