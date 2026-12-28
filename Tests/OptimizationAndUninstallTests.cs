@@ -72,18 +72,38 @@ internal static class OptimizationAndUninstallTests
             Directory.CreateDirectory(Path.GetDirectoryName(longFile)!);
             File.WriteAllText(longFile, "");
             var before = UninstallCommand.CreateUnattendedStartInfo("fallback.exe", longFile);
+            var beforeDefault = UninstallCommand.CreateStartInfo(longFile, null);
             File.WriteAllText(shortFile, "");
             var after = UninstallCommand.CreateUnattendedStartInfo("fallback.exe", longFile);
+            var afterDefault = UninstallCommand.CreateStartInfo(longFile, null);
             check("Disk presence distinguishes a COM program argument from a spaced directory",
                 before.FileName == longFile && before.Arguments == "" &&
-                after.FileName == shortFile && after.Arguments == relative);
+                beforeDefault.FileName == longFile && beforeDefault.Arguments == "" &&
+                after.FileName == shortFile && after.Arguments == relative &&
+                afterDefault.FileName == shortFile && afterDefault.Arguments == relative);
         }
         finally { probeDir.Delete(recursive: true); }
+        var suiteDir = Directory.CreateTempSubdirectory("Purge-Uninstall-Suite-");
+        try
+        {
+            string vendorCom = Path.Combine(suiteDir.FullName, "Vendor.com");
+            string suiteFile = Path.Combine(suiteDir.FullName, "Vendor.com - Suite", "quiet.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(suiteFile)!);
+            File.WriteAllText(suiteFile, "");
+            var directoryOnly = UninstallCommand.CreateUnattendedStartInfo("fallback.exe", suiteFile + " /S");
+            File.WriteAllText(vendorCom, "");
+            var both = UninstallCommand.CreateUnattendedStartInfo("fallback.exe", suiteFile + " /S");
+            check("Real disk presence selects the spaced-directory program unless an earlier COM file exists",
+                directoryOnly.FileName == suiteFile && directoryOnly.Arguments == "/S" &&
+                both.FileName == vendorCom && both.Arguments == @"- Suite\quiet.exe /S");
+        }
+        finally { suiteDir.Delete(recursive: true); }
 
         check("Invalid quiet directory segments fall back to the normal NSIS command",
             new[] { @"C:\bad?\quiet.exe", @"C:\bad*\quiet.exe", @"C:\bad<\quiet.exe", @"C:\bad>\quiet.exe",
                 @"C:\bad|\quiet.exe", @"C:\bad:\quiet.exe", @"C:\bad""\quiet.exe", @"C:\bad\\quiet.exe",
-                @"C:\   \quiet.exe", @"\\server\share\bad?\quiet.exe", @"\\server\\quiet.exe", @"C:\bad?.exe" }
+                @"C:\   \quiet.exe", @"\\server\share\bad?\quiet.exe", @"\\server\\quiet.exe", @"C:\bad?.exe",
+                "C:\\bad" + (char)1 + @"\quiet.exe", "C:\\bad" + (char)0x7f + @"\quiet.exe" }
             .All(path => UninstallCommand.CreateUnattendedStartInfo("Uninstall.exe", path + " /S")
                 is { FileName: "Uninstall.exe", Arguments: "/S" }) &&
             Flags("Uninstall.exe", @"""\\server\share\valid folder\quiet.exe"" /custom") == "/custom" &&

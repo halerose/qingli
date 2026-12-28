@@ -12,9 +12,10 @@ public static class UninstallCommand
 {
     public static ProcessStartInfo CreateStartInfo(string command) => CreateStartInfo(command, File.Exists);
 
-    internal static ProcessStartInfo CreateStartInfo(string command, Func<string, bool> fileExists)
+    internal static ProcessStartInfo CreateStartInfo(string command, Func<string, bool>? fileExists)
     {
         if (string.IsNullOrWhiteSpace(command)) throw new ArgumentException("No registered uninstaller.", nameof(command));
+        fileExists ??= File.Exists;
         var input = command.Trim();
         string file;
         string args;
@@ -43,7 +44,7 @@ public static class UninstallCommand
         // Probe explicit paths here; leave PATH lookup for bare names to the launcher.
         for (int end = 1; end <= input.Length; end++)
         {
-            if (end < input.Length && input[end] is not (' ' or '\t')) continue;
+            if (end < input.Length && !char.IsWhiteSpace(input[end])) continue;
             if (char.IsWhiteSpace(input[end - 1])) continue;
             string candidate = input[..end];
             if (!Path.HasExtension(candidate) && !candidate.EndsWith('.')) candidate += ".exe";
@@ -61,8 +62,9 @@ public static class UninstallCommand
         var suffix = Regex.Match(input, @"\.(exe|com|cmd|bat)(?=\s|$)", IgnoreCase);
         if (!suffix.Success)
         {
-            int space = input.IndexOfAny([' ', '\t']);
-            return space < 0 ? input.Length : space;
+            int space = 0;
+            while (space < input.Length && !char.IsWhiteSpace(input[space])) space++;
+            return space;
         }
 
         // With no disk match, prefer a spaced .com directory over an indistinguishable
@@ -89,7 +91,8 @@ public static class UninstallCommand
         var parts = path[start..].Split('\\', '/');
         var invalid = Path.GetInvalidFileNameChars();
         return (!unc || parts.Length >= 3) &&
-            parts.All(part => !string.IsNullOrWhiteSpace(part) && part.IndexOfAny(invalid) < 0);
+            parts.All(part => !string.IsNullOrWhiteSpace(part) && part.IndexOfAny(invalid) < 0 &&
+                part.IndexOfAny(['?', '*', '<', '>', '|', '"', ':']) < 0 && !part.Any(char.IsControl));
     }
 
     /// <summary>Builds a ProcessStartInfo that prefers silent/unattended flags when supported
