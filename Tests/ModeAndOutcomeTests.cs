@@ -276,12 +276,14 @@ internal static class ModeAndOutcomeTests
         var stampC = new RecycleBinVolumeStamp(@"C:\", @"\\?\Volume{c}\", 11, "");
         var stampD = stampC with { RootPath = @"D:\" };
         var stampE = new RecycleBinVolumeStamp(@"E:\", @"\\?\Volume{e}\", 22, "");
-        VolumeSpaceProbe AliasProbe(string root, bool swappedD) =>
+        VolumeSpaceProbe AliasProbe(string root, bool swappedD, bool swappedE = false) =>
             root == stampD.RootPath && swappedD
                 ? new(@"\\?\Volume{swapped}\", 99, 100)
-                : root == stampE.RootPath
-                    ? new(stampE.VolumeGuid, stampE.SerialNumber, 200)
-                    : new(stampC.VolumeGuid, stampC.SerialNumber, 100);
+                : root == stampE.RootPath && swappedE
+                    ? new(@"\\?\Volume{swapped-e}\", 77, 200)
+                    : root == stampE.RootPath
+                        ? new(stampE.VolumeGuid, stampE.SerialNumber, 200)
+                        : new(stampC.VolumeGuid, stampC.SerialNumber, 100);
 
         var ordered = new List<string>();
         bool swappedD = false;
@@ -322,6 +324,52 @@ internal static class ModeAndOutcomeTests
             && aliasSwapBeforeNext.Volumes.Any(volume => volume.Stamp.RootPath == stampD.RootPath
                 && volume.Status == TrashVolumeStatus.VolumeChanged)
             && aliasSwapBeforeNext.Failures.Single().Contains(stampD.RootPath));
+
+        ordered.Clear();
+        swappedD = false;
+        using var cancelWithSwap = new CancellationTokenSource();
+        var cancelAndAliasSwap = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+            root => new(ordered.Contains(root) ? (0, 0) : (16, 1), 0),
+            root =>
+            {
+                ordered.Add(root);
+                if (root == stampE.RootPath) { swappedD = true; cancelWithSwap.Cancel(); }
+                return 0;
+            },
+            [stampC, stampD, stampE],
+            root => AliasProbe(root, swappedD),
+            cancellationToken: cancelWithSwap.Token);
+        check("Cancelling during the last volume still reports a swapped alias drive",
+            cancelAndAliasSwap.Cancelled && cancelAndAliasSwap.Requested == 2
+            && ordered.SequenceEqual([stampC.RootPath, stampE.RootPath])
+            && cancelAndAliasSwap.Volumes.Any(volume => volume.Stamp.RootPath == stampD.RootPath
+                && volume is { Called: false, Status: TrashVolumeStatus.VolumeChanged })
+            && cancelAndAliasSwap.Failures.Single().Contains(stampD.RootPath));
+
+        ordered.Clear();
+        swappedD = false;
+        bool swappedE = false;
+        var volumeAndAliasSwap = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+            root => new(ordered.Contains(root) ? (0, 0) : (16, 1), 0),
+            root =>
+            {
+                ordered.Add(root);
+                if (root == stampE.RootPath) { swappedD = true; swappedE = true; }
+                return 0;
+            },
+            [stampC, stampD, stampE],
+            root => AliasProbe(root, swappedD, swappedE));
+        check("Swapping the active volume and an alias together reports both without re-emptying",
+            volumeAndAliasSwap.Requested == 1 && !volumeAndAliasSwap.Cancelled
+            && ordered.SequenceEqual([stampC.RootPath, stampE.RootPath])
+            && volumeAndAliasSwap.Volumes.Count == 3
+            && volumeAndAliasSwap.Volumes.Count(volume => volume.Stamp.RootPath == stampD.RootPath
+                && volume is { Called: false, Status: TrashVolumeStatus.VolumeChanged }) == 1
+            && volumeAndAliasSwap.Volumes.Count(volume => volume.Stamp.RootPath == stampE.RootPath
+                && volume is { Called: true, Status: TrashVolumeStatus.VolumeChanged }) == 1
+            && volumeAndAliasSwap.Failures.Count == 2
+            && volumeAndAliasSwap.Failures.Any(failure => failure.Contains(stampD.RootPath))
+            && volumeAndAliasSwap.Failures.Any(failure => failure.Contains(stampE.RootPath)));
 
         calls = 0;
         using var cancel = new CancellationTokenSource();
