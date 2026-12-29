@@ -152,7 +152,7 @@ internal static class FolderAndTrashTests
             new IReadOnlyList<RecycleBinVolumeStamp>[] { null!, [], [stamp, stamp], [stamp with { RootPath = @"D:\" }] }
                 .All(stamps => RecycleBin.EmptyCore([@"E:\"], _ => throw new Exception(), _ => throw new Exception(), stamps).Failures.Count == 1)
             && RecycleBin.EmptyCore([@"E:\", @"D:\"], _ => throw new Exception(), _ => throw new Exception(), [stamp, stamp]).Failures.Count == 1);
-        var emptied = RecycleBin.EmptyCore([@"E:\"], _ => 100, path => { emptyRequests.Add(path); return 0; }, [stamp], _ => stamp);
+        var emptied = RecycleBin.EmptyCore([@"E:\"], _ => emptyRequests.Count == 0 ? 100 : 0, path => { emptyRequests.Add(path); return 0; }, [stamp], _ => stamp);
         check("Emptying targets only requested drive roots", emptied.Requested == 1 && emptyRequests.SequenceEqual([@"E:\"]));
         check("No roots can never empty all disks", RecycleBin.EmptyCore([], _ => 100, _ => throw new Exception(), [stamp], _ => stamp).Requested == 0);
         check("Empty bins are skipped", RecycleBin.EmptyCore([@"E:\"], _ => 0, _ => throw new Exception(), [stamp], _ => stamp).Requested == 0);
@@ -165,7 +165,12 @@ internal static class FolderAndTrashTests
             return root == @"C:\" ? (123L, 2L) : root == @"D:\" ? (45L, 3L) : null;
         });
         check("Recycle Bin summary queries each requested root once and preserves totals on query failure",
-            summary == (168L, 5L) && queryRoots.SequenceEqual([@"C:\", @"D:\", @"E:\"]));
+            summary is { KnownBytes: 168, KnownCount: 5, IsComplete: false, IsEmpty: false }
+            && summary.UnknownRoots.SequenceEqual([@"E:\"]) && queryRoots.SequenceEqual([@"C:\", @"D:\", @"E:\"]));
+
+        check("Unknown roots cannot turn a partial zero into an empty bin",
+            !RecycleBin.Summarize([@"C:\", @"D:\"], r => r == @"C:\" ? (0, 0) : throw new IOException()).IsEmpty &&
+            RecycleBin.Summarize([@"C:\"], _ => (0, 0)).IsEmpty);
 
         var missingPath = Path.Combine(Path.GetTempPath(), $"PurgeMissing_{Guid.NewGuid():N}");
         var sharing = RecycleBin.ClassifyMove(0x20, false, true);
@@ -181,11 +186,8 @@ internal static class FolderAndTrashTests
         Loc.SetLanguage("zh-CN");
         var chineseError = RecycleBin.MoveToRecycleBin(missingPath);
         Loc.SetLanguage("fr");
-        var code = frenchError?.Split("0x", 2).Last().TrimEnd(')');
-        check("Recycle Bin move failure follows the UI language and preserves the native error code",
-            code is { Length: > 0 } && code.All(Uri.IsHexDigit)
-            && frenchError == $"Impossible de déplacer (code 0x{code})"
-            && englishError == $"Could not move to Recycle Bin (code 0x{code})"
-            && chineseError == $"无法移入回收站（错误码 0x{code}）");
+        check("Move failures use friendly localized messages without native codes",
+            frenchError == "Impossible de déplacer vers la Corbeille" &&
+            englishError == "Could not move to the Recycle Bin" && chineseError == "无法移入回收站");
     }
 }

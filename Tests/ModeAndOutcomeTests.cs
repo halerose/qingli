@@ -217,6 +217,553 @@ internal static class ModeAndOutcomeTests
             && VolumeSpaceSampler.CanLocateTargetVolume(@"C:\Apps\Opera", _ => @"C:\"));
     }
 
+    private sealed class BinProgress : IProgress<TrashVolumeResult>
+    {
+        public List<TrashVolumeResult> Results { get; } = [];
+        public void Report(TrashVolumeResult result) => Results.Add(result);
+    }
+
+    private static void CheckVolumeEvidence(Action<string, bool> check, RecycleBinVolumeStamp first, RecycleBinVolumeStamp second)
+    {
+        int calls = 0, reads = 0;
+        var progress = new BinProgress();
+        VolumeSpaceProbe Probe(string root)
+        {
+            var stamp = root == first.RootPath ? first : second;
+            return new(stamp.VolumeGuid, stamp.SerialNumber, calls == 0 ? 300 : 100);
+        }
+        RecycleBin.BinRead Read(string root) => new(calls == 0 ? (16, 1) : (0, 0), 0);
+        TrashVolumeResult Run(int code, Func<string, RecycleBin.BinRead>? read = null)
+        {
+            calls = reads = 0;
+            return RecycleBin.EmptyVolumes([first.RootPath], read ?? Read, _ => { calls++; return code; },
+                [first], Probe, progress).Volumes.Single();
+        }
+
+        var done = Run(0);
+        check("Only S_OK with same-volume empty evidence counts and negative deltas survive",
+            done.Status == TrashVolumeStatus.Emptied && done.SpaceDelta.Delta == -200 && calls == 1 &&
+            done.Before?.Count == 1 && done.After?.Count == 0 && progress.Results.Single() == done);
+        check("Pre-empty and unknown bins never issue a call",
+            Run(0, _ => new((0, 0), 0)).Status == TrashVolumeStatus.AlreadyEmpty && calls == 0 &&
+            Run(0, _ => throw new IOException()).Status == TrashVolumeStatus.Unverified && calls == 0);
+        check("Remaining and unknown results cannot claim success",
+            Run(0, _ => new((4, 2), 0)).Status == TrashVolumeStatus.Remaining && calls == 1 &&
+            Run(0, r => calls == 0 ? Read(r) : new(null, -1)).Status == TrashVolumeStatus.Unverified && calls == 1);
+        const int busy = unchecked((int)0x800700AA), sharing = unchecked((int)0x80070020);
+        check("Only busy reads retry, twice at most",
+            Run(0, r => ++reads <= 2 ? new(null, busy) : Read(r)).Status == TrashVolumeStatus.Emptied &&
+            reads == 4 && calls == 1 &&
+            Run(0, _ => { reads++; return new(null, sharing); }).Status == TrashVolumeStatus.Unverified && reads == 3 && calls == 0);
+        foreach (int code in new[] { unchecked((int)0x8000FFFF), unchecked((int)0x80070002) })
+            check("Benign errors with verified zero mean currently empty",
+                Run(code).Status == TrashVolumeStatus.CurrentlyEmpty && calls == 1);
+        foreach (string language in new[] { "zh", "fr", "en" })
+        {
+            Loc.SetLanguage(language);
+            check("No raw HRESULT in " + language, new[] { busy, sharing, -1, unchecked((int)0x80070005) }
+                .All(code => Run(code) is { Called: true } item && item.HResult == code &&
+                    !item.Message.Contains("0x") && item.Status != TrashVolumeStatus.Emptied && calls == 1));
+        }
+        Loc.SetLanguage("zh");
+        calls = 0;
+        string[] roots = [first.RootPath, second.RootPath];
+        var alias = first with { RootPath = second.RootPath };
+        var once = RecycleBin.EmptyVolumes(roots, Read, _ => { calls++; return 0; }, [first, alias],
+            _ => Probe(first.RootPath));
+        check("Two letters with one volume empty only once", once.Requested == 1 && calls == 1);
+
+        var stampC = new RecycleBinVolumeStamp(@"C:\", @"\\?\Volume{c}\", 11, "");
+        var stampD = stampC with { RootPath = @"D:\" };
+        var stampE = new RecycleBinVolumeStamp(@"E:\", @"\\?\Volume{e}\", 22, "");
+        VolumeSpaceProbe AliasProbe(string root, bool swappedD, bool swappedE = false) =>
+            root == stampD.RootPath && swappedD
+                ? new(@"\\?\Volume{swapped}\", 99, 100)
+                : root == stampE.RootPath && swappedE
+                    ? new(@"\\?\Volume{swapped-e}\", 77, 200)
+                    : root == stampE.RootPath
+                        ? new(stampE.VolumeGuid, stampE.SerialNumber, 200)
+                        : new(stampC.VolumeGuid, stampC.SerialNumber, 100);
+
+        var ordered = new List<string>();
+        bool swappedD = false;
+        var aliasSwap = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+            root => new(ordered.Contains(root) ? (0, 0) : (16, 1), 0),
+            root => { ordered.Add(root); if (root == stampC.RootPath) swappedD = true; return 0; },
+            [stampC, stampD, stampE],
+            root => AliasProbe(root, swappedD));
+        check("A deduplicated alias drive swapped while an earlier drive empties stops later volumes",
+            aliasSwap.Requested == 1 && ordered.SequenceEqual([stampC.RootPath])
+            && aliasSwap.Volumes.Any(volume => volume.Stamp.RootPath == stampD.RootPath
+                && volume is { Called: false, Status: TrashVolumeStatus.VolumeChanged })
+            && aliasSwap.Volumes.All(volume => volume.Stamp.RootPath != stampE.RootPath)
+            && aliasSwap.Failures.Single().Contains(stampD.RootPath));
+
+        ordered.Clear();
+        swappedD = false;
+        var aliasSwapAtEnd = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+            root => new(ordered.Contains(root) ? (0, 0) : (16, 1), 0),
+            root => { ordered.Add(root); if (root == stampE.RootPath) swappedD = true; return 0; },
+            [stampC, stampD, stampE],
+            root => AliasProbe(root, swappedD));
+        check("A deduplicated alias drive swapped during the last volume is reported before the batch ends",
+            aliasSwapAtEnd.Requested == 2 && ordered.SequenceEqual([stampC.RootPath, stampE.RootPath])
+            && aliasSwapAtEnd.Volumes.Any(volume => volume.Stamp.RootPath == stampD.RootPath
+                && volume.Status == TrashVolumeStatus.VolumeChanged)
+            && aliasSwapAtEnd.Failures.Single().Contains(stampD.RootPath));
+
+        ordered.Clear();
+        swappedD = false;
+        var aliasSwapBeforeNext = RecycleBin.EmptyVolumes([stampE.RootPath, stampC.RootPath, stampD.RootPath],
+            root => new(ordered.Contains(root) ? (0, 0) : (16, 1), 0),
+            root => { ordered.Add(root); if (root == stampE.RootPath) swappedD = true; return 0; },
+            [stampE, stampC, stampD],
+            root => AliasProbe(root, swappedD));
+        check("A swapped alias blocks the next physical volume even when it belongs to a later drive",
+            aliasSwapBeforeNext.Requested == 1 && ordered.SequenceEqual([stampE.RootPath])
+            && aliasSwapBeforeNext.Volumes.Any(volume => volume.Stamp.RootPath == stampD.RootPath
+                && volume.Status == TrashVolumeStatus.VolumeChanged)
+            && aliasSwapBeforeNext.Failures.Single().Contains(stampD.RootPath));
+
+        ordered.Clear();
+        swappedD = false;
+        using var cancelWithSwap = new CancellationTokenSource();
+        var cancelAndAliasSwap = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+            root => new(ordered.Contains(root) ? (0, 0) : (16, 1), 0),
+            root =>
+            {
+                ordered.Add(root);
+                if (root == stampE.RootPath) { swappedD = true; cancelWithSwap.Cancel(); }
+                return 0;
+            },
+            [stampC, stampD, stampE],
+            root => AliasProbe(root, swappedD),
+            cancellationToken: cancelWithSwap.Token);
+        check("Cancelling during the last volume still reports a swapped alias drive",
+            cancelAndAliasSwap.Cancelled && cancelAndAliasSwap.Requested == 2
+            && ordered.SequenceEqual([stampC.RootPath, stampE.RootPath])
+            && cancelAndAliasSwap.Volumes.Any(volume => volume.Stamp.RootPath == stampD.RootPath
+                && volume is { Called: false, Status: TrashVolumeStatus.VolumeChanged })
+            && cancelAndAliasSwap.Failures.Single().Contains(stampD.RootPath));
+
+        ordered.Clear();
+        swappedD = false;
+        bool swappedE = false;
+        var volumeAndAliasSwap = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+            root => new(ordered.Contains(root) ? (0, 0) : (16, 1), 0),
+            root =>
+            {
+                ordered.Add(root);
+                if (root == stampE.RootPath) { swappedD = true; swappedE = true; }
+                return 0;
+            },
+            [stampC, stampD, stampE],
+            root => AliasProbe(root, swappedD, swappedE));
+        check("Swapping the active volume and an alias together reports both without re-emptying",
+            volumeAndAliasSwap.Requested == 1 && !volumeAndAliasSwap.Cancelled
+            && ordered.SequenceEqual([stampC.RootPath, stampE.RootPath])
+            && volumeAndAliasSwap.Volumes.Count == 3
+            && volumeAndAliasSwap.Volumes.Count(volume => volume.Stamp.RootPath == stampD.RootPath
+                && volume is { Called: false, Status: TrashVolumeStatus.VolumeChanged }) == 1
+            && volumeAndAliasSwap.Volumes.Count(volume => volume.Stamp.RootPath == stampE.RootPath
+                && volume is { Called: true, Status: TrashVolumeStatus.VolumeChanged }) == 1
+            && volumeAndAliasSwap.Failures.Count == 2
+            && volumeAndAliasSwap.Failures.Any(failure => failure.Contains(stampD.RootPath))
+            && volumeAndAliasSwap.Failures.Any(failure => failure.Contains(stampE.RootPath)));
+
+        var stampG = new RecycleBinVolumeStamp(@"G:\", @"\\?\Volume{g}\", 44, "");
+
+        using var preCancelled = new CancellationTokenSource();
+        preCancelled.Cancel();
+        foreach (var unprobeable in new[] { false, true })
+        {
+            var preCancelQueries = new List<string>();
+            var preCancelEmpties = new List<string>();
+            VolumeSpaceProbe PreCancelProbe(string root) =>
+                unprobeable && root == stampD.RootPath ? default : AliasProbe(root, swappedD: true);
+            var preCancel = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+                root => { preCancelQueries.Add(root); return new((16, 1), 0); },
+                root => { preCancelEmpties.Add(root); return 0; },
+                [stampC, stampD, stampE], PreCancelProbe, cancellationToken: preCancelled.Token);
+            check(unprobeable
+                    ? "A pre-cancelled emptying reports an unprobeable alias drive without querying or emptying"
+                    : "A pre-cancelled emptying reports a swapped alias drive without querying or emptying",
+                preCancel.Cancelled && preCancel.Requested == 0
+                && preCancel.Volumes.Count == 1
+                && preCancel.Volumes.Single().Stamp.RootPath == stampD.RootPath
+                && preCancel.Volumes.Single() is { Called: false, Status: TrashVolumeStatus.VolumeChanged }
+                && preCancel.Failures.Count == 1 && preCancel.Failures.Single().Contains(stampD.RootPath)
+                && preCancelQueries.Count == 0 && preCancelEmpties.Count == 0);
+        }
+
+        var priorVolumeProbe = RecycleBin.TestVolumeProbe;
+        try
+        {
+            RecycleBin.TestVolumeProbe = root => root == stampD.RootPath
+                ? new VolumeSpaceProbe(@"\\?\Volume{swapped}", 99, 100)
+                : new VolumeSpaceProbe(stampC.VolumeGuid, stampC.SerialNumber, 100);
+            using var asyncPreCancelled = new CancellationTokenSource();
+            asyncPreCancelled.Cancel();
+            var asyncPreCancel = RecycleBin.EmptyAsync([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+                [stampC, stampD, stampE], cancellationToken: asyncPreCancelled.Token).GetAwaiter().GetResult();
+            check("A pre-cancelled EmptyAsync still reports a swapped alias drive without emptying",
+                asyncPreCancel.Cancelled && asyncPreCancel.Requested == 0
+                && asyncPreCancel.Volumes.Count == 1
+                && asyncPreCancel.Volumes.Single().Stamp.RootPath == stampD.RootPath
+                && asyncPreCancel.Volumes.Single() is { Called: false, Status: TrashVolumeStatus.VolumeChanged }
+                && asyncPreCancel.Failures.Count == 1 && asyncPreCancel.Failures.Single().Contains(stampD.RootPath));
+        }
+        finally
+        {
+            RecycleBin.TestVolumeProbe = priorVolumeProbe;
+        }
+
+        foreach (var cancelPreflight in new[] { false, true })
+        {
+            var preflightQueries = new List<string>();
+            var preflightEmpties = new List<string>();
+            var preflightProbes = new List<string>();
+            bool swappedDuringPreflight = false;
+            using var preflightCancelSource = new CancellationTokenSource();
+            var preflightInterleave = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+                root => { preflightQueries.Add(root); return new((16, 1), 0); },
+                root => { preflightEmpties.Add(root); return 0; },
+                [stampC, stampD, stampE],
+                root =>
+                {
+                    preflightProbes.Add(root);
+                    if (root == stampE.RootPath)
+                    {
+                        swappedDuringPreflight = true;
+                        if (cancelPreflight) preflightCancelSource.Cancel();
+                        return new(@"\\?\Volume{swapped-e}", 77, 200);
+                    }
+                    if (root == stampD.RootPath && swappedDuringPreflight)
+                        return new(@"\\?\Volume{swapped}", 99, 100);
+                    return new(stampC.VolumeGuid, stampC.SerialNumber, 100);
+                },
+                cancellationToken: preflightCancelSource.Token);
+            check(cancelPreflight
+                    ? "Cancellation with a failed preflight still reports the swapped alias without emptying"
+                    : "An alias swapped while a later drive fails preflight is reported together without emptying",
+                preflightInterleave.Cancelled == cancelPreflight && preflightInterleave.Requested == 0
+                && preflightInterleave.Volumes.Count == 2
+                && preflightInterleave.Volumes.Count(volume => volume.Stamp.RootPath == stampE.RootPath
+                    && volume is { Called: false, Status: TrashVolumeStatus.VolumeChanged }) == 1
+                && preflightInterleave.Volumes.Count(volume => volume.Stamp.RootPath == stampD.RootPath
+                    && volume is { Called: false, Status: TrashVolumeStatus.VolumeChanged }) == 1
+                && preflightInterleave.Failures.Count == 2
+                && preflightInterleave.Failures.Count(failure => failure.Contains(stampE.RootPath)) == 1
+                && preflightInterleave.Failures.Count(failure => failure.Contains(stampD.RootPath)) == 1
+                && preflightEmpties.Count == 0 && preflightQueries.Count == 0
+                && preflightProbes.SequenceEqual([stampC.RootPath, stampD.RootPath, stampE.RootPath, stampD.RootPath]));
+        }
+
+        var stampDistinctD = new RecycleBinVolumeStamp(@"D:\", @"\\?\Volume{d}\", 33, "");
+        var stampDistinctF = new RecycleBinVolumeStamp(@"F:\", @"\\?\Volume{f}\", 44, "");
+
+        using var cancelFirstPreflight = new CancellationTokenSource();
+        var firstPreflightProbes = new List<string>();
+        var firstPreflightQueries = new List<string>();
+        var firstPreflightEmpties = new List<string>();
+        var cancelledFirstPreflight = RecycleBin.EmptyVolumes(
+            [stampC.RootPath, stampDistinctD.RootPath, stampE.RootPath],
+            root => { firstPreflightQueries.Add(root); return new((16, 1), 0); },
+            root => { firstPreflightEmpties.Add(root); return 0; },
+            [stampC, stampDistinctD, stampE],
+            root =>
+            {
+                firstPreflightProbes.Add(root);
+                if (root == stampC.RootPath) cancelFirstPreflight.Cancel();
+                return root switch
+                {
+                    @"D:\" => new VolumeSpaceProbe(stampDistinctD.VolumeGuid, stampDistinctD.SerialNumber, 200),
+                    @"E:\" => new VolumeSpaceProbe(stampE.VolumeGuid, stampE.SerialNumber, 300),
+                    _ => new VolumeSpaceProbe(stampC.VolumeGuid, stampC.SerialNumber, 100),
+                };
+            },
+            cancellationToken: cancelFirstPreflight.Token);
+        check("Cancellation during the first preflight probe never touches later volumes",
+            cancelledFirstPreflight.Cancelled && cancelledFirstPreflight.Requested == 0
+            && firstPreflightProbes.SequenceEqual([stampC.RootPath])
+            && firstPreflightProbes.Count(root => root == stampDistinctD.RootPath) == 0
+            && firstPreflightProbes.Count(root => root == stampE.RootPath) == 0
+            && firstPreflightQueries.Count == 0 && firstPreflightEmpties.Count == 0
+            && cancelledFirstPreflight.Volumes.Count == 0 && cancelledFirstPreflight.Failures.Count == 0);
+
+        using var cancelMiddlePreflight = new CancellationTokenSource();
+        var middlePreflightProbes = new List<string>();
+        var middlePreflightQueries = new List<string>();
+        var middlePreflightEmpties = new List<string>();
+        var cancelledMiddlePreflight = RecycleBin.EmptyVolumes(
+            [stampC.RootPath, stampDistinctD.RootPath, stampE.RootPath],
+            root => { middlePreflightQueries.Add(root); return new((16, 1), 0); },
+            root => { middlePreflightEmpties.Add(root); return 0; },
+            [stampC, stampDistinctD, stampE],
+            root =>
+            {
+                middlePreflightProbes.Add(root);
+                if (root == stampDistinctD.RootPath) cancelMiddlePreflight.Cancel();
+                return root switch
+                {
+                    @"D:\" => new VolumeSpaceProbe(stampDistinctD.VolumeGuid, stampDistinctD.SerialNumber, 200),
+                    @"E:\" => new VolumeSpaceProbe(stampE.VolumeGuid, stampE.SerialNumber, 300),
+                    _ => new VolumeSpaceProbe(stampC.VolumeGuid, stampC.SerialNumber, 100),
+                };
+            },
+            cancellationToken: cancelMiddlePreflight.Token);
+        check("Cancellation during a middle preflight probe never touches the next volume",
+            cancelledMiddlePreflight.Cancelled && cancelledMiddlePreflight.Requested == 0
+            && middlePreflightProbes.SequenceEqual([stampC.RootPath, stampDistinctD.RootPath])
+            && middlePreflightProbes.Count(root => root == stampE.RootPath) == 0
+            && middlePreflightQueries.Count == 0 && middlePreflightEmpties.Count == 0
+            && cancelledMiddlePreflight.Volumes.Count == 0 && cancelledMiddlePreflight.Failures.Count == 0);
+
+        using var cancelAliasPreflight = new CancellationTokenSource();
+        var aliasPreflightProbes = new List<string>();
+        var aliasPreflightQueries = new List<string>();
+        var aliasPreflightEmpties = new List<string>();
+        var cancelledAliasPreflight = RecycleBin.EmptyVolumes(
+            [stampC.RootPath, stampD.RootPath, stampE.RootPath, stampDistinctF.RootPath],
+            root => { aliasPreflightQueries.Add(root); return new((16, 1), 0); },
+            root => { aliasPreflightEmpties.Add(root); return 0; },
+            [stampC, stampD, stampE, stampDistinctF],
+            root =>
+            {
+                aliasPreflightProbes.Add(root);
+                if (root == stampC.RootPath) cancelAliasPreflight.Cancel();
+                return root switch
+                {
+                    @"D:\" => new VolumeSpaceProbe(@"\\?\Volume{swapped}", 99, 100),
+                    @"E:\" => new VolumeSpaceProbe(stampE.VolumeGuid, stampE.SerialNumber, 200),
+                    @"F:\" => new VolumeSpaceProbe(stampDistinctF.VolumeGuid, stampDistinctF.SerialNumber, 300),
+                    _ => new VolumeSpaceProbe(stampC.VolumeGuid, stampC.SerialNumber, 100),
+                };
+            },
+            cancellationToken: cancelAliasPreflight.Token);
+        check("Preflight cancellation still reports a swapped alias without touching later volumes",
+            cancelledAliasPreflight.Cancelled && cancelledAliasPreflight.Requested == 0
+            && aliasPreflightProbes.SequenceEqual([stampC.RootPath, stampD.RootPath])
+            && aliasPreflightProbes.Count(root => root == stampE.RootPath) == 0
+            && aliasPreflightProbes.Count(root => root == stampDistinctF.RootPath) == 0
+            && aliasPreflightQueries.Count == 0 && aliasPreflightEmpties.Count == 0
+            && cancelledAliasPreflight.Volumes.Count == 1
+            && cancelledAliasPreflight.Volumes.Single().Stamp.RootPath == stampD.RootPath
+            && cancelledAliasPreflight.Volumes.Single() is { Called: false, Status: TrashVolumeStatus.VolumeChanged }
+            && cancelledAliasPreflight.Failures.Count == 1
+            && cancelledAliasPreflight.Failures.Single().Contains(stampD.RootPath));
+
+        var duplicateAccounting = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+            root => new((16, 1), 0),
+            root => 0,
+            [stampC, stampD, stampE],
+            root => root switch
+            {
+                @"D:\" => new VolumeSpaceProbe(@"\\?\Volume{swapped}", 99, 100),
+                @"E:\" => new VolumeSpaceProbe(@"\\?\Volume{swapped-e}", 77, 200),
+                _ => new VolumeSpaceProbe(stampC.VolumeGuid, stampC.SerialNumber, 100),
+            });
+        check("A preflight-mismatched alias and later drive are each reported once",
+            !duplicateAccounting.Cancelled && duplicateAccounting.Requested == 0
+            && duplicateAccounting.Volumes.Count == 2
+            && duplicateAccounting.Volumes.Count(volume => volume.Stamp.RootPath == stampD.RootPath) == 1
+            && duplicateAccounting.Volumes.Count(volume => volume.Stamp.RootPath == stampE.RootPath) == 1
+            && duplicateAccounting.Failures.Count == 2
+            && duplicateAccounting.Failures.Count(failure => failure.Contains(stampD.RootPath)) == 1
+            && duplicateAccounting.Failures.Count(failure => failure.Contains(stampE.RootPath)) == 1);
+
+        using var cancelDuringAliasProbe = new CancellationTokenSource();
+        var cancelDuringProbeQueries = new List<string>();
+        var cancelDuringProbeEmpties = new List<string>();
+        int aliasProbesAfterEmpty = 0;
+        var cancelledAtAlias = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+            root =>
+            {
+                cancelDuringProbeQueries.Add(root);
+                return root == stampE.RootPath
+                    ? new((0, 0), 0)
+                    : new(cancelDuringProbeEmpties.Contains(root) ? (0, 0) : (16, 1), 0);
+            },
+            root => { cancelDuringProbeEmpties.Add(root); return 0; },
+            [stampC, stampD, stampE],
+            root =>
+            {
+                if (root == stampD.RootPath && cancelDuringProbeEmpties.Contains(stampC.RootPath)
+                    && !cancelDuringAliasProbe.IsCancellationRequested)
+                {
+                    aliasProbesAfterEmpty++;
+                    cancelDuringAliasProbe.Cancel();
+                }
+                return AliasProbe(root, swappedD: false);
+            },
+            cancellationToken: cancelDuringAliasProbe.Token);
+        check("Cancellation during an alias probe after an empty never queries or reports the next drive",
+            cancelledAtAlias.Cancelled && cancelledAtAlias.Requested == 1
+            && cancelDuringProbeEmpties.SequenceEqual([stampC.RootPath])
+            && cancelDuringProbeQueries.All(root => root == stampC.RootPath)
+            && !cancelDuringProbeQueries.Contains(stampE.RootPath)
+            && aliasProbesAfterEmpty == 1
+            && cancelledAtAlias.Volumes.Count == 1
+            && cancelledAtAlias.Volumes.Single().Stamp.RootPath == stampC.RootPath
+            && cancelledAtAlias.Volumes.Single().Status == TrashVolumeStatus.Emptied
+            && cancelledAtAlias.Failures.Count == 0);
+
+        using var cancelSwapAlias = new CancellationTokenSource();
+        var cancelSwapQueries = new List<string>();
+        var cancelSwapEmpties = new List<string>();
+        var cancelledWithAliasSwap = RecycleBin.EmptyVolumes([stampC.RootPath, stampD.RootPath, stampE.RootPath],
+            root =>
+            {
+                cancelSwapQueries.Add(root);
+                return root == stampE.RootPath
+                    ? new((0, 0), 0)
+                    : new(cancelSwapEmpties.Contains(root) ? (0, 0) : (16, 1), 0);
+            },
+            root => { cancelSwapEmpties.Add(root); return 0; },
+            [stampC, stampD, stampE],
+            root =>
+            {
+                if (root == stampD.RootPath && cancelSwapEmpties.Contains(stampC.RootPath)
+                    && !cancelSwapAlias.IsCancellationRequested)
+                {
+                    cancelSwapAlias.Cancel();
+                    return new(@"\\?\Volume{swapped}", 99, 100);
+                }
+                return AliasProbe(root, swappedD: false);
+            },
+            cancellationToken: cancelSwapAlias.Token);
+        check("Cancellation and alias swap in the same alias probe report the alias and never touch the next drive",
+            cancelledWithAliasSwap.Cancelled && cancelledWithAliasSwap.Requested == 1
+            && cancelSwapEmpties.SequenceEqual([stampC.RootPath])
+            && cancelSwapQueries.All(root => root == stampC.RootPath)
+            && cancelledWithAliasSwap.Volumes.Count == 2
+            && cancelledWithAliasSwap.Volumes.Count(volume => volume.Stamp.RootPath == stampD.RootPath
+                && volume is { Called: false, Status: TrashVolumeStatus.VolumeChanged }) == 1
+            && cancelledWithAliasSwap.Volumes.All(volume => volume.Stamp.RootPath != stampE.RootPath)
+            && cancelledWithAliasSwap.Failures.Count == 1
+            && cancelledWithAliasSwap.Failures.Single().Contains(stampD.RootPath));
+
+        var stampF = stampC with { RootPath = @"F:\" };
+        using var cancelThenSwapLaterAlias = new CancellationTokenSource();
+        var laterAliasQueries = new List<string>();
+        var laterAliasEmpties = new List<string>();
+        var cancelledWithLaterAliasSwap = RecycleBin.EmptyVolumes(
+            [stampC.RootPath, stampD.RootPath, stampF.RootPath, stampE.RootPath],
+            root =>
+            {
+                laterAliasQueries.Add(root);
+                return root == stampE.RootPath
+                    ? new((0, 0), 0)
+                    : new(laterAliasEmpties.Contains(root) ? (0, 0) : (16, 1), 0);
+            },
+            root => { laterAliasEmpties.Add(root); return 0; },
+            [stampC, stampD, stampF, stampE],
+            root =>
+            {
+                if (laterAliasEmpties.Contains(stampC.RootPath))
+                {
+                    if (root == stampD.RootPath && !cancelThenSwapLaterAlias.IsCancellationRequested)
+                    {
+                        cancelThenSwapLaterAlias.Cancel();
+                        return new(stampC.VolumeGuid, stampC.SerialNumber, 100);
+                    }
+                    if (root == stampF.RootPath)
+                        return new(@"\\?\Volume{swapped-f}", 66, 100);
+                }
+                return root == stampE.RootPath
+                    ? new(stampE.VolumeGuid, stampE.SerialNumber, 200)
+                    : new(stampC.VolumeGuid, stampC.SerialNumber, 100);
+            },
+            cancellationToken: cancelThenSwapLaterAlias.Token);
+        check("Cancellation on one alias still records a later swapped alias without touching the next drive",
+            cancelledWithLaterAliasSwap.Cancelled && cancelledWithLaterAliasSwap.Requested == 1
+            && laterAliasEmpties.SequenceEqual([stampC.RootPath])
+            && laterAliasQueries.All(root => root == stampC.RootPath)
+            && cancelledWithLaterAliasSwap.Volumes.Count == 2
+            && cancelledWithLaterAliasSwap.Volumes.Count(volume => volume.Stamp.RootPath == stampF.RootPath
+                && volume is { Called: false, Status: TrashVolumeStatus.VolumeChanged }) == 1
+            && cancelledWithLaterAliasSwap.Volumes.All(volume => volume.Stamp.RootPath != stampE.RootPath)
+            && cancelledWithLaterAliasSwap.Volumes.All(volume => volume.Stamp.RootPath != stampD.RootPath)
+            && cancelledWithLaterAliasSwap.Failures.Count == 1
+            && cancelledWithLaterAliasSwap.Failures.Single().Contains(stampF.RootPath));
+
+        using var cancelWithFollowup = new CancellationTokenSource();
+        var followupEmpties = new List<string>();
+        var followupQueries = new List<string>();
+        bool followupSwappedD = false;
+        var cancelledWithFollowup = RecycleBin.EmptyVolumes(
+            [stampC.RootPath, stampD.RootPath, stampE.RootPath, stampG.RootPath],
+            root => { followupQueries.Add(root); return new(followupEmpties.Contains(root) ? (0, 0) : (16, 1), 0); },
+            root =>
+            {
+                followupEmpties.Add(root);
+                if (root == stampE.RootPath) { followupSwappedD = true; cancelWithFollowup.Cancel(); }
+                return 0;
+            },
+            [stampC, stampD, stampE, stampG],
+            root => root == stampG.RootPath
+                ? new VolumeSpaceProbe(stampG.VolumeGuid, stampG.SerialNumber, 300)
+                : AliasProbe(root, followupSwappedD),
+            cancellationToken: cancelWithFollowup.Token);
+        check("Cancellation with an alias swap during a volume never starts a later drive or re-empties",
+            cancelledWithFollowup.Cancelled && cancelledWithFollowup.Requested == 2
+            && followupEmpties.SequenceEqual([stampC.RootPath, stampE.RootPath])
+            && followupQueries.All(root => root == stampC.RootPath || root == stampE.RootPath)
+            && cancelledWithFollowup.Volumes.Count(volume => volume.Stamp.RootPath == stampD.RootPath
+                && volume is { Called: false, Status: TrashVolumeStatus.VolumeChanged }) == 1
+            && cancelledWithFollowup.Volumes.All(volume => volume.Stamp.RootPath != stampG.RootPath)
+            && cancelledWithFollowup.Failures.Count == 1
+            && cancelledWithFollowup.Failures.Single().Contains(stampD.RootPath));
+
+        var swapFollowupEmpties = new List<string>();
+        var swapFollowupQueries = new List<string>();
+        bool swapFollowupSwappedD = false, swapFollowupSwappedE = false;
+        var swappedWithFollowup = RecycleBin.EmptyVolumes(
+            [stampC.RootPath, stampD.RootPath, stampE.RootPath, stampG.RootPath],
+            root => { swapFollowupQueries.Add(root); return new(swapFollowupEmpties.Contains(root) ? (0, 0) : (16, 1), 0); },
+            root =>
+            {
+                swapFollowupEmpties.Add(root);
+                if (root == stampE.RootPath) { swapFollowupSwappedD = true; swapFollowupSwappedE = true; }
+                return 0;
+            },
+            [stampC, stampD, stampE, stampG],
+            root => root == stampG.RootPath
+                ? new VolumeSpaceProbe(stampG.VolumeGuid, stampG.SerialNumber, 300)
+                : AliasProbe(root, swapFollowupSwappedD, swapFollowupSwappedE));
+        check("Swapping the active volume and alias together never starts a later drive or re-empties",
+            !swappedWithFollowup.Cancelled && swappedWithFollowup.Requested == 1
+            && swapFollowupEmpties.SequenceEqual([stampC.RootPath, stampE.RootPath])
+            && swapFollowupQueries.All(root => root == stampC.RootPath || root == stampE.RootPath)
+            && swappedWithFollowup.Volumes.Count == 3
+            && swappedWithFollowup.Volumes.Count(volume => volume.Stamp.RootPath == stampD.RootPath
+                && volume is { Called: false, Status: TrashVolumeStatus.VolumeChanged }) == 1
+            && swappedWithFollowup.Volumes.Count(volume => volume.Stamp.RootPath == stampE.RootPath
+                && volume is { Called: true, Status: TrashVolumeStatus.VolumeChanged }) == 1
+            && swappedWithFollowup.Volumes.All(volume => volume.Stamp.RootPath != stampG.RootPath)
+            && swappedWithFollowup.Failures.Count == 2
+            && swappedWithFollowup.Failures.Count(failure => failure.Contains(stampD.RootPath)) == 1
+            && swappedWithFollowup.Failures.Count(failure => failure.Contains(stampE.RootPath)) == 1);
+
+        calls = 0;
+        using var cancel = new CancellationTokenSource();
+        var cancelled = RecycleBin.EmptyVolumes(roots, Read, _ => { calls++; cancel.Cancel(); return 0; },
+            [first, second], Probe, cancellationToken: cancel.Token);
+        check("Cancellation still collects current evidence and skips next volume",
+            cancelled.Cancelled && cancelled.Requested == 1 && cancelled.Volumes.Single().After?.Count == 0 && calls == 1);
+        calls = 0;
+        var changed = RecycleBin.EmptyVolumes(roots, r => { reads++; return Read(r); },
+            _ => { calls++; reads = 0; return 0; }, [first, second],
+            r => calls != 0 && reads != 0 ? Probe(r) with { SerialNumber = 0 } : Probe(r));
+        check("Swap during readback stops later volumes and discards wrong evidence",
+            changed.Requested == 0 && calls == 1 && changed.Volumes.Single() is
+                { Status: TrashVolumeStatus.VolumeChanged, After: null, SpaceDelta.Delta: null });
+        calls = 0;
+        var exception = RecycleBin.EmptyVolumes([first.RootPath], Read, _ => { calls++; throw new IOException(); }, [first], Probe);
+        check("An exception never causes replay", calls == 1 && exception.Requested == 0 &&
+            exception.Volumes.Single() is { Called: true, Status: TrashVolumeStatus.Failed });
+    }
+
     private static void CheckRecycleBinEmptyStampRecheck(Action<string, bool> check)
     {
         var stampA = new RecycleBinVolumeStamp(@"E:\", @"\\?\Volume{a}\", 111, "Alpha");
@@ -224,7 +771,7 @@ internal static class ModeAndOutcomeTests
         RecycleBinVolumeStamp? current = stampA;
         RecycleBinVolumeStamp? Capture(string root) => current;
         var empties = new List<string>();
-        long? Size(string root) => 100;
+        long? Size(string root) => empties.Contains(root) ? 0 : 100;
         int Empty(string root) { empties.Add(root); return 0; }
 
         var second = stampB with { RootPath = @"D:\" };
@@ -232,13 +779,15 @@ internal static class ModeAndOutcomeTests
         {
             bool queried = false;
             var interrupted = RecycleBin.EmptyCore([@"E:\", @"D:\"],
-                root => { queried = root == @"D:\" && empties.Count == 1; return 1; }, Empty, [stampA, second],
+                root => { queried = root == @"D:\" && empties.Count == 1; return Size(root); }, Empty, [stampA, second],
                 root => root == @"E:\" ? stampA : queried ? replacement : second);
             check("A drive swapped or removed during the second query stops after the first empty",
                 queried && interrupted.Requested == 1 && interrupted.Failures.Single().Contains(@"D:\")
                 && empties.SequenceEqual([@"E:\"]));
             empties.Clear();
         }
+
+        CheckVolumeEvidence(check, stampA, second);
 
         var matched = RecycleBin.EmptyCore([@"E:\"], Size, Empty, [stampA], Capture);
         check("Emptying proceeds only when the frozen volume GUID and serial still match",
@@ -248,7 +797,8 @@ internal static class ModeAndOutcomeTests
         current = stampB;
         var swapped = RecycleBin.EmptyCore([@"E:\"], Size, Empty, [stampA], Capture);
         check("A reused drive letter with another volume identity aborts the empty",
-            swapped.Requested == 0 && swapped.Failures.Count == 1 && empties.Count == 0);
+            swapped.Requested == 0 && swapped.Failures.Count == 1 && empties.Count == 0 &&
+            swapped.Volumes.Single() is { Called: false, Status: TrashVolumeStatus.VolumeChanged });
 
         empties.Clear();
         current = null;

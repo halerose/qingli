@@ -1,9 +1,38 @@
 using System.Runtime.InteropServices;
 using PurgeWin.Utilities;
+using PurgeWin.Models;
 
 namespace PurgeWin.Services;
 
-public sealed record TrashActionResult(int Requested, IReadOnlyList<string> Failures);
+public sealed record TrashActionResult(int Requested, IReadOnlyList<string> Failures)
+{
+    public IReadOnlyList<TrashVolumeResult> Volumes { get; init; } = [];
+    public bool Cancelled { get; init; }
+}
+
+public enum TrashVolumeStatus
+{
+    AlreadyEmpty, Emptied, CurrentlyEmpty, Remaining, Unverified, VolumeChanged, AccessDenied, Busy, Failed
+}
+
+public sealed record TrashVolumeResult(RecycleBinVolumeStamp Stamp, (long Bytes, long Count)? Before,
+    (long Bytes, long Count)? After, bool Called, int? HResult, TrashVolumeStatus Status,
+    VolumeSpaceDelta SpaceDelta, int? BeforeHResult, int? AfterHResult)
+{
+    public string Message => Status switch
+    {
+        TrashVolumeStatus.AlreadyEmpty => Loc.T("Déjà vide", "Already empty", "原本已空"),
+        TrashVolumeStatus.Emptied => Loc.T("Corbeille vidée", "Emptied", "已清空"),
+        TrashVolumeStatus.CurrentlyEmpty => Loc.T("Vide actuellement", "Currently empty", "目前已空"),
+        TrashVolumeStatus.Remaining => Loc.T($"Éléments restants : {After?.Count}", $"{After?.Count} items remaining", $"仍有 {After?.Count} 项"),
+        TrashVolumeStatus.VolumeChanged => Loc.T("Volume modifié ou absent. Opération arrêtée.",
+            "Volume changed or missing. Stopped.", "卷已更换或消失，已停止。"),
+        TrashVolumeStatus.AccessDenied => Loc.T("Accès refusé", "Access denied", "访问被拒绝"),
+        TrashVolumeStatus.Busy => Loc.T("Volume occupé", "Volume busy", "卷正忙"),
+        TrashVolumeStatus.Failed => Loc.T("Échec du vidage", "Could not empty the Recycle Bin", "未能清空回收站"),
+        _ => Loc.T("Vérification impossible", "Could not verify", "未能核实"),
+    };
+}
 
 /// Frozen identity of a drive root shown in an empty confirmation: drive
 /// letter, volume GUID, serial number and volume label.
@@ -57,25 +86,29 @@ public static partial class RecycleBin
         string.Equals(now.VolumeGuid, expected.VolumeGuid, StringComparison.OrdinalIgnoreCase);
 
     public static IReadOnlyList<string> VerifyVolumeStamps(IReadOnlyList<RecycleBinVolumeStamp>? stamps,
-        Func<string, RecycleBinVolumeStamp?>? capture = null, bool sinceCleanup = false)
+        Func<string, RecycleBinVolumeStamp?>? capture = null, bool sinceCleanup = false,
+        CancellationToken cancellationToken = default)
     {
         var failures = new List<string>();
         if (stamps is null) return failures;
         var captureCurrent = capture ?? (root => CaptureVolumeStamp(root));
         foreach (var stamp in stamps)
         {
+            if (cancellationToken.IsCancellationRequested) break;
             if (!stamp.HasIdentity)
             {
                 failures.Add($"{stamp.RootPath} — {Loc.T("identité du volume indisponible ; confirmez à nouveau",
                     "volume identity unavailable; confirm again", "无法确认卷身份，请重新确认")}");
                 continue;
             }
-            if (!MatchesStamp(stamp, captureCurrent(stamp.RootPath)))
+            var current = captureCurrent(stamp.RootPath);
+            if (!MatchesStamp(stamp, current))
                 failures.Add($"{stamp.RootPath} — " + (sinceCleanup
                     ? Loc.T("volume changé depuis le nettoyage ; rien n’a été vidé",
                         "volume changed since cleanup; nothing was emptied", "卷已在清理后发生变化，未清空任何内容")
                     : Loc.T("volume changé depuis la confirmation ; rien n’a été vidé",
                         "volume changed since confirmation; nothing was emptied", "卷已在确认后发生变化，未清空任何内容")));
+            if (cancellationToken.IsCancellationRequested) break;
         }
         return failures;
     }
@@ -94,58 +127,207 @@ public static partial class RecycleBin
         "Confirmation des volumes manquante ou incorrecte. Aucun vidage effectué.",
         "Missing or mismatched volume confirmation. Nothing was emptied.", "卷确认信息缺失或不匹配，未清空任何内容。")]);
 
-    public static Task<TrashActionResult> EmptyAsync(IReadOnlyList<string> roots, IReadOnlyList<RecycleBinVolumeStamp> frozenStamps)
+    private static readonly HashSet<string> Emptying = new(StringComparer.OrdinalIgnoreCase);
+    private static string VolumeKey(RecycleBinVolumeStamp stamp) =>
+        $"{VolumeSpaceSampler.NormalizeVolumeGuid(stamp.VolumeGuid)}|{stamp.SerialNumber}";
+
+    public static async Task<TrashActionResult> EmptyAsync(IReadOnlyList<string> roots,
+        IReadOnlyList<RecycleBinVolumeStamp> frozenStamps, IProgress<TrashVolumeResult>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         var requested = roots.ToArray();
         var stamps = frozenStamps?.ToArray();
-        if (requested.Length == 0) return Task.FromResult(new TrashActionResult(0, []));
-        if (!HasExactConfirmation(requested, stamps)) return Task.FromResult(InvalidConfirmation());
+        if (requested.Length == 0) return new(0, []);
+        if (!HasExactConfirmation(requested, stamps)) return InvalidConfirmation();
+        TrashActionResult RunEmpty() => EmptyVolumes(requested, root =>
+        {
+            var data = Query(root, out var hr);
+            return new(data, hr);
+        }, root => SHEmptyRecycleBin(IntPtr.Zero, root, 1 | 2 | 4), stamps!, ProbeVolume, progress, cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return RunEmpty();
+
+        var keys = stamps!.Select(VolumeKey).ToArray();
+        lock (Emptying)
+        {
+            if (Emptying.Overlaps(keys))
+                return new(0, [Loc.T("Vidage déjà en cours", "Emptying already in progress", "正在清空回收站")]);
+            Emptying.UnionWith(keys);
+        }
+        try
+        {
 #if PURGE_UX_TEST
-        if (TestEmptyAsync is { } test) return test(requested);
+            if (TestEmptyAsync is { } test) return await test(requested).ConfigureAwait(false);
 #endif
-        return Task.Run(() => EmptyCore(requested, CountKnown,
-            root => SHEmptyRecycleBin(IntPtr.Zero, root, 1 | 2 | 4), stamps!));
+            return await Task.Run(RunEmpty).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (Emptying) Emptying.ExceptWith(keys);
+        }
     }
 
-    internal static TrashActionResult EmptyCore(IEnumerable<string> roots, Func<string, long?> size, Func<string, int> empty,
-        IReadOnlyList<RecycleBinVolumeStamp> frozenStamps,
-        Func<string, RecycleBinVolumeStamp?>? captureStamp = null)
-    {
-        var validRoots = roots.ToArray();
-        if (validRoots.Length == 0) return new(0, []);
-        if (!HasExactConfirmation(validRoots, frozenStamps)) return InvalidConfirmation();
-        var stampByRoot = frozenStamps.ToDictionary(stamp => stamp.RootPath, StringComparer.OrdinalIgnoreCase);
-        var captureCurrent = captureStamp ?? (root => CaptureVolumeStamp(root));
-        var preflight = VerifyVolumeStamps(frozenStamps, captureCurrent);
-        if (preflight.Count > 0) return new(0, preflight);
+    internal readonly record struct BinRead((long Bytes, long Count)? Data, int HResult);
 
-        var failures = new List<string>();
-        int requested = 0;
-        foreach (var root in validRoots)
+    internal static TrashActionResult EmptyCore(IEnumerable<string> roots, Func<string, long?> size, Func<string, int> empty,
+        IReadOnlyList<RecycleBinVolumeStamp> frozenStamps, Func<string, RecycleBinVolumeStamp?>? captureStamp = null)
+    {
+        VolumeSpaceProbe Capture(string root)
         {
-            long? count = size(root);
-            if (count is null)
-            {
-                failures.Add($"{root} — {Loc.T("Impossible de vérifier la Corbeille", "Could not check Recycle Bin", "无法检查回收站")}");
-                continue;
-            }
-            if (count == 0) continue;
-            // The query or an earlier empty can outlive a drive-letter assignment.
-            // SHEmptyRecycleBin takes a path, so user mode cannot atomically pin
-            // the verified volume across this last check and the Shell call.
-            if (!MatchesStamp(stampByRoot[root], captureCurrent(root)))
-            {
-                failures.Add($"{root} — " + Loc.T(
-                    $"Volume modifié ou absent. Arrêt après {requested} volume(s) vidé(s).",
-                    $"Volume changed or missing. Stopped after emptying {requested} volume(s).",
-                    $"卷已更换或消失，已停止。此前已清空 {requested} 个卷。"));
-                break;
-            }
-            int result = empty(root);
-            if (result < 0) failures.Add($"{root} (0x{result:X8})");
-            else requested++;
+            if (captureStamp is null) return ProbeVolume(root);
+            var s = captureStamp(root);
+            return s is null ? default : new(s.VolumeGuid, s.SerialNumber, null);
         }
-        return new TrashActionResult(requested, failures);
+        return EmptyVolumes(roots.ToArray(), root => new(size(root) is long count ? (0, count) : null, 0),
+            empty, frozenStamps, Capture);
+    }
+
+    private static bool Busy(int hr) => hr is unchecked((int)0x80070020) or unchecked((int)0x800700AA);
+
+    private static BinRead ReadBin(string root, Func<string, BinRead> query)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            BinRead read;
+            try { read = query(root); }
+            catch (Exception ex) { read = new(null, ex.HResult); }
+            if (attempt < 2 && Busy(read.HResult)) continue;
+            return read.HResult == 0 && read.Data is { Bytes: >= 0, Count: >= 0 }
+                ? read : new(null, read.HResult);
+        }
+    }
+
+    internal static TrashActionResult EmptyVolumes(IReadOnlyList<string> roots, Func<string, BinRead> query,
+        Func<string, int> empty, IReadOnlyList<RecycleBinVolumeStamp> stamps, Func<string, VolumeSpaceProbe> probe,
+        IProgress<TrashVolumeResult>? progress = null, CancellationToken cancellationToken = default)
+    {
+        if (roots.Count == 0) return new(0, []);
+        if (!HasExactConfirmation(roots, stamps)) return InvalidConfirmation();
+        var byRoot = stamps.ToDictionary(s => s.RootPath, StringComparer.OrdinalIgnoreCase);
+        var volumes = new List<TrashVolumeResult>();
+        var failures = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var aliases = new List<RecycleBinVolumeStamp>();
+        var primary = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in roots)
+        {
+            var stamp = byRoot[root];
+            if (!primary.Add(VolumeKey(stamp))) aliases.Add(stamp);
+        }
+        int completed = 0;
+        var reportedChanged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Report(TrashVolumeResult result)
+        {
+            volumes.Add(result);
+            try { progress?.Report(result); }
+            catch (Exception) { /* Observer failure must not invalidate a completed Shell operation. */ }
+        }
+        bool RecheckAliases()
+        {
+            var allMatched = true;
+            foreach (var alias in aliases)
+            {
+                if (reportedChanged.Contains(alias.RootPath)) continue;
+                var t = VolumeSpaceSampler.Freeze(alias.RootPath, probe);
+                var current = new RecycleBinVolumeStamp(alias.RootPath, t.VolumeGuid ?? "", t.SerialNumber, "");
+                if (MatchesStamp(alias, current)) continue;
+                var target = new VolumeSpaceTarget(alias.RootPath, alias.VolumeGuid, alias.SerialNumber, null);
+                var result = new TrashVolumeResult(alias, null, null, false, null, TrashVolumeStatus.VolumeChanged,
+                    VolumeSpaceSampler.ToDelta(target, new(t.VolumeGuid, t.SerialNumber, t.BeforeFreeBytes)), null, null);
+                Report(result);
+                failures.Add($"{alias.RootPath} — {result.Message}");
+                reportedChanged.Add(alias.RootPath);
+                allMatched = false;
+            }
+            return allMatched;
+        }
+        TrashActionResult Finish()
+        {
+            RecheckAliases();
+            return new(completed, failures) { Volumes = volumes, Cancelled = cancellationToken.IsCancellationRequested };
+        }
+        if (cancellationToken.IsCancellationRequested) return Finish();
+
+        var preflight = VerifyVolumeStamps(stamps, root =>
+        {
+            var t = VolumeSpaceSampler.Freeze(root, probe);
+            var current = new RecycleBinVolumeStamp(root, t.VolumeGuid ?? "", t.SerialNumber, "");
+            var expected = byRoot[root];
+            if (!MatchesStamp(expected, current))
+            {
+                var target = new VolumeSpaceTarget(root, expected.VolumeGuid, expected.SerialNumber, null);
+                Report(new(expected, null, null, false, null, TrashVolumeStatus.VolumeChanged,
+                    VolumeSpaceSampler.ToDelta(target, new(t.VolumeGuid, t.SerialNumber, t.BeforeFreeBytes)), null, null));
+                reportedChanged.Add(root);
+            }
+            return current;
+        }, cancellationToken: cancellationToken);
+        failures.AddRange(preflight);
+        if (failures.Count != 0 || cancellationToken.IsCancellationRequested) return Finish();
+
+        foreach (var root in roots)
+        {
+            if (cancellationToken.IsCancellationRequested) break;
+            var stamp = byRoot[root];
+            if (!seen.Add(VolumeKey(stamp))) continue;
+            if (!RecheckAliases()) break;
+            if (cancellationToken.IsCancellationRequested) break;
+            var result = EmptyVolume(stamp, query, empty, probe, cancellationToken);
+            if (result is null) break;
+            Report(result);
+            if (result.Status == TrashVolumeStatus.Emptied) completed++;
+            else if (result.Status is not (TrashVolumeStatus.AlreadyEmpty or TrashVolumeStatus.CurrentlyEmpty))
+                failures.Add($"{root} — {result.Message}");
+            if (result.Status == TrashVolumeStatus.VolumeChanged) break;
+        }
+        return Finish();
+    }
+
+    private static TrashVolumeResult? EmptyVolume(RecycleBinVolumeStamp stamp, Func<string, BinRead> query,
+        Func<string, int> empty, Func<string, VolumeSpaceProbe> probe, CancellationToken cancellationToken)
+    {
+        string root = stamp.RootPath;
+        bool Matches(VolumeSpaceTarget t) => t.SerialNumber == stamp.SerialNumber &&
+            string.Equals(t.VolumeGuid, stamp.VolumeGuid, StringComparison.OrdinalIgnoreCase);
+        var before = ReadBin(root, query);
+        var start = VolumeSpaceSampler.Freeze(root, probe);
+        BinRead? after = null;
+        int? hr = null;
+        VolumeSpaceProbe? end = null;
+        TrashVolumeResult Result(TrashVolumeStatus status) => new(stamp, before.Data, after?.Data, hr.HasValue,
+            hr, status, VolumeSpaceSampler.ToDelta(start, end), before.HResult, after?.HResult);
+
+        if (!Matches(start))
+        {
+            var expected = new VolumeSpaceTarget(root, stamp.VolumeGuid, stamp.SerialNumber, null);
+            return new(stamp, null, null, false, null, TrashVolumeStatus.VolumeChanged,
+                VolumeSpaceSampler.ToDelta(expected, new(start.VolumeGuid, start.SerialNumber, start.BeforeFreeBytes)),
+                before.HResult, null);
+        }
+        if (before.Data is null) return Result(TrashVolumeStatus.Unverified);
+        if (before.Data.Value.Count == 0) return Result(before.Data.Value.Bytes == 0
+            ? TrashVolumeStatus.AlreadyEmpty : TrashVolumeStatus.Unverified);
+        if (cancellationToken.IsCancellationRequested) return null;
+
+        // The Shell accepts a path only. Keep the final identity probe adjacent to the single call.
+        try { hr = empty(root); }
+        catch (Exception ex) { hr = ex.HResult; }
+        if (!Matches(VolumeSpaceSampler.Freeze(root, probe))) return Result(TrashVolumeStatus.VolumeChanged);
+        var read = ReadBin(root, query);
+        var finish = VolumeSpaceSampler.Freeze(root, probe);
+        end = new(finish.VolumeGuid, finish.SerialNumber, finish.BeforeFreeBytes);
+        if (!Matches(finish)) return Result(TrashVolumeStatus.VolumeChanged) with { AfterHResult = read.HResult };
+        after = read;
+        if (read.Data is not { } data) return Result(TrashVolumeStatus.Unverified);
+        if (data.Count > 0) return Result(TrashVolumeStatus.Remaining);
+        if (data.Bytes != 0) return Result(TrashVolumeStatus.Unverified);
+        return Result(hr switch
+        {
+            0 => TrashVolumeStatus.Emptied,
+            unchecked((int)0x8000FFFF) or unchecked((int)0x80070002) => TrashVolumeStatus.CurrentlyEmpty,
+            unchecked((int)0x80070005) => TrashVolumeStatus.AccessDenied,
+            int error when Busy(error) => TrashVolumeStatus.Busy,
+            _ => TrashVolumeStatus.Failed,
+        });
     }
 
     public static Task<TrashActionResult> RestoreAsync(IReadOnlyList<string> roots, IReadOnlyList<string>? originalPaths = null)
