@@ -21,7 +21,11 @@ public static class DevScanner
             lock (list) list.Add(item);
             onItem?.Invoke(item);
         }
-        await Task.Run(() => ScanGlobalCaches(Emit, excluded, token, scope), token);
+        await Task.Run(() =>
+        {
+            using var reads = VolumeIoGate.Shared.AcquireReads(scope.Roots, token);
+            ScanGlobalCaches(Emit, excluded, reads.Token, scope);
+        }, token);
         if (!globalCachesOnly)
             await ScanDeepCoreAsync(Emit, excluded, staleDays, customRoots, activeDrives, token, scope);
         return list.OrderByDescending(i => i.Bytes).ToList();
@@ -50,9 +54,21 @@ public static class DevScanner
     {
         var tasks = new[]
         {
-            Task.Run(() => ScanAndroidAvds(emit, excluded, token, scope), token),
-            Task.Run(() => ScanProjects(emit, excluded, staleDays, customRoots, activeDrives, token, scope), token),
-            Task.Run(() => ScanOrphanWorktrees(emit, excluded, token, scope), token),
+            Task.Run(() =>
+            {
+                using var reads = VolumeIoGate.Shared.AcquireReads(scope.Roots, token);
+                ScanAndroidAvds(emit, excluded, reads.Token, scope);
+            }, token),
+            Task.Run(() =>
+            {
+                using var reads = VolumeIoGate.Shared.AcquireReads(scope.Roots, token);
+                ScanProjects(emit, excluded, staleDays, customRoots, activeDrives, reads.Token, scope);
+            }, token),
+            Task.Run(() =>
+            {
+                using var reads = VolumeIoGate.Shared.AcquireReads(scope.Roots, token);
+                ScanOrphanWorktrees(emit, excluded, reads.Token, scope);
+            }, token),
         };
         await Task.WhenAll(tasks);
     }
@@ -62,7 +78,7 @@ public static class DevScanner
         foreach (var spec in DevCatalogRules.GlobalCaches)
         {
             token.ThrowIfCancellationRequested();
-            var paths = spec.Paths.SelectMany(PathExpander.Expand)
+            var paths = spec.Paths.SelectMany(template => PathExpander.ExpandInScope(template, scope))
                 .Where(p => scope.CanDelete(p) && !excluded.Contains(p) && !DeletionSafetyPolicy.IsProtected(p))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (paths.Count == 0) continue;
@@ -89,12 +105,12 @@ public static class DevScanner
 
     private static void ScanAndroidAvds(Action<DevItem> emit, ISet<string> excluded, CancellationToken token, PathScope scope)
     {
-        var avdRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".android", "avd");
-        if (!Directory.Exists(avdRoot)) return;
+        var avdRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify), ".android", "avd");
+        if (!scope.Allows(avdRoot) || PathExpander.HasReparsePointAncestor(avdRoot) || !Directory.Exists(avdRoot) || PathExpander.IsReparsePoint(avdRoot)) return;
         foreach (var dir in Directory.EnumerateDirectories(avdRoot, "*.avd"))
         {
             token.ThrowIfCancellationRequested();
-            if (!scope.CanDelete(dir) || File.Exists(Path.Combine(dir, "hardware-qemu.ini.lock"))) continue;
+            if (!scope.CanDelete(dir) || PathExpander.IsReparsePoint(dir) || File.Exists(Path.Combine(dir, "hardware-qemu.ini.lock"))) continue;
             var (bytes, mod) = FolderSizing.Measure(dir, token);
             if (bytes < 1024 * 1024) continue;
             var name = Path.GetFileNameWithoutExtension(dir).Replace('_', ' ');
@@ -115,7 +131,7 @@ public static class DevScanner
         Action<DevItem> emit, ISet<string> excluded, int staleDays,
         IReadOnlyList<string> extraRoots, IReadOnlyList<string> activeDrives, CancellationToken token, PathScope scope)
     {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify);
         var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             Path.Combine(home, "source"), Path.Combine(home, "repos"), Path.Combine(home, "projects"),
@@ -127,15 +143,15 @@ public static class DevScanner
             foreach (var name in devRootNames)
             {
                 var candidate = Path.Combine(drive, name);
-                if (Directory.Exists(candidate)) roots.Add(candidate);
+                roots.Add(candidate);
             }
         }
-        foreach (var r in extraRoots) if (Directory.Exists(r)) roots.Add(r);
+        foreach (var r in extraRoots) roots.Add(r);
 
         var cutoff = staleDays <= 0 ? DateTime.MaxValue : DateTime.Now.AddDays(-staleDays);
         var currentDir = AppContext.BaseDirectory.TrimEnd('\\');
 
-        foreach (var root in roots.Where(r => Directory.Exists(r) && scope.Allows(r) && !PathExpander.IsReparsePoint(r)))
+        foreach (var root in roots.Where(r => scope.Allows(r) && !PathExpander.HasReparsePointAncestor(r) && Directory.Exists(r) && !PathExpander.IsReparsePoint(r)))
         {
             WalkProjectDirs(root, 0, 3, projectDir =>
             {
@@ -191,18 +207,18 @@ public static class DevScanner
 
     private static void ScanOrphanWorktrees(Action<DevItem> emit, ISet<string> excluded, CancellationToken token, PathScope scope)
     {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify);
         string[] roots = [Path.Combine(home, ".cursor", "worktrees"), Path.Combine(home, ".codex", "worktrees"),
             Path.Combine(home, ".claude", "worktrees")];
-        foreach (var root in roots.Where(Directory.Exists))
+        foreach (var root in roots.Where(r => scope.Allows(r) && !PathExpander.HasReparsePointAncestor(r) && Directory.Exists(r) && !PathExpander.IsReparsePoint(r)))
         {
             try
             {
                 foreach (var dir in Directory.EnumerateDirectories(root))
                 {
                     token.ThrowIfCancellationRequested();
-                    if (!scope.CanDelete(dir)) continue;
-                    var gitState = GitWorktreeInspector.Inspect(dir);
+                    if (!scope.CanDelete(dir) || PathExpander.IsReparsePoint(dir)) continue;
+                    var gitState = GitWorktreeInspector.Inspect(dir, token);
                     var (bytes, mod) = FolderSizing.Measure(dir, token);
                     if (bytes < 512 * 1024) continue;
                     emit(new DevItem

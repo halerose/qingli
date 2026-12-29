@@ -17,6 +17,7 @@ public sealed partial class PurgeStore
     private Task? _duplicateTask;
     private Thread? _duplicateThread;
     private int _duplicateCheckSuspended;
+    private int _startingDuplicateCheck;
     private int _exitRequested;
     private TaskCompletionSource<bool> _scanBatchIdle = new(TaskCreationOptions.RunContinuationsAsynchronously);
 #if PURGE_UX_TEST
@@ -34,7 +35,7 @@ public sealed partial class PurgeStore
         get
         {
             lock (_duplicateGate)
-                return DuplicateStatus == DuplicateCheckStatus.Running || _duplicateTask is not null;
+                return DuplicateStatus == DuplicateCheckStatus.Running || _duplicateTask is not null || _duplicateThread is not null;
         }
     }
     public bool HasDuplicateResult => DuplicateStatus is DuplicateCheckStatus.CompletedWithDuplicates
@@ -69,7 +70,17 @@ public sealed partial class PurgeStore
 
     internal IDisposable SuspendDuplicateCheck() => new DuplicateSuspension(this);
 
-    public async Task StartDuplicateCheckAsync()
+    public Task StartDuplicateCheckAsync()
+    {
+        // Snapshotting and clearing markers can synchronously notify UI listeners.
+        // Claim the entrance before those callbacks can start a second check.
+        if (Interlocked.CompareExchange(ref _startingDuplicateCheck, 1, 0) != 0)
+            return Task.CompletedTask;
+        try { return StartDuplicateCheckCoreAsync(); }
+        finally { Volatile.Write(ref _startingDuplicateCheck, 0); }
+    }
+
+    private async Task StartDuplicateCheckCoreAsync()
     {
         if (!CanStartDuplicateCheck) return;
         var context = _scopeSession.Current;
@@ -89,6 +100,9 @@ public sealed partial class PurgeStore
             runId = ++_duplicateRunId;
             previousCts = _duplicateCts;
             previousTask = _duplicateTask;
+            _duplicateScopeKeys = GetScopeVolumes(context).Select(volume => volume.Key).ToArray();
+            _duplicateVolumeKeys = VolumeIoGate.Shared.ResolveMany(snapshot.Select(file => file.Path))
+                .Select(volume => volume.Key).ToArray();
             _duplicateCts = cts;
         }
         DuplicateStatus = DuplicateCheckStatus.Running;
@@ -213,6 +227,15 @@ public sealed partial class PurgeStore
                     if (ModeRevision != modeRevision) return false;
                     if (_largeFilesVersion != largeFilesVersion) return false;
                     if (token.IsCancellationRequested) return false;
+                    // Another drive may have acquired its first row while hashing.
+                    // Let the reader finish, but never publish a partial scope as complete.
+                    if (LargeFileItems.Count != snapshot.Length ||
+                        !LargeFileItems.Select(item => item.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                            .SetEquals(snapshot.Select(file => file.Path)))
+                    {
+                        DuplicateStatus = DuplicateCheckStatus.NotChecked;
+                        return false;
+                    }
                     ApplyDuplicateGroups(groups);
                     DuplicateStatus = groups.Count > 0
                         ? DuplicateCheckStatus.CompletedWithDuplicates
@@ -263,10 +286,10 @@ public sealed partial class PurgeStore
             {
                 if (ReferenceEquals(_duplicateThread, thread)) _duplicateThread = null;
                 if (ReferenceEquals(_duplicateCts, cts)) _duplicateCts = null;
+                exit.TrySetResult(true);
                 if (ReferenceEquals(_duplicateTask, exit.Task)) _duplicateTask = null;
             }
             cts.Dispose();
-            exit.TrySetResult(true);
         }
     }
 
@@ -368,6 +391,7 @@ public sealed partial class PurgeStore
     internal Task BeginExitShutdownAsync()
     {
         Interlocked.Exchange(ref _exitRequested, 1);
+        VolumeIoGate.Shared.BeginShutdown();
         return CancelBackgroundWorkAndWaitAsync();
     }
 
@@ -375,32 +399,99 @@ public sealed partial class PurgeStore
     {
         CancelActiveScanBatch();
         InvalidateDuplicateCheck(clearMarkers: false);
+        await DrainSafePreparationsAsync().ConfigureAwait(false);
         await WaitForDuplicateThreadExitAsync().ConfigureAwait(false);
+        await VolumeIoGate.Shared.DrainAsync().ConfigureAwait(false);
     }
 
     private async Task WaitForDuplicateThreadExitAsync()
     {
         Thread? thread;
-        lock (_duplicateGate) thread = _duplicateThread;
-        if (thread is null || !thread.IsAlive) return;
-        await Task.Run(() =>
+        Task? task;
+        lock (_duplicateGate)
         {
-            try { thread.Join(); } catch (ThreadStateException) { }
-        }).ConfigureAwait(false);
+            thread = _duplicateThread;
+            task = _duplicateTask;
+        }
+        if (thread is not null && thread.IsAlive)
+        {
+            await Task.Run(() =>
+            {
+                try { thread.Join(); } catch (ThreadStateException) { }
+            }).ConfigureAwait(false);
+            lock (_duplicateGate)
+            {
+                if (ReferenceEquals(_duplicateThread, thread)) _duplicateThread = null;
+            }
+        }
+        if (task is not null)
+            try { await task.ConfigureAwait(false); } catch { }
+    }
+
+    private string[] _duplicateVolumeKeys = [];
+    private string[] _duplicateScopeKeys = [];
+
+    private bool DuplicateOverlaps(IEnumerable<string> keys, bool includeCompleted = false)
+    {
+        lock (_duplicateGate)
+        {
+            bool completed = includeCompleted && HasDuplicateResult;
+            if (!completed && !IsDuplicateCheckBusy) return false;
+            var relevant = completed ? _duplicateScopeKeys : _duplicateVolumeKeys;
+            return relevant.Length == 0 || !keys.Any()
+                || keys.Intersect(relevant, StringComparer.OrdinalIgnoreCase).Any();
+        }
+    }
+
+    internal bool BeginCancelDuplicateCheckForWrite()
+    {
+        CancellationTokenSource? cts = null;
+        bool active;
+        lock (_duplicateGate)
+        {
+            active = DuplicateStatus == DuplicateCheckStatus.Running;
+            if (active)
+            {
+                _duplicateRunId++;
+                cts = _duplicateCts;
+                _duplicateCts = null;
+            }
+        }
+        if (!active) return false;
+        try { cts?.Cancel(); } catch (ObjectDisposedException) { }
+        if (DuplicateStatus != DuplicateCheckStatus.NotChecked)
+            DuplicateStatus = DuplicateCheckStatus.NotChecked;
+        ClearDuplicateMarkers(LargeFileItems);
+        ApplyLargeFilter();
+        return true;
     }
 
 #if PURGE_UX_TEST
     internal void TestResetExitRequest() => Volatile.Write(ref _exitRequested, 0);
 #endif
 
+    private bool _publishingUnrelatedLargeVolume;
+
+    private void PublishLargeVolumeChange(string key, Action publish) =>
+        PublishLargeVolumeChange([key], publish);
+
+    private void PublishLargeVolumeChange(IEnumerable<string> keys, Action publish)
+    {
+        // A rebuild clears and re-adds even unchanged rows from other drives.
+        // Only advance the active duplicate snapshot for its own source drives.
+        var previous = _publishingUnrelatedLargeVolume;
+        _publishingUnrelatedLargeVolume = IsDuplicateCheckBusy && !DuplicateOverlaps(keys);
+        try { publish(); }
+        finally { _publishingUnrelatedLargeVolume = previous; }
+    }
+
     private void OnLargeFilesCollectionChanged()
     {
+        if (_publishingUnrelatedLargeVolume) return;
         _largeFilesVersion++;
         if (DuplicateStatus == DuplicateCheckStatus.Running)
             InvalidateDuplicateCheck(clearMarkers: false);
     }
-
-    private void AdvanceLargeFilesVersion() => _largeFilesVersion++;
 
     private async Task WaitForScanBatchIdleAsync(CancellationToken token)
     {

@@ -19,6 +19,8 @@ public static class FolderExplorer
     {
         if (!scope.Allows(directory) || PathExpander.HasReparsePointAncestor(directory)
             || PathExpander.IsReparsePoint(directory)) return [];
+        using var reads = VolumeIoGate.Shared.AcquireReads([directory], token);
+        token = reads.Token;
         var info = new DirectoryInfo(directory);
         if (!info.Exists) throw new DirectoryNotFoundException(directory);
         var result = new List<EverythingElseFolder>();

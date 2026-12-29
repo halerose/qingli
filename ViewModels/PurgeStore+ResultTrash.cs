@@ -20,7 +20,7 @@ public sealed partial class PurgeStore
         CleanOutcome? outcome, IReadOnlyList<string>? roots)
     {
         if (outcome is null || Mode != CleanupMode.Careful || !CleanResultCta.ShouldShowEmptyButton(outcome, Mode)) return null;
-        if (IsCleaning || IsScanning || ActiveClean is not null || !HasActiveDrives) return null;
+        if (!HasActiveDrives) return null;
         var scopedRoots = CleanResultCta.ResultRoots(outcome);
         if (scopedRoots.Count == 0 || !CleanResultCta.IsBoundToOutcome(outcome, roots)) return null;
         var frozen = CleanResultCta.ResultStamps(outcome);

@@ -12,8 +12,8 @@ public sealed partial class PurgeStore
     [ObservableProperty] public partial bool ShowCelebration { get; set; }
     [ObservableProperty] public partial CleanProgress? ActiveClean { get; internal set; }
     private bool CanRunClean => CanRunCleanCore && Volatile.Read(ref _homeCleanRequest) == 0;
-    private bool CanRunCleanCore => !IsScanning && !IsCleaning && ActiveClean is null && HasActiveDrives
-        && !IsWriteOperationActive && !IsScanOperationActive;
+    private bool CanRunCleanCore => !IsCleaning && ActiveClean is null && HasActiveDrives
+        && !IsWriteOperationActive;
 
 #if PURGE_UX_TEST
     internal Func<RunningAppDetector.Snapshot, Task>? TestCloseApps { get; set; }
@@ -22,16 +22,31 @@ public sealed partial class PurgeStore
         ScanContext expectedContext, long expectedModeRevision)
     {
         var run = new CleanProgress(0);
-        if (!TryReserveWriteOperation()) return false;
+        var request = new AdmissionWriteRequest
+        {
+            TargetPaths = [],
+            RequiredCategories = [],
+            RescanCategories = [],
+            TrackSelection = false,
+            WaitDuplicateCheck = true,
+            RescanInterrupted = true,
+        };
+        if (!TryBeginWriteAdmission(request, out var admission) || admission is null) return false;
+        IDisposable? ownership = null;
         try
         {
             run.SetStage(CleanStage.WaitingForApps);
             ActiveClean = run;
             IsCleaning = true;
             NotifyScope();
-            using var duplicateSuspension = SuspendDuplicateCheck();
-            await CancelAndWaitDuplicateCheckAsync();
-            if (!IsWriteOperationConditionValid(expectedContext, expectedModeRevision)) return false;
+            ownership = admission.EnterOwnership();
+            if (!await PrepareWriteAdmissionAsync(admission, expectedContext.Token)) return false;
+            if (!ReferenceEquals(_scopeSession.Current, expectedContext)
+                || !_scopeSession.IsCurrent(expectedContext)
+                || ModeRevision != expectedModeRevision
+                || !IsWriteOperationActive
+                || !ValidateWriteAdmissionNow(admission))
+                return false;
 #if PURGE_UX_TEST
             if (TestCloseApps is { } close) await close(apps);
             else
@@ -41,32 +56,106 @@ public sealed partial class PurgeStore
         }
         finally
         {
+            ownership?.Dispose();
+            admission.Dispose();
             ReleaseWriteOperationState(run);
         }
     }
 
-    public Task<CleanOutcome?> CleanSelectedAsync()
+    public Task<CleanOutcome?> CleanSelectedAsync(ConfirmationSnapshot? snapshot = null)
     {
         if (Mode == CleanupMode.Safe) return Task.FromResult<CleanOutcome?>(null);
         var selected = CacheItems.Where(i => i.IsSelected && i.CanSelect).ToList();
+        var targetPaths = CacheTargetPaths(selected);
         return RunCleanAsync(selected, [], "manual", origin: CleanupOrigin.InteractiveAppCaches,
-            targetsStillValid: () => SameItems(CacheItems.Where(i => i.IsSelected && i.CanSelect), selected));
+            targetsStillValid: () => SameItems(CacheItems.Where(i => i.IsSelected && i.CanSelect), selected),
+            requiredCategories: [CleanCategory.AppCaches], rescanCategories: [CleanCategory.AppCaches],
+            snapshot: snapshot, targetValues: targetPaths);
+    }
+
+    internal static List<string> CacheTargetPaths(IEnumerable<CacheItem> caches)
+    {
+        var paths = new List<string>();
+        foreach (var item in caches)
+        {
+            paths.AddRange(item.Paths);
+            if (item.CleanupTargets is { } targets)
+                paths.AddRange(targets.Select(target => target.Path));
+        }
+        return paths;
+    }
+
+    internal static List<string> SafeAdmissionTargetPaths(IEnumerable<CacheItem> caches, IEnumerable<DevItem> dev)
+    {
+        var paths = CacheTargetPaths(caches);
+        foreach (var item in dev)
+        {
+            paths.AddRange(item.Paths);
+            if (item.CleanupTargets is { } targets)
+                paths.AddRange(targets.Select(target => target.Path));
+        }
+        return paths;
+    }
+
+    internal List<CacheItem> HomeAutomaticCaches() =>
+        CacheItems.Where(i => AutomaticCleanupPolicy.Includes(i.Entry)).ToList();
+
+    internal List<DevItem> HomeAutomaticDevItems() =>
+        DevItems.Where(i => i.IsInAutomaticCleanup).ToList();
+
+    internal List<string> HomeAutomaticTargetPaths() =>
+        SafeAdmissionTargetPaths(HomeAutomaticCaches(), HomeAutomaticDevItems());
+
+    internal static IReadOnlyList<CleanCategory> AdmissionDevCategories(IEnumerable<DevItem> selected)
+    {
+        var categories = new List<CleanCategory>();
+        bool global = false, deep = false;
+        foreach (var item in selected)
+        {
+            if (item.Section == DevSectionKind.GlobalCache) global = true;
+            else deep = true;
+        }
+        if (global) categories.Add(CleanCategory.DevGlobalCaches);
+        if (deep) categories.Add(CleanCategory.DevDeep);
+        return categories;
+    }
+
+    internal static IReadOnlyList<CleanCategory> AffectedDevRescanCategories(IEnumerable<DevItem> devItems,
+        IReadOnlyList<(string Title, string Path)> paths)
+    {
+        if (paths.Count == 0) return [];
+        var targetPaths = new HashSet<string>(paths.Select(pair => pair.Path), StringComparer.OrdinalIgnoreCase);
+        var affected = devItems.Where(item => item.Paths.Any(targetPaths.Contains)).ToList();
+        return AdmissionDevCategories(affected);
     }
 
     internal async Task<FileDeleter.TemporaryCleanupPlan?> PreviewTemporaryAsync(CacheItem item, ScanContext context,
-        CancellationToken token)
+        CancellationToken token, ConfirmationSnapshot? snapshot = null,
+        IReadOnlyList<string>? snapshotTargetPaths = null)
     {
         if (!CanRunClean || !ReferenceEquals(CurrentScanContext, context)) return null;
+        var validationTargets = snapshotTargetPaths ?? CacheTargetPaths([item]);
+        if (snapshot.HasValue
+            && !ValidateConfirmationSnapshot(snapshot.Value, validationTargets, [CleanCategory.AppCaches]))
+            return null;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, context.Token);
         var progress = new CleanProgress(0);
         progress.SetStage(CleanStage.CheckingTemporary);
         ActiveClean = progress;
-        try { return await FileDeleter.PlanTemporaryAsync(item, context.Scope, cancellation.Token); }
+        try
+        {
+            var plan = await FileDeleter.PlanTemporaryAsync(item, context.Scope, cancellation.Token);
+            if (snapshot.HasValue
+                && !ValidateConfirmationSnapshot(snapshot.Value, validationTargets, [CleanCategory.AppCaches]))
+                return null;
+            return plan;
+        }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return null; }
         finally { if (ReferenceEquals(ActiveClean, progress)) ActiveClean = null; }
     }
 
-    internal Task<CleanOutcome?> CleanSelectedAsync(FileDeleter.TemporaryCleanupPlan temporary, ScanContext context)
+    internal Task<CleanOutcome?> CleanSelectedAsync(FileDeleter.TemporaryCleanupPlan temporary, ScanContext context,
+        ConfirmationSnapshot? snapshot = null)
     {
         if (Mode == CleanupMode.Safe) return Task.FromResult<CleanOutcome?>(null);
         var selected = CacheItems.Where(i => i.IsSelected && i.CanSelect).ToList();
@@ -74,67 +163,98 @@ public sealed partial class PurgeStore
             !selected.Contains(temporary.Item)) return Task.FromResult<CleanOutcome?>(null);
         return RunCleanAsync(selected, [], "manual", temporary: temporary,
             origin: CleanupOrigin.InteractiveAppCaches, requiredContext: context,
-            targetsStillValid: () => SameItems(CacheItems.Where(i => i.IsSelected && i.CanSelect), selected));
+            targetsStillValid: () => SameItems(CacheItems.Where(i => i.IsSelected && i.CanSelect), selected),
+            requiredCategories: [CleanCategory.AppCaches], rescanCategories: [CleanCategory.AppCaches],
+            snapshot: snapshot, targetValues: CacheTargetPaths(selected));
     }
 
-    public async Task<CleanOutcome?> CleanSafeItemsAsync()
+    public async Task<CleanOutcome?> CleanSafeItemsAsync(ConfirmationSnapshot? snapshot = null)
     {
         if (Mode == CleanupMode.Safe) return null;
         if (!CanAutoCleanSafeItems) return null;
         using var lease = await AcquireHomeCleanAsync();
         if (lease is null) return null;
-        var caches = CacheItems.Where(i => AutomaticCleanupPolicy.Includes(i.Entry)).ToList();
+        var caches = HomeAutomaticCaches();
+        var devItems = HomeAutomaticDevItems();
         var paths = AutomaticCleanupDevPaths();
         if (caches.Count + paths.Count == 0) return null;
+        var rescan = new List<CleanCategory>();
+        if (caches.Count > 0) rescan.Add(CleanCategory.AppCaches);
+        rescan.AddRange(AffectedDevRescanCategories(devItems, paths));
+        if (paths.Count > 0 && !rescan.Any(category => category is CleanCategory.DevGlobalCaches or CleanCategory.DevDeep))
+            rescan.Add(CleanCategory.DevGlobalCaches);
         return await RunCleanAsync(caches, paths, "safe", origin: CleanupOrigin.InteractiveCleanHome, homeRequestHeld: true,
             requiredContext: lease.Context,
-            targetsStillValid: () => ModeRevision == lease.ModeRevision && IsCurrentCleanScan(lease.CacheStamp) && IsCurrentCleanScan(lease.DevStamp)
-                && AutomaticCleanupTargetsMatch(caches, paths));
+            targetsStillValid: () => ModeRevision == lease.ModeRevision
+                && ValidateConfirmationSnapshot(lease.Snapshot, HomeAutomaticTargetPaths(), [CleanCategory.AppCaches, CleanCategory.DevGlobalCaches])
+                && AutomaticCleanupTargetsMatch(caches, paths),
+            requiredCategories: [CleanCategory.AppCaches, CleanCategory.DevGlobalCaches],
+            rescanCategories: rescan, snapshot: snapshot ?? lease.Snapshot, trackSelection: false,
+            targetValues: SafeAdmissionTargetPaths(caches, devItems));
     }
 
-    public Task<CleanOutcome?> CleanSafeToRecycleBinAsync(CleanupOrigin origin)
+    public Task<CleanOutcome?> CleanSafeToRecycleBinAsync(CleanupOrigin origin, ConfirmationSnapshot? snapshot = null)
     {
         if (!CleanupEntryPointPolicy.IsRecycleOnly(origin)) return Task.FromResult<CleanOutcome?>(null);
         if (!CanRunClean || !CanAutoCleanSafeItems) return Task.FromResult<CleanOutcome?>(null);
-        var caches = CacheItems.Where(i => AutomaticCleanupPolicy.Includes(i.Entry)).ToList();
+        var caches = HomeAutomaticCaches();
+        var devItems = HomeAutomaticDevItems();
         var paths = AutomaticCleanupDevPaths();
         if (caches.Count + paths.Count == 0) return Task.FromResult<CleanOutcome?>(null);
+        var rescan = new List<CleanCategory>();
+        if (caches.Count > 0) rescan.Add(CleanCategory.AppCaches);
+        rescan.AddRange(AffectedDevRescanCategories(devItems, paths));
+        if (paths.Count > 0 && !rescan.Any(category => category is CleanCategory.DevGlobalCaches or CleanCategory.DevDeep))
+            rescan.Add(CleanCategory.DevGlobalCaches);
         return RunCleanAsync(caches, paths, origin == CleanupOrigin.ScheduledClean ? "scheduled" : "safe", origin: origin,
-            targetsStillValid: () => AutomaticCleanupTargetsMatch(caches, paths));
+            targetsStillValid: () => AutomaticCleanupTargetsMatch(caches, paths),
+            requiredCategories: [CleanCategory.AppCaches, CleanCategory.DevGlobalCaches],
+            rescanCategories: rescan, snapshot: snapshot, trackSelection: false,
+            targetValues: SafeAdmissionTargetPaths(caches, devItems));
     }
 
-    public Task<CleanOutcome?> CleanSelectedDevAsync()
+    public Task<CleanOutcome?> CleanSelectedDevAsync(ConfirmationSnapshot? snapshot = null)
     {
         if (Mode == CleanupMode.Safe) return Task.FromResult<CleanOutcome?>(null);
-        if (!IsDevFilterComplete) return Task.FromResult<CleanOutcome?>(null);
         var selected = SelectedDevItems.ToList();
         if (selected.Count == 0) return Task.FromResult<CleanOutcome?>(null);
+        var categories = AdmissionDevCategories(selected);
+        if (categories.Count == 0) return Task.FromResult<CleanOutcome?>(null);
         var worktrees = selected.Where(i => i.Section == DevSectionKind.OrphanWorktree)
             .SelectMany(i => i.Paths).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var targetPaths = selected.SelectMany(i => i.Paths).ToList();
         return RunCleanAsync([], selected.SelectMany(i => i.Paths.Select(path => (i.Title, path))).ToList(),
             "manual", gitWorktrees: worktrees, origin: CleanupOrigin.InteractiveDevTools,
-            targetsStillValid: () => IsDevFilterComplete && SameItems(SelectedDevItems, selected));
+            targetsStillValid: () => MatchesDevSelection(selected),
+            requiredCategories: categories, rescanCategories: categories, snapshot: snapshot, targetValues: targetPaths);
     }
 
-    public Task<CleanOutcome?> CleanSelectedLargeFilesAsync()
+    public Task<CleanOutcome?> CleanSelectedLargeFilesAsync(ConfirmationSnapshot? snapshot = null)
     {
-        if (IsDuplicateCheckRunning || LargePhase != ScanPhase.Done) return Task.FromResult<CleanOutcome?>(null);
+        // A cancelled reader may still be unwinding. Admission waits for its
+        // lease below, while an actively hashing target must be rejected.
+        if (IsDuplicateCheckRunning && !CanCleanSelectedLargeFiles())
+            return Task.FromResult<CleanOutcome?>(null);
         DuplicateAndAiScanner.NormalizeDuplicateGroups(LargeFileItems);
         var selected = LargeFileItems.Where(i => i.IsSelected).ToList();
         var duplicateKeepers = DuplicateFileVerifier.ResolveKeepers(
             LargeFileItems.Select(i => (i.FullPath, i.DuplicateGroupId, i.IsSelected)));
+        var targetPaths = selected.Select(i => i.FullPath).ToList();
         return RunCleanAsync([], selected.Select(i => (i.Name, i.FullPath)).ToList(), "manual",
             duplicateKeepers, origin: CleanupOrigin.InteractiveCleanHome,
-            targetsStillValid: () => LargePhase == ScanPhase.Done
-                && SameItems(LargeFileItems.Where(i => i.IsSelected), selected));
+            targetsStillValid: () => SameItems(LargeFileItems.Where(i => i.IsSelected), selected),
+            requiredCategories: [CleanCategory.LargeFiles], rescanCategories: [],
+            snapshot: snapshot, targetValues: targetPaths);
     }
 
-    public Task<CleanOutcome?> CleanSelectedUninstallAsync()
+    public Task<CleanOutcome?> CleanSelectedUninstallAsync(ConfirmationSnapshot? snapshot = null)
     {
         var subTab = UninstallSubTab;
         var targets = UninstallCleanupTargets(subTab);
         return RunCleanAsync([], targets, "manual", origin: CleanupOrigin.InteractiveCleanHome,
-            targetsStillValid: () => UninstallSubTab == subTab && UninstallCleanupTargets(subTab).SequenceEqual(targets));
+            targetsStillValid: () => UninstallSubTab == subTab && UninstallCleanupTargets(subTab).SequenceEqual(targets),
+            requiredCategories: [CleanCategory.Uninstaller], rescanCategories: [CleanCategory.Uninstaller],
+            snapshot: snapshot, targetValues: targets.Select(pair => pair.Path).ToList());
     }
 
     private List<(string Title, string Path)> UninstallCleanupTargets(UninstallerSubTab subTab)
@@ -177,14 +297,53 @@ public sealed partial class PurgeStore
         string trigger, IReadOnlyDictionary<string, string>? duplicateKeepers = null,
         IReadOnlySet<string>? gitWorktrees = null, FileDeleter.TemporaryCleanupPlan? temporary = null,
         CleanupOrigin origin = CleanupOrigin.InteractiveCleanHome, bool homeRequestHeld = false,
-        Func<bool>? targetsStillValid = null, ScanContext? requiredContext = null)
+        Func<bool>? targetsStillValid = null, ScanContext? requiredContext = null,
+        IReadOnlyList<CleanCategory>? requiredCategories = null, IReadOnlyList<CleanCategory>? rescanCategories = null,
+        ConfirmationSnapshot? snapshot = null, IReadOnlyList<string>? targetValues = null, bool trackSelection = true)
     {
         if (caches.Count + paths.Count == 0) return null;
         bool recycleOnly = CleanupEntryPointPolicy.IsRecycleOnly(origin);
         if (!(homeRequestHeld ? CanRunCleanCore : CanRunClean)) return null;
         if ((trigger == "safe" || recycleOnly) && !CanAutoCleanSafeItems) return null;
         var run = new CleanProgress(0);
-        if (!TryReserveWriteOperation(homeRequestHeld)) return null;
+        var targetPaths = new List<string>();
+        foreach (var item in caches)
+        {
+            targetPaths.AddRange(item.Paths);
+            if (item.CleanupTargets is { } targets)
+                targetPaths.AddRange(targets.Select(target => target.Path));
+        }
+        targetPaths.AddRange(paths.Select(pair => pair.Path));
+        var fingerprintValues = targetValues?.ToList() ?? targetPaths.ToList();
+        if (temporary is not null)
+            targetPaths.AddRange(temporary.Targets.Select(target => target.Path));
+        var effectiveTrackSelection = snapshot?.TrackSelection ?? trackSelection;
+        var admissionPaths = new HashSet<string>(targetPaths, StringComparer.OrdinalIgnoreCase);
+        foreach (var value in fingerprintValues)
+            if (!string.IsNullOrWhiteSpace(value)) admissionPaths.Add(value);
+        var inferredRescan = new List<CleanCategory>();
+        if (caches.Count > 0) inferredRescan.Add(CleanCategory.AppCaches);
+        if (paths.Count > 0)
+        {
+            var affectedDev = AffectedDevRescanCategories(DevItems, paths);
+            inferredRescan.AddRange(affectedDev);
+        }
+        var effectiveRescan = rescanCategories ?? inferredRescan;
+        var request = new AdmissionWriteRequest
+        {
+            TargetPaths = admissionPaths.ToList(),
+            TargetValues = fingerprintValues,
+            RequiredCategories = requiredCategories ?? [],
+            RescanCategories = effectiveRescan,
+            Snapshot = snapshot,
+            TrackSelection = effectiveTrackSelection,
+            AllowDuringHomeRequest = homeRequestHeld,
+            RescanSaveScanCache = !(caches.Count > 0 && paths.Count == 0),
+            WaitDuplicateCheck = true,
+            RescanInterrupted = true,
+        };
+        if (!TryBeginWriteAdmission(request, out var admission) || admission is null) return null;
+        IDisposable? writeOwnership = null;
 
         bool cleaningReleased = false;
         bool releasedNotified = false;
@@ -198,39 +357,49 @@ public sealed partial class PurgeStore
             var context = _scopeSession.Current;
             var modeRevision = ModeRevision;
             var mode = Mode;
+            writeOwnership = admission.EnterOwnership();
 
             // Mark the store busy before the first await: a second clean,
-            // uninstall, maintenance or scan can never enter while the
-            // duplicate-check thread is still exiting.
+            // uninstall, maintenance or scan can never enter on these volumes
+            // while conflicting reads are still draining.
             ActiveClean = run;
             _isRefreshingAfterClean = true;
             IsCleaning = true;
             NotifyScope();
 
-            using var duplicateSuspension = SuspendDuplicateCheck();
-            await CancelAndWaitDuplicateCheckAsync();
+            if (!await PrepareWriteAdmissionAsync(admission, context.Token))
+                return null;
             if (!IsWriteOperationConditionValid(context, modeRevision, homeRequestHeld)
                 || Mode != mode
                 || ((trigger == "safe" || recycleOnly) && !CanAutoCleanSafeItems)
-                || !(targetsStillValid?.Invoke() ?? true))
+                || !(targetsStillValid?.Invoke() ?? true)
+                || !ValidateWriteAdmissionNow(admission))
                 return null;
 
             var selectedLargePaths = LargeFileItems.Where(i => i.IsSelected)
                 .Select(i => i.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            duplicateSuspension.Dispose();
             CleanOutcome outcome;
             IReadOnlyList<VolumeSpaceDelta> volumes = [];
+            bool engineStarted = false;
             try
             {
                 // Every recycle cleanup route goes through the fail-closed
                 // CarefulRecycleAdapter; there is no SHFileOperation fallback.
                 var plan = await FileDeleter.PlanAsync(caches, paths, scope, context.Token,
                     automatic: trigger == "safe" || recycleOnly, temporary: temporary, carefulRecycle: true);
+                if (!IsWriteOperationConditionValid(context, modeRevision, homeRequestHeld)
+                    || Mode != mode
+                    || ((trigger == "safe" || recycleOnly) && !CanAutoCleanSafeItems)
+                    || !(targetsStillValid?.Invoke() ?? true)
+                    || !ValidateWriteAdmissionNow(admission))
+                    return null;
                 VolumeSpaceSession? volumeSession = null;
                 try { volumeSession = VolumeSpaceSampler.Begin(plan.Targets.Select(t => t.Path)); }
                 catch { }
                 try
                 {
+                    admission.BeginWrite();
+                    engineStarted = true;
                     outcome = await FileDeleter.ExecutePlanAsync(plan, scope, run, duplicateKeepers, gitWorktrees, context.Token);
                 }
                 finally
@@ -248,6 +417,7 @@ public sealed partial class PurgeStore
                     Cancelled = context.Token.IsCancellationRequested,
                 };
                 run.SetStage(CleanStage.Refreshing);
+                CommitMovedRows(outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase));
                 RecordOutcome(outcome, trigger, showCelebration: false, refreshDisk: false);
                 if (!context.Token.IsCancellationRequested) ClearSelections();
                 var movedPaths = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -262,25 +432,34 @@ public sealed partial class PurgeStore
             {
                 return null;
             }
+            finally
+            {
+                if (engineStarted) admission.BeginWrite();
+            }
 
             // The refresh lock is already held, so clearing IsCleaning can notify
             // synchronous listeners without opening a window for a mode switch.
-            // The write gate is released before the refresh scans, which stay
-            // blocked from any new clean by ActiveClean and the refresh lock.
+            // Invalidate target volumes and release the write gate before the
+            // volume-scoped rescan, which stays blocked from any new clean by
+            // ActiveClean and the refresh lock.
             cleaningReleased = true;
-            ReleaseWriteOperation();
+            writeOwnership?.Dispose();
+            writeOwnership = null;
+            admission.Dispose();
             IsCleaning = false;
             CleaningLabel = "";
             NotifyScope();
             releasedNotified = true;
             run.SetStage(CleanStage.Refreshing);
-            await RefreshAfterCleanAsync(context, caches, paths, outcome, homeRequestHeld);
+            await RefreshAfterCleanAsync(context, caches, paths, outcome, homeRequestHeld, admission);
             if (CleanAccounting.HasMovement(outcome) || outcome.FreedBytes > 0 || outcome.Failures.Count > 0 || outcome.SkippedCount > 0)
                 ShowCelebration = true;
             return outcome;
         }
         finally
         {
+            writeOwnership?.Dispose();
+            admission.Dispose();
             ReleaseWriteOperationState(run, cleaningReleased, releasedNotified);
         }
     }
@@ -305,59 +484,66 @@ public sealed partial class PurgeStore
     private void ReleaseWriteOperationState(CleanProgress? run, bool cleaningReleased = false,
         bool releasedNotified = false, bool optimizationChanged = false)
     {
-        try
+        // Notifications can synchronously start another operation. Only its
+        // own admission can release the new lease.
+        ReleaseCleanState(run, cleaningReleased, releasedNotified, optimizationChanged);
+    }
+
+    private void CommitMovedRows(HashSet<string> moved)
+    {
+        if (moved.Count == 0) return;
+        bool Removed(string path)
         {
-            ReleaseCleanState(run, cleaningReleased, releasedNotified, optimizationChanged);
+            for (string? current = path; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
+                if (moved.Contains(current)) return true;
+            return false;
         }
-        finally
+
+        // Reconcile the source buckets before a late sibling slot can republish them.
+        void Reconcile(string key, CleanCategory category, int removed)
         {
-            ReleaseWriteOperation();
+            if (removed == 0 || GetVolumePhase(key, category) != ScanPhase.Done) return;
+            // An exact removal replaces the previous completed result, invalidating
+            // outstanding confirmations without rescanning every surviving file.
+            var stamp = BeginCleanScan(CurrentScanContext.Key, key, category);
+            PublishCleanScan(stamp, complete: true, cleanable: false);
         }
+        foreach (var (key, bucket) in _volumeLargeResults)
+            Reconcile(key, CleanCategory.LargeFiles, bucket.RemoveAll(item => Removed(item.FullPath)));
+        foreach (var (key, bucket) in _volumeOneDriveResults)
+            Reconcile(key, CleanCategory.OneDrive, bucket.RemoveAll(item => Removed(item.FullPath)));
+        var remaining = LargeFileItems.Where(item => !Removed(item.FullPath)).ToList();
+        if (remaining.Count != LargeFileItems.Count)
+        {
+            DuplicateAndAiScanner.NormalizeDuplicateGroups(remaining);
+            var affected = VolumeIoGate.Shared.ResolveMany(moved).Select(volume => volume.Key);
+            PublishLargeVolumeChange(affected, () => Replace(LargeFileItems, remaining));
+            if (DuplicateStatus == DuplicateCheckStatus.CompletedWithDuplicates && !remaining.Any(item => item.IsDuplicate))
+                DuplicateStatus = DuplicateCheckStatus.CompletedNoDuplicates;
+        }
+        var cloud = OneDriveItems.Where(item => !Removed(item.FullPath)).ToList();
+        if (cloud.Count != OneDriveItems.Count) Replace(OneDriveItems, cloud);
+        RefreshAllFilteredViews();
+        NotifyTotals();
     }
 
     private async Task RefreshAfterCleanAsync(ScanContext context, List<CacheItem> caches,
-        List<(string Title, string Path)> paths, CleanOutcome outcome, bool allowDuringHomeRequest = false)
+        List<(string Title, string Path)> paths, CleanOutcome outcome, bool allowDuringHomeRequest = false,
+        CleanWriteAdmission? admission = null)
     {
         bool diskRefreshed = false;
         bool cacheSaveDeferred = false;
         try
         {
             if (!_scopeSession.IsCurrent(context)) return;
-            if (caches.Count > 0)
+            cacheSaveDeferred = caches.Count > 0 && paths.Count == 0;
+            if (admission is not null)
             {
-                cacheSaveDeferred = paths.Count == 0;
-                await ScanAppCachesAsync(saveScanCache: !cacheSaveDeferred, allowDuringHomeRequest);
-            }
-            if (paths.Count > 0)
-            {
-                var affectedDev = DevItems.Where(d => d.Paths.Any(dp => paths.Any(p =>
-                    string.Equals(p.Path, dp, StringComparison.OrdinalIgnoreCase)))).ToList();
-                if (affectedDev.Any(d => d.Section == DevSectionKind.GlobalCache))
-                    await ScanDevGlobalCachesAsync(allowDuringHomeRequest);
-                if (affectedDev.Any(d => d.Section != DevSectionKind.GlobalCache))
-                    await ScanDevDeepAsync(allowDuringHomeRequest);
-
-                var removed = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                OnUi(() =>
+                var rescan = admission.LocalRescanTask;
+                if (!rescan.IsCompleted)
                 {
-                    var remaining = LargeFileItems
-                        .Where(l => !removed.Contains(l.FullPath) && (File.Exists(l.FullPath) || Directory.Exists(l.FullPath)))
-                        .ToList();
-                    DuplicateAndAiScanner.NormalizeDuplicateGroups(remaining);
-                    if (remaining.Count != LargeFileItems.Count)
-                        Replace(LargeFileItems, remaining);
-                    AdvanceLargeFilesVersion();
-                    if (DuplicateStatus == DuplicateCheckStatus.CompletedWithDuplicates
-                        && !remaining.Any(item => item.IsDuplicate))
-                        DuplicateStatus = DuplicateCheckStatus.CompletedNoDuplicates;
-                    var remainingOneDrive = OneDriveItems
-                        .Where(o => !removed.Contains(o.FullPath) && File.Exists(o.FullPath))
-                        .ToList();
-                    if (remainingOneDrive.Count != OneDriveItems.Count)
-                        Replace(OneDriveItems, remainingOneDrive);
-                    RefreshAllFilteredViews();
-                    NotifyTotals();
-                });
+                    try { await rescan; } catch { }
+                }
             }
             RefreshDisk();
             diskRefreshed = true;
@@ -375,7 +561,7 @@ public sealed partial class PurgeStore
 
     public bool LaunchAppUninstaller(InstalledAppItem app)
     {
-        if (!app.CanUninstall || !CanRunClean || string.IsNullOrWhiteSpace(app.UninstallString)) return false;
+        if (!app.CanUninstall || !CanLaunchUninstaller(app) || string.IsNullOrWhiteSpace(app.UninstallString)) return false;
         try
         {
             Process.Start(UninstallCommand.CreateStartInfo(app.UninstallString));
@@ -384,16 +570,48 @@ public sealed partial class PurgeStore
         catch (Exception ex) { App.LogCrash("Launch uninstaller", ex); return false; }
     }
 
-    public bool EvictOneDriveFile(LargeFileItem item)
+    public async Task<bool> EvictOneDriveFileAsync(LargeFileItem item, ConfirmationSnapshot? snapshot = null)
     {
-        if (!CanRunClean || IsDuplicateCheckBusy || LargePhase != ScanPhase.Done
-            || !item.IsOneDriveSynced || !CreateScope().CanDelete(item.FullPath)) return false;
-        var ok = LargeFileScanner.EvictOneDriveLocalCopy(item.FullPath);
-        if (ok)
+        if (!CanEvictLargeFile(item)) return false;
+        var request = new AdmissionWriteRequest
         {
-            RefreshDisk(); NotifyTotals();
+            TargetPaths = [item.FullPath],
+            RequiredCategories = [CleanCategory.LargeFiles],
+            RescanCategories = [CleanCategory.LargeFiles, CleanCategory.OneDrive],
+            Snapshot = snapshot,
+            TrackSelection = snapshot?.TrackSelection ?? true,
+            WaitDuplicateCheck = false,
+            RescanInterrupted = true,
+        };
+        if (!TryBeginWriteAdmission(request, out var admission) || admission is null) return false;
+        IDisposable? ownership = null;
+        try
+        {
+            IsCleaning = true;
+            CleaningLabel = Loc.T("Libération de l'espace local OneDrive…", "Freeing local OneDrive space…");
+            NotifyScope();
+            ownership = admission.EnterOwnership();
+            if (!await PrepareWriteAdmissionAsync(admission, CurrentScanContext.Token)) return false;
+            if (!ValidateWriteAdmissionNow(admission)) return false;
+            admission.BeginWrite();
+            var ok = await Task.Run(() => LargeFileScanner.EvictOneDriveLocalCopy(item.FullPath));
+            if (ok)
+            {
+                RefreshDisk();
+                NotifyTotals();
+            }
+            ownership?.Dispose();
+            ownership = null;
+            admission.Dispose();
+            try { await admission.LocalRescanTask; } catch { }
+            return ok;
         }
-        return ok;
+        finally
+        {
+            ownership?.Dispose();
+            admission.Dispose();
+            ReleaseWriteOperationState(null);
+        }
     }
 
     public void RecordOutcome(CleanOutcome outcome, string trigger, bool showCelebration = true, bool refreshDisk = true)

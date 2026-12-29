@@ -144,8 +144,8 @@ public sealed partial class LargeFilesView : UserControl
                 ? Loc.Format($"Corbeille ({ByteFormatter.Format(Store.SelectedLargeBytes)})", $"Move to Trash ({ByteFormatter.Format(Store.SelectedLargeBytes)})")
                 : Loc.T("Envoyer à la Corbeille", "Move to Recycle Bin");
         }
-        CleanSelectedBtn.IsEnabled = !_confirmingClean && Store.SelectedLargeCount > 0 && !Store.IsScanning && !Store.IsCleaning
-            && !Store.IsDuplicateCheckRunning;
+        CleanSelectedBtn.IsEnabled = !_confirmingClean && Store.SelectedLargeCount > 0
+            && Store.CanCleanSelectedLargeFiles();
 
         PurgeButton[] chips = [ChipAll, ChipVideo, ChipAudio, ChipImage, ChipDoc, ChipArchive, ChipDisk, ChipVm, ChipAi, ChipDup, ChipCloud, ChipOther];
         foreach (var chip in chips)
@@ -222,7 +222,7 @@ public sealed partial class LargeFilesView : UserControl
 
     private async void OnCleanSelectedClick(object sender, RoutedEventArgs e)
     {
-        if (Store.IsDuplicateCheckRunning) return;
+        if (!Store.CanCleanSelectedLargeFiles()) return;
         var selected = Store.LargeFileItems.Where(i => i.IsSelected).ToList();
         if (selected.Count == 0) return;
         var candidates = selected.Select(i =>
@@ -231,10 +231,12 @@ public sealed partial class LargeFilesView : UserControl
         Store.LargeCleanConfirming = true;
         try
         {
-            using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.LargeFileItems.Where(i => i.IsSelected)));
+            var targetPaths = selected.Select(item => item.FullPath).ToList();
+            using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.LargeFileItems.Where(i => i.IsSelected)),
+                targetPaths, [CleanCategory.LargeFiles]);
             guard.Watch(Store.LargeFileItems, selections: true);
             if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid) && guard.IsValid())
-                await Store.CleanSelectedLargeFilesAsync();
+                await Store.CleanSelectedLargeFilesAsync(guard.Expected);
         }
         finally
         {
@@ -297,11 +299,10 @@ public sealed partial class LargeFilesView : UserControl
         Store.ApplyLargeFilter();
     }
 
-    private void OnEvictCloudClick(object sender, RoutedEventArgs e)
+    private async void OnEvictCloudClick(object sender, RoutedEventArgs e)
     {
-        if (Store.IsDuplicateCheckRunning) return;
-        if (sender is Button { DataContext: LargeFileItem item })
-            Store.EvictOneDriveFile(item);
+        if (sender is Button { DataContext: LargeFileItem item } && Store.CanEvictLargeFile(item))
+            await Store.EvictOneDriveFileAsync(item);
     }
 
     private void OnRevealClick(object sender, RoutedEventArgs e)

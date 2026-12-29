@@ -81,6 +81,7 @@ public sealed partial class PurgeStore
 
     public void NotifyOneDriveSelection()
     {
+        EnsureSelectionFingerprint();
         if (FilteredOneDriveItems.Count == 0) IsAllOneDriveSelected = false;
         else
         {
@@ -102,33 +103,83 @@ public sealed partial class PurgeStore
         OnPropertyChanged(nameof(OneDriveSubtitle));
     }
 
-    public bool EvictOneDriveItem(OneDriveFileItem item)
+    public async Task<bool> EvictOneDriveItemAsync(OneDriveFileItem item, ConfirmationSnapshot? snapshot = null)
     {
-        if (!CanRunClean || IsDuplicateCheckBusy || !item.CanEvictLocalCopy || !CreateScope().CanDelete(item.FullPath)) return false;
-        var ok = OneDriveScanner.EvictLocalCopy(item.FullPath);
-        if (ok)
+        if (!CanEvictOneDriveItem(item)) return false;
+        var request = new AdmissionWriteRequest
         {
-            item.SyncState = OneDriveSyncState.CloudOnly;
-            RefreshDisk();
-            ApplyOneDriveFilter();
-            NotifyTotals();
+            TargetPaths = [item.FullPath],
+            RequiredCategories = [CleanCategory.OneDrive],
+            RescanCategories = [],
+            Snapshot = snapshot,
+            TrackSelection = snapshot?.TrackSelection ?? true,
+            WaitDuplicateCheck = false,
+            RescanInterrupted = true,
+        };
+        if (!TryBeginWriteAdmission(request, out var admission) || admission is null) return false;
+        IDisposable? ownership = null;
+        CleanProgress? run = null;
+        try
+        {
+            run = new CleanProgress(0);
+            ActiveClean = run;
+            IsCleaning = true;
+            CleaningLabel = Loc.T("Libération de l'espace local OneDrive…", "Freeing local OneDrive space…");
+            NotifyScope();
+            ownership = admission.EnterOwnership();
+            if (!await PrepareWriteAdmissionAsync(admission, CurrentScanContext.Token)) return false;
+            if (!ValidateWriteAdmissionNow(admission)) return false;
+            admission.BeginWrite();
+            var ok = await Task.Run(() => OneDriveScanner.EvictLocalCopy(item.FullPath));
+            if (ok)
+            {
+                item.SyncState = OneDriveSyncState.CloudOnly;
+                RefreshDisk();
+                ApplyOneDriveFilter();
+                NotifyTotals();
+            }
+            ownership?.Dispose();
+            ownership = null;
+            admission.Dispose();
+            try { await admission.LocalRescanTask; } catch { }
+            return ok;
         }
-        return ok;
+        finally
+        {
+            ownership?.Dispose();
+            admission.Dispose();
+            ReleaseWriteOperationState(run);
+        }
     }
 
-    public async Task<int> EvictSelectedOneDriveAsync()
+    public async Task<int> EvictSelectedOneDriveAsync(ConfirmationSnapshot? snapshot = null)
     {
-        if (!CanRunClean || IsDuplicateCheckBusy) return 0;
+        if (!CanEvictSelectedOneDrive()) return 0;
         var scope = CreateScope();
         var targets = OneDriveItems.Where(i => i.IsSelected && i.CanEvictLocalCopy && scope.CanDelete(i.FullPath)).ToList();
         if (targets.Count == 0) return 0;
-
-        IsCleaning = true;
-        CleaningLabel = Loc.T("Libération de l'espace local OneDrive…", "Freeing local OneDrive space…");
-        NotifyScope();
+        var request = new AdmissionWriteRequest
+        {
+            TargetPaths = targets.Select(item => item.FullPath).ToList(),
+            RequiredCategories = [CleanCategory.OneDrive],
+            RescanCategories = [],
+            Snapshot = snapshot,
+            TrackSelection = snapshot?.TrackSelection ?? true,
+            WaitDuplicateCheck = false,
+            RescanInterrupted = true,
+        };
+        if (!TryBeginWriteAdmission(request, out var admission) || admission is null) return 0;
+        IDisposable? ownership = null;
         var evicted = new List<OneDriveFileItem>();
         try
         {
+            IsCleaning = true;
+            CleaningLabel = Loc.T("Libération de l'espace local OneDrive…", "Freeing local OneDrive space…");
+            NotifyScope();
+            ownership = admission.EnterOwnership();
+            if (!await PrepareWriteAdmissionAsync(admission, CurrentScanContext.Token)) return 0;
+            if (!ValidateWriteAdmissionNow(admission)) return 0;
+            admission.BeginWrite();
             await Task.Run(() =>
             {
                 foreach (var item in targets)
@@ -148,37 +199,40 @@ public sealed partial class PurgeStore
                 NotifyTotals();
             });
             RefreshDisk();
+            ownership?.Dispose();
+            ownership = null;
+            admission.Dispose();
+            try { await admission.LocalRescanTask; } catch { }
+            return evicted.Count;
         }
         finally
         {
-            IsCleaning = false;
-            CleaningLabel = "";
-            NotifyScope();
+            ownership?.Dispose();
+            admission.Dispose();
+            ReleaseWriteOperationState(null);
         }
-        return evicted.Count;
     }
 
-    public async Task<CleanOutcome?> CleanSelectedOneDriveAsync()
+    public async Task<CleanOutcome?> CleanSelectedOneDriveAsync(ConfirmationSnapshot? snapshot = null)
     {
-        if (IsDuplicateCheckRunning) return null;
+        if (IsDuplicateCheckRunning && !CanCleanSelectedOneDrive()) return null;
         var selected = OneDriveItems.Where(i => i.IsSelected).ToList();
         if (selected.Count == 0) return null;
+        var targetValues = selected.Select(i => i.FullPath).ToList();
         var outcome = await RunCleanAsync([], selected.Select(i => (i.Name, i.FullPath)).ToList(), "manual",
             origin: CleanupOrigin.InteractiveCleanHome,
-            targetsStillValid: () => SameItems(OneDriveItems.Where(i => i.IsSelected), selected));
+            targetsStillValid: () => SameItems(OneDriveItems.Where(i => i.IsSelected), selected),
+            requiredCategories: [CleanCategory.OneDrive], rescanCategories: [CleanCategory.OneDrive],
+            snapshot: snapshot, targetValues: targetValues);
         if (outcome is not null)
         {
             var removed = outcome.MovedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
             OnUi(() =>
             {
                 var remaining = OneDriveItems
-                    .Where(i => !removed.Contains(i.FullPath) && File.Exists(i.FullPath))
+                    .Where(i => !removed.Contains(i.FullPath))
                     .ToList();
-                Replace(OneDriveItems, remaining, item => item.PropertyChanged += (_, e) =>
-                {
-                    if (e.PropertyName is nameof(OneDriveFileItem.IsSelected) or nameof(OneDriveFileItem.SyncState))
-                        NotifyOneDriveSelection();
-                });
+                Replace(OneDriveItems, remaining, AttachOneDriveItem);
                 ApplyOneDriveFilter();
                 NotifyTotals();
             });

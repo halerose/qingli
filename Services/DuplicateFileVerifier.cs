@@ -10,6 +10,7 @@ public static class DuplicateFileVerifier
         {
             if (PathScope.Normalize(candidate)?.Equals(PathScope.Normalize(keeper), StringComparison.OrdinalIgnoreCase) != false)
                 return false;
+            using var readSet = VolumeIoGate.Shared.AcquireReads([candidate, keeper]);
             using var first = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var second = new FileStream(keeper, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             if (first.Length != second.Length) return false;

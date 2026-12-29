@@ -12,13 +12,17 @@ internal sealed partial class ConfirmationGuard : IDisposable
     private readonly Func<bool> _matches;
     private readonly List<INotifyCollectionChanged> _collections = [];
     private readonly List<INotifyPropertyChanged> _items = [];
+    private readonly bool _trackCollectionChanges;
     private bool _changed;
+    internal ConfirmationSnapshot Expected => _expected;
 
-    internal ConfirmationGuard(Func<ConfirmationSnapshot> current, Func<bool> matches)
+    internal ConfirmationGuard(Func<ConfirmationSnapshot> current, Func<bool> matches,
+        bool trackCollectionChanges = true)
     {
         _current = current;
         _expected = current();
         _matches = matches;
+        _trackCollectionChanges = trackCollectionChanges;
     }
 
     internal void Watch<T>(IEnumerable<T> items, bool selections) where T : INotifyPropertyChanged
@@ -36,7 +40,10 @@ internal sealed partial class ConfirmationGuard : IDisposable
         }
     }
 
-    private void CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => _changed = true;
+    private void CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_trackCollectionChanges) _changed = true;
+    }
     private void ItemChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == "IsSelected") _changed = true;

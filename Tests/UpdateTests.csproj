@@ -46,6 +46,7 @@
     <Compile Include="..\Services\CleanupModeState.cs" Link="Services\CleanupModeState.cs" />
     <Compile Include="..\Services\CleanupEntryPointPolicy.cs" Link="Services\CleanupEntryPointPolicy.cs" />
     <Compile Include="..\Services\VolumeSpaceSampler.cs" Link="Services\VolumeSpaceSampler.cs" />
+    <Compile Include="..\Services\VolumeIoGate.cs" Link="Services\VolumeIoGate.cs" />
     <Compile Include="..\Services\CleanAccounting.cs" Link="Services\CleanAccounting.cs" />
     <Compile Include="..\Services\SettingsModels.cs" Link="Services\SettingsModels.cs" />
     <Compile Include="..\Views\ConfirmationGuard.cs" Link="Views\ConfirmationGuard.cs" />

@@ -4,26 +4,18 @@ namespace PurgeWin.Services;
 /// In light mode, prefers dark monochrome variants located in Assets/BrandIcons/light/.
 public static class BrandIconResolver
 {
-    public static string? Resolve(string? iconName)
+    public static string? Resolve(string? iconName) =>
+        Candidates(iconName, AppContext.BaseDirectory).FirstOrDefault(File.Exists);
+
+    // Discovery is lexical. Scanners open each candidate through their own lease guard.
+    internal static IEnumerable<string> Candidates(string? iconName, string baseDirectory)
     {
-        if (string.IsNullOrWhiteSpace(iconName)) return null;
-
-        try
-        {
-            bool isDark = Theme.ThemeBrushes.IsDarkTheme();
-            if (!isDark)
-            {
-                var lightPath = Path.Combine(AppContext.BaseDirectory, "Assets", "BrandIcons", "light", $"{iconName}.png");
-                if (File.Exists(lightPath)) return lightPath;
-            }
-
-            var darkPath = Path.Combine(AppContext.BaseDirectory, "Assets", "BrandIcons", $"{iconName}.png");
-            return File.Exists(darkPath) ? darkPath : null;
-        }
-        catch
-        {
-            var fallback = Path.Combine(AppContext.BaseDirectory, "Assets", "BrandIcons", $"{iconName}.png");
-            return File.Exists(fallback) ? fallback : null;
-        }
+        if (string.IsNullOrWhiteSpace(iconName)) yield break;
+        bool light;
+        try { light = !Theme.ThemeBrushes.IsDarkTheme(); }
+        catch { light = false; }
+        string folder = Path.Combine(baseDirectory, "Assets", "BrandIcons");
+        if (light) yield return Path.Combine(folder, "light", $"{iconName}.png");
+        yield return Path.Combine(folder, $"{iconName}.png");
     }
 }

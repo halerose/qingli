@@ -49,7 +49,7 @@ public static class DuplicateCheck
         {
             token.ThrowIfCancellationRequested();
             if (file.Category == LargeFileCategory.AiModel) continue;
-            VerifySnapshot(file);
+            VerifyMetadata(file, token);
             tracked.Add(file);
         }
         var sizeGroups = tracked
@@ -106,7 +106,7 @@ public static class DuplicateCheck
         foreach (var file in tracked)
         {
             token.ThrowIfCancellationRequested();
-            VerifySnapshot(file);
+            VerifyMetadata(file, token);
         }
         token.ThrowIfCancellationRequested();
         return groups;
@@ -117,13 +117,20 @@ public static class DuplicateCheck
         token.ThrowIfCancellationRequested();
         try
         {
+#if SCAN_CORE_TEST
+            var readToken = token;
+#else
+            using var readLease = VolumeIoGate.Shared.AcquireRead(VolumeIoGate.Shared.Resolve(file.Path), token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, readLease.Token);
+            var readToken = linked.Token;
+#endif
             using var stream = OpenVerified(file);
             var buffer = new byte[SampleBytes * 2];
-            int read = ReadFully(stream, buffer, 0, SampleBytes, token);
+            int read = ReadFully(stream, buffer, 0, SampleBytes, readToken);
             if (stream.Length > SampleBytes)
             {
                 stream.Seek(-Math.Min(SampleBytes, stream.Length), SeekOrigin.End);
-                read += ReadFully(stream, buffer, SampleBytes, SampleBytes, token);
+                read += ReadFully(stream, buffer, SampleBytes, SampleBytes, readToken);
             }
             VerifyUnchanged(file, stream);
             return Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, read)));
@@ -141,6 +148,13 @@ public static class DuplicateCheck
         token.ThrowIfCancellationRequested();
         try
         {
+#if SCAN_CORE_TEST
+            var readToken = token;
+#else
+            using var readLease = VolumeIoGate.Shared.AcquireRead(VolumeIoGate.Shared.Resolve(file.Path), token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, readLease.Token);
+            var readToken = linked.Token;
+#endif
             using var stream = OpenVerified(file);
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = new byte[BufferBytes];
@@ -148,7 +162,7 @@ public static class DuplicateCheck
             int read;
             while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
             {
-                token.ThrowIfCancellationRequested();
+                readToken.ThrowIfCancellationRequested();
                 sha.AppendData(buffer, 0, read);
                 total += read;
 #if PURGE_UX_TEST
@@ -188,6 +202,26 @@ public static class DuplicateCheck
         if (stream.Length != file.Bytes)
             throw new DuplicateCheckException($"File changed while reading: '{file.Path}'.");
         VerifySnapshot(file);
+    }
+
+#if PURGE_CONSOLE_TEST
+    internal static Action<string>? TestMetadataRead;
+#endif
+    private static void VerifyMetadata(DuplicateCheckFile file, CancellationToken token)
+    {
+#if SCAN_CORE_TEST
+        token.ThrowIfCancellationRequested();
+        VerifySnapshot(file);
+        token.ThrowIfCancellationRequested();
+#else
+        using var read = VolumeIoGate.Shared.AcquireRead(VolumeIoGate.Shared.Resolve(file.Path), token);
+#if PURGE_CONSOLE_TEST
+        TestMetadataRead?.Invoke(file.Path);
+#endif
+        read.Token.ThrowIfCancellationRequested();
+        VerifySnapshot(file);
+        read.Token.ThrowIfCancellationRequested();
+#endif
     }
 
     private static void VerifySnapshot(DuplicateCheckFile file)

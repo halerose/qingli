@@ -32,6 +32,19 @@ public sealed class ScopeSnapshotCache<T>
 
     public bool Contains(string key) => _snapshots.ContainsKey(key);
 
+    public void RemoveWhere(Func<T, bool> predicate)
+    {
+        List<string>? remove = null;
+        foreach (var pair in _snapshots)
+        {
+            if (!predicate(pair.Value)) continue;
+            remove ??= [];
+            remove.Add(pair.Key);
+        }
+        if (remove is null) return;
+        foreach (var key in remove) _snapshots.Remove(key);
+    }
+
     public void ForEach(Action<T> action)
     {
         foreach (var snapshot in _snapshots.Values) action(snapshot);

@@ -37,10 +37,11 @@ public sealed partial class MainWindow : Window
         BadgePrerelease.Visibility = ReleaseChannel.IsPrereleaseVersion(informationalVersion) ? Visibility.Visible : Visibility.Collapsed;
         RootGrid.Loaded += OnMotionSettingsLoaded;
         RootGrid.Unloaded += OnMotionSettingsUnloaded;
-        Closed += (_, _) =>
+        DispatcherQueue.ShutdownStarting += AppExitCoordinator.OnDispatcherShutdown;
+        Closed += async (_, _) =>
         {
             Controls.LiquidMotion.PrepareForWindowClose();
-            AppExitCoordinator.OnWindowClosed();
+            await AppExitCoordinator.OnWindowClosedAsync();
         };
         ConfigureWindow();
         Controls.LiquidMenu.Connect(NavMore, MoreMenu, MoreOptimizationItem);
@@ -69,6 +70,15 @@ public sealed partial class MainWindow : Window
         InitializeUpdateDetection();
 
 #if PURGE_UX_TEST
+        var probeArgs = Environment.GetCommandLineArgs();
+        if (probeArgs.Contains("--clean-progress-probe"))
+        {
+            // This fixture uses several temporary roots on the same test disk.
+            VolumeIoGate.TestVolumeResolver = _ =>
+                new VolumeIdentity("test:single-volume", @"\\?\Volume{purge-test}\", 1, @"C:\");
+            store.ResetScopeVolumesCache();
+            store.InvalidateAnalysis();
+        }
         if (Environment.GetCommandLineArgs().Contains("--beta-badge-probe"))
         {
             _ = RunBetaBadgeProbeAsync();
@@ -112,6 +122,11 @@ public sealed partial class MainWindow : Window
         if (Environment.GetCommandLineArgs().Contains("--scope-probe"))
         {
             _ = ScopeIntegrationProbe.RunAsync(this);
+            return;
+        }
+        if (Environment.GetCommandLineArgs().Contains("--volume-gate-probe"))
+        {
+            _ = VolumeGateProbe.RunAsync(this);
             return;
         }
 #endif

@@ -38,6 +38,7 @@
     <Compile Remove="Tests\**\*.cs" />
     <Compile Include="Tests\UpdatePreview.cs" Condition="'$(UpdatePreview)' == 'true'" />
     <Compile Include="Tests\ScopeIntegrationProbe.cs" Condition="'$(UxTest)' == 'true'" />
+    <Compile Include="Tests\VolumeGateProbe.cs" Condition="'$(UxTest)' == 'true'" />
     <Compile Include="Tests\CleanProgressProbe.cs" Condition="'$(UxTest)' == 'true'" />
     <Compile Include="Tests\CleanPerformanceProbe.cs" Condition="'$(UxTest)' == 'true'" />
     <Compile Include="Tests\RefreshPerformanceProbe.cs" Condition="'$(UxTest)' == 'true'" />

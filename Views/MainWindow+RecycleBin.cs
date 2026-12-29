@@ -32,7 +32,7 @@ public sealed partial class MainWindow
         OpenTrashItem.Text = Loc.T("Ouvrir dans Windows", "Open in Windows");
         RestoreTrashItem.Text = Loc.T("Restaurer les éléments…", "Restore items…");
         EmptyTrashItem.Text = Loc.T("Vider la Corbeille…", "Empty Recycle Bin…");
-        RestoreTrashItem.IsEnabled = EmptyTrashItem.IsEnabled = store.HasActiveDrives && !store.IsCleaning && !store.IsScanning;
+        RestoreTrashItem.IsEnabled = EmptyTrashItem.IsEnabled = store.CanAdmitTrashAction(false);
     }
 
     private static string AboutMenuItemText(UpdateState state)
@@ -79,7 +79,7 @@ public sealed partial class MainWindow
             store.RefreshDisk();
             var roots = store.ActiveDriveRoots.ToArray();
             var stamps = RecycleBin.CaptureVolumeStamps(roots);
-            var context = store.CurrentScanContext;
+            var confirmation = store.CaptureConfirmationSnapshot();
             var scopeText = VolumeStampSummary(stamps, store.ScopeTitle);
             var detail = Loc.T(
                 "Les éléments de ce périmètre seront supprimés définitivement, y compris ceux déjà présents avant le dernier nettoyage.",
@@ -99,7 +99,7 @@ public sealed partial class MainWindow
             }
             if (choice == ContentDialogResult.Primary)
             {
-                if (ReferenceEquals(context, store.CurrentScanContext))
+                if (confirmation.Matches(store.CaptureConfirmationSnapshot()))
                     await ShowTrashResult(await store.ActOnTrashAsync(false, roots, stamps));
                 else
                     await ShowTrashResult(new TrashActionResult(0, []),
@@ -131,8 +131,10 @@ public sealed partial class MainWindow
         try
         {
             var store = PurgeStore.Shared;
+            store.RefreshDisk();
             var roots = store.ActiveDriveRoots.ToArray();
-            var context = store.CurrentScanContext;
+            var stamps = RecycleBin.CaptureVolumeStamps(roots);
+            var confirmation = store.CaptureConfirmationSnapshot();
             var dialog = TrashDialog(Loc.Format($"Restaurer · {store.ScopeTitle} ?", $"Restore · {store.ScopeTitle}?"),
                 Loc.T("Windows remettra les éléments de ce périmètre à leur emplacement d'origine. Les conflits éventuels seront à confirmer dans Windows.",
                     "Windows will return items in this scope to their original locations. Confirm any file conflicts in Windows."),
@@ -146,8 +148,8 @@ public sealed partial class MainWindow
                 return;
             }
             if (choice == ContentDialogResult.Secondary) ExplorerReveal.Show("shell:RecycleBinFolder");
-            if (choice == ContentDialogResult.Primary && ReferenceEquals(context, store.CurrentScanContext))
-                await ShowTrashResult(await store.ActOnTrashAsync(true, roots, null));
+            if (choice == ContentDialogResult.Primary && confirmation.Matches(store.CaptureConfirmationSnapshot()))
+                await ShowTrashResult(await store.ActOnTrashAsync(true, roots, stamps));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { App.LogCrash("Restore Recycle Bin", ex); }
     }

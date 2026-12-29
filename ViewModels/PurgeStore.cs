@@ -86,6 +86,7 @@ public sealed partial class PurgeStore : ObservableObject
         _scopeSession.Change(Settings.SelectedDrive, CreateScope());
         ActivateCleanScope(Settings.SelectedDrive);
         LoadScanCache();
+        InitializeSelectionTracking();
     }
 
     private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _pendingUi = new();
@@ -278,8 +279,8 @@ public sealed partial class PurgeStore : ObservableObject
 
     public async Task ScanEverythingAsync(bool force = true)
     {
-        if (Volatile.Read(ref _homeCleanRequest) != 0) return;
-        if (IsCleaning || !HasActiveDrives) return;
+        if (Volatile.Read(ref _homeCleanRequest) != 0 && !IsWriteOperationActive) return;
+        if (!HasActiveDrives) return;
         if (!force && IsCacheFresh()) return;
         EnsureScanContext();
         var context = _scopeSession.Current;
@@ -296,73 +297,20 @@ public sealed partial class PurgeStore : ObservableObject
         await StartScanBatchAsync(context, categories);
     }
 
-    private void ClearCategoryResults(CleanCategory category)
-    {
-        switch (category)
-        {
-            case CleanCategory.AppCaches: CacheItems.Clear(); break;
-            case CleanCategory.DevGlobalCaches: ClearDevSectionResults(clearGlobal: true, clearDeep: false); break;
-            case CleanCategory.DevDeep: ClearDevSectionResults(clearGlobal: false, clearDeep: true); break;
-            case CleanCategory.DevTools: ClearDevSectionResults(clearGlobal: true, clearDeep: true); break;
-            case CleanCategory.LargeFiles: LargeFileItems.Clear(); break;
-            case CleanCategory.OneDrive: OneDriveItems.Clear(); break;
-            case CleanCategory.Uninstaller:
-                InstalledApps.Clear();
-                OrphanLeftovers.Clear();
-                CliTools.Clear();
-                break;
-            case CleanCategory.EverythingElse: EverythingElseFolders.Clear(); break;
-            case CleanCategory.Optimization: ClearStartupItems(); break;
-        }
-    }
-
-    private Action<T> StreamLive<T>(ObservableCollection<T> collection, ScanSlotRun slot, Action<T>? attach = null)
-    {
-        long lastTick = 0;
-        var buffer = new List<T>();
-        return item =>
-        {
-            List<T>? batch = null;
-            lock (buffer)
-            {
-                buffer.Add(item);
-                long now = Environment.TickCount64;
-                if (now - lastTick >= 220)
-                {
-                    lastTick = now;
-                    batch = [..buffer];
-                    buffer.Clear();
-                }
-            }
-            if (batch is null) return;
-            OnUi(() =>
-            {
-                if (!slot.Running || slot.Batch.IsStopped || !_scopeSession.IsCurrent(slot.Context) || !IsCurrentCleanScan(slot.Stamp)) return;
-                foreach (var entry in batch)
-                {
-                    attach?.Invoke(entry);
-                    collection.Add(entry);
-                }
-                RefreshAllFilteredViews();
-                NotifyTotals();
-            });
-        };
-    }
-
     public Task ScanAppCachesAsync() => ScanAppCachesAsync(saveScanCache: true, allowDuringHomeRequest: false);
 
     private async Task ScanAppCachesAsync(bool saveScanCache, bool allowDuringHomeRequest)
     {
-        if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0) return;
-        if (IsCleaning || !HasActiveDrives) return;
+        if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0 && !IsWriteOperationActive) return;
+        if (!HasActiveDrives) return;
         EnsureScanContext();
         await StartScanBatchAsync(_scopeSession.Current, [CleanCategory.AppCaches], allowDuringHomeRequest, saveScanCache);
     }
 
     public async Task ScanDevToolsAsync()
     {
-        if (Volatile.Read(ref _homeCleanRequest) != 0) return;
-        if (IsCleaning || !HasActiveDrives) return;
+        if (Volatile.Read(ref _homeCleanRequest) != 0 && !IsWriteOperationActive) return;
+        if (!HasActiveDrives) return;
         EnsureScanContext();
         await StartScanBatchAsync(_scopeSession.Current, [CleanCategory.DevGlobalCaches, CleanCategory.DevDeep]);
     }
@@ -375,8 +323,8 @@ public sealed partial class PurgeStore : ObservableObject
 
     private async Task ScanSingleSlotAsync(CleanCategory category, bool allowDuringHomeRequest = false, bool saveScanCache = true)
     {
-        if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0) return;
-        if (IsCleaning || !HasActiveDrives) return;
+        if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0 && !IsWriteOperationActive) return;
+        if (!HasActiveDrives) return;
         EnsureScanContext();
         await StartScanBatchAsync(_scopeSession.Current, [category], allowDuringHomeRequest, saveScanCache);
     }

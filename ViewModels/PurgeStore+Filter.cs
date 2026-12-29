@@ -166,7 +166,7 @@ public sealed partial class PurgeStore
     {
         get
         {
-            var items = FilteredDevItems.Where(i => i.IsSelected && IsDevSectionComplete(i.Section));
+            var items = FilteredDevItems.Where(i => i.IsSelected && IsDevItemComplete(i));
             if (Mode != CleanupMode.Safe) return items.Count();
             return items.Count(i => i.CanSelect);
         }
@@ -175,7 +175,7 @@ public sealed partial class PurgeStore
     {
         get
         {
-            var items = FilteredDevItems.Where(i => i.IsSelected && IsDevSectionComplete(i.Section));
+            var items = FilteredDevItems.Where(i => i.IsSelected && IsDevItemComplete(i));
             if (Mode != CleanupMode.Safe) return items.Sum(i => i.Bytes);
             var intent = SafeEstimateIntent();
             long total = 0;
@@ -188,7 +188,7 @@ public sealed partial class PurgeStore
         }
     }
     public IReadOnlyList<DevItem> SelectedDevItems =>
-        FilteredDevItems.Where(i => i.IsSelected && IsDevSectionComplete(i.Section)).ToList();
+        FilteredDevItems.Where(i => i.IsSelected && IsDevItemComplete(i)).ToList();
 
     public int DevGlobalCacheCount
     {
@@ -332,6 +332,15 @@ public sealed partial class PurgeStore
         DevSectionFilter.OnDemand or DevSectionFilter.AndroidAvd or DevSectionFilter.OrphanWorktree => IsDevDeepComplete,
         _ => IsDevGlobalComplete && IsDevDeepComplete,
     };
+    private bool IsDevItemComplete(DevItem item)
+    {
+        if (IsDevSectionComplete(item.Section)) return true;
+        bool global = item.Section == DevSectionKind.GlobalCache;
+        return item.Paths.Count > 0 && TryGetCompletedScanVector(CurrentScanContext.Key,
+                VolumeIoGate.Shared.ResolveMany(item.Paths).Select(volume => volume.Key),
+                [global ? CleanCategory.DevGlobalCaches : CleanCategory.DevDeep], out _);
+    }
+
     public bool IsDevSectionComplete(DevSectionKind section) =>
         section == DevSectionKind.GlobalCache ? IsDevGlobalComplete : IsDevDeepComplete;
     public string DevSectionStatusText(DevSectionKind section) =>
@@ -466,7 +475,11 @@ public sealed partial class PurgeStore
 
     public void ApplyLargeFilter()
     {
-        var baseItems = LargePhase == ScanPhase.Done ? LargeBaseFilteredItems().ToList() : [];
+        var published = LargePhase == ScanPhase.Done ? null : _volumeLargeResults
+            .Where(pair => TryGetCompletedScanVector(CurrentScanContext.Key, [pair.Key], [CleanCategory.LargeFiles], out _))
+            .SelectMany(pair => pair.Value).ToHashSet();
+        var baseItems = LargeBaseFilteredItems()
+            .Where(item => LargePhase == ScanPhase.Done || published?.Contains(item) == true).ToList();
         _largeCategoryCounts.Clear();
         _largeCategoryCounts[LargeFileCategory.All] = baseItems.Count;
         _largeCategoryCounts[LargeFileCategory.Duplicate] = baseItems.Count(i => i.IsDuplicate);
@@ -545,6 +558,7 @@ public sealed partial class PurgeStore
 
     public void NotifySelection()
     {
+        EnsureSelectionFingerprint();
         if (_refreshingRestrictions) return;
         OnPropertyChanged(nameof(SelectedCount));
         OnPropertyChanged(nameof(SelectedBytes));
@@ -556,16 +570,19 @@ public sealed partial class PurgeStore
     {
         if (_refreshingRestrictions) return;
         UpdateDevSelectAllState();
+        EnsureSelectionFingerprint();
         OnPropertyChanged(string.Empty);
     }
 
     public void NotifyLargeSelection()
     {
+        EnsureSelectionFingerprint();
         OnPropertyChanged(string.Empty);
     }
 
     public void NotifyUninstallSelection()
     {
+        EnsureSelectionFingerprint();
         OnPropertyChanged(nameof(SelectedUninstallCount));
         OnPropertyChanged(nameof(SelectedUninstallBytes));
         OnPropertyChanged(nameof(SelectedUninstallSummaryText));

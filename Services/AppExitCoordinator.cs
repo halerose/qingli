@@ -62,17 +62,16 @@ internal static class AppExitCoordinator
         Microsoft.UI.Xaml.Application.Current.Exit();
     }
 
-    /// Called from the window Closed event: the window can be destroyed without
-    /// an explicit exit request, so wait for the duplicate-check thread before
-    /// letting the process end. The wait never depends on the UI thread.
-    internal static void OnWindowClosed()
+    internal static Task OnWindowClosedAsync() => WaitForShutdownAsync();
+
+    internal static async void OnDispatcherShutdown(
+        Microsoft.UI.Dispatching.DispatcherQueue sender,
+        Microsoft.UI.Dispatching.DispatcherQueueShutdownStartingEventArgs args)
     {
-        try
-        {
-            var shutdown = WaitForShutdownAsync();
-            if (!shutdown.IsCompleted) shutdown.GetAwaiter().GetResult();
-        }
-        catch (Exception) { }
+        sender.ShutdownStarting -= OnDispatcherShutdown;
+        var deferral = args.GetDeferral();
+        try { await WaitForShutdownAsync(); }
+        finally { deferral.Complete(); }
     }
 
 #if PURGE_UX_TEST
@@ -85,6 +84,7 @@ internal static class AppExitCoordinator
         }
         TestExitSink = null;
         PurgeStore.Shared.TestResetExitRequest();
+        VolumeIoGate.Shared.TestResetShutdown();
     }
 #endif
 }

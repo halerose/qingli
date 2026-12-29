@@ -124,7 +124,7 @@ public sealed partial class UninstallerView : UserControl
             : Loc.T("Analyser", "Scan");
         ScanBtn.IsEnabled = !Store.IsCleaning && !Store.IsScanning && Store.HasActiveDrives;
 
-        AppsGridView.IsEnabled = AppsListView.IsEnabled = !Store.IsScanning && !Store.IsCleaning;
+        AppsGridView.IsEnabled = AppsListView.IsEnabled = Store.CanInteractUninstaller;
         CleanSelectedBtn.IsBusy = Store.IsCleaning;
         if (Store.IsCleaning)
         {
@@ -143,7 +143,7 @@ public sealed partial class UninstallerView : UserControl
                     ? Loc.T("Désinstaller la sélection", "Uninstall Selected")
                     : Loc.T("Nettoyer la sélection", "Clean Selected");
         }
-        CleanSelectedBtn.IsEnabled = Store.SelectedUninstallCount > 0 && !Store.IsScanning && !Store.IsCleaning;
+        CleanSelectedBtn.IsEnabled = Store.CanCleanSelectedUninstallCurrentTab();
 
         SelectAllCheck.Content = Loc.T("Tout sélectionner", "Select All");
         SelectAllCheck.IsChecked = Store.IsAllUninstallSelected;
@@ -246,11 +246,15 @@ public sealed partial class UninstallerView : UserControl
                 .Select(c => new DeletionConfirmDialog.Candidate(c.Name, c.Path, c.Bytes, SafetyLevel.Medium)).ToList(),
         };
         if (candidates.Count == 0) return;
-        using var guard = new ConfirmationGuard(Store, () => Store.UninstallSubTab == tab && candidates.SequenceEqual(SelectedCandidates()));
+        var targetPaths = tab == UninstallerSubTab.Leftovers
+            ? Store.OrphanLeftovers.Where(o => o.IsSelected).Select(o => o.FullPath).ToList()
+            : Store.CliTools.Where(c => c.IsSelected).Select(c => c.Path).ToList();
+        using var guard = new ConfirmationGuard(Store, () => Store.UninstallSubTab == tab && candidates.SequenceEqual(SelectedCandidates()),
+            targetPaths, [CleanCategory.Uninstaller]);
         guard.Watch(Store.OrphanLeftovers, selections: true);
         guard.Watch(Store.CliTools, selections: true);
         if (await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, guard.IsValid) && guard.IsValid())
-            await Store.CleanSelectedUninstallAsync();
+            await Store.CleanSelectedUninstallAsync(guard.Expected);
     }
 
     private void OnTabAppsClick(object sender, RoutedEventArgs e) { Store.UninstallSubTab = UninstallerSubTab.InstalledApps; SyncUi(); }
@@ -301,7 +305,8 @@ public sealed partial class UninstallerView : UserControl
 
     private async void OnLaunchUninstallClick(object sender, RoutedEventArgs e)
     {
-        if (!Store.IsScanning && !Store.IsCleaning && sender is FrameworkElement { DataContext: InstalledAppItem { CanUninstall: true } app })
+        if (sender is FrameworkElement { DataContext: InstalledAppItem { CanUninstall: true } app }
+            && Store.CanLaunchUninstaller(app))
             await UninstallReviewDialog.ShowAsync(XamlRoot, app, Store);
     }
 

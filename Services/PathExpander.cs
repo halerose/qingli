@@ -44,6 +44,23 @@ public static class PathExpander
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool FindClose(IntPtr hFindFile);
 
+#if PURGE_CONSOLE_TEST
+    internal static Action<string>? TestBeforeExpansion { get; set; }
+#endif
+    // Filter the literal prefix before probing or enumerating a wildcard on another drive.
+    public static IEnumerable<string> ExpandInScope(string template, PathScope scope)
+    {
+        var expanded = Environment.ExpandEnvironmentVariables(template);
+        var wildcard = expanded.IndexOfAny(['*', '?']);
+        var prefix = wildcard < 0 ? expanded : Path.GetDirectoryName(expanded[..wildcard]);
+        if (prefix is null || !scope.Roots.Any(root => PathScope.IsWithin(prefix, root)
+            || PathScope.IsWithin(root, prefix))) return [];
+#if PURGE_CONSOLE_TEST
+        TestBeforeExpansion?.Invoke(prefix);
+#endif
+        return Expand(template);
+    }
+
     public static IEnumerable<string> Expand(string template) =>
         Expand(template, (root, pattern) => Directory.EnumerateDirectories(root, pattern,
             new EnumerationOptions { IgnoreInaccessible = false }));

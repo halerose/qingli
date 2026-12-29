@@ -154,7 +154,8 @@ public sealed partial class AppCachesView : UserControl
                     ? Loc.Format($"Nettoyer ({ByteFormatter.Format(store.SelectedBytes)})", $"Clean ({ByteFormatter.Format(store.SelectedBytes)})")
                     : Loc.T("Nettoyer la sélection", "Clean Selected");
         }
-        BtnCleanSelected.IsEnabled = !isManual && !_confirmingClean && store.SelectedCount > 0 && !store.IsScanning && !store.IsCleaning;
+        BtnCleanSelected.IsEnabled = !isManual && !_confirmingClean && store.SelectedCount > 0
+            && store.CanCleanSelectedCaches();
 
         ChkSelectAll.Visibility = isManual ? Visibility.Collapsed : Visibility.Visible;
         ChkSelectAll.Content = Loc.T("Tout sélectionner", "Select All");
@@ -181,10 +182,12 @@ public sealed partial class AppCachesView : UserControl
             UpdateUI();
             try
             {
+                var targetPaths = PurgeStore.CacheTargetPaths(selected);
                 using var guard = new ConfirmationGuard(store, () => selected.SequenceEqual(
-                    store.CacheItems.Where(i => i.IsSelected && i.CanSelect)));
+                    store.CacheItems.Where(i => i.IsSelected && i.CanSelect)), targetPaths, [CleanCategory.AppCaches]);
                 guard.Watch(store.CacheItems, selections: true);
-                var session = await store.PrepareSafePermanentAsync(selected, [], CleanupOrigin.InteractiveAppCaches);
+                var session = await store.PrepareSafePermanentAsync(selected, [], CleanupOrigin.InteractiveAppCaches,
+                    snapshot: guard.Expected);
                 if (!guard.IsValid() || session is null) return;
                 if (!session.Plan.HasTargets)
                 {
@@ -193,7 +196,8 @@ public sealed partial class AppCachesView : UserControl
                 }
                 if (await DeletionConfirmDialog.ConfirmPermanentAsync(XamlRoot, session.Plan, guard.IsValid)
                     && guard.IsValid())
-                    await store.ExecuteSafePermanentAsync(session, () => DeletionConfirmDialog.ShowApprovalRejectedAsync(XamlRoot));
+                    await store.ExecuteSafePermanentAsync(session, () => DeletionConfirmDialog.ShowApprovalRejectedAsync(XamlRoot),
+                        snapshot: guard.Expected);
             }
             finally
             {
@@ -207,18 +211,20 @@ public sealed partial class AppCachesView : UserControl
         FileDeleter.TemporaryCleanupPlan? preview = null;
         var candidates = selected.Select(i =>
             new DeletionConfirmDialog.Candidate(i.Title, i.PathSummary, i.Bytes, i.Level, i.Entry.Key)).ToList();
+        var carefulTargets = PurgeStore.CacheTargetPaths(selected);
         using var carefulGuard = new ConfirmationGuard(store, () => selected.SequenceEqual(
-            store.CacheItems.Where(i => i.IsSelected && i.CanSelect)));
+            store.CacheItems.Where(i => i.IsSelected && i.CanSelect)), carefulTargets, [CleanCategory.AppCaches]);
         carefulGuard.Watch(store.CacheItems, selections: true);
         _confirmingClean = true;
         UpdateUI();
         try
         {
             if (!await DeletionConfirmDialog.ConfirmAsync(XamlRoot, candidates, carefulGuard.IsValid, temporary is null
-                ? null : async token => preview = await store.PreviewTemporaryAsync(temporary, context, token)) || !carefulGuard.IsValid())
+                ? null : async token => preview = await store.PreviewTemporaryAsync(temporary, context, token,
+                    carefulGuard.Expected, carefulTargets)) || !carefulGuard.IsValid())
                 return;
-            if (preview is not null) await store.CleanSelectedAsync(preview, context);
-            else if (temporary is null) await store.CleanSelectedAsync();
+            if (preview is not null) await store.CleanSelectedAsync(preview, context, carefulGuard.Expected);
+            else if (temporary is null) await store.CleanSelectedAsync(carefulGuard.Expected);
         }
         finally
         {

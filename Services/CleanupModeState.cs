@@ -29,7 +29,12 @@ public readonly record struct ConfirmationSnapshot(
     ScanContext Context,
     long ModeRevision,
     CleanupMode Mode,
-    int CategoryVersion)
+    int CategoryVersion,
+    bool TrackSelection = false,
+    long SelectionRevision = 0,
+    string TargetFingerprint = "",
+    string SelectionFingerprint = "",
+    ScanVersionVector? ScanVersions = null)
 {
     public static ConfirmationSnapshot Capture(
         long scopeRevision,
@@ -38,10 +43,37 @@ public readonly record struct ConfirmationSnapshot(
         CleanupMode mode,
         int categoryVersion) => new(scopeRevision, context, modeRevision, mode, categoryVersion);
 
-    public bool Matches(ConfirmationSnapshot current) =>
-        ScopeRevision == current.ScopeRevision
-        && ReferenceEquals(Context, current.Context)
-        && ModeRevision == current.ModeRevision
-        && Mode == current.Mode
-        && CategoryVersion == current.CategoryVersion;
+    public static ConfirmationSnapshot CaptureWithVector(
+        long scopeRevision,
+        ScanContext context,
+        long modeRevision,
+        CleanupMode mode,
+        int categoryVersion,
+        bool trackSelection,
+        long selectionRevision,
+        string targetFingerprint,
+        string selectionFingerprint,
+        ScanVersionVector scanVersions) =>
+        new(scopeRevision, context, modeRevision, mode, categoryVersion, trackSelection,
+            selectionRevision, targetFingerprint, selectionFingerprint, scanVersions);
+
+    public bool Matches(ConfirmationSnapshot current)
+    {
+        if (ScopeRevision != current.ScopeRevision
+            || !ReferenceEquals(Context, current.Context)
+            || ModeRevision != current.ModeRevision
+            || Mode != current.Mode
+            || CategoryVersion != current.CategoryVersion
+            || TrackSelection != current.TrackSelection
+            || !string.Equals(TargetFingerprint, current.TargetFingerprint, StringComparison.Ordinal))
+            return false;
+        if (TrackSelection && (SelectionRevision != current.SelectionRevision
+            || !string.Equals(SelectionFingerprint, current.SelectionFingerprint, StringComparison.Ordinal)))
+            return false;
+        if (ScanVersions is null) return current.ScanVersions is null;
+        return current.ScanVersions is not null && ScanVersions.SameAs(current.ScanVersions);
+    }
+
+    public bool HasCompletedScanVector =>
+        ScanVersions is { Complete: true } && (ScanVersions.Entries.Count > 0 || ScanVersions.Categories.Count == 0);
 }

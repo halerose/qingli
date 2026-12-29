@@ -2,21 +2,19 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 using Windows.ApplicationModel;
 using Windows.Storage.Streams;
 
 namespace PurgeWin.Services;
 
-/// Resolves, extracts, and caches high-fidelity Windows application icons.
+/// Resolves and extracts high-fidelity Windows application icons.
 public static class AppIconService
 {
-    private static readonly string CacheDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Purge", "AppIcons");
-
+#if PURGE_UX_TEST
+    internal static string? TestBrandRoot { get; set; }
+    internal static Action<string>? TestBeforeExtraction { get; set; }
+#endif
     private static readonly Dictionary<string, string> BrandAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["code"] = "vscode", ["visualstudiocode"] = "vscode",
@@ -33,52 +31,39 @@ public static class AppIconService
         ["postman"] = "postman", ["insomnia"] = "insomnia"
     };
 
-    static AppIconService()
+    // A scan is a reader. Keep extracted icons in the result instead of
+    // upgrading to a writer on the user's AppData drive.
+    internal static byte[]? ReadAppIcon(string appName, string? displayIcon, string? installLoc, PathScope scope, VolumeReadSet reads)
     {
-        try { Directory.CreateDirectory(CacheDir); } catch { }
-    }
-
-    public static string? GetAppIconPath(string appKey, string appName, string? displayIcon, string? installLoc)
-    {
-        string hash = ComputeHash(appKey + "|" + appName);
-        string cachedPng = Path.Combine(CacheDir, $"{hash}.png");
-        if (File.Exists(cachedPng)) return cachedPng;
-
-        // 1. Extract from DisplayIcon registry entry
+        using var guard = new LeasedReadPaths(scope, reads);
         if (!string.IsNullOrWhiteSpace(displayIcon))
         {
-            var iconPath = CleanIconPath(displayIcon);
-            if (TryExtractAndSave(iconPath, cachedPng)) return cachedPng;
+            var icon = CleanIconPath(displayIcon);
+            if (TryExtract(icon, guard) is { } bytes) return bytes;
         }
-
-        // 2. Extract from InstallLocation executable
-        if (!string.IsNullOrWhiteSpace(installLoc) && Directory.Exists(installLoc))
-        {
-            var exe = FindMainExe(installLoc, appName);
-            if (exe != null && TryExtractAndSave(exe, cachedPng)) return cachedPng;
-        }
-
-        // 3. Extract from Start Menu shortcut (.lnk)
-        var lnk = FindStartMenuShortcut(appName);
-        if (lnk != null && TryExtractAndSave(lnk, cachedPng)) return cachedPng;
-
-        // 4. Fallback: Check BrandIcons catalogue
-        string? brand = FindBrandIcon(appName);
-        if (brand != null && File.Exists(brand)) return brand;
-
-        return null;
+        if (!string.IsNullOrWhiteSpace(installLoc) && guard.AllowsLocalPath(installLoc, requireDirectory: true)
+            && FindMainExe(installLoc, appName) is { } exe && TryExtract(exe, guard) is { } installed)
+            return installed;
+        if (FindStartMenuShortcut(appName, guard) is { } shortcut && TryExtract(shortcut, guard) is { } menu)
+            return menu;
+        return FindBrandIcon(appName, guard);
     }
 
-    internal static string? GetStartupIconPath(string? sourcePath)
+    internal static byte[]? ReadStartupIcon(string sourcePath, PathScope scope, VolumeReadSet reads,
+        out string targetPath)
     {
-        if (StartupScanPath.GetLocalPath(sourcePath) is not { } localPath
-            || Path.GetExtension(localPath).ToLowerInvariant() is ".lnk" or ".url" or ".website" or ".appref-ms"
-            || !File.Exists(localPath))
+        targetPath = sourcePath;
+        using var guard = new LeasedReadPaths(scope, reads);
+        if (PathScope.LexicalLocalPath(sourcePath) is not { } localPath
+            || Path.GetExtension(localPath).ToLowerInvariant() is ".url" or ".website" or ".appref-ms")
             return null;
-
-        // Keep executable icons separate from previously cached shortcut icons.
-        var cachePath = Path.Combine(CacheDir, $"{ComputeHash("startup-file:" + localPath)}.png");
-        return File.Exists(cachePath) || TryExtractAndSave(localPath, cachePath) ? cachePath : null;
+        if (Path.GetExtension(localPath).Equals(".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!guard.TryOpen(localPath, false, out var pinned, out _)
+                || StartupShortcut.GetTargetPath(pinned) is not { } target) return null;
+            targetPath = target;
+        }
+        return TryExtract(targetPath, guard);
     }
 
     internal static async Task<byte[]?> ReadPackagedIconAsync(Package package, string? applicationId, CancellationToken token)
@@ -170,15 +155,19 @@ public static class AppIconService
         return png.ToArray();
     }
 
-    private static string? FindBrandIcon(string appName)
+    private static byte[]? FindBrandIcon(string appName, LeasedReadPaths guard)
     {
+        var root = AppContext.BaseDirectory;
+#if PURGE_UX_TEST
+        root = TestBrandRoot ?? root;
+#endif
         string clean = Regex.Replace(appName.ToLowerInvariant(), @"[^a-z0-9]", "");
         foreach (var (alias, target) in BrandAliases)
         {
             if (clean.Contains(alias, StringComparison.OrdinalIgnoreCase))
             {
-                var file = BrandIconResolver.Resolve(target);
-                if (file != null) return file;
+                foreach (var file in BrandIconResolver.Candidates(target, root))
+                    if (TryExtract(file, guard) is { } bytes) return bytes;
             }
         }
         return null;
@@ -192,35 +181,53 @@ public static class AppIconService
         return Environment.ExpandEnvironmentVariables(cleaned);
     }
 
-    private static bool TryExtractAndSave(string sourcePath, string targetPng)
+    private static byte[]? TryExtract(string sourcePath, LeasedReadPaths guard, int depth = 0)
     {
-        if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)) return false;
+        if (depth > 2) return null;
+        if (!guard.TryOpen(sourcePath, false, out var fullPath, out var handle)) return null;
         try
         {
-            var ext = Path.GetExtension(sourcePath).ToLowerInvariant();
-            if (ext is ".png")
+#if PURGE_UX_TEST
+            TestBeforeExtraction?.Invoke(fullPath);
+#endif
+            var ext = Path.GetExtension(fullPath).ToLowerInvariant();
+            if (ext == ".lnk")
             {
-                File.Copy(sourcePath, targetPng, true);
-                return true;
+                var target = StartupShortcut.GetTargetPath(fullPath);
+                return target is null ? null : TryExtract(target, guard, depth + 1);
             }
-            if (ext is ".ico")
+            if (ext == ".png")
             {
-                using var ico = new Icon(sourcePath, 64, 64);
-                using var bmp = ico.ToBitmap();
-                bmp.Save(targetPng, ImageFormat.Png);
-                return true;
+                using var file = new FileStream(handle, FileAccess.Read, 4096, isAsync: false);
+                if (file.Length > 1024 * 1024) return null;
+                using var data = new MemoryStream();
+                file.CopyTo(data);
+                data.Position = 0;
+                return NormalizePackagedLogo(data);
             }
-
-            using var extracted = Icon.ExtractAssociatedIcon(sourcePath);
-            if (extracted != null)
+            if (ext == ".ico")
             {
-                using var bmp = extracted.ToBitmap();
-                bmp.Save(targetPng, ImageFormat.Png);
-                return true;
+                using var file = new FileStream(handle, FileAccess.Read, 4096, isAsync: false);
+                if (file.Length > 4 * 1024 * 1024) return null;
+                using var data = new MemoryStream();
+                file.CopyTo(data);
+                data.Position = 0;
+                using var icon = new Icon(data, 64, 64);
+                using var bitmap = icon.ToBitmap();
+                using var png = new MemoryStream();
+                bitmap.Save(png, ImageFormat.Png);
+                return png.ToArray();
             }
+            if (ext is not (".exe" or ".dll")) return null;
+            using var associated = Icon.ExtractAssociatedIcon(fullPath);
+            if (associated is null) return null;
+            using var extracted = associated.ToBitmap();
+            using var output = new MemoryStream();
+            extracted.Save(output, ImageFormat.Png);
+            return output.ToArray();
         }
-        catch { }
-        return false;
+        catch { return null; }
+        finally { handle.Dispose(); }
     }
 
     private static string? FindMainExe(string dir, string appName)
@@ -238,20 +245,20 @@ public static class AppIconService
         catch { return null; }
     }
 
-    private static string? FindStartMenuShortcut(string appName)
+    private static string? FindStartMenuShortcut(string appName, LeasedReadPaths guard)
     {
         string[] searchDirs =
         [
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
-            Environment.GetFolderPath(Environment.SpecialFolder.Programs)
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms, Environment.SpecialFolderOption.DoNotVerify),
+            Environment.GetFolderPath(Environment.SpecialFolder.Programs, Environment.SpecialFolderOption.DoNotVerify)
         ];
         string cleanName = Regex.Replace(appName, @"[^a-zA-Z0-9]", "");
         foreach (var d in searchDirs)
         {
-            if (!Directory.Exists(d)) continue;
+            if (!guard.AllowsLocalPath(d, requireDirectory: true)) continue;
             try
             {
-                var lnks = Directory.GetFiles(d, "*.lnk", SearchOption.AllDirectories);
+                var lnks = Directory.GetFiles(d, "*.lnk", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint });
                 var match = lnks.FirstOrDefault(l =>
                     Path.GetFileNameWithoutExtension(l).Contains(cleanName, StringComparison.OrdinalIgnoreCase)
                     || appName.Contains(Path.GetFileNameWithoutExtension(l), StringComparison.OrdinalIgnoreCase));
@@ -260,12 +267,5 @@ public static class AppIconService
             catch { }
         }
         return null;
-    }
-
-    private static string ComputeHash(string text)
-    {
-        using var md5 = MD5.Create();
-        var bytes = md5.ComputeHash(Encoding.UTF8.GetBytes(text));
-        return Convert.ToHexString(bytes).ToLowerInvariant();
     }
 }
