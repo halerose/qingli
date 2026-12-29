@@ -810,6 +810,74 @@ public sealed class CrossProcessCleanLease : IDisposable
     }
 }
 
+internal sealed class LeasedReadPaths(PathScope scope, VolumeReadSet reads) : IDisposable
+{
+    private readonly ReadPathPins _pins = new();
+
+    internal bool AllowsLocalPath(string path, bool requireDirectory = false) =>
+        TryOpen(path, requireDirectory, out _, out _);
+
+    private bool TryResolveLease(string? path, out string normalized, out VolumeIdentity leased)
+    {
+        normalized = "";
+        leased = default;
+        if (reads.IsDisposed || reads.Token.IsCancellationRequested
+            || PathScope.LexicalLocalPath(path) is not { } local || !scope.AllowsLexical(local)
+            || !reads.Volumes.Any(v => v.HasPhysicalIdentity
+                && v.RootPath.StartsWith(local[..3], StringComparison.OrdinalIgnoreCase))) return false;
+        try
+        {
+            var fresh = VolumeIoGate.Shared.ResolveReadRoot(local);
+            leased = reads.Volumes.FirstOrDefault(v =>
+                v.RootPath.StartsWith(local[..3], StringComparison.OrdinalIgnoreCase)
+                && ReadPathPins.SameVolume(v, fresh));
+            if (!leased.HasPhysicalIdentity) return false;
+            normalized = local;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception
+            or ArgumentException or UnauthorizedAccessException) { return false; }
+    }
+
+    internal bool TryOpen(string? path, bool directory, out string fullPath, out SafeFileHandle handle)
+    {
+        fullPath = "";
+        handle = null!;
+        if (!TryResolveLease(path, out var normalized, out var leased)) return false;
+        try
+        {
+            handle = _pins.Open(normalized, leased, directory)!;
+            fullPath = normalized;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception
+            or ArgumentException or UnauthorizedAccessException) { return false; }
+    }
+
+    // Package locations can sit under ancestors that deny handle access to
+    // standard users (for example WindowsApps). Verify the opened leaf itself:
+    // its handle volume must match the frozen lease and its final path must be
+    // the requested path on that volume.
+    internal bool TryOpenLeaf(string? path, bool directory, out string fullPath, out SafeFileHandle handle)
+    {
+        fullPath = "";
+        handle = null!;
+        if (!TryResolveLease(path, out var normalized, out var leased)) return false;
+        try
+        {
+            var opened = _pins.OpenLeaf(normalized, leased, directory);
+            if (opened is null) return false;
+            handle = opened;
+            fullPath = normalized;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception
+            or ArgumentException or UnauthorizedAccessException) { return false; }
+    }
+
+    public void Dispose() => _pins.Dispose();
+}
+
 /// Opens the path from its root down. Keep the entire chain until consumers that
 /// require a filename (ShellLink and associated icons) have finished.
 internal sealed class ReadPathPins : IDisposable
@@ -851,8 +919,120 @@ internal sealed class ReadPathPins : IDisposable
     private static extern uint GetFinalPathNameByHandleW(SafeFileHandle hFile, StringBuilder lpszFilePath,
         uint cchFilePath, uint dwFlags);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UnicodeName { public ushort Length, MaximumLength; public IntPtr Buffer; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ObjectAttributes
+    {
+        public int Length;
+        public IntPtr RootDirectory, ObjectName;
+        public uint Attributes;
+        public IntPtr SecurityDescriptor, SecurityQualityOfService;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoStatus { public IntPtr Status; public nuint Information; }
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtCreateFile(out SafeFileHandle file, uint access, ref ObjectAttributes attributes,
+        out IoStatus status, IntPtr allocation, uint fileAttributes, uint share, uint disposition,
+        uint options, IntPtr ea, uint eaLength);
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryDirectoryFile(SafeFileHandle directory, IntPtr signal, IntPtr apc,
+        IntPtr context, out IoStatus status, [Out] byte[] buffer, uint length, int informationClass,
+        byte singleEntry, IntPtr filter, byte restart);
+
+    private const uint Synchronize = 0x100000, SynchronousNonAlert = 0x20, ListDirectory = 1;
+    private const int NoSuchFile = unchecked((int)0xc000000f), NoMoreFiles = unchecked((int)0x80000006);
+
+    // FileDirectoryInformation, one entry per call. The kernel captures a search
+    // filter on the first query, so every descent uses a freshly opened parent.
+    private static (string Name, uint Attributes)? QueryEntry(SafeFileHandle parent, IntPtr filter,
+        byte[] buffer, bool restart)
+    {
+        int status = NtQueryDirectoryFile(parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out var io,
+            buffer, (uint)buffer.Length, 1, 1, filter, restart ? (byte)1 : (byte)0);
+        if (status is NoSuchFile or NoMoreFiles) return null;
+        if (status != 0 || io.Information < 64 || io.Information > (nuint)buffer.Length)
+            throw new IOException($"Directory lookup failed ({status:X8})");
+        int length = BitConverter.ToInt32(buffer, 60);
+        if (length <= 0 || (length & 1) != 0 || length > (int)io.Information - 64)
+            throw new IOException("Invalid directory entry");
+        return (Encoding.Unicode.GetString(buffer, 64, length), BitConverter.ToUInt32(buffer, 56));
+    }
+
+    internal static IEnumerable<string> EnumerateFiles(SafeFileHandle directory)
+    {
+        var buffer = new byte[1024];
+        bool restart = true;
+        while (QueryEntry(directory, IntPtr.Zero, buffer, restart) is { } entry)
+        {
+            restart = false;
+            if ((entry.Attributes & (PinAttributeDirectory | PinAttributeReparsePoint)) == 0)
+                yield return entry.Name;
+        }
+    }
+
+    private static void VerifyParent(SafeFileHandle parent, string path)
+    {
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+        if (TestParentReparse?.Invoke(path) == true) throw new IOException("Parent changed");
+#endif
+        if (!GetFileInformationByHandle(parent, out var info)
+            || (info.FileAttributes & (PinAttributeDirectory | PinAttributeReparsePoint)) != PinAttributeDirectory)
+            throw new IOException("Parent changed");
+    }
+
+    private static SafeFileHandle? OpenChild(SafeFileHandle parent, string path, uint access, uint share, bool optional)
+    {
+        string leaf = Path.GetFileName(path);
+        if (leaf.Length is 0 or > 255) throw new IOException("Invalid child name");
+        string parentPath = Path.GetDirectoryName(path)!;
+        VerifyParent(parent, parentPath);
+        var name = new UnicodeName
+        {
+            Length = checked((ushort)(leaf.Length * 2)), MaximumLength = checked((ushort)((leaf.Length + 1) * 2))
+        };
+        var attributes = new ObjectAttributes
+        {
+            Length = Marshal.SizeOf<ObjectAttributes>(), RootDirectory = parent.DangerousGetHandle(),
+            ObjectName = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeName>()), Attributes = 0x40 // OBJ_CASE_INSENSITIVE
+        };
+        try
+        {
+            name.Buffer = Marshal.StringToHGlobalUni(leaf);
+            Marshal.StructureToPtr(name, attributes.ObjectName, false);
+            var entry = QueryEntry(parent, attributes.ObjectName, new byte[1024], true);
+            if (entry is null)
+            {
+                if (optional) return null;
+                throw new FileNotFoundException();
+            }
+            if (!string.Equals(entry.Value.Name, leaf, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Ambiguous directory entry");
+            VerifyParent(parent, parentPath);
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+            TestBeforeOpen?.Invoke(path);
+#endif
+            int status = NtCreateFile(out var child, access | Synchronize, ref attributes, out _, IntPtr.Zero,
+                0, share, 1, PinOpenReparsePoint | SynchronousNonAlert, IntPtr.Zero, 0); // FILE_OPEN
+            if (status == 0 && !child.IsInvalid) return child;
+            child.Dispose();
+            throw new IOException($"Relative open failed ({status:X8})");
+        }
+        finally
+        {
+            GC.KeepAlive(parent);
+            Marshal.FreeHGlobal(name.Buffer);
+            Marshal.FreeHGlobal(attributes.ObjectName);
+        }
+    }
+
     private readonly List<SafeFileHandle> _pins = [];
 #if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+    internal static Func<string, bool>? TestParentReparse { get; set; }
     internal static Action<string>? TestBeforeOpen { get; set; }
     internal static Func<string, VolumeIdentity?>? TestHandleVolume { get; set; }
 #endif
@@ -879,46 +1059,96 @@ internal sealed class ReadPathPins : IDisposable
         for (string? part = normalized; part != null;
              part = Path.GetDirectoryName(part))
             chain.Push(part);
+        SafeFileHandle? parent = null;
         while (chain.TryPop(out var current))
         {
             bool folder = directory || chain.Count > 0;
-#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
-            TestBeforeOpen?.Invoke(current);
-#endif
-            var handle = CreatePinFileHandle(current, PinReadAttributes | (folder ? 0x20u : PinReadData),
-                !folder && denyWrite ? 1u : PinShareReadWrite, IntPtr.Zero, PinOpenExisting,
-                PinBackupSemantics | PinOpenReparsePoint, IntPtr.Zero);
-            if (handle.IsInvalid)
+            uint access = PinReadAttributes | (folder ? 0x20u | ListDirectory : PinReadData);
+            uint share = !folder && denyWrite ? 1u : PinShareReadWrite;
+            SafeFileHandle? handle;
+            if (parent is null)
             {
-                int error = Marshal.GetLastWin32Error();
-                handle.Dispose();
-                if (optional && error is 2 or 3) return null;
-                throw new System.ComponentModel.Win32Exception(error);
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+                TestBeforeOpen?.Invoke(current);
+#endif
+                handle = CreatePinFileHandle(current, access | Synchronize, share, IntPtr.Zero, PinOpenExisting,
+                    PinBackupSemantics | PinOpenReparsePoint, IntPtr.Zero);
+                if (handle.IsInvalid)
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    handle.Dispose();
+                    throw new System.ComponentModel.Win32Exception(error);
+                }
             }
+            else
+            {
+                handle = OpenChild(parent, current, access, share, optional);
+                if (handle is null) return null;
+            }
+            parent = handle;
             _pins.Add(handle);
-            if (!GetFileInformationByHandle(handle, out var info)
-                || (info.FileAttributes & PinAttributeReparsePoint) != 0
-                || ((info.FileAttributes & PinAttributeDirectory) != 0) != folder)
-                throw new IOException("Unexpected read target");
-            var buffer = new StringBuilder(512);
-            uint size = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, PinVolumeNameGuid);
-            if (size >= buffer.Capacity && size <= 32768)
-            {
-                buffer = new StringBuilder((int)size + 1);
-                size = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, PinVolumeNameGuid);
-            }
-            string final = buffer.ToString();
-            int end = final.IndexOf('}');
-            if (size == 0 || size >= buffer.Capacity || end < 0
-                || !final.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase))
-                throw new IOException("Unknown handle volume");
-            var actual = VolumeIdentity.FromPhysical(final[..(end + 1)], info.VolumeSerialNumber, normalized[..3]);
-#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
-            actual = TestHandleVolume?.Invoke(path) ?? actual;
-#endif
-            if (!SameVolume(actual, leased)) throw new IOException("Read volume changed");
+            VerifyHandle(handle, path, normalized, leased, folder);
         }
         return _pins[^1];
+    }
+
+    internal SafeFileHandle? OpenLeaf(string path, VolumeIdentity leased, bool directory = false,
+        bool optional = false, bool denyWrite = false)
+    {
+        if (!leased.HasPhysicalIdentity || PathScope.LexicalLocalPath(path) is not { } normalized)
+            throw new IOException("Invalid read root");
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+        TestBeforeOpen?.Invoke(normalized);
+#endif
+        var handle = CreatePinFileHandle(normalized,
+            PinReadAttributes | (directory ? 0x20u | ListDirectory : PinReadData) | Synchronize,
+            !directory && denyWrite ? 1u : PinShareReadWrite, IntPtr.Zero, PinOpenExisting,
+            PinBackupSemantics | PinOpenReparsePoint, IntPtr.Zero);
+        if (handle.IsInvalid)
+        {
+            int error = Marshal.GetLastWin32Error();
+            handle.Dispose();
+            if (optional && error is 2 or 3) return null;
+            throw new System.ComponentModel.Win32Exception(error);
+        }
+        _pins.Add(handle);
+        string final = VerifyHandle(handle, path, normalized, leased, directory);
+        int end = final.IndexOf('}');
+        if (!string.Equals(final[(end + 1)..], normalized[2..], StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Unexpected final path");
+        return handle;
+    }
+
+    private static string VerifyHandle(SafeFileHandle handle, string path, string normalized,
+        VolumeIdentity leased, bool folder)
+    {
+        if (!GetFileInformationByHandle(handle, out var info)
+            || (info.FileAttributes & PinAttributeReparsePoint) != 0
+            || ((info.FileAttributes & PinAttributeDirectory) != 0) != folder)
+            throw new IOException("Unexpected read target");
+        string final = FinalVolumePath(handle) ?? throw new IOException("Unknown handle volume");
+        int end = final.IndexOf('}');
+        if (end < 0) throw new IOException("Unknown handle volume");
+        var actual = VolumeIdentity.FromPhysical(final[..(end + 1)], info.VolumeSerialNumber, normalized[..3]);
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+        actual = TestHandleVolume?.Invoke(path) ?? actual;
+#endif
+        if (!SameVolume(actual, leased)) throw new IOException("Read volume changed");
+        return final;
+    }
+
+    internal static string? FinalVolumePath(SafeFileHandle handle)
+    {
+        var buffer = new StringBuilder(512);
+        uint size = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, PinVolumeNameGuid);
+        if (size >= buffer.Capacity && size <= 32768)
+        {
+            buffer = new StringBuilder((int)size + 1);
+            size = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, PinVolumeNameGuid);
+        }
+        if (size == 0 || size >= buffer.Capacity) return null;
+        string final = buffer.ToString();
+        return final.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase) ? final : null;
     }
 
     internal static bool SameVolume(VolumeIdentity left, VolumeIdentity right) =>

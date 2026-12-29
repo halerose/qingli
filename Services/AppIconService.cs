@@ -3,7 +3,6 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
-using Microsoft.Win32.SafeHandles;
 using Windows.ApplicationModel;
 using Windows.Storage.Streams;
 
@@ -16,37 +15,6 @@ public static class AppIconService
     internal static string? TestBrandRoot { get; set; }
     internal static Action<string>? TestBeforeExtraction { get; set; }
 #endif
-    private sealed class IconPathGuard(PathScope scope, VolumeReadSet reads) : IDisposable
-    {
-        private readonly ReadPathPins _pins = new();
-
-        internal bool AllowsLocalPath(string path, bool requireDirectory = false) =>
-            TryOpen(path, requireDirectory, out _, out _);
-
-        internal bool TryOpen(string path, bool directory, out string fullPath, out SafeFileHandle handle)
-        {
-            fullPath = "";
-            handle = null!;
-            if (reads.IsDisposed || reads.Token.IsCancellationRequested
-                || PathScope.LexicalLocalPath(path) is not { } normalized || !scope.AllowsLexical(normalized)
-                || !reads.Volumes.Any(v => v.HasPhysicalIdentity
-                    && v.RootPath.StartsWith(normalized[..3], StringComparison.OrdinalIgnoreCase))) return false;
-            try
-            {
-                var fresh = VolumeIoGate.Shared.ResolveReadRoot(normalized);
-                var leased = reads.Volumes.FirstOrDefault(v => ReadPathPins.SameVolume(v, fresh));
-                if (!leased.HasPhysicalIdentity) return false;
-                handle = _pins.Open(normalized, leased, directory)!;
-                fullPath = normalized;
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception
-                or ArgumentException or UnauthorizedAccessException) { return false; }
-        }
-
-        public void Dispose() => _pins.Dispose();
-    }
-
     private static readonly Dictionary<string, string> BrandAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["code"] = "vscode", ["visualstudiocode"] = "vscode",
@@ -67,7 +35,7 @@ public static class AppIconService
     // upgrading to a writer on the user's AppData drive.
     internal static byte[]? ReadAppIcon(string appName, string? displayIcon, string? installLoc, PathScope scope, VolumeReadSet reads)
     {
-        using var guard = new IconPathGuard(scope, reads);
+        using var guard = new LeasedReadPaths(scope, reads);
         if (!string.IsNullOrWhiteSpace(displayIcon))
         {
             var icon = CleanIconPath(displayIcon);
@@ -85,7 +53,7 @@ public static class AppIconService
         out string targetPath)
     {
         targetPath = sourcePath;
-        using var guard = new IconPathGuard(scope, reads);
+        using var guard = new LeasedReadPaths(scope, reads);
         if (PathScope.LexicalLocalPath(sourcePath) is not { } localPath
             || Path.GetExtension(localPath).ToLowerInvariant() is ".url" or ".website" or ".appref-ms")
             return null;
@@ -187,7 +155,7 @@ public static class AppIconService
         return png.ToArray();
     }
 
-    private static byte[]? FindBrandIcon(string appName, IconPathGuard guard)
+    private static byte[]? FindBrandIcon(string appName, LeasedReadPaths guard)
     {
         var root = AppContext.BaseDirectory;
 #if PURGE_UX_TEST
@@ -213,7 +181,7 @@ public static class AppIconService
         return Environment.ExpandEnvironmentVariables(cleaned);
     }
 
-    private static byte[]? TryExtract(string sourcePath, IconPathGuard guard, int depth = 0)
+    private static byte[]? TryExtract(string sourcePath, LeasedReadPaths guard, int depth = 0)
     {
         if (depth > 2) return null;
         if (!guard.TryOpen(sourcePath, false, out var fullPath, out var handle)) return null;
@@ -277,7 +245,7 @@ public static class AppIconService
         catch { return null; }
     }
 
-    private static string? FindStartMenuShortcut(string appName, IconPathGuard guard)
+    private static string? FindStartMenuShortcut(string appName, LeasedReadPaths guard)
     {
         string[] searchDirs =
         [

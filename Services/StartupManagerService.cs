@@ -27,11 +27,7 @@ public static class StartupManagerService
     // Reserve every local drive type accepted by StartupScanPath before resolving it.
     internal static string[] ScanRoots() => DriveInfo.GetDrives()
         .Where(drive => drive.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.CDRom or DriveType.Ram)
-        .Select(drive => drive.Name)
-        .Append(Environment.SystemDirectory)
-        .Append(Environment.GetFolderPath(Environment.SpecialFolder.Startup, Environment.SpecialFolderOption.DoNotVerify))
-        .Append(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup, Environment.SpecialFolderOption.DoNotVerify))
-        .Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
+        .Select(drive => drive.Name).ToArray();
 
     internal static VolumeReadSet AcquireScanReads(CancellationToken token) =>
         VolumeIoGate.Shared.AcquireReads(ScanRoots(), token);
@@ -53,11 +49,11 @@ public static class StartupManagerService
             ReadRegistryRun(items, RegistryHive.LocalMachine, RegistryView.Registry32,
                 StartupApproval.Run32SubKey, StartupSourceKind.LocalMachineRun32, requiresElevation: !admin, scope, reads, token);
 
-            ReadStartupFolder(items, Environment.GetFolderPath(Environment.SpecialFolder.Startup),
+            ReadStartupFolder(items, Environment.GetFolderPath(Environment.SpecialFolder.Startup, Environment.SpecialFolderOption.DoNotVerify),
                 RegistryHive.CurrentUser, StartupSourceKind.UserStartupFolder, requiresElevation: false, scope, reads, token);
-            ReadStartupFolder(items, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup),
+            ReadStartupFolder(items, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup, Environment.SpecialFolderOption.DoNotVerify),
                 RegistryHive.LocalMachine, StartupSourceKind.CommonStartupFolder, requiresElevation: !admin, scope, reads, token);
-            await PackagedStartupTaskService.ScanAsync(items, token);
+            await PackagedStartupTaskService.ScanAsync(items, scope, reads, token);
 
             return items
                 .OrderByDescending(i => i.IsEnabled)
@@ -136,7 +132,7 @@ public static class StartupManagerService
                 if (valueName.Equals("SecurityHealth", StringComparison.OrdinalIgnoreCase)) continue;
 
                 var exePath = ExtractExecutablePath(cmd);
-                var (friendlyName, publisher) = ReadFileMetadata(exePath, valueName);
+                var (friendlyName, publisher) = ReadFileMetadata(exePath, valueName, scope, reads);
                 var icon = exePath is null ? null : AppIconService.ReadStartupIcon(exePath, scope, reads, out _);
                 bool isEnabled = IsStartupApproved(approvedKey, valueName);
 
@@ -164,20 +160,21 @@ public static class StartupManagerService
         List<StartupAppItem> list, string folder, RegistryHive approvedHive,
         StartupSourceKind kind, bool requiresElevation, PathScope scope, VolumeReadSet reads, CancellationToken token)
     {
-        if (StartupScanPath.GetLocalPath(folder) is not { } localFolder || !Directory.Exists(localFolder)) return;
+        using var guard = new LeasedReadPaths(scope, reads);
+        if (!guard.TryOpen(folder, true, out var localFolder, out var directory)) return;
         try
         {
             using var baseKey = RegistryKey.OpenBaseKey(approvedHive, RegistryView.Registry64);
             using var approvedKey = baseKey.OpenSubKey(StartupApproval.FolderSubKey);
 
-            foreach (var file in Directory.EnumerateFiles(localFolder))
+            foreach (var fileName in ReadPathPins.EnumerateFiles(directory))
             {
                 token.ThrowIfCancellationRequested();
-                var fileName = Path.GetFileName(file);
+                var file = Path.Combine(localFolder, fileName);
                 if (fileName.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)) continue;
 
                 var displayName = Path.GetFileNameWithoutExtension(file);
-                var (_, publisher) = ReadFileMetadata(file, displayName);
+                var (_, publisher) = ReadFileMetadata(file, displayName, scope, reads);
                 var icon = AppIconService.ReadStartupIcon(file, scope, reads, out var targetPath);
                 bool isEnabled = IsStartupApproved(approvedKey, fileName);
 
@@ -227,13 +224,16 @@ public static class StartupManagerService
         return space > 0 ? expanded[..space] : expanded;
     }
 
-    private static (string Name, string Publisher) ReadFileMetadata(string? exePath, string fallbackName)
+    internal static (string Name, string Publisher) ReadFileMetadata(string? exePath, string fallbackName,
+        PathScope scope, VolumeReadSet reads)
     {
-        if (StartupScanPath.GetLocalPath(exePath) is not { } localPath || !File.Exists(localPath))
+        using var guard = new LeasedReadPaths(scope, reads);
+        if (!guard.TryOpen(exePath, false, out _, out var handle)
+            || ReadPathPins.FinalVolumePath(handle) is not { } versionPath)
             return (fallbackName, "");
         try
         {
-            var info = FileVersionInfo.GetVersionInfo(localPath);
+            var info = FileVersionInfo.GetVersionInfo(versionPath);
             var desc = !string.IsNullOrWhiteSpace(info.FileDescription) ? info.FileDescription.Trim()
                 : !string.IsNullOrWhiteSpace(info.ProductName) ? info.ProductName.Trim()
                 : fallbackName;

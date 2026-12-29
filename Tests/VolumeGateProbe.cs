@@ -372,13 +372,37 @@ internal static class VolumeGateProbe
                         && locked.Contains(file);
                 AppIconService.TestBeforeExtraction = null;
                 var heldIconVolume = realReads.Volumes.Single();
+                var expectedVersion = FileVersionInfo.GetVersionInfo(iconExe);
+                var version = StartupManagerService.ReadFileMetadata(iconExe, "fallback", iconScope, realReads);
+                results["B41 leased startup file supplies version metadata"] =
+                    version.Name != "fallback" && version.Publisher.Length > 0
+                    && version.Publisher == expectedVersion.CompanyName?.Trim();
+                using (var startupGuard = new LeasedReadPaths(iconScope, realReads))
+                    results["B41 startup listing uses the verified directory handle"] =
+                        startupGuard.TryOpen(iconScopeDir, true, out _, out var startupDirectory)
+                        && ReadPathPins.EnumerateFiles(startupDirectory).Contains(Path.GetFileName(iconExe));
                 foreach (var replacement in new[]
                 {
                     heldIconVolume with { SerialNumber = heldIconVolume.SerialNumber ^ 1u },
                     heldIconVolume with { VolumeGuid = iconOutsideVolume.VolumeGuid }
                 })
                 {
+                    var swapped = VolumeIdentity.FromPhysical(replacement.VolumeGuid, replacement.SerialNumber,
+                        heldIconVolume.RootPath);
+                    using var swapWriter = VolumeIoGate.Shared.TryReserveWrite([swapped]);
+                    var metadataOpens = new List<string>();
+                    ReadPathPins.TestBeforeOpen = metadataOpens.Add;
+                    VolumeIoGate.TestVolumeResolver = _ => swapped;
+                    var rejectedMetadata = StartupManagerService.ReadFileMetadata(iconExe, "fallback", iconScope, realReads);
+                    string changed = replacement.SerialNumber == heldIconVolume.SerialNumber ? "GUID" : "serial";
+                    results[$"B41 changed {changed} with new writer rejects metadata before opening root"] =
+                        swapWriter is not null && rejectedMetadata == ("fallback", "") && metadataOpens.Count == 0;
+                    VolumeIoGate.TestVolumeResolver = null;
                     ReadPathPins.TestHandleVolume = _ => replacement;
+                    results[$"B41 changed handle {changed} stops metadata at root"] =
+                        StartupManagerService.ReadFileMetadata(iconExe, "fallback", iconScope, realReads) == ("fallback", "")
+                        && metadataOpens.SequenceEqual([Path.GetPathRoot(iconExe)!], StringComparer.OrdinalIgnoreCase);
+                    ReadPathPins.TestBeforeOpen = null;
                     foreach (var file in formats)
                         results[$"Frozen icon lease rejects changed {(replacement.SerialNumber == heldIconVolume.SerialNumber ? "GUID" : "serial")} {Path.GetExtension(file)}"] =
                             AppIconService.ReadAppIcon("probe", file, null, iconScope, realReads) is null;
@@ -416,6 +440,26 @@ internal static class VolumeGateProbe
                     && opened.Contains(assets) && !opened.Any(path => path.StartsWith(assets + "\\", StringComparison.OrdinalIgnoreCase));
                 ReadPathPins.TestBeforeOpen = null;
                 if (redirected) Directory.Delete(assets);
+                Directory.CreateDirectory(assets);
+                foreach (bool changed in new[] { false, true })
+                {
+                    opened.Clear();
+                    bool parentChecked = false;
+                    ReadPathPins.TestBeforeOpen = opened.Add;
+                    ReadPathPins.TestParentReparse = path =>
+                    {
+                        if (!string.Equals(path, assets, StringComparison.OrdinalIgnoreCase)) return false;
+                        parentChecked = true;
+                        return changed;
+                    };
+                    results[$"B42 empty Assets stops before BrandIcons open, simulated reparse {changed}"] =
+                        AppIconService.ReadAppIcon("git", null, null, iconScope, realReads) is null
+                        && parentChecked && opened.Contains(assets)
+                        && !opened.Any(path => path.StartsWith(assets + "\\", StringComparison.OrdinalIgnoreCase))
+                        && !opened.Any(path => Under(path, iconOutsideDir));
+                    ReadPathPins.TestParentReparse = null;
+                    ReadPathPins.TestBeforeOpen = null;
+                }
                 var localBrands = Directory.CreateDirectory(Path.Combine(assets, "BrandIcons")).FullName;
                 File.Copy(png, Path.Combine(localBrands, "git.png"));
                 results["B40 ordinary same-volume brand fallback still extracts PNG"] =
@@ -456,6 +500,7 @@ internal static class VolumeGateProbe
             {
                 AppIconService.TestBrandRoot = null;
                 PathScope.TestBeforeFullPath = ReadPathPins.TestBeforeOpen = null;
+                ReadPathPins.TestParentReparse = null;
                 VolumeIoGate.TestVolumeResolver = iconBaseResolver;
                 ReadPathPins.TestHandleVolume = null;
                 AppIconService.TestBeforeExtraction = null;

@@ -501,6 +501,61 @@ internal static class VolumeIoGateTests
             VolumeIoGate.TestVolumeResolver = null;
             ReadPathPins.TestHandleVolume = null;
 
+            var empty = Directory.CreateDirectory(Path.Combine(root.FullName, "Assets")).FullName;
+            var child = Path.Combine(empty, "BrandIcons");
+            using (var lease = gate.AcquireReads([empty]))
+            {
+                foreach (bool reparse in new[] { false, true })
+                {
+                    var attempted = new List<string>();
+                    bool checkedParent = false;
+                    ReadPathPins.TestBeforeOpen = attempted.Add;
+                    ReadPathPins.TestParentReparse = path =>
+                    {
+                        if (path != empty) return false;
+                        checkedParent = true;
+                        return reparse;
+                    };
+                    try
+                    {
+                        using var paths = new LeasedReadPaths(new PathScope([empty]), lease);
+                        check($"B42 verified empty parent prevents child open, simulated reparse {reparse}",
+                            !paths.TryOpen(child, true, out _, out _) && checkedParent
+                            && attempted.Contains(empty) && !attempted.Contains(child));
+                    }
+                    finally { ReadPathPins.TestBeforeOpen = null; ReadPathPins.TestParentReparse = null; }
+                }
+                Directory.CreateDirectory(child);
+                using var normal = new LeasedReadPaths(new PathScope([empty]), lease);
+                check("B42 indexed child opens relative to its pinned parent", normal.TryOpen(child, true, out _, out _));
+            }
+            var manifest = Path.Combine(empty, "AppxManifest.xml");
+            File.WriteAllText(manifest, "<Package />");
+            using (var leafLease = gate.AcquireReads([empty]))
+            {
+                using var leafPaths = new LeasedReadPaths(new PathScope([empty]), leafLease);
+                check("B41 verified leaf open accepts an ordinary file",
+                    leafPaths.TryOpenLeaf(manifest, false, out _, out _));
+                var held = leafLease.Volumes.Single();
+                ReadPathPins.TestHandleVolume = _ => held with { SerialNumber = held.SerialNumber ^ 1u };
+                try
+                {
+                    check("B41 verified leaf open rejects a changed volume handle",
+                        !leafPaths.TryOpenLeaf(manifest, false, out _, out _));
+                }
+                finally { ReadPathPins.TestHandleVolume = null; }
+                var leafTarget = Directory.CreateDirectory(Path.Combine(root.FullName, "leaf-target")).FullName;
+                File.WriteAllText(Path.Combine(leafTarget, "AppxManifest.xml"), "<Package />");
+                var leafLink = Path.Combine(empty, "linked");
+                bool leafLinked = RunCmd($"mklink /J \"{leafLink}\" \"{leafTarget}\"");
+                if (leafLinked)
+                {
+                    check("B41 verified leaf open rejects an ancestor redirect",
+                        !leafPaths.TryOpenLeaf(Path.Combine(leafLink, "AppxManifest.xml"), false, out _, out _));
+                    Directory.Delete(leafLink);
+                }
+            }
+
             string repo = Directory.CreateDirectory(Path.Combine(root.FullName, "real")).FullName;
             string linked = Path.Combine(root.FullName, "real-linked");
             void Git(string cwd, params string[] args)

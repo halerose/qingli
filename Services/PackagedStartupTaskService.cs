@@ -17,7 +17,7 @@ internal static class PackagedStartupTaskService
     private const string StateRoot = @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
     private const string PolicyRoot = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
 
-    internal static async Task ScanAsync(List<StartupAppItem> items, CancellationToken token)
+    internal static async Task ScanAsync(List<StartupAppItem> items, PathScope scope, VolumeReadSet reads, CancellationToken token)
     {
         List<Package> packages;
         try
@@ -39,17 +39,21 @@ internal static class PackagedStartupTaskService
         foreach (var package in packages)
         {
             token.ThrowIfCancellationRequested();
-            await ReadPackageAsync(items, package, registry, seen, blockedByPolicy, token);
+            await ReadPackageAsync(items, package, registry, seen, blockedByPolicy, scope, reads, token);
         }
     }
 
     private static async Task ReadPackageAsync(List<StartupAppItem> items, Package package, RegistryKey? registry,
-        HashSet<string> seen, bool blockedByPolicy, CancellationToken token)
+        HashSet<string> seen, bool blockedByPolicy, PathScope scope, VolumeReadSet reads, CancellationToken token)
     {
         try
         {
             var identity = package.Id;
-            var manifest = XDocument.Load(Path.Combine(package.InstalledLocation.Path, "AppxManifest.xml"));
+            using var guard = new LeasedReadPaths(scope, reads);
+            var path = Path.Combine(package.InstalledLocation.Path, "AppxManifest.xml");
+            if (!guard.TryOpenLeaf(path, false, out _, out var handle)) return;
+            using var stream = new FileStream(handle, FileAccess.Read);
+            var manifest = XDocument.Load(stream);
             var properties = manifest.Root?.Element(manifest.Root.Name.Namespace + "Properties");
             var packageName = (string?)properties?.Element(properties.Name.Namespace + "DisplayName");
             var publisherName = (string?)properties?.Element(properties.Name.Namespace + "PublisherDisplayName");
