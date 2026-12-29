@@ -5,7 +5,7 @@ internal static class StartupScanPath
     internal static string? GetLocalPath(string? path, Func<string, DriveType>? getDriveType = null,
         Func<string, bool>? isReparsePoint = null)
     {
-        if (PathScope.Normalize(path) is not { } fullPath
+        if (PathScope.LexicalLocalPath(path) is not { } fullPath
             || Path.GetPathRoot(fullPath) is not { Length: 3 } root
             || !char.IsAsciiLetter(root[0]) || root[1] != ':' || root[2] != Path.DirectorySeparatorChar)
             return null;

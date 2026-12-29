@@ -150,6 +150,16 @@ public sealed class VolumeIoGate
 
     public VolumeIdentity Resolve(string path) => ResolveCore(path, fresh: false);
 
+    // Resolve only the drive root. A mount-point query on the candidate itself
+    // could follow an unverified ancestor before ReadPathPins reaches it.
+    internal VolumeIdentity ResolveReadRoot(string localPath)
+    {
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+        if (TestVolumeResolver?.Invoke(localPath) is { } simulated) return simulated;
+#endif
+        return ResolveFresh(localPath[..3]);
+    }
+
     public VolumeIdentity ResolveFresh(string path) => ResolveCore(path, fresh: true);
 
     public void InvalidateVolumeCache()
@@ -843,21 +853,38 @@ internal sealed class ReadPathPins : IDisposable
 
     private readonly List<SafeFileHandle> _pins = [];
 #if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+    internal static Action<string>? TestBeforeOpen { get; set; }
     internal static Func<string, VolumeIdentity?>? TestHandleVolume { get; set; }
 #endif
+
+    // Open has already verified both GUIDs and serials against the same lease.
+    internal static bool SameFile(SafeFileHandle left, SafeFileHandle right)
+    {
+        static (uint Serial, uint High, uint Low) Identity(SafeFileHandle file)
+        {
+            if (!GetFileInformationByHandle(file, out var info)
+                || info.VolumeSerialNumber == 0 || (info.FileIndexHigh == 0 && info.FileIndexLow == 0))
+                throw new IOException("Cannot verify file identity");
+            return (info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow);
+        }
+        return Identity(left) == Identity(right);
+    }
 
     internal SafeFileHandle? Open(string path, VolumeIdentity leased, bool directory,
         bool optional = false, bool denyWrite = false)
     {
-        if (!leased.HasPhysicalIdentity || !Path.IsPathFullyQualified(path)
-            || Path.GetPathRoot(path) is not { Length: 3 }) throw new IOException("Invalid read root");
+        if (!leased.HasPhysicalIdentity || PathScope.LexicalLocalPath(path) is not { } normalized)
+            throw new IOException("Invalid read root");
         var chain = new Stack<string>();
-        for (string? part = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)); part != null;
+        for (string? part = normalized; part != null;
              part = Path.GetDirectoryName(part))
             chain.Push(part);
         while (chain.TryPop(out var current))
         {
             bool folder = directory || chain.Count > 0;
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+            TestBeforeOpen?.Invoke(current);
+#endif
             var handle = CreatePinFileHandle(current, PinReadAttributes | (folder ? 0x20u : PinReadData),
                 !folder && denyWrite ? 1u : PinShareReadWrite, IntPtr.Zero, PinOpenExisting,
                 PinBackupSemantics | PinOpenReparsePoint, IntPtr.Zero);
@@ -885,7 +912,7 @@ internal sealed class ReadPathPins : IDisposable
             if (size == 0 || size >= buffer.Capacity || end < 0
                 || !final.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Unknown handle volume");
-            var actual = VolumeIdentity.FromPhysical(final[..(end + 1)], info.VolumeSerialNumber, current);
+            var actual = VolumeIdentity.FromPhysical(final[..(end + 1)], info.VolumeSerialNumber, normalized[..3]);
 #if PURGE_CONSOLE_TEST || PURGE_UX_TEST
             actual = TestHandleVolume?.Invoke(path) ?? actual;
 #endif

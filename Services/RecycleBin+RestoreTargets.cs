@@ -63,9 +63,12 @@ public static partial class RecycleBin
         IntPtr allocation, uint fileAttributes, uint share, uint disposition, uint options,
         IntPtr ea, uint eaLength);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileDispositionInfo { public byte DeleteFile; }
+
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int infoClass,
-        ref int deleteFile, uint size);
+        ref FileDispositionInfo disposition, uint size);
 
 #if PURGE_CONSOLE_TEST || PURGE_UX_TEST
     internal static Action<string>? TestBeforeCreateDirectory { get; set; }
@@ -106,8 +109,14 @@ public static partial class RecycleBin
 #if PURGE_CONSOLE_TEST || PURGE_UX_TEST
                     TestBeforeRemoveDirectory?.Invoke(path);
 #endif
-                    int delete = 1;
-                    _ = SetFileInformationByHandle(handle, 4, ref delete, sizeof(int)); // FileDispositionInfo
+                    var disposition = new FileDispositionInfo { DeleteFile = 1 };
+                    if (!SetFileInformationByHandle(handle, 4, ref disposition, (uint)Marshal.SizeOf<FileDispositionInfo>()))
+                    {
+                        int error = Marshal.GetLastWin32Error();
+                        // ERROR_DIR_NOT_EMPTY is normal after a successful restore.
+                        // Never retry by path, even on unexpected failures.
+                        if (error != 145) System.Diagnostics.Trace.TraceWarning($"Restore directory retained (Win32 {error}).");
+                    }
                 }
                 handle.Dispose();
             }

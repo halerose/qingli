@@ -79,7 +79,8 @@ public static partial class UninstallScanner
                         var quietUninstallStr = (sub.GetValue("QuietUninstallString") as string)?.Trim();
                         var isMsi = sub.GetValue("WindowsInstaller") is int wi && wi == 1;
                         var displayIcon = (sub.GetValue("DisplayIcon") as string)?.Trim();
-                        bool installedHere = string.IsNullOrEmpty(installLoc) ? allDrives : scope.Contains(installLoc);
+                        bool installedHere = string.IsNullOrEmpty(installLoc) ? allDrives
+                            : PathScope.LexicalLocalPath(installLoc) is { } local && scope.Contains(local);
                         bool hasUninstallCommand = !string.IsNullOrWhiteSpace(uninstallStr) || !string.IsNullOrWhiteSpace(quietUninstallStr);
                         var blockReason = UninstallLeftoverRules.ClassifyBlockReason(hasUninstallCommand, installedHere);
 

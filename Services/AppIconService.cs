@@ -13,6 +13,7 @@ namespace PurgeWin.Services;
 public static class AppIconService
 {
 #if PURGE_UX_TEST
+    internal static string? TestBrandRoot { get; set; }
     internal static Action<string>? TestBeforeExtraction { get; set; }
 #endif
     private sealed class IconPathGuard(PathScope scope, VolumeReadSet reads) : IDisposable
@@ -27,11 +28,12 @@ public static class AppIconService
             fullPath = "";
             handle = null!;
             if (reads.IsDisposed || reads.Token.IsCancellationRequested
-                || PathScope.Normalize(path) is not { } normalized || !scope.Allows(normalized)
-                || Path.GetPathRoot(normalized) is not { Length: 3 }) return false;
+                || PathScope.LexicalLocalPath(path) is not { } normalized || !scope.AllowsLexical(normalized)
+                || !reads.Volumes.Any(v => v.HasPhysicalIdentity
+                    && v.RootPath.StartsWith(normalized[..3], StringComparison.OrdinalIgnoreCase))) return false;
             try
             {
-                var fresh = VolumeIoGate.Shared.ResolveFresh(normalized);
+                var fresh = VolumeIoGate.Shared.ResolveReadRoot(normalized);
                 var leased = reads.Volumes.FirstOrDefault(v => ReadPathPins.SameVolume(v, fresh));
                 if (!leased.HasPhysicalIdentity) return false;
                 handle = _pins.Open(normalized, leased, directory)!;
@@ -76,8 +78,7 @@ public static class AppIconService
             return installed;
         if (FindStartMenuShortcut(appName, guard) is { } shortcut && TryExtract(shortcut, guard) is { } menu)
             return menu;
-        return guard.AllowsLocalPath(AppContext.BaseDirectory, requireDirectory: true) && FindBrandIcon(appName) is { } brand
-            ? TryExtract(brand, guard) : null;
+        return FindBrandIcon(appName, guard);
     }
 
     internal static byte[]? ReadStartupIcon(string sourcePath, PathScope scope, VolumeReadSet reads,
@@ -85,7 +86,7 @@ public static class AppIconService
     {
         targetPath = sourcePath;
         using var guard = new IconPathGuard(scope, reads);
-        if (StartupScanPath.GetLocalPath(sourcePath) is not { } localPath
+        if (PathScope.LexicalLocalPath(sourcePath) is not { } localPath
             || Path.GetExtension(localPath).ToLowerInvariant() is ".url" or ".website" or ".appref-ms")
             return null;
         if (Path.GetExtension(localPath).Equals(".lnk", StringComparison.OrdinalIgnoreCase))
@@ -186,15 +187,19 @@ public static class AppIconService
         return png.ToArray();
     }
 
-    private static string? FindBrandIcon(string appName)
+    private static byte[]? FindBrandIcon(string appName, IconPathGuard guard)
     {
+        var root = AppContext.BaseDirectory;
+#if PURGE_UX_TEST
+        root = TestBrandRoot ?? root;
+#endif
         string clean = Regex.Replace(appName.ToLowerInvariant(), @"[^a-z0-9]", "");
         foreach (var (alias, target) in BrandAliases)
         {
             if (clean.Contains(alias, StringComparison.OrdinalIgnoreCase))
             {
-                var file = BrandIconResolver.Resolve(target);
-                if (file != null) return file;
+                foreach (var file in BrandIconResolver.Candidates(target, root))
+                    if (TryExtract(file, guard) is { } bytes) return bytes;
             }
         }
         return null;

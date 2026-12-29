@@ -23,29 +23,32 @@ public static class GitWorktreeInspector
 
     public static GitWorktreeState Inspect(string directory, CancellationToken token = default)
     {
+        if (PathScope.LexicalLocalPath(directory) is not { } localPath) return GitWorktreeState.Unknown;
+        directory = localPath;
         var gate = VolumeIoGate.Shared;
-        using var local = gate.AcquireRead(gate.ResolveFresh(directory), token);
+        using var local = gate.AcquireRead(gate.ResolveReadRoot(directory), token);
         using var localStop = CancellationTokenSource.CreateLinkedTokenSource(token, local.Token);
         try
         {
-            directory = Path.GetFullPath(directory);
             using var pins = new ReadPathPins();
             pins.Open(directory, local.Volume, true);
             string marker = Path.Combine(directory, ".git");
             bool linked = !Directory.Exists(marker);
+            SafeFileHandle? markerHandle = null;
             string metadata = marker;
             if (linked)
             {
-                var line = ReadText(pins, marker, local.Volume);
-                if (line is null || !line.StartsWith("gitdir: ", StringComparison.Ordinal)) return GitWorktreeState.Unknown;
+                markerHandle = pins.Open(marker, local.Volume, false, denyWrite: true)!;
+                var line = Utf8.GetString(ReadBytes(markerHandle, MetadataLimit));
+                if (!line.StartsWith("gitdir: ", StringComparison.Ordinal)) return GitWorktreeState.Unknown;
                 metadata = ResolvePointer(line[8..], directory);
             }
-            using var git = gate.AcquireRead(gate.ResolveFresh(metadata), localStop.Token);
+            using var git = gate.AcquireRead(gate.ResolveReadRoot(metadata), localStop.Token);
             using var gitStop = CancellationTokenSource.CreateLinkedTokenSource(localStop.Token, git.Token);
             pins.Open(metadata, git.Volume, true);
             var pointer = ReadText(pins, Path.Combine(metadata, "commondir"), git.Volume);
             string common = pointer is null ? metadata : ResolvePointer(pointer, metadata);
-            using var extraLease = pointer is null ? null : gate.AcquireRead(gate.ResolveFresh(common), gitStop.Token);
+            using var extraLease = pointer is null ? null : gate.AcquireRead(gate.ResolveReadRoot(common), gitStop.Token);
             var commonLease = extraLease ?? git;
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(gitStop.Token, commonLease.Token);
             pins.Open(common, commonLease.Volume, true);
@@ -81,8 +84,9 @@ public static class GitWorktreeInspector
                     stop.Token.ThrowIfCancellationRequested();
                     var back = ReadText(pins, Path.Combine(entry, "gitdir"), commonLease.Volume);
                     if (back is null) return GitWorktreeState.Unknown;
-                    if (string.Equals(ResolvePointer(back, entry), marker, StringComparison.OrdinalIgnoreCase))
-                        registered = true;
+                    string target = ResolvePointer(back, entry);
+                    var registeredMarker = pins.Open(target, local.Volume, false, denyWrite: true)!;
+                    if (ReadPathPins.SameFile(markerHandle!, registeredMarker)) registered = true;
                 }
             }
             foreach (var config in configs.DefaultIfEmpty(""))
@@ -126,10 +130,12 @@ public static class GitWorktreeInspector
     {
         value = value.TrimEnd('\r', '\n');
         if (value.Length == 0 || value.IndexOfAny(['\r', '\n', '\0']) >= 0) throw new InvalidDataException();
-        var full = Path.GetFullPath(value, root);
-        if (Path.GetPathRoot(full) is not { Length: 3 } || full.AsSpan(2).Contains(':'))
+        // No drive discovery for foreign pointers (including SUBST aliases).
+        // A spelling that cannot be verified on this drive stays protected.
+        if (PathScope.LexicalLocalPath(value, root) is not { } full
+            || !full.StartsWith(root[..3], StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException();
-        return Path.TrimEndingDirectorySeparator(full);
+        return full;
     }
 
     private static string? ReadText(ReadPathPins pins, string path, VolumeIdentity volume)

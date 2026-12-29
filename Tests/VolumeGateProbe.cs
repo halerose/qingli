@@ -384,6 +384,43 @@ internal static class VolumeGateProbe
                             AppIconService.ReadAppIcon("probe", file, null, iconScope, realReads) is null;
                 }
                 ReadPathPins.TestHandleVolume = null;
+                var foreignRoot = char.ToUpperInvariant(iconScopeDir[0]) == 'D' ? @"E:\" : @"D:\";
+                int foreignProbes = 0;
+                void ObserveIconPath(string path)
+                {
+                    if (path.StartsWith(foreignRoot, StringComparison.OrdinalIgnoreCase)
+                        && path.Contains("PROGRA~1", StringComparison.OrdinalIgnoreCase)) foreignProbes++;
+                }
+                PathScope.TestBeforeFullPath = ReadPathPins.TestBeforeOpen = ObserveIconPath;
+                VolumeIoGate.TestVolumeResolver = path => { ObserveIconPath(path); return null; };
+                var widerScope = new PathScope([iconScopeDir, foreignRoot]);
+                foreach (string ext in new[] { "png", "exe" })
+                {
+                    var foreign = foreignRoot + @"PROGRA~1\foo." + ext;
+                    results["B39 unleased short path rejected before any icon probe " + ext] =
+                        AppIconService.ReadAppIcon("probe", foreign, null, widerScope, realReads) is null
+                        && AppIconService.ReadStartupIcon(foreign, widerScope, realReads, out _) is null
+                        && foreignProbes == 0;
+                }
+                PathScope.TestBeforeFullPath = ReadPathPins.TestBeforeOpen = null;
+                VolumeIoGate.TestVolumeResolver = null;
+                var assets = Path.Combine(iconScopeDir, "Assets");
+                var outsideBrands = Directory.CreateDirectory(Path.Combine(iconOutsideDir, "BrandIcons")).FullName;
+                File.Copy(png, Path.Combine(outsideBrands, "git.png"));
+                AppIconService.TestBrandRoot = iconScopeDir;
+                bool redirected = RunProbeCommand($"mklink /J \"{assets}\" \"{iconOutsideDir}\"");
+                var opened = new List<string>();
+                ReadPathPins.TestBeforeOpen = opened.Add;
+                results["B40 brand lookup stops at Assets junction before probing descendants"] =
+                    redirected && AppIconService.ReadAppIcon("git", null, null, iconScope, realReads) is null
+                    && opened.Contains(assets) && !opened.Any(path => path.StartsWith(assets + "\\", StringComparison.OrdinalIgnoreCase));
+                ReadPathPins.TestBeforeOpen = null;
+                if (redirected) Directory.Delete(assets);
+                var localBrands = Directory.CreateDirectory(Path.Combine(assets, "BrandIcons")).FullName;
+                File.Copy(png, Path.Combine(localBrands, "git.png"));
+                results["B40 ordinary same-volume brand fallback still extracts PNG"] =
+                    AppIconService.ReadAppIcon("git", null, null, iconScope, realReads) is { Length: > 0 };
+                AppIconService.TestBrandRoot = null;
                 var iconJunction = Path.Combine(iconScopeDir, "redirect");
                 using var iconMklink = Process.Start(new ProcessStartInfo(
                     Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /c mklink /J \"{iconJunction}\" \"{iconOutsideDir}\"")
@@ -417,6 +454,8 @@ internal static class VolumeGateProbe
             }
             finally
             {
+                AppIconService.TestBrandRoot = null;
+                PathScope.TestBeforeFullPath = ReadPathPins.TestBeforeOpen = null;
                 VolumeIoGate.TestVolumeResolver = iconBaseResolver;
                 ReadPathPins.TestHandleVolume = null;
                 AppIconService.TestBeforeExtraction = null;

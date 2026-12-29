@@ -520,6 +520,65 @@ internal static class VolumeIoGateTests
             check("Real Git main and linked worktrees remain registered",
                 GitWorktreeInspector.Inspect(repo) == GitWorktreeState.Registered
                 && GitWorktreeInspector.Inspect(linked) == GitWorktreeState.Registered);
+            var admin = Path.Combine(repo, ".git", "worktrees", "real-linked");
+            var registration = Path.Combine(admin, "gitdir");
+            var originalRegistration = File.ReadAllText(registration);
+            var alias = Directory.CreateDirectory(Path.Combine(root.FullName, "alias")).FullName;
+            var aliasMarker = Path.Combine(alias, ".git");
+            var linkedMarker = Path.Combine(linked, ".git");
+            bool hardLink = RunCmd($"mklink /H \"{aliasMarker}\" \"{linkedMarker}\"");
+            File.WriteAllText(registration, aliasMarker);
+            check("B38 different names for the same Git marker match by volume and file ID",
+                hardLink && GitWorktreeInspector.Inspect(linked) == GitWorktreeState.Registered);
+            var subst = MapDrive(linked);
+            try
+            {
+                File.WriteAllText(registration, subst + @"\.git");
+                check("B38 SUBST registration alias cannot turn a registered worktree into a clean orphan",
+                    subst is not null && GitWorktreeInspector.Inspect(linked) is GitWorktreeState.Registered or GitWorktreeState.Unknown);
+            }
+            finally
+            {
+                if (subst is not null) RunCmd($"subst {subst} /D");
+                File.WriteAllText(registration, originalRegistration);
+            }
+            File.WriteAllText(registration, Path.Combine(alias, "missing"));
+            check("B38 unverifiable registration stays protected", GitWorktreeInspector.Inspect(linked) == GitWorktreeState.Unknown);
+            File.WriteAllText(registration, originalRegistration);
+            string foreign = (linked[0] == 'D' ? "E" : "D") + @":\PROGRA~1\repo";
+            int probes = 0;
+            void Observe(string path) { if (path.Contains('~') || path.StartsWith(foreign[..3], StringComparison.OrdinalIgnoreCase)) probes++; }
+            PathScope.TestBeforeFullPath = ReadPathPins.TestBeforeOpen = Observe;
+            VolumeIoGate.TestVolumeResolver = path => { Observe(path); return null; };
+            try
+            {
+                foreach (var path in new[] { linkedMarker, Path.Combine(admin, "commondir"), registration })
+                {
+                    // Git for Windows can hide .git. Truncate preserves the file attributes.
+                    void ReplacePointer(byte[] bytes)
+                    {
+                        using var output = File.Open(path, FileMode.Truncate, FileAccess.Write);
+                        output.Write(bytes);
+                    }
+                    var saved = File.ReadAllBytes(path);
+                    try
+                    {
+                        ReplacePointer(System.Text.Encoding.UTF8.GetBytes((path == linkedMarker ? "gitdir: " : "") + foreign));
+                        check("B39 no foreign short-path probe for " + Path.GetFileName(path),
+                            GitWorktreeInspector.Inspect(linked) == GitWorktreeState.Unknown && probes == 0);
+                    }
+                    finally { ReplacePointer(saved); }
+                }
+            }
+            finally
+            {
+                VolumeIoGate.TestVolumeResolver = null;
+                PathScope.TestBeforeFullPath = ReadPathPins.TestBeforeOpen = null;
+            }
+            check("B39 lexical pointers fold relative components and reject UNC and short names",
+                PathScope.LexicalLocalPath(".././dir/file", @"C:\root\child") == @"C:\root\dir\file"
+                && PathScope.LexicalLocalPath(@"\\host\share\dir") is null
+                && PathScope.LexicalLocalPath(@"C:\PROGRA~1\file") is null);
             var copy = Directory.CreateDirectory(Path.Combine(root.FullName, "orphan")).FullName;
             foreach (var name in new[] { ".git", "tracked.txt" }) File.Copy(Path.Combine(linked, name), Path.Combine(copy, name));
             check("Real Git unregistered copy requires exact HEAD, index and files",
