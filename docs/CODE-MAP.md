@@ -26,7 +26,7 @@
 - OneDrive：`Services/OneDriveScanner.cs`、`Models/OneDriveModels.cs`
 - 应用卸载与残留：`Services/UninstallScanner.cs`、`Services/UninstallScanner.Registry.cs`、`Services/UninstallCommand.cs`、`Models/UninstallModels.cs`、`Models/UninstallLeftoverRules.cs`
 - 磁盘地图数据：`Services/EverythingElseScanner.cs`、`Services/FolderExplorer.cs`、`Models/FolderEntry.cs`、`Models/TreemapModels.cs`
-- 跨会话写入互斥、卷读租与退出排空：`Services/VolumeIoGate.cs`、`Services/SystemIntegration.cs`、`Services/AppExitCoordinator.cs`、`Views/MainWindow.xaml.cs`。按卷补扫及快照恢复见 `ViewModels/PurgeStore+ScanBatch.cs` 和 `ViewModels/PurgeStore+ScopeCache.cs`，隔离验证见 `Tests/VolumeGateProbe.cs`。
+- 跨会话写入互斥、卷读租与退出排空：`Services/VolumeIoGate.cs`、`Services/SystemIntegration.cs`、`Services/AppExitCoordinator.cs`、`Views/MainWindow.xaml.cs`。其中 `VolumeReadSet` 保存冻结卷身份，`ReadPathPins` 负责 Git 与图标的逐级句柄核验。按卷补扫及快照恢复见 `ViewModels/PurgeStore+ScanBatch.cs` 和 `ViewModels/PurgeStore+ScopeCache.cs`，隔离验证见 `Tests/VolumeGateProbe.cs`。
 - 通用路径、大小与保护：`Services/PathScope.cs`、`Services/PathExpander.cs`、`Services/FolderSizing.cs`、`Services/DeletionSafetyPolicy.cs`、`Services/RunningAppDetector.cs`、`Services/VolumeIoGate.cs`
 
 ## 清理执行、安全模式与分账

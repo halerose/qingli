@@ -25,7 +25,7 @@ public sealed partial class PurgeStore
     private readonly ConditionalWeakTable<INotifyPropertyChanged, object> _selectionHooked = new();
     private readonly Dictionary<CleanCategory, string> _selectionCategoryFingerprints = new();
     private readonly Dictionary<CleanCategory, long> _selectionCategoryRevisions = new();
-    private int _selectionFingerprintBusy;
+    private bool _refreshingSelection, _selectionDirty;
 
     internal void InitializeSelectionTracking()
     {
@@ -64,7 +64,7 @@ public sealed partial class PurgeStore
                 }
                 if (selectedAdded) EnsureSelectionFingerprint();
             }
-            else if (e.Action == NotifyCollectionChangedAction.Remove)
+            else if (e.Action is NotifyCollectionChangedAction.Remove or NotifyCollectionChangedAction.Move)
             {
                 EnsureSelectionFingerprint();
             }
@@ -119,36 +119,58 @@ public sealed partial class PurgeStore
 
     private void EnsureSelectionFingerprint()
     {
-        if (Interlocked.Exchange(ref _selectionFingerprintBusy, 1) != 0) return;
-        try
+        // Only collection/property publishers touch bound rows. Admission continuations
+        // consume the published values under the same lock, even without a dispatcher.
+        lock (_selectionTrackingSync)
         {
-            var fingerprints = new (CleanCategory Category, string Fingerprint)[TrackedSelectionCategories.Length];
-            for (int i = 0; i < TrackedSelectionCategories.Length; i++)
+            _selectionDirty = true;
+            if (_refreshingSelection) return;
+            _refreshingSelection = true;
+            try
             {
-                var category = TrackedSelectionCategories[i];
-                fingerprints[i] = (category, ComputeCategorySelectionFingerprint(category));
-            }
-            lock (_selectionTrackingSync)
-            {
-                foreach (var (category, fingerprint) in fingerprints)
+                while (_selectionDirty)
                 {
-                    if (_selectionCategoryFingerprints.TryGetValue(category, out var existing)
-                        && string.Equals(existing, fingerprint, StringComparison.Ordinal))
-                        continue;
-                    _selectionCategoryFingerprints[category] = fingerprint;
-                    _selectionCategoryRevisions[category] =
-                        _selectionCategoryRevisions.GetValueOrDefault(category) + 1;
+                    _selectionDirty = false;
+                    foreach (var category in TrackedSelectionCategories)
+                    {
+                        var fingerprint = ComputeCategorySelectionFingerprint(category);
+                        if (_selectionCategoryFingerprints.GetValueOrDefault(category) == fingerprint) continue;
+                        _selectionCategoryFingerprints[category] = fingerprint;
+                        _selectionCategoryRevisions[category] =
+                            _selectionCategoryRevisions.GetValueOrDefault(category) + 1;
+                    }
                 }
             }
-        }
-        finally
-        {
-            Volatile.Write(ref _selectionFingerprintBusy, 0);
+            finally { _refreshingSelection = false; }
         }
     }
 
+    private static string DevIdentity(DevItem item)
+    {
+        static string Key(string path) => (PathScope.Normalize(path) ?? path).ToUpperInvariant();
+        var paths = item.Paths.Select(Key).Order(StringComparer.Ordinal);
+        var targets = (item.CleanupTargets ?? []).Select(t => $"{Key(t.Path)}|{t.Bytes}").Order(StringComparer.Ordinal);
+        return System.Text.Json.JsonSerializer.Serialize(new[]
+        {
+            item.Section.ToString(), item.Id, item.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            item.Level.ToString(), item.GitState.ToString(), string.Join("\0", paths), string.Join("\0", targets)
+        });
+    }
+
+    private static IEnumerable<string> DevIdentities(IEnumerable<DevItem> items) =>
+        items.Select(DevIdentity).Order(StringComparer.Ordinal);
+
+    internal bool MatchesDevSelection(IEnumerable<DevItem> expected) =>
+        DevIdentities(expected).SequenceEqual(DevIdentities(SelectedDevItems));
+
+#if PURGE_UX_TEST
+    internal Action? TestSelectionEnumeration { get; set; }
+#endif
     private string ComputeCategorySelectionFingerprint(CleanCategory category)
     {
+#if PURGE_UX_TEST
+        TestSelectionEnumeration?.Invoke();
+#endif
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Add(string value)
         {
@@ -165,18 +187,11 @@ public sealed partial class PurgeStore
                 }
                 break;
             case CleanCategory.DevGlobalCaches:
-                foreach (var item in DevItems)
-                {
-                    if (!item.IsSelected || item.Section != DevSectionKind.GlobalCache) continue;
-                    Add($"d|{item.Section}|{item.Id}|{string.Join("|", item.Paths)}");
-                }
-                break;
             case CleanCategory.DevDeep:
-                foreach (var item in DevItems)
-                {
-                    if (!item.IsSelected || item.Section == DevSectionKind.GlobalCache) continue;
-                    Add($"d|{item.Section}|{item.Id}|{string.Join("|", item.Paths)}");
-                }
+                bool global = category == CleanCategory.DevGlobalCaches;
+                foreach (var key in DevIdentities(DevItems.Where(item => item.IsSelected
+                             && (item.Section == DevSectionKind.GlobalCache) == global)))
+                    Add(key);
                 break;
             case CleanCategory.LargeFiles:
                 foreach (var item in LargeFileItems)
@@ -207,7 +222,6 @@ public sealed partial class PurgeStore
 
     private (string Fingerprint, long Revision) CaptureSelectionState(IEnumerable<CleanCategory>? categories)
     {
-        EnsureSelectionFingerprint();
         var normalized = NormalizeSelectionCategories(categories);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         long revision = 0;
@@ -276,7 +290,7 @@ public sealed partial class PurgeStore
             foreach (var value in targetValues)
             {
                 if (string.IsNullOrWhiteSpace(value)) continue;
-                var trimmed = value.Trim().TrimEnd('\\', '/').ToUpperInvariant();
+                var trimmed = (PathScope.Normalize(value) ?? value.Trim()).TrimEnd('\\', '/').ToUpperInvariant();
                 values.Add("p:" + trimmed);
             }
         }
@@ -370,6 +384,17 @@ public sealed partial class PurgeStore
     }
 
 #if PURGE_UX_TEST
+    internal async Task<bool> TestPrepareSelectionAsync(string path, Func<bool> afterDrain)
+    {
+        int calls = 0;
+        if (!TryBeginWriteAdmission(new()
+            {
+                TargetPaths = [path], RequiredCategories = [CleanCategory.LargeFiles],
+                VolumesStillMatch = () => ++calls == 1 || afterDrain(), RescanCategories = []
+            }, out var admission) || admission is null) return false;
+        using (admission) return await PrepareWriteAdmissionAsync(admission, CurrentScanContext.Token);
+    }
+
     internal async Task<bool> TestWriteAsync(string path, Task finish, params CleanCategory[] refresh)
     {
         if (!TryBeginWriteAdmission(new() { TargetPaths = [path], TrackSelection = false, RescanCategories = refresh }, out var admission)

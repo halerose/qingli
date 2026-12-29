@@ -16,7 +16,6 @@ public static partial class RecycleBin
     private const uint PinAttributeReparsePoint = 0x00000400;
     private const int PinErrorFileNotFound = 2;
     private const int PinErrorPathNotFound = 3;
-    private const int PinErrorAlreadyExists = 183;
     private const uint PinVolumeNameGuid = 0x00000001;
 
 #if PURGE_CONSOLE_TEST || PURGE_UX_TEST
@@ -44,11 +43,34 @@ public static partial class RecycleBin
         uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition,
         uint dwFlagsAndAttributes, IntPtr hTemplateFile);
 
-    [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool CreateDirectoryForPin(string lpPathName, IntPtr lpSecurityAttributes);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UnicodeName { public ushort Length, MaximumLength; public IntPtr Buffer; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DirectoryAttributes
+    {
+        public int Length;
+        public IntPtr RootDirectory, ObjectName;
+        public uint Attributes;
+        public IntPtr SecurityDescriptor, SecurityQualityOfService;
+    }
 
-    [DllImport("kernel32.dll", EntryPoint = "RemoveDirectoryW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool RemoveDirectoryForPin(string lpPathName);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoStatus { public IntPtr Status, Information; }
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtCreateFile(out SafeFileHandle handle, uint access,
+        ref DirectoryAttributes attributes, out IoStatus status,
+        IntPtr allocation, uint fileAttributes, uint share, uint disposition, uint options,
+        IntPtr ea, uint eaLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int infoClass,
+        ref int deleteFile, uint size);
+
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+    internal static Action<string>? TestBeforeCreateDirectory { get; set; }
+    internal static Action<string>? TestBeforeRemoveDirectory { get; set; }
+#endif
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle hFile, out PinFileInformation lpFileInformation);
@@ -62,10 +84,10 @@ public static partial class RecycleBin
     internal sealed class RestoreParentPins : IDisposable
     {
         private readonly List<SafeFileHandle> _handles;
-        private readonly List<string> _createdDirectories;
+        private readonly Dictionary<SafeFileHandle, string> _createdDirectories;
         private int _disposed;
 
-        internal RestoreParentPins(List<SafeFileHandle> handles, List<string> createdDirectories)
+        internal RestoreParentPins(List<SafeFileHandle> handles, Dictionary<SafeFileHandle, string> createdDirectories)
         {
             _handles = handles;
             _createdDirectories = createdDirectories;
@@ -74,9 +96,22 @@ public static partial class RecycleBin
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            for (int i = _handles.Count - 1; i >= 0; i--) _handles[i].Dispose();
+            // A child must close before its parent can become empty. Every ancestor
+            // stays pinned until the last child has been disposed.
+            for (int i = _handles.Count - 1; i >= 0; i--)
+            {
+                var handle = _handles[i];
+                if (_createdDirectories.TryGetValue(handle, out var path))
+                {
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+                    TestBeforeRemoveDirectory?.Invoke(path);
+#endif
+                    int delete = 1;
+                    _ = SetFileInformationByHandle(handle, 4, ref delete, sizeof(int)); // FileDispositionInfo
+                }
+                handle.Dispose();
+            }
             _handles.Clear();
-            RemoveCreatedDirectories(_createdDirectories);
             _createdDirectories.Clear();
         }
     }
@@ -88,7 +123,7 @@ public static partial class RecycleBin
             || admittedVolumes.Any(volume => !volume.HasPhysicalIdentity))
             return null;
         var handles = new List<SafeFileHandle>();
-        var createdDirectories = new List<string>();
+        var createdDirectories = new Dictionary<SafeFileHandle, string>();
         var pinned = new Dictionary<string, (SafeFileHandle Handle, PinnedHandleVolume Volume)>(
             StringComparer.OrdinalIgnoreCase);
         var parentResults = new List<(string Parent, PinnedHandleVolume Volume)>();
@@ -146,41 +181,21 @@ public static partial class RecycleBin
                         var previous = Path.GetDirectoryName(path);
                         if (previous is null || !pinned.ContainsKey(previous))
                             return FailPins(handles, createdDirectories);
-                        if (!TryCreateMissingDirectory(path, createdDirectories))
-                            return FailPins(handles, createdDirectories);
-                        handle = CreateFileForPin(path, PinReadAttributes | PinTraverse, PinShareReadWrite, IntPtr.Zero,
-                            PinOpenExisting, PinBackupSemantics | PinOpenReparsePoint, IntPtr.Zero);
-                        if (handle.IsInvalid)
-                        {
-                            handle.Dispose();
-                            return FailPins(handles, createdDirectories);
-                        }
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+                        TestBeforeCreateDirectory?.Invoke(path);
+#endif
+                        handle = CreatePinnedDirectory(pinned[previous].Handle, Path.GetFileName(path));
+                        createdDirectories.Add(handle, path);
                     }
 
-                    bool pinnedHandle = false;
-                    try
-                    {
-                        if (!GetFileInformationByHandle(handle, out var info)
-                            || !TryReadHandleVolume(path, handle, info, out var handleVolume))
-                        {
-                            handle.Dispose();
-                            return FailPins(handles, createdDirectories);
-                        }
-                        if (chainVolume is not null && !SamePinnedVolume(chainVolume.Value, handleVolume))
-                        {
-                            handle.Dispose();
-                            return FailPins(handles, createdDirectories);
-                        }
-                        chainVolume = handleVolume;
-                        pinned.Add(path, (handle, handleVolume));
-                        handles.Add(handle);
-                        pinnedHandle = true;
-                        anchor = path;
-                    }
-                    finally
-                    {
-                        if (!pinnedHandle) handle.Dispose();
-                    }
+                    handles.Add(handle);
+                    if (!GetFileInformationByHandle(handle, out var info)
+                        || !TryReadHandleVolume(path, handle, info, out var handleVolume)
+                        || (chainVolume is not null && !SamePinnedVolume(chainVolume.Value, handleVolume)))
+                        return FailPins(handles, createdDirectories);
+                    chainVolume = handleVolume;
+                    pinned.Add(path, (handle, handleVolume));
+                    anchor = path;
                 }
                 if (anchor is null || chainVolume is null
                     || !string.Equals(anchor, fullParent, StringComparison.OrdinalIgnoreCase)
@@ -272,37 +287,42 @@ public static partial class RecycleBin
         && string.Equals(VolumeSpaceSampler.NormalizeVolumeGuid(left.VolumeGuid),
             VolumeSpaceSampler.NormalizeVolumeGuid(right.VolumeGuid), StringComparison.OrdinalIgnoreCase);
 
-    private static bool TryCreateMissingDirectory(string path, List<string> createdDirectories)
+    // FILE_CREATE returns the new directory and its DELETE-capable pin atomically.
+    // A competing creator (including a junction) wins the name or loses it, never
+    // becomes an object owned by our rollback.
+    private static SafeFileHandle CreatePinnedDirectory(SafeFileHandle parent, string leaf)
     {
-        if (CreateDirectoryForPin(path, IntPtr.Zero))
+        var name = new UnicodeName
         {
-            createdDirectories.Add(path);
-            return true;
+            Length = checked((ushort)(leaf.Length * 2)),
+            MaximumLength = checked((ushort)((leaf.Length + 1) * 2)),
+            Buffer = Marshal.StringToHGlobalUni(leaf)
+        };
+        var attributes = new DirectoryAttributes
+        {
+            Length = Marshal.SizeOf<DirectoryAttributes>(), RootDirectory = parent.DangerousGetHandle(),
+            ObjectName = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeName>()), Attributes = 0x40
+        };
+        try
+        {
+            Marshal.StructureToPtr(name, attributes.ObjectName, false);
+            int status = NtCreateFile(out var handle, PinReadAttributes | PinTraverse | 0x10000,
+                ref attributes, out _, IntPtr.Zero, 0, PinShareReadWrite, 2, 1 | PinOpenReparsePoint, IntPtr.Zero, 0);
+            GC.KeepAlive(parent);
+            if (status >= 0 && !handle.IsInvalid) return handle;
+            handle.Dispose();
+            throw new IOException($"Directory creation failed ({status:X8}).");
         }
-        return Marshal.GetLastWin32Error() == PinErrorAlreadyExists;
+        finally
+        {
+            Marshal.FreeHGlobal(attributes.ObjectName);
+            Marshal.FreeHGlobal(name.Buffer);
+        }
     }
 
-    private static void RemoveCreatedDirectories(List<string> createdDirectories)
+    private static RestoreParentPins? FailPins(List<SafeFileHandle> handles, Dictionary<SafeFileHandle, string> createdDirectories)
     {
-        for (int i = createdDirectories.Count - 1; i >= 0; i--)
-        {
-            try
-            {
-                var attributes = File.GetAttributes(createdDirectories[i]);
-                if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
-                    continue;
-                RemoveDirectoryForPin(createdDirectories[i]);
-            }
-            catch (Exception) { }
-        }
-    }
-
-    private static RestoreParentPins? FailPins(List<SafeFileHandle> handles, List<string> createdDirectories)
-    {
-        for (int i = handles.Count - 1; i >= 0; i--) handles[i].Dispose();
-        handles.Clear();
-        RemoveCreatedDirectories(createdDirectories);
-        createdDirectories.Clear();
+        new RestoreParentPins(handles, createdDirectories).Dispose();
         return null;
     }
 

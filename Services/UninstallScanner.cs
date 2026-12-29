@@ -26,7 +26,7 @@ public static partial class UninstallScanner
             var scope = new PathScope(activeDrives ?? PathScope.AvailableRoots(), excluded);
             using var reads = VolumeIoGate.Shared.AcquireReads(scope.Roots, token);
             var readToken = reads.Token;
-            var apps = ScanInstalledApps(excluded, readToken, scope, allDrives);
+            var apps = ScanInstalledApps(excluded, readToken, scope, allDrives, reads);
             var owners = ReadProtectionIndex(readToken, scope);
             var orphans = owners is null ? [] : ScanOrphanLeftovers(owners, excluded, readToken, scope);
             var cli = ScanCliTools(excluded, readToken, scope);
@@ -34,7 +34,7 @@ public static partial class UninstallScanner
         }, token);
     }
 
-    private static List<InstalledAppItem> ScanInstalledApps(ISet<string> excluded, CancellationToken token, PathScope scope, bool allDrives)
+    private static List<InstalledAppItem> ScanInstalledApps(ISet<string> excluded, CancellationToken token, PathScope scope, bool allDrives, VolumeReadSet reads)
     {
         var raw = new Dictionary<string, InstalledAppItem>(StringComparer.OrdinalIgnoreCase);
         var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
@@ -94,7 +94,7 @@ public static partial class UninstallScanner
                         // Hiding them would also make their AppData look orphaned.
                         if (!installedHere && leftovers.Count == 0) continue;
 
-                        var icon = AppIconService.ReadAppIcon(name, displayIcon, installLoc, scope);
+                        var icon = AppIconService.ReadAppIcon(name, displayIcon, installLoc, scope, reads);
                         var appKey = UninstallLeftoverRules.RegistryAppKey(hive.ToString(), view.ToString(), subName);
 
                         // Display names are not unique: parallel versions, per-user

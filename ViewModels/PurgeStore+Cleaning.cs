@@ -225,7 +225,7 @@ public sealed partial class PurgeStore
         var targetPaths = selected.SelectMany(i => i.Paths).ToList();
         return RunCleanAsync([], selected.SelectMany(i => i.Paths.Select(path => (i.Title, path))).ToList(),
             "manual", gitWorktrees: worktrees, origin: CleanupOrigin.InteractiveDevTools,
-            targetsStillValid: () => SameItems(SelectedDevItems, selected),
+            targetsStillValid: () => MatchesDevSelection(selected),
             requiredCategories: categories, rescanCategories: categories, snapshot: snapshot, targetValues: targetPaths);
     }
 

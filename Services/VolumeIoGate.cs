@@ -1,3 +1,6 @@
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Globalization;
 
 namespace PurgeWin.Services;
@@ -80,6 +83,7 @@ public sealed class VolumeWriteLease : IDisposable
 
 public sealed class VolumeReadSet : IDisposable
 {
+    public IReadOnlyList<VolumeIdentity> Volumes { get; }
     private readonly IReadOnlyList<VolumeReadLease> _leases;
     private readonly CancellationTokenSource? _linked;
     private int _disposed;
@@ -87,6 +91,7 @@ public sealed class VolumeReadSet : IDisposable
     internal VolumeReadSet(IReadOnlyList<VolumeReadLease> leases, CancellationTokenSource? linked, CancellationToken token)
     {
         _leases = leases;
+        Volumes = Array.AsReadOnly(leases.Select(lease => lease.Volume).ToArray());
         _linked = linked;
         Token = token;
     }
@@ -792,5 +797,111 @@ public sealed class CrossProcessCleanLease : IDisposable
         catch { }
         _entered.Dispose();
         _stop.Dispose();
+    }
+}
+
+/// Opens the path from its root down. Keep the entire chain until consumers that
+/// require a filename (ShellLink and associated icons) have finished.
+internal sealed class ReadPathPins : IDisposable
+{
+    private const uint PinReadData = 0x00000001;
+    private const uint PinReadAttributes = 0x0080;
+    private const uint PinShareReadWrite = 3;
+    private const uint PinOpenExisting = 3;
+    private const uint PinBackupSemantics = 0x02000000;
+    private const uint PinOpenReparsePoint = 0x00200000;
+    private const uint PinAttributeDirectory = 0x00000010;
+    private const uint PinAttributeReparsePoint = 0x00000400;
+    private const uint PinVolumeNameGuid = 1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PinFileInformation
+    {
+        public uint FileAttributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreatePinFileHandle(string lpFileName, uint dwDesiredAccess,
+        uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition,
+        uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle hFile, out PinFileInformation lpFileInformation);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle hFile, StringBuilder lpszFilePath,
+        uint cchFilePath, uint dwFlags);
+
+    private readonly List<SafeFileHandle> _pins = [];
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+    internal static Func<string, VolumeIdentity?>? TestHandleVolume { get; set; }
+#endif
+
+    internal SafeFileHandle? Open(string path, VolumeIdentity leased, bool directory,
+        bool optional = false, bool denyWrite = false)
+    {
+        if (!leased.HasPhysicalIdentity || !Path.IsPathFullyQualified(path)
+            || Path.GetPathRoot(path) is not { Length: 3 }) throw new IOException("Invalid read root");
+        var chain = new Stack<string>();
+        for (string? part = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)); part != null;
+             part = Path.GetDirectoryName(part))
+            chain.Push(part);
+        while (chain.TryPop(out var current))
+        {
+            bool folder = directory || chain.Count > 0;
+            var handle = CreatePinFileHandle(current, PinReadAttributes | (folder ? 0x20u : PinReadData),
+                !folder && denyWrite ? 1u : PinShareReadWrite, IntPtr.Zero, PinOpenExisting,
+                PinBackupSemantics | PinOpenReparsePoint, IntPtr.Zero);
+            if (handle.IsInvalid)
+            {
+                int error = Marshal.GetLastWin32Error();
+                handle.Dispose();
+                if (optional && error is 2 or 3) return null;
+                throw new System.ComponentModel.Win32Exception(error);
+            }
+            _pins.Add(handle);
+            if (!GetFileInformationByHandle(handle, out var info)
+                || (info.FileAttributes & PinAttributeReparsePoint) != 0
+                || ((info.FileAttributes & PinAttributeDirectory) != 0) != folder)
+                throw new IOException("Unexpected read target");
+            var buffer = new StringBuilder(512);
+            uint size = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, PinVolumeNameGuid);
+            if (size >= buffer.Capacity && size <= 32768)
+            {
+                buffer = new StringBuilder((int)size + 1);
+                size = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, PinVolumeNameGuid);
+            }
+            string final = buffer.ToString();
+            int end = final.IndexOf('}');
+            if (size == 0 || size >= buffer.Capacity || end < 0
+                || !final.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Unknown handle volume");
+            var actual = VolumeIdentity.FromPhysical(final[..(end + 1)], info.VolumeSerialNumber, current);
+#if PURGE_CONSOLE_TEST || PURGE_UX_TEST
+            actual = TestHandleVolume?.Invoke(path) ?? actual;
+#endif
+            if (!SameVolume(actual, leased)) throw new IOException("Read volume changed");
+        }
+        return _pins[^1];
+    }
+
+    internal static bool SameVolume(VolumeIdentity left, VolumeIdentity right) =>
+        left.HasPhysicalIdentity && right.HasPhysicalIdentity && left.SerialNumber == right.SerialNumber
+        && string.Equals(VolumeSpaceSampler.NormalizeVolumeGuid(left.VolumeGuid),
+            VolumeSpaceSampler.NormalizeVolumeGuid(right.VolumeGuid), StringComparison.OrdinalIgnoreCase);
+
+    public void Dispose()
+    {
+        for (int i = _pins.Count - 1; i >= 0; i--) _pins[i].Dispose();
+        _pins.Clear();
     }
 }

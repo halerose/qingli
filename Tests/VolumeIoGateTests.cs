@@ -125,6 +125,12 @@ internal static class VolumeIoGateTests
             var missingBase = Directory.CreateDirectory(Path.Combine(root.FullName, "missing-base")).FullName;
             var missingParent = Path.Combine(missingBase, "missing", "nested");
             bool missingCreated = false, missingBlocked = false, missingReleased = false;
+            bool cleanupPinned = false;
+            RecycleBin.TestBeforeRemoveDirectory = path =>
+            {
+                if (path == missingParent) cleanupPinned = RenameBlocked(path, path + "-swap")
+                    && RenameBlocked(missingBase, missingBase + "-swap");
+            };
             using (var pins = RecycleBin.PinRestoreParents([missingParent], [volume]))
             {
                 missingCreated = pins is not null
@@ -135,6 +141,8 @@ internal static class VolumeIoGateTests
                     && RenameBlocked(Path.Combine(missingBase, "missing"), Path.Combine(missingBase, "missing") + "-moved")
                     && RenameBlocked(missingBase, missingBase + "-moved");
             }
+            RecycleBin.TestBeforeRemoveDirectory = null;
+            check("Rollback pins both ancestor and exact child until handle deletion", cleanupPinned);
             missingReleased = !Directory.Exists(Path.Combine(missingBase, "missing"))
                 && !Directory.Exists(missingParent) && Directory.Exists(missingBase)
                 && RoundTripRename(missingBase, missingBase + "-moved");
@@ -161,10 +169,12 @@ internal static class VolumeIoGateTests
             var raceBase = Directory.CreateDirectory(Path.Combine(root.FullName, "race-base")).FullName;
             var raceOutside = Directory.CreateDirectory(Path.Combine(root.FullName, "race-outside")).FullName;
             var raceJunction = Path.Combine(raceBase, "missing");
-            bool junctionCreated = RunCmd($"mklink /J \"{raceJunction}\" \"{raceOutside}\"")
-                && Directory.Exists(raceJunction);
+            bool junctionCreated = false;
+            RecycleBin.TestBeforeCreateDirectory = path =>
+                junctionCreated = RunCmd($"mklink /J \"{path}\" \"{raceOutside}\"");
             var raceParent = Path.Combine(raceJunction, "nested");
-            bool raceRejected = junctionCreated && RecycleBin.PinRestoreParents([raceParent], [volume]) is null;
+            bool raceRejected = RecycleBin.PinRestoreParents([raceParent], [volume]) is null && junctionCreated;
+            RecycleBin.TestBeforeCreateDirectory = null;
             bool raceNoGarbage = raceRejected && !Directory.Exists(raceParent)
                 && Directory.GetFileSystemEntries(raceBase).Length == 1;
             if (junctionCreated) RunCmd($"rmdir \"{raceJunction}\"");
@@ -354,34 +364,23 @@ internal static class VolumeIoGateTests
                 ? fakeVolume : null;
             var worktree = Directory.CreateDirectory(Path.Combine(root.FullName, "tree")).FullName;
             var gitDir = Directory.CreateDirectory(Path.Combine(worktree, ".git")).FullName;
-            void SuccessfulGit(string? expectedWorktree = null)
+            ReadPathPins.TestHandleVolume = path => gate.ResolveFresh(path);
+            GitWorktreeInspector.TestBeforeConfig = starts.Add;
+            var oldEnvironment = Environment.GetEnvironmentVariable("git_work_tree");
+            GitWorktreeState state;
+            try
             {
-                var reported = expectedWorktree ?? worktree;
-                GitWorktreeInspector.TestRunGit = start =>
-                {
-                    starts.Add(start);
-                    if (start.ArgumentList.Contains("status")) return "";
-                    if (start.ArgumentList.Contains("worktree")) return $"worktree {reported}\n";
-                    return null;
-                };
+                Environment.SetEnvironmentVariable("git_work_tree", @"D:\outside");
+                state = await Task.Run(() => GitWorktreeInspector.Inspect(worktree)).WaitAsync(TimeSpan.FromSeconds(10));
             }
-            SuccessfulGit();
-            var state = await Task.Run(() => GitWorktreeInspector.Inspect(worktree))
-                .WaitAsync(TimeSpan.FromSeconds(10));
-            bool isolated = starts.Count == 2 && starts.All(start =>
-                !start.UseShellExecute
-                && start.Environment.TryGetValue("GIT_CONFIG_NOSYSTEM", out var noSystem) && noSystem == "1"
-                && start.Environment.TryGetValue("GIT_CONFIG_GLOBAL", out var global) && global == "NUL"
-                && start.ArgumentList.Count >= 9
-                && start.ArgumentList[0] == "-C" && start.ArgumentList[1] == worktree
-                && start.ArgumentList[2] == "-c" && start.ArgumentList[3] == "core.fsmonitor=false"
-                && start.ArgumentList[4] == "-c" && start.ArgumentList[5] == "core.excludesFile="
-                && start.ArgumentList[6] == "-c" && start.ArgumentList[7] == "core.attributesFile=");
-            bool commands = isolated
-                && starts[0].ArgumentList.Skip(8).SequenceEqual(["status", "--porcelain=v1", "--untracked-files=all"])
-                && starts[1].ArgumentList.Skip(8).SequenceEqual(["worktree", "list", "--porcelain"]);
-            check("Git worktree inspection disables global/system config, fsmonitor, excludes and attributes for status and worktree list",
-                state == GitWorktreeState.Registered && commands);
+            finally { Environment.SetEnvironmentVariable("git_work_tree", oldEnvironment); }
+            check("Git receives only stdin config without inherited mixed-case repository environment",
+                state == GitWorktreeState.Registered && starts.Count == 1 && starts.All(start =>
+                    !start.UseShellExecute && start.RedirectStandardInput
+                    && !start.Environment.Keys.Any(k => k.Equals("git_work_tree", StringComparison.OrdinalIgnoreCase))
+                    && start.Environment["GIT_CONFIG_NOSYSTEM"] == "1" && start.Environment["GIT_CONFIG_GLOBAL"] == "NUL"
+                    && start.Environment["GIT_DIR"] == "NUL" && start.WorkingDirectory == Environment.SystemDirectory
+                    && start.ArgumentList.SequenceEqual(["config", "--no-includes", "--file", "-", "--name-only", "--null", "--list"])));
 
             var outside = Path.Combine(root.FullName, "outside-config");
             File.WriteAllText(outside, "[core]\n\tbare = false\n");
@@ -428,16 +427,39 @@ internal static class VolumeIoGateTests
                 configReparseCreated && reparseState == GitWorktreeState.Unknown && starts.Count == 0);
 
             File.WriteAllText(config, "[core]\n\trepositoryformatversion = 0\n\tbare = false\n");
-            SuccessfulGit();
             starts.Clear();
             var normalState = await Task.Run(() => GitWorktreeInspector.Inspect(worktree)).WaitAsync(TimeSpan.FromSeconds(10));
             check("Git worktree with ordinary local config still inspects normally",
-                normalState == GitWorktreeState.Registered && starts.Count == 2);
+                normalState == GitWorktreeState.Registered && starts.Count == 1);
             File.Delete(config);
 
+            foreach (string bad in new[] { "[core] worktree = \"D:/dir\"", "[include] path = D:/config",
+                         "[core] hooksPath = D:/hooks", "[core] fsmonitor", "[includeIf \"gitdir:C:/\"] path = D:/other",
+                         "[core] attributesFile = D:/attrs", "[core] excludesFile = D:/exclude" })
+            {
+                File.WriteAllText(config, bad);
+                starts.Clear();
+                check("Inline Git config rejected before launch " + bad,
+                    GitWorktreeInspector.Inspect(worktree) == GitWorktreeState.Unknown && starts.Count == 0);
+            }
+            File.WriteAllText(config, "[remote \"a]b\"] url = \"a#b\" ; comment\n[core] bare = false\n[user] name = a\\\nb\n");
+            check("Git accepts quoted headers, inline values, comments and continuations",
+                GitWorktreeInspector.Inspect(worktree) == GitWorktreeState.Registered);
+            var info = Path.Combine(gitDir, "info");
+            var exclude = Path.Combine(info, "exclude");
+            foreach (string link in new[] { info, exclude })
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+                bool made = RunCmd($"mklink /J \"{link}\" \"{reparseTarget}\"");
+                starts.Clear();
+                check("Git rejects reparse point before launch " + Path.GetFileName(link),
+                    made && GitWorktreeInspector.Inspect(worktree) == GitWorktreeState.Unknown && starts.Count == 0);
+                if (made) Directory.Delete(link);
+            }
             var linkedTree = Directory.CreateDirectory(Path.Combine(root.FullName, "linked-tree")).FullName;
-            var linkedGitDir = Directory.CreateDirectory(Path.Combine(root.FullName, "linked-git")).FullName;
             var commonDir = Directory.CreateDirectory(Path.Combine(root.FullName, "linked-common")).FullName;
+            var linkedGitDir = Directory.CreateDirectory(Path.Combine(commonDir, "worktrees", "linked")).FullName;
+            File.WriteAllText(Path.Combine(linkedGitDir, "gitdir"), Path.Combine(linkedTree, ".git"));
             File.WriteAllText(Path.Combine(linkedTree, ".git"), "gitdir: " + linkedGitDir);
             File.WriteAllText(Path.Combine(linkedGitDir, "commondir"), commonDir);
             File.WriteAllText(Path.Combine(commonDir, "config"), $"[include]\n\tpath = {outside}\n");
@@ -449,24 +471,70 @@ internal static class VolumeIoGateTests
             VolumeIoGate.TestVolumeResolver = path =>
                 path.StartsWith(commonDir, StringComparison.OrdinalIgnoreCase) ? commonVolume
                 : path.StartsWith(root.FullName, StringComparison.OrdinalIgnoreCase) ? fakeVolume : null;
-            File.WriteAllText(Path.Combine(commonDir, "config"), "[core]\n\tbare = false\n");
+            var commonConfig = Path.Combine(commonDir, "config");
+            var commonExclude = Path.Combine(Directory.CreateDirectory(Path.Combine(commonDir, "info")).FullName, "exclude");
+            File.WriteAllText(commonExclude, "# safe");
+            File.WriteAllText(commonConfig, "[core]\n\tbare = false\n");
             bool commonLeased = false;
-            GitWorktreeInspector.TestRunGit = start =>
+            int denied = 0;
+            GitWorktreeInspector.TestBeforeConfig = start =>
             {
                 starts.Add(start);
                 commonLeased = gate.TestActiveReadCount(commonDir) > 0;
-                if (start.ArgumentList.Contains("status")) return "";
-                if (start.ArgumentList.Contains("worktree")) return $"worktree {linkedTree}\n";
-                return null;
+                foreach (var path in new[] { commonConfig, Path.Combine(linkedGitDir, "commondir"), commonExclude })
+                {
+                    try { File.WriteAllText(path, "replaced"); } catch (IOException) { denied++; }
+                    try { File.Move(path, path + "-swap"); } catch (IOException) { denied++; }
+                }
+                File.WriteAllText(Path.Combine(linkedGitDir, "config.worktree"), "[core] worktree = D:/outside");
+                var objectInfo = Directory.CreateDirectory(Path.Combine(commonDir, "objects", "info")).FullName;
+                File.WriteAllText(Path.Combine(objectInfo, "alternates"), "D:/objects");
             };
             starts.Clear();
             var linkedState = await Task.Run(() => GitWorktreeInspector.Inspect(linkedTree)).WaitAsync(TimeSpan.FromSeconds(10));
             check("Git commondir on another physical volume is read-leased before git starts",
-                linkedState == GitWorktreeState.Registered && starts.Count == 2 && commonLeased);
+                linkedState == GitWorktreeState.Registered && starts.Count == 1 && commonLeased);
+            check("Git pins config, commondir and exclude and cannot consume late config.worktree or alternates",
+                denied == 6 && linkedState == GitWorktreeState.Registered
+                && starts.Single().ArgumentList.Contains("--no-includes"));
+            GitWorktreeInspector.TestBeforeConfig = null;
+            VolumeIoGate.TestVolumeResolver = null;
+            ReadPathPins.TestHandleVolume = null;
+
+            string repo = Directory.CreateDirectory(Path.Combine(root.FullName, "real")).FullName;
+            string linked = Path.Combine(root.FullName, "real-linked");
+            void Git(string cwd, params string[] args)
+            {
+                var start = new ProcessStartInfo("git.exe") { WorkingDirectory = cwd, UseShellExecute = false, CreateNoWindow = true };
+                start.Environment["GIT_CONFIG_GLOBAL"] = "NUL";
+                start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+                foreach (var arg in args) start.ArgumentList.Add(arg);
+                using var process = Process.Start(start)!;
+                if (!process.WaitForExit(10000) || process.ExitCode != 0) throw new IOException("Git fixture failed");
+            }
+            Git(repo, "init", "--quiet", "--template=");
+            File.WriteAllText(Path.Combine(repo, "tracked.txt"), "original");
+            Git(repo, "add", "tracked.txt");
+            Git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture");
+            Git(repo, "worktree", "add", "-q", "--detach", linked);
+            check("Real Git main and linked worktrees remain registered",
+                GitWorktreeInspector.Inspect(repo) == GitWorktreeState.Registered
+                && GitWorktreeInspector.Inspect(linked) == GitWorktreeState.Registered);
+            var copy = Directory.CreateDirectory(Path.Combine(root.FullName, "orphan")).FullName;
+            foreach (var name in new[] { ".git", "tracked.txt" }) File.Copy(Path.Combine(linked, name), Path.Combine(copy, name));
+            check("Real Git unregistered copy requires exact HEAD, index and files",
+                GitWorktreeInspector.Inspect(copy) == GitWorktreeState.Clean);
+            File.WriteAllText(Path.Combine(copy, "untracked"), "new");
+            check("Real Git untracked file protects orphan", GitWorktreeInspector.Inspect(copy) == GitWorktreeState.Dirty);
+            File.WriteAllText(Path.Combine(linked, "tracked.txt"), "changed");
+            check("Real Git modified file protects worktree", GitWorktreeInspector.Inspect(linked) == GitWorktreeState.Dirty);
+            Git(linked, "add", "tracked.txt");
+            check("Real Git staged change protects worktree", GitWorktreeInspector.Inspect(linked) == GitWorktreeState.Dirty);
         }
         finally
         {
-            GitWorktreeInspector.TestRunGit = null;
+            GitWorktreeInspector.TestBeforeConfig = null;
+            ReadPathPins.TestHandleVolume = null;
             gate.TestReset();
             VolumeIoGate.TestVolumeResolver = previousResolver;
             try { root.Delete(true); } catch { }
@@ -670,7 +738,8 @@ internal static class VolumeIoGateTests
             var worktree = Directory.CreateDirectory(Path.Combine(root.FullName, "tree")).FullName;
             File.WriteAllText(Path.Combine(worktree, ".git"), "gitdir: " + gitDir);
             var other = Vol("git-metadata");
-            VolumeIoGate.TestVolumeResolver = path => path == gitDir ? other : fakeVolume;
+            VolumeIoGate.TestVolumeResolver = path => path.StartsWith(gitDir, StringComparison.OrdinalIgnoreCase) ? other : fakeVolume;
+            ReadPathPins.TestHandleVolume = path => gate.ResolveFresh(path);
             var inspecting = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
             using var resumeGit = new ManualResetEventSlim();
             GitWorktreeInspector.TestInspectMetadata = token =>
@@ -690,7 +759,7 @@ internal static class VolumeIoGateTests
                 await drained.WaitAsync(TimeSpan.FromSeconds(5));
                 check("Linked Git metadata is preempted on its own volume before a write", waiting && state == GitWorktreeState.Unknown);
             }
-            finally { resumeGit.Set(); GitWorktreeInspector.TestInspectMetadata = null; }
+            finally { resumeGit.Set(); GitWorktreeInspector.TestInspectMetadata = null; ReadPathPins.TestHandleVolume = null; }
             var entered = new ManualResetEventSlim(false);
             var release = new ManualResetEventSlim(false);
             int hits = 0;

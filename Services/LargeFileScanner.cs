@@ -33,7 +33,7 @@ public static class LargeFileScanner
             bool OnActiveDrive(string p) =>
                 scope.CanDelete(p);
 
-            var roots = GetScanRoots(activeDrives, token)
+            var roots = GetScanRoots(activeDrives, readToken)
                 .Where(r => !string.IsNullOrEmpty(r.Path) && activeDrives.Any(d => PathScope.IsWithin(r.Path, d)))
                 .DistinctBy(r => r.Path.TrimEnd('\\'), StringComparer.OrdinalIgnoreCase);
             var oneDriveRoot = Environment.GetEnvironmentVariable("OneDrive");

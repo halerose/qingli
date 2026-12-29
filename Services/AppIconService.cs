@@ -2,7 +2,6 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 using Windows.ApplicationModel;
@@ -13,138 +12,38 @@ namespace PurgeWin.Services;
 /// Resolves and extracts high-fidelity Windows application icons.
 public static class AppIconService
 {
-    private const uint IconReadData = 0x00000001;
-    private const uint IconReadAttributes = 0x0080;
-    private const uint IconShareReadWriteDelete = 0x00000001 | 0x00000002 | 0x00000004;
-    private const uint IconOpenExisting = 3;
-    private const uint IconBackupSemantics = 0x02000000;
-    private const uint IconOpenReparsePoint = 0x00200000;
-    private const uint IconAttributeDirectory = 0x00000010;
-    private const uint IconAttributeReparsePoint = 0x00000400;
-    private const uint IconVolumeNameDos = 0x00000000;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IconFileInformation
+#if PURGE_UX_TEST
+    internal static Action<string>? TestBeforeExtraction { get; set; }
+#endif
+    private sealed class IconPathGuard(PathScope scope, VolumeReadSet reads) : IDisposable
     {
-        public uint FileAttributes;
-        public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
-        public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
-        public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
-        public uint VolumeSerialNumber;
-        public uint FileSizeHigh;
-        public uint FileSizeLow;
-        public uint NumberOfLinks;
-        public uint FileIndexHigh;
-        public uint FileIndexLow;
-    }
+        private readonly ReadPathPins _pins = new();
 
-    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern SafeFileHandle CreateIconFileHandle(string lpFileName, uint dwDesiredAccess,
-        uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition,
-        uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+        internal bool AllowsLocalPath(string path, bool requireDirectory = false) =>
+            TryOpen(path, requireDirectory, out _, out _);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetFileInformationByHandle(SafeFileHandle hFile, out IconFileInformation lpFileInformation);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle hFile, StringBuilder lpszFilePath,
-        uint cchFilePath, uint dwFlags);
-
-    private sealed class IconPathGuard
-    {
-        private readonly PathScope _scope;
-        private readonly List<VolumeIdentity> _volumes = [];
-
-        internal IconPathGuard(PathScope scope)
-        {
-            _scope = scope;
-            foreach (var root in scope.Roots)
-            {
-                var volume = VolumeIoGate.Shared.ResolveFresh(root);
-                if (volume.HasPhysicalIdentity && !_volumes.Any(existing => SamePhysicalVolume(existing, volume)))
-                    _volumes.Add(volume);
-            }
-        }
-
-        internal bool AllowsLocalPath(string path, bool requireDirectory = false)
-        {
-            if (_volumes.Count == 0) return false;
-            var normalized = PathScope.Normalize(path);
-            if (normalized is null || normalized.StartsWith(@"\\", StringComparison.Ordinal)) return false;
-            if (!_scope.Allows(normalized)) return false;
-            if (PathExpander.HasReparsePointAncestor(normalized) || PathExpander.IsReparsePoint(normalized))
-                return false;
-            if (requireDirectory && !Directory.Exists(normalized)) return false;
-            var volume = VolumeIoGate.Shared.ResolveFresh(normalized);
-            return volume.HasPhysicalIdentity
-                && _volumes.Any(allowed => SamePhysicalVolume(allowed, volume));
-        }
-
-        internal bool TryOpenVerifiedFile(string path, out string fullPath, out SafeFileHandle handle)
+        internal bool TryOpen(string path, bool directory, out string fullPath, out SafeFileHandle handle)
         {
             fullPath = "";
             handle = null!;
-            if (!AllowsLocalPath(path)) return false;
-            var normalized = PathScope.Normalize(path)!;
-            if (!File.Exists(normalized)) return false;
-            var candidate = CreateIconFileHandle(normalized, IconReadData | IconReadAttributes,
-                IconShareReadWriteDelete, IntPtr.Zero, IconOpenExisting,
-                IconBackupSemantics | IconOpenReparsePoint, IntPtr.Zero);
-            if (candidate.IsInvalid)
-            {
-                candidate.Dispose();
-                return false;
-            }
-            var keep = false;
+            if (reads.IsDisposed || reads.Token.IsCancellationRequested
+                || PathScope.Normalize(path) is not { } normalized || !scope.Allows(normalized)
+                || Path.GetPathRoot(normalized) is not { Length: 3 }) return false;
             try
             {
-                if (!GetFileInformationByHandle(candidate, out var info)
-                    || (info.FileAttributes & IconAttributeDirectory) != 0
-                    || (info.FileAttributes & IconAttributeReparsePoint) != 0)
-                    return false;
-                var finalPath = ReadFinalPath(candidate);
-                if (finalPath is null) return false;
-                var finalVolume = VolumeIoGate.Shared.ResolveFresh(finalPath);
-                if (!finalVolume.HasPhysicalIdentity
-                    || !_volumes.Any(allowed => SamePhysicalVolume(allowed, finalVolume)))
-                    return false;
+                var fresh = VolumeIoGate.Shared.ResolveFresh(normalized);
+                var leased = reads.Volumes.FirstOrDefault(v => ReadPathPins.SameVolume(v, fresh));
+                if (!leased.HasPhysicalIdentity) return false;
+                handle = _pins.Open(normalized, leased, directory)!;
                 fullPath = normalized;
-                handle = candidate;
-                keep = true;
                 return true;
             }
-            finally
-            {
-                if (!keep) candidate.Dispose();
-            }
+            catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception
+                or ArgumentException or UnauthorizedAccessException) { return false; }
         }
 
-        private static string? ReadFinalPath(SafeFileHandle handle)
-        {
-            int capacity = 512;
-            while (capacity <= 32768)
-            {
-                var buffer = new StringBuilder(capacity);
-                var length = GetFinalPathNameByHandleW(handle, buffer, (uint)capacity, IconVolumeNameDos);
-                if (length == 0) return null;
-                if (length < capacity)
-                {
-                    var value = buffer.ToString();
-                    if (value.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return null;
-                    if (value.StartsWith(@"\\?\", StringComparison.Ordinal)) value = value[4..];
-                    return PathScope.Normalize(value);
-                }
-                capacity = Math.Min(capacity * 2, 32768);
-            }
-            return null;
-        }
+        public void Dispose() => _pins.Dispose();
     }
-
-    private static bool SamePhysicalVolume(VolumeIdentity left, VolumeIdentity right) =>
-        left.HasPhysicalIdentity && right.HasPhysicalIdentity
-        && left.SerialNumber == right.SerialNumber
-        && string.Equals(VolumeSpaceSampler.NormalizeVolumeGuid(left.VolumeGuid),
-            VolumeSpaceSampler.NormalizeVolumeGuid(right.VolumeGuid), StringComparison.OrdinalIgnoreCase);
 
     private static readonly Dictionary<string, string> BrandAliases = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -164,9 +63,9 @@ public static class AppIconService
 
     // A scan is a reader. Keep extracted icons in the result instead of
     // upgrading to a writer on the user's AppData drive.
-    internal static byte[]? ReadAppIcon(string appName, string? displayIcon, string? installLoc, PathScope scope)
+    internal static byte[]? ReadAppIcon(string appName, string? displayIcon, string? installLoc, PathScope scope, VolumeReadSet reads)
     {
-        var guard = new IconPathGuard(scope);
+        using var guard = new IconPathGuard(scope, reads);
         if (!string.IsNullOrWhiteSpace(displayIcon))
         {
             var icon = CleanIconPath(displayIcon);
@@ -181,12 +80,21 @@ public static class AppIconService
             ? TryExtract(brand, guard) : null;
     }
 
-    internal static byte[]? ReadStartupIcon(string? sourcePath, PathScope scope)
+    internal static byte[]? ReadStartupIcon(string sourcePath, PathScope scope, VolumeReadSet reads,
+        out string targetPath)
     {
+        targetPath = sourcePath;
+        using var guard = new IconPathGuard(scope, reads);
         if (StartupScanPath.GetLocalPath(sourcePath) is not { } localPath
-            || Path.GetExtension(localPath).ToLowerInvariant() is ".lnk" or ".url" or ".website" or ".appref-ms")
+            || Path.GetExtension(localPath).ToLowerInvariant() is ".url" or ".website" or ".appref-ms")
             return null;
-        return TryExtract(localPath, new IconPathGuard(scope));
+        if (Path.GetExtension(localPath).Equals(".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!guard.TryOpen(localPath, false, out var pinned, out _)
+                || StartupShortcut.GetTargetPath(pinned) is not { } target) return null;
+            targetPath = target;
+        }
+        return TryExtract(targetPath, guard);
     }
 
     internal static async Task<byte[]?> ReadPackagedIconAsync(Package package, string? applicationId, CancellationToken token)
@@ -303,9 +211,12 @@ public static class AppIconService
     private static byte[]? TryExtract(string sourcePath, IconPathGuard guard, int depth = 0)
     {
         if (depth > 2) return null;
-        if (!guard.TryOpenVerifiedFile(sourcePath, out var fullPath, out var handle)) return null;
+        if (!guard.TryOpen(sourcePath, false, out var fullPath, out var handle)) return null;
         try
         {
+#if PURGE_UX_TEST
+            TestBeforeExtraction?.Invoke(fullPath);
+#endif
             var ext = Path.GetExtension(fullPath).ToLowerInvariant();
             if (ext == ".lnk")
             {
@@ -334,6 +245,7 @@ public static class AppIconService
                 bitmap.Save(png, ImageFormat.Png);
                 return png.ToArray();
             }
+            if (ext is not (".exe" or ".dll")) return null;
             using var associated = Icon.ExtractAssociatedIcon(fullPath);
             if (associated is null) return null;
             using var extracted = associated.ToBitmap();

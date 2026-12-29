@@ -186,9 +186,8 @@ public sealed partial class DevToolsView : UserControl
             {
                 var safeCategories = PurgeStore.AdmissionDevCategories(selected);
                 var safeTargets = PurgeStore.SafeAdmissionTargetPaths([], selected);
-                using var guard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.SelectedDevItems),
+                using var guard = new ConfirmationGuard(Store, () => Store.MatchesDevSelection(selected),
                     safeTargets, safeCategories);
-                guard.Watch(Store.FilteredDevItems, selections: true);
                 var session = await Store.PrepareSafePermanentAsync([], selected, CleanupOrigin.InteractiveDevTools,
                     snapshot: guard.Expected);
                 if (!guard.IsValid() || session is null) return;
@@ -213,9 +212,8 @@ public sealed partial class DevToolsView : UserControl
             new DeletionConfirmDialog.Candidate(i.Title, i.Subtitle, i.Bytes, i.Level, i.Id)).ToList();
         var categories = PurgeStore.AdmissionDevCategories(selected);
         var targetPaths = selected.SelectMany(item => item.Paths).ToList();
-        using var carefulGuard = new ConfirmationGuard(Store, () => selected.SequenceEqual(Store.SelectedDevItems),
+        using var carefulGuard = new ConfirmationGuard(Store, () => Store.MatchesDevSelection(selected),
             targetPaths, categories);
-        carefulGuard.Watch(Store.FilteredDevItems, selections: true);
         _confirmingClean = true;
         SyncUi();
         try

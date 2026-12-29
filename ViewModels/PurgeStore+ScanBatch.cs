@@ -972,12 +972,12 @@ public sealed partial class PurgeStore
                         break;
                     case CleanCategory.DevGlobalCaches:
                         _volumeDevGlobalResults[volume!.Key] = devItems ?? [];
-                        RebuildDevCollection();
+                        RebuildDevCollection(CleanCategory.DevGlobalCaches);
                         RefreshAutomaticCleanupEstimate();
                         break;
                     case CleanCategory.DevDeep:
                         _volumeDevDeepResults[volume!.Key] = devItems ?? [];
-                        RebuildDevCollection();
+                        RebuildDevCollection(CleanCategory.DevDeep);
                         RefreshAutomaticCleanupEstimate();
                         break;
                     case CleanCategory.LargeFiles:
@@ -1416,13 +1416,21 @@ public sealed partial class PurgeStore
         Replace(CacheItems, combined, AttachCacheItem);
     }
 
-    private void RebuildDevCollection()
+    private void RebuildDevCollection(CleanCategory changed)
     {
         EnsureVolumeContributionsSeeded();
         var selected = DevItems.Where(item => item.IsSelected)
             .Select(item => (item.Section, item.Id)).ToHashSet();
         var groups = new Dictionary<(DevSectionKind Section, string Id), List<DevItem>>();
-        foreach (var map in new[] { _volumeDevGlobalResults, _volumeDevDeepResults })
+        bool Rebuild(bool global) => changed == CleanCategory.DevTools
+            || global == (changed == CleanCategory.DevGlobalCaches);
+        var maps = changed switch
+        {
+            CleanCategory.DevGlobalCaches => new[] { _volumeDevGlobalResults },
+            CleanCategory.DevDeep => [_volumeDevDeepResults],
+            _ => [_volumeDevGlobalResults, _volumeDevDeepResults]
+        };
+        foreach (var map in maps)
             foreach (var list in map.Values)
                 foreach (var item in list)
                 {
@@ -1430,11 +1438,8 @@ public sealed partial class PurgeStore
                     if (!groups.TryGetValue(key, out var group)) groups[key] = group = [];
                     group.Add(item);
                 }
-        var combined = new List<DevItem>();
-        foreach (var group in groups.Values
-                     .OrderByDescending(group => group.Sum(item => item.Bytes))
-                     .ThenBy(group => group[0].Section)
-                     .ThenBy(group => group[0].Id, StringComparer.OrdinalIgnoreCase))
+        var combined = DevItems.Where(item => !Rebuild(item.Section == DevSectionKind.GlobalCache)).ToList();
+        foreach (var group in groups.Values)
         {
             DevItem row;
             if (group.Count == 1)
@@ -1475,6 +1480,8 @@ public sealed partial class PurgeStore
             if (selected.Contains((row.Section, row.Id)) && row.CanSelect) row.IsSelected = true;
             combined.Add(row);
         }
+        combined = combined.OrderByDescending(item => item.Bytes).ThenBy(item => item.Section)
+            .ThenBy(item => item.Id, StringComparer.OrdinalIgnoreCase).ToList();
         _devSelection.Synchronize(combined);
         Replace(DevItems, combined);
     }
@@ -1578,16 +1585,16 @@ public sealed partial class PurgeStore
                 break;
             case CleanCategory.DevGlobalCaches:
                 _volumeDevGlobalResults.Remove(volumeKey);
-                RebuildDevCollection();
+                RebuildDevCollection(CleanCategory.DevGlobalCaches);
                 break;
             case CleanCategory.DevDeep:
                 _volumeDevDeepResults.Remove(volumeKey);
-                RebuildDevCollection();
+                RebuildDevCollection(CleanCategory.DevDeep);
                 break;
             case CleanCategory.DevTools:
                 _volumeDevGlobalResults.Remove(volumeKey);
                 _volumeDevDeepResults.Remove(volumeKey);
-                RebuildDevCollection();
+                RebuildDevCollection(CleanCategory.DevTools);
                 break;
             case CleanCategory.LargeFiles:
                 _volumeLargeResults.Remove(volumeKey);

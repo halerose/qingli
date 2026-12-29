@@ -322,12 +322,14 @@ internal static class VolumeGateProbe
                 bitmap.SetPixel(8, 8, System.Drawing.Color.Blue);
                 bitmap.Save(png, System.Drawing.Imaging.ImageFormat.Png);
             }
+            ReadPathPins.TestHandleVolume = _ => volD;
             using (var writer = VolumeIoGate.Shared.TryReserveWrite([volC]))
-            using (var reader = VolumeIoGate.Shared.AcquireRead(volD))
+            using (var reader = VolumeIoGate.Shared.AcquireReads(dScope.Roots))
                 results["D icon extraction works in memory during C writes and excludes C sources"] =
-                    writer is not null && AppIconService.ReadAppIcon("probe", png, null, dScope) is { Length: > 0 }
-                    && AppIconService.ReadAppIcon("probe", cPath, rootC, dScope) is null;
+                    writer is not null && AppIconService.ReadAppIcon("probe", png, null, dScope, reader) is { Length: > 0 }
+                    && AppIconService.ReadAppIcon("probe", cPath, rootC, dScope, reader) is null;
 
+            ReadPathPins.TestHandleVolume = null;
             var iconScopeDir = Directory.CreateDirectory(Path.Combine(rootD, "icon-scope")).FullName;
             var iconOutsideDir = Directory.CreateDirectory(Path.Combine(rootC, "icon-outside")).FullName;
             var iconInside = Path.Combine(iconScopeDir, "inside.png");
@@ -342,10 +344,46 @@ internal static class VolumeGateProbe
             try
             {
                 VolumeIoGate.TestVolumeResolver = null;
-                bool iconRealExtracted = AppIconService.ReadAppIcon("probe", iconInside, null, iconScope) is { Length: > 0 };
-                bool iconRealOutsideRejected = AppIconService.ReadAppIcon("probe", iconOutside, null, iconScope) is null;
+                using var realReads = VolumeIoGate.Shared.AcquireReads(iconScope.Roots);
+                bool iconRealExtracted = AppIconService.ReadAppIcon("probe", iconInside, null, iconScope, realReads) is { Length: > 0 };
+                bool iconRealOutsideRejected = AppIconService.ReadAppIcon("probe", iconOutside, null, iconScope, realReads) is null;
                 File.Copy(Path.Combine(Environment.SystemDirectory, "where.exe"), iconExe);
-                bool iconExeRealExtracted = AppIconService.ReadAppIcon("probe", iconExe, null, iconScope) is { Length: > 0 };
+                bool iconExeRealExtracted = AppIconService.ReadAppIcon("probe", iconExe, null, iconScope, realReads) is { Length: > 0 };
+                var link = Path.Combine(iconScopeDir, "app.lnk");
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+                dynamic shortcut = shell.CreateShortcut(link);
+                shortcut.TargetPath = iconInside;
+                shortcut.Save();
+                var ico = Path.Combine(iconScopeDir, "image.ico");
+                using (var stream = File.Create(ico)) System.Drawing.SystemIcons.Application.Save(stream);
+                var locked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                AppIconService.TestBeforeExtraction = file =>
+                {
+                    try { File.Move(file, file + "-swap"); File.Move(file + "-swap", file); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        if (RenameBlocked(iconScopeDir, iconScopeDir + "-swap")) locked.Add(file);
+                    }
+                };
+                string[] formats = [iconInside, ico, iconExe, link];
+                foreach (var file in formats)
+                    results["Icon and ancestors pinned during extraction " + Path.GetExtension(file)] =
+                        AppIconService.ReadAppIcon("probe", file, null, iconScope, realReads) is { Length: > 0 }
+                        && locked.Contains(file);
+                AppIconService.TestBeforeExtraction = null;
+                var heldIconVolume = realReads.Volumes.Single();
+                foreach (var replacement in new[]
+                {
+                    heldIconVolume with { SerialNumber = heldIconVolume.SerialNumber ^ 1u },
+                    heldIconVolume with { VolumeGuid = iconOutsideVolume.VolumeGuid }
+                })
+                {
+                    ReadPathPins.TestHandleVolume = _ => replacement;
+                    foreach (var file in formats)
+                        results[$"Frozen icon lease rejects changed {(replacement.SerialNumber == heldIconVolume.SerialNumber ? "GUID" : "serial")} {Path.GetExtension(file)}"] =
+                            AppIconService.ReadAppIcon("probe", file, null, iconScope, realReads) is null;
+                }
+                ReadPathPins.TestHandleVolume = null;
                 var iconJunction = Path.Combine(iconScopeDir, "redirect");
                 using var iconMklink = Process.Start(new ProcessStartInfo(
                     Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /c mklink /J \"{iconJunction}\" \"{iconOutsideDir}\"")
@@ -356,24 +394,33 @@ internal static class VolumeGateProbe
                     Under(path, iconOutsideDir) ? iconOutsideVolume
                     : Under(path, iconScopeDir) ? iconScopeVolume
                     : iconBaseResolver?.Invoke(path);
+                ReadPathPins.TestHandleVolume = _ => iconScopeVolume;
+                results["Fresh drive mapping cannot expand an existing icon lease"] = formats.All(file =>
+                    AppIconService.ReadAppIcon("probe", file, null, iconScope, realReads) is null);
+                using var iconReads = VolumeIoGate.Shared.AcquireReads(iconScope.Roots);
                 bool iconJunctionRejected = iconJunctionCreated
-                    && AppIconService.ReadAppIcon("probe", Path.Combine(iconJunction, "outside.png"), null, iconScope) is null;
-                bool iconNormalExtracted = AppIconService.ReadAppIcon("probe", iconInside + ",0", null, iconScope) is { Length: > 0 };
-                bool iconExeNormalExtracted = AppIconService.ReadAppIcon("probe", iconExe, null, iconScope) is { Length: > 0 };
+                    && AppIconService.ReadAppIcon("probe", Path.Combine(iconJunction, "outside.png"), null, iconScope, iconReads) is null;
+                bool iconNormalExtracted = AppIconService.ReadAppIcon("probe", iconInside + ",0", null, iconScope, iconReads) is { Length: > 0 };
+                bool iconExeNormalExtracted = AppIconService.ReadAppIcon("probe", iconExe, null, iconScope, iconReads) is { Length: > 0 };
                 VolumeIoGate.TestVolumeResolver = path =>
                     string.Equals(PathScope.Normalize(path), PathScope.Normalize(iconScopeDir), StringComparison.OrdinalIgnoreCase)
                         ? iconScopeVolume
                     : Under(path, iconScopeDir) ? iconOutsideVolume
                     : iconBaseResolver?.Invoke(path);
-                bool iconMismatchRejected = AppIconService.ReadAppIcon("probe", iconInside, null, iconScope) is null;
-                bool iconExeMismatchRejected = AppIconService.ReadAppIcon("probe", iconExe, null, iconScope) is null;
+                bool iconMismatchRejected = AppIconService.ReadAppIcon("probe", iconInside, null, iconScope, iconReads) is null;
+                bool iconExeMismatchRejected = AppIconService.ReadAppIcon("probe", iconExe, null, iconScope, iconReads) is null;
                 results["Icon reads reject cross-volume links and outside physical volumes while same-volume icons extract"] =
                     iconRealExtracted && iconRealOutsideRejected && iconExeRealExtracted && iconJunctionRejected
                     && iconNormalExtracted && iconExeNormalExtracted && iconMismatchRejected && iconExeMismatchRejected;
                 metrics["icon"] = $"real={iconRealExtracted};exe={iconExeRealExtracted};outside={iconRealOutsideRejected};junction={iconJunctionRejected};normal={iconNormalExtracted};exeNormal={iconExeNormalExtracted};mismatch={iconMismatchRejected};exeMismatch={iconExeMismatchRejected}";
                 if (iconJunctionCreated) Directory.Delete(iconJunction);
             }
-            finally { VolumeIoGate.TestVolumeResolver = iconBaseResolver; }
+            finally
+            {
+                VolumeIoGate.TestVolumeResolver = iconBaseResolver;
+                ReadPathPins.TestHandleVolume = null;
+                AppIconService.TestBeforeExtraction = null;
+            }
 
             var launcher = new System.Diagnostics.ProcessStartInfo(
                 Path.Combine(Environment.SystemDirectory, "cmd.exe"),
@@ -514,7 +561,15 @@ internal static class VolumeGateProbe
                     && RenameBlocked(missingDeep, missingDeep + "-moved");
                 return Task.FromResult(new TrashActionResult(1, []));
             };
+            bool rollbackPinned = false;
+            RecycleBin.TestBeforeRemoveDirectory = path =>
+            {
+                if (path == missingDeep) rollbackPinned = RenameBlocked(path, path + "-swap")
+                    && RenameBlocked(missingBase, missingBaseMoved);
+            };
             var missingPinned = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
+            RecycleBin.TestBeforeRemoveDirectory = null;
+            results["Restore cleanup holds ancestor and child through disposition"] = rollbackPinned;
             bool missingAncestorReleased = RoundTripRename(missingBase, missingBaseMoved);
             bool missingCleaned = !Directory.Exists(missingDir) && !Directory.Exists(missingDeep);
             results["Restore pins and safely pre-creates missing parent levels, then cleans them when empty"] =
@@ -538,21 +593,21 @@ internal static class VolumeGateProbe
 
             var raceBase = Directory.CreateDirectory(Path.Combine(rootD, "pin-race-base")).FullName;
             var raceJunction = Path.Combine(raceBase, "missing");
-            using (var mklink = Process.Start(new ProcessStartInfo(
-                Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /c mklink /J \"{raceJunction}\" \"{rootC}\"")
-                { UseShellExecute = false, CreateNoWindow = true }))
+            bool raced = false, raceCalled = false;
+            RecycleBin.TestBeforeCreateDirectory = path =>
             {
-                await mklink!.WaitForExitAsync().WaitAsync(limit);
-                bool raceCalled = false;
-                store.TestRestorePaths = [Path.Combine(raceJunction, "nested", "restored.bin")];
-                store.TestRestoreTrash = _ => { raceCalled = true; return Task.FromResult(new TrashActionResult(1, [])); };
-                var raceDenied = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
-                bool raceNoGarbage = !Directory.Exists(Path.Combine(raceJunction, "nested"))
-                    && Directory.GetFileSystemEntries(raceBase).Length == 1;
-                results["Restore rejects a raced junction at a missing parent level without leftovers"] =
-                    mklink.ExitCode == 0 && !raceCalled && raceDenied?.Requested == 0 && raceNoGarbage;
-                if (mklink.ExitCode == 0) Directory.Delete(raceJunction);
-            }
+                using var mklink = Process.Start(new ProcessStartInfo(
+                    Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /c mklink /J \"{path}\" \"{rootC}\"")
+                    { UseShellExecute = false, CreateNoWindow = true });
+                raced = mklink!.WaitForExit(5000) && mklink.ExitCode == 0;
+            };
+            store.TestRestorePaths = [Path.Combine(raceJunction, "nested", "restored.bin")];
+            store.TestRestoreTrash = _ => { raceCalled = true; return Task.FromResult(new TrashActionResult(1, [])); };
+            var raceDenied = await store.ActOnTrashAsync(true, [rootD], null).WaitAsync(limit);
+            RecycleBin.TestBeforeCreateDirectory = null;
+            results["Restore refuses a junction inserted after probing a missing child"] =
+                raced && !raceCalled && raceDenied?.Requested == 0 && !Directory.Exists(Path.Combine(rootC, "nested"));
+            if (raced) Directory.Delete(raceJunction);
 
             var mismatchBase = Directory.CreateDirectory(Path.Combine(rootD, "pin-mismatch-base")).FullName;
             var mismatchParent = Path.Combine(mismatchBase, "missing", "nested");
@@ -756,6 +811,7 @@ internal static class VolumeGateProbe
             results["Interrupted scope-wide startup resumes after write"] =
                 resumed && starts == 2 && store.OptimizationPhase == ScanPhase.Done;
 
+            var savedDeep = store.TestDevDeepScan;
             var savedB31Dev = store.TestDevGlobalScan;
             var savedB31Large = store.TestLargeFilesScan;
             var b31LargePath = Path.Combine(rootC, "b31-large.bin");
@@ -813,6 +869,47 @@ internal static class VolumeGateProbe
                     b31SameCategoryInvalid;
                 b31LargeRow.IsSelected = true;
                 store.NotifySelection();
+                foreach (bool change in new[] { false, true })
+                {
+                    var readerEntered = Signal();
+                    var releaseReader = Signal();
+                    var drained = Signal();
+                    var resume = Signal();
+                    var reader = Task.Run(async () =>
+                    {
+                        using var lease = VolumeIoGate.Shared.AcquireRead(volC);
+                        readerEntered.TrySetResult(true);
+                        await releaseReader.Task.WaitAsync(limit);
+                    });
+                    await readerEntered.Task.WaitAsync(limit);
+                    int backgroundEnumerations = 0;
+                    int uiThread = Environment.CurrentManagedThreadId;
+                    store.TestSelectionEnumeration = () =>
+                    {
+                        if (Environment.CurrentManagedThreadId != uiThread) Interlocked.Increment(ref backgroundEnumerations);
+                    };
+                    var prepare = store.TestPrepareSelectionAsync(b31LargePath, () =>
+                    {
+                        drained.TrySetResult(true);
+                        return resume.Task.Wait(limit);
+                    });
+                    releaseReader.TrySetResult(true);
+                    await reader.WaitAsync(limit);
+                    await drained.Task.WaitAsync(limit);
+                    await store.TestScanVolumeAsync(volD.Key, CleanCategory.DevDeep).WaitAsync(limit);
+                    var rows = store.DevItems.ToArray();
+                    var dev = (PurgeWin.Utilities.BulkObservableCollection<DevItem>)store.DevItems;
+                    if (change)
+                    {
+                        b31LargeRow.IsSelected = false;
+                        b31LargeRow.IsSelected = true;
+                    }
+                    resume.TrySetResult(true);
+                    for (int n = 0; n < 100; n++) dev.ReplaceAll(rows);
+                    results[$"Admission after read drain survives UI resets and tracks selection change {change}"] =
+                        await prepare.WaitAsync(limit) == !change && backgroundEnumerations == 0;
+                    store.TestSelectionEnumeration = null;
+                }
                 var b31FreshSelected = store.LargeFileItems.Where(i => i.IsSelected).ToList();
                 var b31FreshTargets = b31FreshSelected.Select(i => i.FullPath).ToList();
                 using var b31FreshGuard = new ConfirmationGuard(store, () =>
@@ -825,9 +922,40 @@ internal static class VolumeGateProbe
                     && !store.ValidateConfirmationSnapshot(b31FreshGuard.Expected, b31FreshTargets, [CleanCategory.LargeFiles]);
                 results["Large-file scan version change still invalidates the confirmation"] =
                     b31FreshValid && b31VersionInvalid;
+
+                var deepPath = Path.Combine(rootD, "deep-artifact");
+                var deep = new DevItem
+                {
+                    Id = "deep-artifact", Title = "Deep", Subtitle = "", Explanation = "",
+                    Paths = [deepPath], Bytes = 128, LastModified = DateTime.Now,
+                    Level = SafetyLevel.Medium, Section = DevSectionKind.ProjectArtifact
+                };
+                store.TestDevDeepScan = (ctx, _) => Task.FromResult<List<DevItem>>(
+                    ctx.Scope.Roots.Any(root => Under(root, rootD)) ? [deep] : []);
+                foreach (bool global in new[] { true, false })
+                {
+                    var category = global ? CleanCategory.DevGlobalCaches : CleanCategory.DevDeep;
+                    var otherCategory = global ? CleanCategory.DevDeep : CleanCategory.DevGlobalCaches;
+                    store.DevFilter = global ? DevSectionFilter.GlobalCache : DevSectionFilter.ProjectArtifact;
+                    store.RefreshAllFilteredViews();
+                    var row = global ? b31Merged : deep;
+                    row.IsSelected = true;
+                    foreach (var path in row.Paths) Directory.CreateDirectory(path);
+                    using var devGuard = new ConfirmationGuard(store, () => store.MatchesDevSelection([row]),
+                        row.Paths, [category]);
+                    await store.TestScanVolumeAsync(volD.Key, otherCategory).WaitAsync(limit);
+                    bool stable = store.DevItems.Contains(row) && devGuard.IsValid()
+                        && store.ValidateConfirmationSnapshot(devGuard.Expected, row.Paths, [category]);
+                    var cleaned = await store.CleanSelectedDevAsync(devGuard.Expected).WaitAsync(limit);
+                    results[$"{category} survives {otherCategory} publication through execution"] =
+                        stable && cleaned?.MovedCount == row.Paths.Count;
+                    metrics[category.ToString()] = $"stable={stable};moved={cleaned?.MovedCount};expected={row.Paths.Count}";
+                    results[$"{category} confirmation expires after its own rescan"] = !devGuard.IsValid();
+                }
             }
             finally
             {
+                store.TestDevDeepScan = savedDeep;
                 store.TestDevGlobalScan = savedB31Dev;
                 store.TestLargeFilesScan = savedB31Large;
             }
@@ -946,6 +1074,10 @@ internal static class VolumeGateProbe
             store.TestRestoreTrash = null;
             store.TestRestorePaths = null;
             store.TestUninstallPlanGate = null;
+            store.TestSelectionEnumeration = null;
+            RecycleBin.TestBeforeCreateDirectory = null;
+            RecycleBin.TestBeforeRemoveDirectory = null;
+            ReadPathPins.TestHandleVolume = null;
             RecycleBin.TestHandleVolumeSerial = originalHandleVolumeSerial;
             RecycleBin.TestHandleVolumeGuid = originalHandleVolumeGuid;
             UninstallScanner.TestProtectionRootExists = originalProtectionRootExists;
