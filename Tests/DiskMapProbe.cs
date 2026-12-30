@@ -199,11 +199,16 @@ public sealed partial class MainWindow
             big = FindTile(documents)!;
             photos = FindTile("照片与视频")!;
             results["Initial display and theme changes do not play an entrance"] = view.MapEntranceCount == 0;
-            results["Clean, Disk Map and Settings form the primary sidebar"] =
-                TxtNavOverview.Text == "清理" && TxtNavDiskMap.Text == "磁盘地图" && TxtNavSettings.Text == "设置"
+            results["Clean, Disk Map and Optimization form the top sidebar; Recycle Bin, Settings and About form the bottom"] =
+                TxtNavOverview.Text == "清理" && TxtNavDiskMap.Text == "磁盘地图"
+                && TxtNavOptimization.Text == "优化与启动" && TxtNavTrash.Text == "回收站"
+                && TxtNavSettings.Text == "设置" && TxtNavAbout.Text == "关于"
                 && NavDiskMap.Parent is StackPanel sidebar
                 && sidebar.Children.IndexOf(NavOverview) < sidebar.Children.IndexOf(NavDiskMap)
-                && sidebar.Children.IndexOf(NavDiskMap) < sidebar.Children.IndexOf(NavSettings);
+                && sidebar.Children.IndexOf(NavDiskMap) < sidebar.Children.IndexOf(NavOptimization)
+                && NavSettings.Parent is StackPanel footer
+                && footer.Children.IndexOf(NavTrash) < footer.Children.IndexOf(NavSettings)
+                && footer.Children.IndexOf(NavSettings) < footer.Children.IndexOf(NavAbout);
             results["The sidebar opens and highlights a standalone disk-map page"] =
                 TxtNavOverview.Text == "清理" && TxtNavDiskMap.Text == "磁盘地图"
                 && AutomationProperties.GetName(NavDiskMap) == TxtNavDiskMap.Text

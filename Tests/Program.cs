@@ -94,9 +94,9 @@ Loc.SetLanguage("zh-CN");
 Check("Simplified Chinese language tags normalize to zh", Loc.CurrentLanguage == "zh");
 Check("Simplified Chinese translates UI strings", Loc.T("Vue d'ensemble", "Overview") == "总览");
 Check("Simplified Chinese translates the Clean navigation and subpage bar",
-    Loc.T("Nettoyer", "Clean") == "清理" && Loc.T("Plus", "More") == "更多"
+    Loc.T("Nettoyer", "Clean") == "清理" && Loc.T("Corbeille", "Recycle Bin") == "回收站"
     && Loc.T("Retour au nettoyage", "Back to Clean") == "返回清理"
-    && Loc.T("Gérer la Corbeille", "Manage Recycle Bin") == "回收站管理");
+    && Loc.T("Optimisation & Démarrage", "Optimization & Startup") == "优化与启动");
 string sampleFileSize = "4 GB";
 Check("Simplified Chinese formats scan counts", Loc.Format("3 fichiers", $"{3} files · {sampleFileSize} total") == "3 个文件 · 共 4 GB");
 Check("Simplified Chinese preserves English fallback", Loc.T("Inconnu", "A string missing from the catalog") == "A string missing from the catalog");

@@ -5,7 +5,7 @@
 ## 入口、主窗口与页面
 
 - 进程入口、命令行参数、单实例与退出协调：`Program.cs`、`App.xaml`、`App.xaml.cs`、`Services/AppExitCoordinator.cs`
-- 主窗口、侧栏 / 更多菜单、模式开关与快捷键：`Views/MainWindow.xaml`、`Views/MainWindow.xaml.cs`、`Views/MainWindow+Animation.cs`、`Views/MainWindow+SelfTest.cs`、`Views/MainWindow+Update.cs`、`Views/MainWindow+RecycleBin.cs`
+- 主窗口、侧栏导航 / 回收站菜单、模式开关与快捷键：`Views/MainWindow.xaml`、`Views/MainWindow.xaml.cs`、`Views/MainWindow+Animation.cs`、`Views/MainWindow+SelfTest.cs`、`Views/MainWindow+Update.cs`、`Views/MainWindow+RecycleBin.cs`
 - 清理首页（Clean）与磁盘范围：`Views/OverviewView.xaml`、`Views/OverviewView.xaml.cs`、`Views/OverviewView+Drives.cs`、`Controls/DriveScopeBar.xaml`、`Controls/DriveScopeBar.xaml.cs`
 - 应用缓存：`Views/AppCachesView.xaml`、`Views/AppCachesView.xaml.cs`
 - 开发工具：`Views/DevToolsView.xaml`、`Views/DevToolsView.xaml.cs`

@@ -27,7 +27,7 @@ public sealed partial class MainWindow
             bool expectBeta = Environment.GetCommandLineArgs().Contains("--expect-beta");
             Check((BadgePrerelease.Visibility == Visibility.Visible) == expectBeta, "Assembly version controls badge visibility");
 
-            var sidebar = (Grid)VisualTreeHelper.GetParent(NavMore);
+            var sidebar = (Grid)VisualTreeHelper.GetParent(NavSelection);
             var navigation = sidebar.Children.OfType<ScrollViewer>().Single();
             foreach (int width in new[] { 1040, 860 })
             {
@@ -608,7 +608,8 @@ public sealed partial class MainWindow
                 foreach (var (tab, button, label) in new[]
                 {
                     (AppTab.Overview, NavOverview, TxtNavOverview),
-                    (AppTab.Optimization, NavMore, TxtNavMore)
+                    (AppTab.Optimization, NavOptimization, TxtNavOptimization),
+                    (AppTab.About, NavAbout, TxtNavAbout)
                 })
                 {
                     store.SelectedTab = tab;
@@ -796,17 +797,17 @@ public sealed partial class MainWindow
             scroll.Height = 64;
             await Task.Delay(300);
             check(scroll.ScrollableHeight > 0, "Constrained sidebar exposes a scrollable navigation region");
-            store.SelectedTab = AppTab.Settings;
+            store.SelectedTab = AppTab.Optimization;
             await Task.Delay(480);
             scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
             await Task.Delay(380);
-            check(scroll.VerticalOffset > 0 && NavMarkerMatchesViewport(NavSettings, scroll),
+            check(scroll.VerticalOffset > 0 && NavMarkerMatchesViewport(NavOptimization, scroll),
                 "Scrolling the sidebar keeps the selected lens aligned with its target");
             store.SelectedTab = AppTab.Overview;
             await Task.Delay(480);
             check(NavMarkerMatchesViewport(NavOverview, scroll),
                 "Selecting an out-of-view entry hides its lens instead of drawing it over another row");
-            scroll.ChangeView(null, scroll.ScrollableHeight * 0.55, null, true);
+            scroll.ChangeView(null, scroll.ScrollableHeight * 0.4, null, true);
             await Task.Delay(380);
             check(NavMarkerMatchesViewport(NavOverview, scroll),
                 "A partially visible selected entry is clipped to the sidebar viewport");
@@ -815,55 +816,55 @@ public sealed partial class MainWindow
             check(NavMarkerMatchesViewport(NavOverview, scroll),
                 "Scrolling a selected entry back into view restores its full lens");
 
-            // A 360 ms navigation transfer that starts outside the scroll
-            // region and is scrolled mid-flight must stay inside the viewport.
-            store.SelectedTab = AppTab.Optimization;
+            store.SelectedTab = AppTab.About;
             await Task.Delay(480);
-            check(NavMarkerCovers(NavMore), "More is highlighted outside the scroll region");
+            scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+            await Task.Delay(380);
+            check(NavMarkerCovers(NavAbout), "About is highlighted outside the scroll region");
             scroll.ChangeView(null, 0, null, true);
             await Task.Delay(180);
-            var contentTop = NavSettings.TransformToVisual((UIElement)scroll.Content).TransformPoint(default).Y;
-            double partialOffset = Math.Clamp(contentTop + NavSettings.ActualHeight * 0.5 - scroll.ViewportHeight, 0, scroll.ScrollableHeight);
+            var contentTop = NavDiskMap.TransformToVisual((UIElement)scroll.Content).TransformPoint(default).Y;
+            double partialOffset = Math.Clamp(contentTop + NavDiskMap.ActualHeight * 0.5 - scroll.ViewportHeight, 0, scroll.ScrollableHeight);
             scroll.ChangeView(null, partialOffset, null, true);
             await Task.Delay(200);
-            var settingsRect = NavSettings.TransformToVisual(NavSelection).TransformBounds(
-                new Windows.Foundation.Rect(0, 0, NavSettings.ActualWidth, NavSettings.ActualHeight));
+            var diskMapRect = NavDiskMap.TransformToVisual(NavSelection).TransformBounds(
+                new Windows.Foundation.Rect(0, 0, NavDiskMap.ActualWidth, NavDiskMap.ActualHeight));
             var viewport = scroll.TransformToVisual(NavSelection).TransformBounds(
                 new Windows.Foundation.Rect(0, 0, scroll.ViewportWidth, scroll.ViewportHeight));
-            bool partiallyVisible = settingsRect.Y < viewport.Y + viewport.Height - 1
-                && settingsRect.Y + settingsRect.Height > viewport.Y + 1
-                && (settingsRect.Y < viewport.Y || settingsRect.Y + settingsRect.Height > viewport.Y + viewport.Height);
-            store.SelectedTab = AppTab.Settings;
+            bool partiallyVisible = diskMapRect.Y < viewport.Y + viewport.Height - 1
+                && diskMapRect.Y + diskMapRect.Height > viewport.Y + 1
+                && (diskMapRect.Y < viewport.Y || diskMapRect.Y + diskMapRect.Height > viewport.Y + viewport.Height);
+            store.SelectedTab = AppTab.DiskMap;
             bool movingStarted = NavSelection.TestMoving;
             bool confined = true;
             for (int sample = 0; sample < 14; sample++)
             {
                 await Task.Delay(25);
                 if (sample == 3)
-                    scroll.ChangeView(null, Math.Min(scroll.ScrollableHeight, partialOffset + 24), null, true);
+                    scroll.ChangeView(null, Math.Min(scroll.ScrollableHeight, partialOffset + 12), null, true);
                 confined &= NavMarkerVisibleWithinViewport(scroll);
             }
             check(movingStarted && partiallyVisible && confined,
                 "A sidebar lens moving for 360 ms stays clipped inside the viewport while the sidebar scrolls");
             await Task.Delay(420);
-            check(NavMarkerMatchesViewport(NavSettings, scroll),
+            check(NavMarkerMatchesViewport(NavDiskMap, scroll),
                 "A mid-animation scroll retargets the lens onto the scrolled selected entry");
 
             // A pure position change (same size, no scroll event) still realigns.
-            store.SelectedTab = AppTab.Optimization;
+            store.SelectedTab = AppTab.About;
             await Task.Delay(480);
-            var originalMargin = NavMore.Margin;
+            var originalMargin = NavAbout.Margin;
             try
             {
-                check(NavMarkerCovers(NavMore), "More stays highlighted before a pure layout move");
-                NavMore.Margin = new Thickness(originalMargin.Left, originalMargin.Top, originalMargin.Right, originalMargin.Bottom + 24);
+                check(NavMarkerCovers(NavAbout), "About stays highlighted before a pure layout move");
+                NavAbout.Margin = new Thickness(originalMargin.Left, originalMargin.Top, originalMargin.Right, originalMargin.Bottom + 24);
                 RootGrid.UpdateLayout();
                 await Task.Delay(120);
-                check(NavMarkerCovers(NavMore), "The lens realigns when its target only changes position");
+                check(NavMarkerCovers(NavAbout), "The lens realigns when its target only changes position");
             }
             finally
             {
-                NavMore.Margin = originalMargin;
+                NavAbout.Margin = originalMargin;
                 RootGrid.UpdateLayout();
                 await Task.Delay(180);
             }
@@ -914,58 +915,126 @@ public sealed partial class MainWindow
             store.SelectedTab = AppTab.Overview;
             await Task.Delay(450);
             var primary = ((StackPanel)NavOverview.Parent).Children.OfType<Button>().ToArray();
-            check(primary.SequenceEqual(new[] { NavOverview, NavDiskMap, NavSettings })
-                && TxtNavOverview.Text == "清理" && TxtNavDiskMap.Text == "磁盘地图"
-                && TxtNavSettings.Text == "设置" && TxtNavMore.Text == "更多"
+            var footer = ((StackPanel)NavSettings.Parent).Children.OfType<Button>().ToArray();
+            check(primary.SequenceEqual(new[] { NavOverview, NavDiskMap, NavOptimization })
+                && footer.SequenceEqual(new[] { NavTrash, NavSettings, NavAbout })
+                && TxtNavOverview.Text == "清理" && TxtNavDiskMap.Text == "磁盘地图" && TxtNavOptimization.Text == "优化与启动"
+                && TxtNavTrash.Text == "回收站" && TxtNavSettings.Text == "设置" && TxtNavAbout.Text == "关于"
+                && sidebar.FindName("NavFooterDivider") is Microsoft.UI.Xaml.Shapes.Rectangle
+                && sidebar.FindName("NavMore") is null && sidebar.FindName("MoreMenu") is null
                 && sidebar.FindName("TxtSecClean") is null && sidebar.FindName("TxtSecReview") is null
                 && sidebar.FindName("BtnOpenRecycleBin") is null && sidebar.FindName("BtnThemeToggle") is null
                 && sidebar.FindName("BtnLangToggle") is null,
-                "Sidebar keeps Clean, Disk Map, Settings and More without old secondary or quick controls");
-            check(MoreMenu.Items.Contains(MoreOptimizationItem) && MoreMenu.Items.Contains(MoreAboutItem)
-                && MoreMenu.Items.Contains(MoreRecycleBinItem)
-                && MoreOptimizationItem.Text == "优化与启动" && MoreAboutItem.Text == "关于"
-                && MoreRecycleBinItem.Text == "回收站管理"
-                && MoreRecycleBinItem.Items.Contains(TrashScopeLabel) && !TrashScopeLabel.IsEnabled
-                && MoreRecycleBinItem.Items.Contains(OpenTrashItem) && OpenTrashItem.Text == "在 Windows 中打开"
-                && MoreRecycleBinItem.Items.Contains(RestoreTrashItem) && RestoreTrashItem.Text == "恢复项目…"
-                && !MoreRecycleBinItem.Items.OfType<ToggleMenuFlyoutItem>().Any()
-                && MoreRecycleBinItem.Items.Contains(EmptyTrashItem) && EmptyTrashItem.Text == "清空回收站…"
-                && MoreMenu.MenuFlyoutPresenterStyle is not null && MoreOptimizationItem.Style is not null
-                && MoreAboutItem.Style is not null && MoreRecycleBinItem.Style is not null
-                && OpenTrashItem.Style is not null && EmptyTrashItem.Style is not null
-                && !MoreMenu.AreOpenCloseAnimationsEnabled,
-                "More menu reuses the shared menu presenter and exposes optimization, about and recycle-bin actions");
+                "Sidebar keeps Clean, Disk Map and Optimization above Recycle Bin, Settings and About without More or old quick controls");
+            bool entriesAccessible = true;
+            foreach (var (button, label) in new (Button, TextBlock)[]
+            {
+                (NavOverview, TxtNavOverview), (NavDiskMap, TxtNavDiskMap), (NavOptimization, TxtNavOptimization),
+                (NavTrash, TxtNavTrash), (NavSettings, TxtNavSettings), (NavAbout, TxtNavAbout)
+            })
+                entriesAccessible &= button.IsTabStop && AutomationProperties.GetName(button) == label.Text
+                    && button.Focus(FocusState.Programmatic) && button.FocusState == FocusState.Programmatic;
+            check(entriesAccessible,
+                "All six sidebar entries are keyboard-focusable with localized accessible names");
+            var sidebarLabels = new (Button Button, TextBlock Label, string Zh, string En, string Fr)[]
+            {
+                (NavOverview, TxtNavOverview, "清理", "Clean", "Nettoyer"),
+                (NavDiskMap, TxtNavDiskMap, "磁盘地图", "Disk Map", "Carte du disque"),
+                (NavOptimization, TxtNavOptimization, "优化与启动", "Optimization & Startup", "Optimisation & Démarrage"),
+                (NavTrash, TxtNavTrash, "回收站", "Recycle Bin", "Corbeille"),
+                (NavSettings, TxtNavSettings, "设置", "Settings", "Réglages"),
+                (NavAbout, TxtNavAbout, "关于", "About", "À propos")
+            };
+            bool sidebarFit = true;
+            string sidebarFitFailure = "";
+            foreach (int width in new[] { 1040, 860 })
+            {
+                AppWindow.Resize(new(width, 720));
+                await Task.Delay(320);
+                foreach (string code in new[] { "zh", "en", "fr" })
+                {
+                    Loc.SetLanguage(code);
+                    await Task.Delay(130);
+                    foreach (var (button, label, zh, en, fr) in sidebarLabels)
+                    {
+                        string expected = code switch { "zh" => zh, "en" => en, _ => fr };
+                        bool fits = button.Visibility == Visibility.Visible && button.IsEnabled
+                            && label.Text == expected
+                            && label.ActualWidth > 0 && label.ActualWidth >= TextWidth(label) - 1;
+                        if (!fits)
+                        {
+                            sidebarFit = false;
+                            sidebarFitFailure = $"{button.Name}/{code}/{width}";
+                            break;
+                        }
+                    }
+                    if (!sidebarFit) break;
+                }
+                if (!sidebarFit) break;
+            }
+            AppWindow.Resize(originalSize);
+            Loc.SetLanguage("zh");
+            await Task.Delay(250);
+            check(sidebarFit,
+                "All six sidebar labels fit in zh/en/fr at 1040 and 860px without clipping"
+                + (sidebarFit ? "" : $" ({sidebarFitFailure})"));
+            check(TrashMenu.Items.Count == 5
+                && TrashMenu.Items[0] == TrashScopeLabel && !TrashScopeLabel.IsEnabled
+                && TrashMenu.Items[1] == OpenTrashItem && OpenTrashItem.Text == "在 Windows 中打开"
+                && TrashMenu.Items[2] == RestoreTrashItem && RestoreTrashItem.Text == "恢复项目…"
+                && TrashMenu.Items[3] == TrashMenuDivider
+                && TrashMenu.Items[4] == EmptyTrashItem && EmptyTrashItem.Text == "清空回收站…"
+                && !TrashMenu.Items.OfType<ToggleMenuFlyoutItem>().Any()
+                && !TrashMenu.Items.OfType<MenuFlyoutSubItem>().Any()
+                && TrashMenu.MenuFlyoutPresenterStyle is not null && OpenTrashItem.Style is not null
+                && RestoreTrashItem.Style is not null && TrashScopeLabel.Style is not null
+                && EmptyTrashItem.Style is not null && TrashMenuDivider.Style is not null
+                && !TrashMenu.AreOpenCloseAnimationsEnabled && NavTrash.Flyout == TrashMenu,
+                "Recycle Bin entry opens a flat menu with scope, open, restore, a divider and destructive empty last");
             check(NavSidebarHighlights(NavOverview, TxtNavOverview) && CleanSubpageBar.Visibility == Visibility.Collapsed,
                 "Clean is highlighted by the sidebar lens on the home page");
 
-            MoreMenu.ShowAt(NavMore);
-            MenuFlyoutPresenter? presenter = null;
-            for (int i = 0; i < 60 && presenter is null; i++)
+            async Task<MenuFlyoutPresenter?> OpenTrashMenuAsync()
             {
-                await Task.Delay(50);
-                presenter = VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)
-                    .Select(popup => FindProbeDescendant<MenuFlyoutPresenter>(popup.Child))
-                    .FirstOrDefault(found => found is not null);
+                MenuFlyoutPresenter? presenter = null;
+                for (int i = 0; i < 60 && presenter is null; i++)
+                {
+                    await Task.Delay(50);
+                    presenter = VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)
+                        .Select(popup => FindProbeDescendant<MenuFlyoutPresenter>(popup.Child))
+                        .FirstOrDefault(found => found is not null);
+                }
+                return presenter;
             }
-            bool invoked = false;
-            if (presenter is not null && Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(MoreOptimizationItem) is { } itemPeer
-                && itemPeer.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)
-                    is Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider itemInvoke)
-            {
-                itemInvoke.Invoke();
-                invoked = true;
-            }
-            MoreMenu.Hide();
+            TrashScopeLabel.Text = "stale";
+            TrashMenu.ShowAt(NavTrash);
+            var firstPresenter = await OpenTrashMenuAsync();
+            bool firstRefresh = TrashScopeLabel.Text == "回收站 · " + store.ScopeTitle;
+            TrashMenu.Hide();
+            await Task.Delay(250);
+            TrashScopeLabel.Text = "stale again";
+            TrashMenu.ShowAt(NavTrash);
+            var secondPresenter = await OpenTrashMenuAsync();
+            bool secondRefresh = TrashScopeLabel.Text == "回收站 · " + store.ScopeTitle;
+            TrashMenu.Hide();
+            await Task.Delay(250);
+            check(firstPresenter is not null && secondPresenter is not null && firstRefresh && secondRefresh,
+                "Recycle Bin menu refreshes the current scope on every open and resets after close");
+
+            store.SelectedTab = AppTab.Overview;
+            await Task.Delay(250);
+            var optimizationPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(NavOptimization);
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)optimizationPeer.GetPattern(
+                Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
             await Task.Delay(500);
-            check(presenter is not null && invoked && store.SelectedTab == AppTab.Optimization
-                && NavSidebarHighlights(NavMore, TxtNavMore) && TxtNavMoreSub.Visibility == Visibility.Visible
-                && TxtNavMoreSub.Text == "优化与启动" && AutomationProperties.GetName(NavMore).Contains("优化与启动"),
-                "Opening More and choosing optimization highlights More and names the active subitem");
+            check(store.SelectedTab == AppTab.Optimization && DetailHost.Children.OfType<OptimizationView>().Any()
+                && NavSidebarHighlights(NavOptimization, TxtNavOptimization) && !NavSidebarHighlights(NavOverview, TxtNavOverview)
+                && CleanSubpageBar.Visibility == Visibility.Collapsed,
+                "Optimization & Startup is a direct sidebar entry that opens its page and highlights itself");
             store.SelectedTab = AppTab.About;
             await Task.Delay(500);
-            check(NavSidebarHighlights(NavMore, TxtNavMore) && TxtNavMoreSub.Text == "关于"
-                && CleanSubpageBar.Visibility == Visibility.Collapsed,
-                "About highlights More and shows its active subitem");
+            check(NavSidebarHighlights(NavAbout, TxtNavAbout) && CleanSubpageBar.Visibility == Visibility.Collapsed,
+                "About highlights its own bottom sidebar entry");
 
             foreach (var (tab, category) in new[]
             {
@@ -1004,7 +1073,7 @@ public sealed partial class MainWindow
             store.SelectedTab = AppTab.Settings;
             await Task.Delay(500);
             check(NavSidebarHighlights(NavSettings, TxtNavSettings) && CleanSubpageBar.Visibility == Visibility.Collapsed,
-                "Settings highlights its own primary entry");
+                "Settings highlights its own bottom sidebar entry");
             await VerifySidebarScrollAlignmentAsync(store, sidebar, check);
 
             store.SelectedTab = AppTab.AppCaches;
@@ -1123,19 +1192,21 @@ public sealed partial class MainWindow
 
             _updateOverride = new UpdateState(UpdateStage.Available, new UpdateInfo("9.9.9", "Purge 9.9.9", "", "", null));
             RefreshUpdateUI();
-            check(BadgeNavMoreUpdate.Visibility == Visibility.Visible && MoreAboutItem.Text.Contains("9.9.9")
-                && MoreAboutItem.Text.Contains("有可用更新")
-                && AutomationProperties.GetName(BadgeNavMoreUpdate) == "有可用更新"
+            check(BadgeNavAboutUpdate.Visibility == Visibility.Visible
+                && TxtNavAbout.Text == "关于"
+                && AutomationProperties.GetName(BadgeNavAboutUpdate) == "有可用更新"
                 && UpdateBanner.Visibility == Visibility.Visible,
-                "An available update moves its badge to More and marks the About item");
+                "An available update shows its badge on About without renaming the entry");
             store.SelectedTab = AppTab.About;
             await Task.Delay(250);
-            check(UpdateBanner.Visibility == Visibility.Collapsed && BadgeNavMoreUpdate.Visibility == Visibility.Visible,
-                "About hides the top update banner while the More badge remains");
+            check(UpdateBanner.Visibility == Visibility.Collapsed && BadgeNavAboutUpdate.Visibility == Visibility.Visible
+                && NavSidebarHighlights(NavAbout, TxtNavAbout),
+                "About hides the top update banner while the About badge remains");
             _updateOverride = new UpdateState();
             RefreshUpdateUI();
-            check(BadgeNavMoreUpdate.Visibility == Visibility.Collapsed && MoreAboutItem.Text == "关于",
-                "No update hides the More badge and restores the plain About item");
+            check(BadgeNavAboutUpdate.Visibility == Visibility.Collapsed
+                && TxtNavAbout.Text == "关于" && NavSidebarHighlights(NavAbout, TxtNavAbout),
+                "No update hides the About badge and keeps the plain About label");
         }
         finally
         {
@@ -1159,7 +1230,7 @@ public sealed partial class MainWindow
             await Task.Delay(300);
             Loc.SetLanguage("zh");
             for (int i = 0; i < 50 && VisualTreeHelper.GetParent(NavOverview) is null; i++) await Task.Delay(100);
-            var sidebar = (Grid)VisualTreeHelper.GetParent(NavMore);
+            var sidebar = (Grid)VisualTreeHelper.GetParent(NavSelection);
             Check(sidebar.Children.OfType<ScrollViewer>().SingleOrDefault() is not null,
                 "Sidebar navigation scroll region remains present");
             await VerifyNavigationChromeAsync(store, sidebar, Check);

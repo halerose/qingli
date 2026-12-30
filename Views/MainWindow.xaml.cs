@@ -39,11 +39,15 @@ public sealed partial class MainWindow : Window
         RootGrid.Unloaded += OnMotionSettingsUnloaded;
         Closed += (_, _) =>
         {
+            store.PropertyChanged -= OnStoreChanged;
+            Loc.LanguageChanged -= SyncSidebarTexts;
+            ThemeBrushes.ThemeChanged -= OnThemeUpdated;
+            SettingsView.ReplayOnboardingRequested -= OnReplayOnboardingRequested;
             Controls.LiquidMotion.PrepareForWindowClose();
             AppExitCoordinator.OnWindowClosed();
         };
         ConfigureWindow();
-        Controls.LiquidMenu.Connect(NavMore, MoreMenu, MoreOptimizationItem);
+        Controls.LiquidMenu.Connect(NavTrash, TrashMenu, TrashScopeLabel);
 
         store.RefreshDisk();
         store.PropertyChanged += OnStoreChanged;
@@ -58,7 +62,7 @@ public sealed partial class MainWindow : Window
             ThemeBrushes.UpdateWindowTitleBar(this);
             UpdateActiveTabUI();
         };
-        SettingsView.ReplayOnboardingRequested += () => OnboardingControl.ShowWelcome();
+        SettingsView.ReplayOnboardingRequested += OnReplayOnboardingRequested;
 
         ThemeBrushes.ApplyAppearance(store.Settings.Appearance, this);
         CleanupProgress.SetProgress(store.ActiveClean);
@@ -134,6 +138,8 @@ public sealed partial class MainWindow : Window
 #endif
     }
 
+    private void OnReplayOnboardingRequested() => OnboardingControl.ShowWelcome();
+
     private void ConfigureWindow()
     {
         Title = "Purge";
@@ -203,7 +209,7 @@ public sealed partial class MainWindow : Window
 
     private void OnThemeUpdated()
     {
-        ApplyMoreMenuAppearance();
+        ApplyTrashMenuAppearance();
         UpdateActiveTabUI();
         UpdateModeBar();
     }
@@ -214,15 +220,20 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(TxtPrereleaseBadge, TxtPrereleaseBadge.Text);
         TxtNavOverview.Text = Loc.T("Nettoyer", "Clean");
         TxtNavDiskMap.Text = Loc.T("Carte du disque", "Disk Map");
+        TxtNavOptimization.Text = Loc.T("Optimisation & Démarrage", "Optimization & Startup");
+        TxtNavTrash.Text = Loc.T("Corbeille", "Recycle Bin");
         TxtNavSettings.Text = Loc.T("Réglages", "Settings");
-        TxtNavMore.Text = Loc.T("Plus", "More");
+        TxtNavAbout.Text = Loc.T("À propos", "About");
         TxtBackToClean.Text = Loc.T("Retour au nettoyage", "Back to Clean");
         TxtBreadcrumbRoot.Text = Loc.T("Nettoyer", "Clean");
         AutomationProperties.SetName(NavOverview, TxtNavOverview.Text);
         AutomationProperties.SetName(NavDiskMap, TxtNavDiskMap.Text);
+        AutomationProperties.SetName(NavOptimization, TxtNavOptimization.Text);
+        AutomationProperties.SetName(NavTrash, TxtNavTrash.Text);
         AutomationProperties.SetName(NavSettings, TxtNavSettings.Text);
+        AutomationProperties.SetName(NavAbout, TxtNavAbout.Text);
         AutomationProperties.SetName(BtnBackToClean, TxtBackToClean.Text);
-        SyncMoreMenuTexts();
+        SyncTrashMenuTexts();
         UpdateBadges();
         UpdateLogoCleaningState();
         CleanupProgress.RefreshProgress();
@@ -356,8 +367,9 @@ public sealed partial class MainWindow : Window
         Button nav = tab switch
         {
             AppTab.DiskMap => NavDiskMap,
+            AppTab.Optimization => NavOptimization,
             AppTab.Settings => NavSettings,
-            AppTab.Optimization or AppTab.About => NavMore,
+            AppTab.About => NavAbout,
             _ => NavOverview
         };
         NavSelection.Select(nav);
@@ -388,16 +400,7 @@ public sealed partial class MainWindow : Window
     {
         var title = ThemeBrushes.Get(RootGrid, "OverviewInk");
         var glyph = ThemeBrushes.Get(RootGrid, "OverviewMuted");
-        var context = PurgeStore.Shared.SelectedTab switch
-        {
-            AppTab.Optimization => Loc.T("Optimisation & Démarrage", "Optimization & Startup"),
-            AppTab.About => Loc.T("À propos", "About"),
-            _ => ""
-        };
-        TxtNavMoreSub.Text = context;
-        TxtNavMoreSub.Visibility = context.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        AutomationProperties.SetName(NavMore, context.Length > 0 ? $"{TxtNavMore.Text} · {context}" : TxtNavMore.Text);
-        foreach (var button in new[] { NavOverview, NavDiskMap, NavSettings, NavMore })
+        foreach (var button in new[] { NavOverview, NavDiskMap, NavOptimization, NavTrash, NavSettings, NavAbout })
         {
             if (button.Content is not Grid row) continue;
             bool active = button == selected;
@@ -407,11 +410,6 @@ public sealed partial class MainWindow : Window
                     icon.Foreground = active ? NavSelection.Foreground : glyph;
                 else if (child is TextBlock label)
                 {
-                    if (ReferenceEquals(label, TxtNavMoreSub))
-                    {
-                        label.Foreground = active ? NavSelection.Foreground : glyph;
-                        continue;
-                    }
                     label.Foreground = active ? NavSelection.Foreground : title;
                     label.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Medium;
                 }
@@ -423,7 +421,7 @@ public sealed partial class MainWindow : Window
 
     private void NavOverview_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.Overview;
     private void NavDiskMap_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.DiskMap;
+    private void NavOptimization_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.Optimization;
     private void NavSettings_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.Settings;
-    private void OnMoreOptimization(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.Optimization;
-    private void OnMoreAbout(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.About;
+    private void NavAbout_Click(object sender, RoutedEventArgs e) => PurgeStore.Shared.SelectedTab = AppTab.About;
 }

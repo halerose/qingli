@@ -112,6 +112,42 @@
             </Grid>
           </Button>
 
+          <Button x:Name="NavOptimization" Click="NavOptimization_Click" Style="{StaticResource SidebarNavigationButton}">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+              <FontIcon Glyph="&#xEC4A;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+              <TextBlock Grid.Column="1" x:Name="TxtNavOptimization" Text="Optimisation &amp; Démarrage"
+                         Style="{StaticResource BodyText}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+            </Grid>
+          </Button>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- Bottom Section: Recycle Bin, Settings and About -->
+      <StackPanel Grid.Row="2">
+        <Rectangle x:Name="NavFooterDivider" Height="1" Fill="{ThemeResource OverviewRule}" Margin="12,0,12,6"/>
+        <StackPanel x:Name="NavFooterItems" Spacing="3" Padding="12,0,12,14">
+          <Button x:Name="NavTrash" Style="{StaticResource SidebarNavigationButton}">
+            <Button.Flyout>
+              <MenuFlyout x:Name="TrashMenu" Placement="Top" Opening="OnTrashMenuOpening" Closed="OnTrashMenuClosed">
+                <MenuFlyoutItem x:Name="TrashScopeLabel" Text="Corbeille du périmètre" IsEnabled="False"/>
+                <MenuFlyoutItem x:Name="OpenTrashItem" Text="Ouvrir dans Windows" Click="OnOpenTrashInWindows"/>
+                <MenuFlyoutItem x:Name="RestoreTrashItem" Text="Restaurer les éléments…" Click="OnRestoreTrash"/>
+                <MenuFlyoutSeparator x:Name="TrashMenuDivider"/>
+                <MenuFlyoutItem x:Name="EmptyTrashItem" Text="Vider la Corbeille…" Click="OnEmptyTrash"/>
+              </MenuFlyout>
+            </Button.Flyout>
+            <Grid ColumnSpacing="8">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <FontIcon Grid.Column="0" Glyph="&#xE74D;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+              <TextBlock Grid.Column="1" x:Name="TxtNavTrash" Text="Corbeille" Style="{StaticResource BodyText}" FontWeight="Medium"/>
+              <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="10" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
+            </Grid>
+          </Button>
+
           <Button x:Name="NavSettings" Click="NavSettings_Click" Style="{StaticResource SidebarNavigationButton}">
             <Grid ColumnSpacing="8">
               <Grid.ColumnDefinitions>
@@ -122,45 +158,24 @@
               <TextBlock Grid.Column="1" x:Name="TxtNavSettings" Text="Réglages" Style="{StaticResource BodyText}" FontWeight="Medium"/>
             </Grid>
           </Button>
-        </StackPanel>
-      </ScrollViewer>
 
-      <Button Grid.Row="2" x:Name="NavMore" Style="{StaticResource SidebarNavigationButton}" Margin="12,8,12,14">
-        <Button.Flyout>
-          <MenuFlyout x:Name="MoreMenu" Placement="Top" Opening="OnMoreMenuOpening">
-            <MenuFlyoutItem x:Name="MoreOptimizationItem" Text="Optimisation &amp; Démarrage" Click="OnMoreOptimization"/>
-            <MenuFlyoutItem x:Name="MoreAboutItem" Text="À propos" Click="OnMoreAbout"/>
-            <MenuFlyoutSeparator x:Name="MoreMenuDivider"/>
-            <MenuFlyoutSubItem x:Name="MoreRecycleBinItem" Text="Gérer la Corbeille">
-              <MenuFlyoutItem x:Name="TrashScopeLabel" Text="Corbeille du périmètre" IsEnabled="False"/>
-              <MenuFlyoutItem x:Name="OpenTrashItem" Text="Ouvrir dans Windows" Click="OnOpenTrashInWindows"/>
-              <MenuFlyoutItem x:Name="RestoreTrashItem" Text="Restaurer les éléments…" Click="OnRestoreTrash"/>
-              <MenuFlyoutSeparator x:Name="TrashMenuDivider"/>
-              <MenuFlyoutItem x:Name="EmptyTrashItem" Text="Vider la Corbeille…" Click="OnEmptyTrash"/>
-            </MenuFlyoutSubItem>
-          </MenuFlyout>
-        </Button.Flyout>
-        <Grid ColumnSpacing="8" RowSpacing="0">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-          </Grid.ColumnDefinitions>
-          <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-          </Grid.RowDefinitions>
-          <FontIcon Grid.RowSpan="2" Grid.Column="0" Glyph="&#xE712;" FontSize="14" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
-          <TextBlock Grid.Column="1" x:Name="TxtNavMore" Text="Plus" Style="{StaticResource BodyText}" FontWeight="Medium"/>
-          <TextBlock Grid.Row="1" Grid.Column="1" x:Name="TxtNavMoreSub" Text="" Style="{StaticResource MetadataText}" Visibility="Collapsed"/>
-          <Border Grid.RowSpan="2" Grid.Column="2" x:Name="BadgeNavMoreUpdate" Visibility="Collapsed"
-                  CornerRadius="8" Padding="5,1" Background="{ThemeResource ActionPrimary}" VerticalAlignment="Center">
-            <TextBlock Text="1" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource OnActionPrimary}"/>
-          </Border>
-          <FontIcon Grid.RowSpan="2" Grid.Column="3" Glyph="&#xE76C;" FontSize="10" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
-        </Grid>
-      </Button>
+          <Button x:Name="NavAbout" Click="NavAbout_Click" Style="{StaticResource SidebarNavigationButton}">
+            <Grid ColumnSpacing="8">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <FontIcon Grid.Column="0" Glyph="&#xE946;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+              <TextBlock Grid.Column="1" x:Name="TxtNavAbout" Text="À propos" Style="{StaticResource BodyText}" FontWeight="Medium"/>
+              <Border Grid.Column="2" x:Name="BadgeNavAboutUpdate" Visibility="Collapsed"
+                      CornerRadius="8" Padding="5,1" Background="{ThemeResource ActionPrimary}" VerticalAlignment="Center">
+                <TextBlock Text="1" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource OnActionPrimary}"/>
+              </Border>
+            </Grid>
+          </Button>
+        </StackPanel>
+      </StackPanel>
     </Grid>
 
     <!-- Hairline Divider -->
