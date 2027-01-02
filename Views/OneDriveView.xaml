@@ -5,7 +5,7 @@
     xmlns:c="using:PurgeWin.Controls"
     xmlns:m="using:PurgeWin.Models">
 
-    <Grid>
+    <Grid UseLayoutRounding="True">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -13,27 +13,8 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Header -->
-        <Grid Grid.Row="0" Padding="28,16,28,14" ColumnSpacing="12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock x:Name="PageTitle" Text="OneDrive" Style="{StaticResource PageTitleText}" TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="SubtitleText" Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="TxtSafeModeNotice" Visibility="Collapsed" Style="{StaticResource MetadataText}"
-                           Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <c:PurgeButton x:Name="ScanBtn" Content="Analyser" Variant="Secondary" Click="OnScanClick"/>
-                <c:PurgeButton x:Name="EvictSelectedBtn" Content="Libérer l'espace local" Variant="Secondary" Click="OnEvictSelectedClick"/>
-                <c:PurgeButton x:Name="CleanSelectedBtn" Content="Envoyer à la Corbeille" Variant="Primary" Click="OnCleanSelectedClick"/>
-            </StackPanel>
-        </Grid>
-
         <!-- Interactive Filter Cards + Proportional Storage Bar -->
-        <StackPanel Grid.Row="1" Padding="28,0,28,14" Spacing="10">
+        <StackPanel Grid.Row="0" Padding="24,10,24,12" Spacing="10">
             <Grid ColumnSpacing="10">
                 <Grid.Resources>
                     <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
@@ -47,88 +28,96 @@
 
                 <!-- Card 0: All OneDrive Files -->
                 <Border Grid.Column="0" x:Name="CardAll" CornerRadius="12" BorderThickness="1" Padding="0"
-                        Background="{ThemeResource SurfaceElevated}" BorderBrush="{ThemeResource BorderStrong}">
+                        Background="{ThemeResource SurfaceCard}" BorderBrush="{ThemeResource BorderSubtle}">
                     <Button Tag="All" c:LiquidMotion.Animate="True" Click="OnFilterCardClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                            Background="Transparent" BorderThickness="0" Padding="13,11" CornerRadius="11">
-                        <StackPanel Spacing="6">
+                            Background="Transparent" BorderThickness="0" Padding="12,10" CornerRadius="11">
+                        <StackPanel Spacing="4">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                <Border Width="24" Height="24" CornerRadius="6" Background="{ThemeResource ChartAppCachesTile}">
-                                    <FontIcon Glyph="&#xE753;" FontSize="12" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Border x:Name="AllCardIcon" Width="22" Height="22" CornerRadius="6" Background="{ThemeResource ChartAppCachesTile}">
+                                    <FontIcon Glyph="&#xE753;" FontSize="11" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
-                                <TextBlock Grid.Column="1" x:Name="TxtAllCardLabel" Text="Tout OneDrive" Style="{StaticResource MetadataText}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Grid.Column="1" x:Name="TxtAllCardLabel" Text="Tout OneDrive" Style="{StaticResource MetadataText}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource BodySecondary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                             </Grid>
-                            <TextBlock x:Name="TxtAllCardBytes" Text="0 o" FontFamily="{StaticResource Numbers}" FontSize="18" FontWeight="Bold"/>
-                            <TextBlock x:Name="TxtAllCardSub" Text="0 fichier" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <TextBlock x:Name="TxtAllCardBytes" Text="0 Ko" FontFamily="{StaticResource Numbers}" FontSize="20" FontWeight="Bold" Foreground="{ThemeResource HeadingInk}" VerticalAlignment="Bottom"/>
+                                <TextBlock x:Name="TxtAllCardSub" Text="0 fichier" Style="{StaticResource MetadataText}" FontSize="12" FontWeight="Normal" Foreground="{ThemeResource BodySecondary}" VerticalAlignment="Bottom" Margin="0,0,0,3" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
                         </StackPanel>
                     </Button>
                 </Border>
 
                 <!-- Card 1: On This PC (Local) -->
                 <Border Grid.Column="1" x:Name="CardLocal" CornerRadius="12" BorderThickness="1" Padding="0"
-                        Background="{ThemeResource SurfaceElevated}" BorderBrush="{ThemeResource Hairline}">
+                        Background="{ThemeResource SurfaceCard}" BorderBrush="{ThemeResource BorderSubtle}">
                     <Button Tag="Local" c:LiquidMotion.Animate="True" Click="OnFilterCardClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                            Background="Transparent" BorderThickness="0" Padding="13,11" CornerRadius="11">
-                        <StackPanel Spacing="6">
+                            Background="Transparent" BorderThickness="0" Padding="12,10" CornerRadius="11">
+                        <StackPanel Spacing="4">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                <Border Width="24" Height="24" CornerRadius="6" Background="{ThemeResource StatusSafeFill}">
-                                    <FontIcon Glyph="&#xEDA2;" FontSize="12" Foreground="{ThemeResource StatusSafeText}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Border x:Name="LocalCardIcon" Width="22" Height="22" CornerRadius="6" Background="{ThemeResource StatusSafeFill}">
+                                    <FontIcon Glyph="&#xEDA2;" FontSize="11" Foreground="{ThemeResource StatusSafeText}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
-                                <TextBlock Grid.Column="1" x:Name="TxtLocalCardLabel" Text="Sur ce PC" Style="{StaticResource MetadataText}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Grid.Column="1" x:Name="TxtLocalCardLabel" Text="Sur ce PC" Style="{StaticResource MetadataText}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource BodySecondary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                             </Grid>
-                            <TextBlock x:Name="TxtLocalCardBytes" Text="0 o" FontFamily="{StaticResource Numbers}" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource StatusSafeText}"/>
-                            <TextBlock x:Name="TxtLocalCardSub" Text="0 fichier · libérable" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <TextBlock x:Name="TxtLocalCardBytes" Text="0 Ko" FontFamily="{StaticResource Numbers}" FontSize="20" FontWeight="Bold" Foreground="{ThemeResource HeadingInk}" VerticalAlignment="Bottom"/>
+                                <TextBlock x:Name="TxtLocalCardSub" Text="0 fichier" Style="{StaticResource MetadataText}" FontSize="12" FontWeight="Normal" Foreground="{ThemeResource BodySecondary}" VerticalAlignment="Bottom" Margin="0,0,0,3" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
                         </StackPanel>
                     </Button>
                 </Border>
 
                 <!-- Card 2: Online-only (Cloud) -->
                 <Border Grid.Column="2" x:Name="CardCloud" CornerRadius="12" BorderThickness="1" Padding="0"
-                        Background="{ThemeResource SurfaceElevated}" BorderBrush="{ThemeResource Hairline}">
+                        Background="{ThemeResource SurfaceCard}" BorderBrush="{ThemeResource BorderSubtle}">
                     <Button Tag="CloudOnly" c:LiquidMotion.Animate="True" Click="OnFilterCardClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                            Background="Transparent" BorderThickness="0" Padding="13,11" CornerRadius="11">
-                        <StackPanel Spacing="6">
+                            Background="Transparent" BorderThickness="0" Padding="12,10" CornerRadius="11">
+                        <StackPanel Spacing="4">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                <Border Width="24" Height="24" CornerRadius="6" Background="{ThemeResource FillSecondary}">
-                                    <FontIcon Glyph="&#xE753;" FontSize="12" Foreground="{ThemeResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Border x:Name="CloudCardIcon" Width="22" Height="22" CornerRadius="6" Background="{ThemeResource FillSecondary}">
+                                    <FontIcon Glyph="&#xE753;" FontSize="11" Foreground="{ThemeResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
-                                <TextBlock Grid.Column="1" x:Name="TxtCloudCardLabel" Text="En ligne" Style="{StaticResource MetadataText}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Grid.Column="1" x:Name="TxtCloudCardLabel" Text="En ligne" Style="{StaticResource MetadataText}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource BodySecondary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                             </Grid>
-                            <TextBlock x:Name="TxtCloudCardBytes" Text="0 o" FontFamily="{StaticResource Numbers}" FontSize="18" FontWeight="Bold"/>
-                            <TextBlock x:Name="TxtCloudCardSub" Text="0 fichier · 0 o sur PC" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <TextBlock x:Name="TxtCloudCardBytes" Text="0 Ko" FontFamily="{StaticResource Numbers}" FontSize="20" FontWeight="Bold" Foreground="{ThemeResource HeadingInk}" VerticalAlignment="Bottom"/>
+                                <TextBlock x:Name="TxtCloudCardSub" Text="0 fichier" Style="{StaticResource MetadataText}" FontSize="12" FontWeight="Normal" Foreground="{ThemeResource BodySecondary}" VerticalAlignment="Bottom" Margin="0,0,0,3" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
                         </StackPanel>
                     </Button>
                 </Border>
 
                 <!-- Card 3: Always Kept (Pinned) -->
                 <Border Grid.Column="3" x:Name="CardPinned" CornerRadius="12" BorderThickness="1" Padding="0"
-                        Background="{ThemeResource SurfaceElevated}" BorderBrush="{ThemeResource Hairline}">
+                        Background="{ThemeResource SurfaceCard}" BorderBrush="{ThemeResource BorderSubtle}">
                     <Button Tag="Pinned" c:LiquidMotion.Animate="True" Click="OnFilterCardClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                            Background="Transparent" BorderThickness="0" Padding="13,11" CornerRadius="11">
-                        <StackPanel Spacing="6">
+                            Background="Transparent" BorderThickness="0" Padding="12,10" CornerRadius="11">
+                        <StackPanel Spacing="4">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                <Border Width="24" Height="24" CornerRadius="6" Background="{ThemeResource StatusCheckFill}">
-                                    <FontIcon Glyph="&#xE718;" FontSize="12" Foreground="{ThemeResource StatusCheckText}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Border x:Name="PinnedCardIcon" Width="22" Height="22" CornerRadius="6" Background="{ThemeResource StatusCheckFill}">
+                                    <FontIcon Glyph="&#xE718;" FontSize="11" Foreground="{ThemeResource StatusCheckText}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
-                                <TextBlock Grid.Column="1" x:Name="TxtPinnedCardLabel" Text="Épinglés" Style="{StaticResource MetadataText}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Grid.Column="1" x:Name="TxtPinnedCardLabel" Text="Épinglés" Style="{StaticResource MetadataText}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource BodySecondary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                             </Grid>
-                            <TextBlock x:Name="TxtPinnedCardBytes" Text="0 o" FontFamily="{StaticResource Numbers}" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource StatusCheckText}"/>
-                            <TextBlock x:Name="TxtPinnedCardSub" Text="0 fichier · hors ligne" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <TextBlock x:Name="TxtPinnedCardBytes" Text="0 Ko" FontFamily="{StaticResource Numbers}" FontSize="20" FontWeight="Bold" Foreground="{ThemeResource HeadingInk}" VerticalAlignment="Bottom"/>
+                                <TextBlock x:Name="TxtPinnedCardSub" Text="0 fichier" Style="{StaticResource MetadataText}" FontSize="12" FontWeight="Normal" Foreground="{ThemeResource BodySecondary}" VerticalAlignment="Bottom" Margin="0,0,0,3" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
                         </StackPanel>
                     </Button>
                 </Border>
             </Grid>
 
             <!-- Proportional Storage Bar (Local vs Pinned vs Online) -->
-            <Border Height="6" CornerRadius="3" Background="{ThemeResource FillSecondary}">
-                <Grid>
+            <Border x:Name="StorageBar" Height="6" CornerRadius="3" Background="{ThemeResource FillSecondary}">
+                <Grid x:Name="StorageBarTrack">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition x:Name="ColBarLocal" Width="0"/>
                         <ColumnDefinition x:Name="ColBarPinned" Width="0"/>
@@ -141,20 +130,32 @@
             </Border>
         </StackPanel>
 
-        <!-- Toolbar: Select All + Summary (Left) | Search + Sort (Right) -->
-        <Grid Grid.Row="2" Padding="28,9,28,9" Background="{ThemeResource SurfacePrimary}" BorderBrush="{ThemeResource Hairline}" BorderThickness="0,1,0,1" ColumnSpacing="12">
+        <!-- Toolbar: Select All + batch actions + summary (Left) | Search + Sort (Right) -->
+        <Grid x:Name="ListToolbar" Grid.Row="1" Padding="24,8,24,8" Background="{ThemeResource SurfacePrimary}" BorderBrush="{ThemeResource Hairline}" BorderThickness="0,1,0,1" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
             <CheckBox Grid.Column="0" x:Name="SelectAllCheck" Content="Tout sélectionner" IsThreeState="True" Click="OnSelectAllClick" MinWidth="0" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="1" x:Name="SelectionSummary" Style="{StaticResource PurgeCaption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <StackPanel x:Name="BatchActions" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <c:PurgeButton x:Name="EvictSelectedBtn" Content="Libérer l'espace local" Variant="Secondary" Click="OnEvictSelectedClick"/>
+                <ComboBox x:Name="ModeCombo" Height="32" MinWidth="156" Padding="10,0" CornerRadius="8" FontSize="12"
+                          VerticalAlignment="Center" AutomationProperties.Name="Mode de nettoyage">
+                    <ComboBoxItem x:Name="ModeRecycleItem" Content="Corbeille"/>
+                    <ComboBoxItem x:Name="ModePermanentItem" Content="Supprimer définitivement"/>
+                </ComboBox>
+                <c:PurgeButton x:Name="CleanSelectedBtn" Content="Envoyer à la Corbeille" Variant="Primary" Click="OnCleanSelectedClick"/>
+            </StackPanel>
+            <TextBlock Grid.Column="2" x:Name="SelectionSummary" Style="{StaticResource PurgeCaption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
 
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <TextBox x:Name="SearchBox" PlaceholderText="Rechercher un fichier..." TextChanged="OnSearchChanged" Width="210"/>
-                <ComboBox x:Name="SortCombo" SelectedIndex="0" FontSize="12" CornerRadius="8" MinWidth="160">
+            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <TextBox x:Name="SearchBox" PlaceholderText="Rechercher un fichier..." TextChanged="OnSearchChanged" Width="210" Height="32"
+                         CornerRadius="8" BorderBrush="{ThemeResource BorderStrong}" BorderThickness="1" VerticalAlignment="Center"/>
+                <ComboBox x:Name="SortCombo" SelectedIndex="0" Height="32" Padding="10,0" FontSize="12" CornerRadius="8" MinWidth="176"
+                          BorderBrush="{ThemeResource BorderStrong}" BorderThickness="1" VerticalAlignment="Center">
                     <ComboBoxItem x:Name="SortSizeItem" Content="Taille (décroissante)"/>
                     <ComboBoxItem x:Name="SortDateItem" Content="Date de modification"/>
                     <ComboBoxItem x:Name="SortNameItem" Content="Nom (A–Z)"/>
@@ -162,9 +163,13 @@
             </StackPanel>
         </Grid>
 
+        <!-- Safe mode notice (only shown when permanent deletion is selected) -->
+        <TextBlock x:Name="TxtSafeModeNotice" Grid.Row="2" Margin="24,0,24,8" Visibility="Collapsed" Style="{StaticResource MetadataText}"
+                   Foreground="{ThemeResource StatusCheckText}" TextWrapping="Wrap"/>
+
         <!-- File List -->
         <Grid Grid.Row="3">
-            <ListView x:Name="FilesListView" SelectionMode="None" Padding="28,14,28,24">
+            <ListView x:Name="FilesListView" SelectionMode="None" Padding="24,12,24,24">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
                         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -205,7 +210,7 @@
                                             </StackPanel>
                                         </Border>
                                     </Grid>
-                                    <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" Style="{StaticResource MetadataText}" Foreground="{ThemeResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" Style="{StaticResource MetadataText}" Foreground="{ThemeResource BodySecondary}" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -223,8 +228,10 @@
                                         <TextBlock Text="{x:Bind SizeNoteText, Mode=OneWay}" FontSize="10" Foreground="{ThemeResource TextTertiary}" HorizontalAlignment="Right"/>
                                     </StackPanel>
                                     <Button Tag="{x:Bind FullPath}" Click="OnRevealClick" ToolTipService.ToolTip="{x:Bind RevealTooltip, Mode=OneWay}"
+                                            AutomationProperties.Name="{x:Bind RevealTooltip, Mode=OneWay}"
                                             Background="Transparent" BorderThickness="0" Padding="6" CornerRadius="6">
-                                        <FontIcon Glyph="&#xE8DA;" FontSize="13" Foreground="{ThemeResource TextSecondary}"/>
+                                        <Path Style="{StaticResource RevealFolderGlyph}"
+                                              Data="M 1.7,4.6 C 1.7,3.8 2.3,3.2 3.1,3.2 H 6.1 L 7.5,4.7 H 12.9 C 13.7,4.7 14.3,5.3 14.3,6.1 V 11.9 C 14.3,12.7 13.7,13.3 12.9,13.3 H 3.1 C 2.3,13.3 1.7,12.7 1.7,11.9 Z M 5.9,10.4 L 10.2,6.1 M 6.8,6.1 H 10.2 V 9.5"/>
                                     </Button>
                                 </StackPanel>
                             </Grid>
@@ -235,8 +242,16 @@
 
             <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" Visibility="Collapsed">
                 <FontIcon Glyph="&#xE753;" FontSize="44" Foreground="{ThemeResource TextTertiary}" HorizontalAlignment="Center"/>
-                <TextBlock x:Name="EmptyTitle" Text="Aucun fichier OneDrive dans cette vue" Style="{StaticResource PurgeSection}" HorizontalAlignment="Center" Foreground="{ThemeResource TextSecondary}"/>
-                <TextBlock x:Name="EmptySubtitle" Text="Changez de filtre ou lancez une analyse pour inspecter vos fichiers OneDrive." Style="{StaticResource PurgeCaption}" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="EmptyTitle" Text="Aucun fichier OneDrive trouvé" Style="{StaticResource PurgeSection}" HorizontalAlignment="Center" Foreground="{ThemeResource TextSecondary}"/>
+                <TextBlock x:Name="EmptySubtitle" Text="Cliquez sur « Analyser » ci-dessus pour rechercher les fichiers OneDrive sur ce PC." Style="{StaticResource PurgeCaption}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Header actions hosted on the page title row by MainWindow -->
+        <Grid x:Name="DetachedHeaderActions" Visibility="Collapsed">
+            <StackPanel x:Name="HeaderActionsPanel" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <c:DriveScopeBar x:Name="ScopeBar" Inline="True" VerticalAlignment="Center"/>
+                <c:PurgeButton x:Name="ScanBtn" Content="Analyser" Role="Ink" Click="OnScanClick"/>
             </StackPanel>
         </Grid>
     </Grid>

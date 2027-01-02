@@ -7,9 +7,34 @@
   <UserControl.Resources>
     <Style x:Key="NavigationLens" TargetType="Border">
       <Setter Property="Background" Value="{ThemeResource GlassNavigation}"/>
+      <Setter Property="BorderThickness" Value="0"/>
     </Style>
     <Style x:Key="SegmentLens" TargetType="Border">
       <Setter Property="Background" Value="{ThemeResource GlassSegment}"/>
+      <Setter Property="BorderBrush" Value="{ThemeResource GlassEdge}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+    </Style>
+    <Style x:Key="SolidSegmentLens" TargetType="Border">
+      <Setter Property="Background" Value="{ThemeResource OverviewModeSelected}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+    <Style x:Key="HeaderSolidSegmentLens" TargetType="Border">
+      <Setter Property="Background" Value="{ThemeResource ModeHeaderSelected}"/>
+      <Setter Property="BorderBrush" Value="{ThemeResource ModeHeaderSelectedEdge}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+    </Style>
+    <Style x:Key="SegmentTransfer" TargetType="Path">
+      <Setter Property="Fill" Value="{ThemeResource GlassSegment}"/>
+      <Setter Property="Stroke" Value="{ThemeResource GlassEdge}"/>
+      <Setter Property="StrokeThickness" Value="1"/>
+    </Style>
+    <Style x:Key="SolidSegmentTransfer" TargetType="Path">
+      <Setter Property="Fill" Value="{ThemeResource OverviewModeSelected}"/>
+    </Style>
+    <Style x:Key="HeaderSolidSegmentTransfer" TargetType="Path">
+      <Setter Property="Fill" Value="{ThemeResource ModeHeaderSelected}"/>
+      <Setter Property="Stroke" Value="{ThemeResource ModeHeaderSelectedEdge}"/>
+      <Setter Property="StrokeThickness" Value="1"/>
     </Style>
   </UserControl.Resources>
   <!-- This one vector outline moves with the selection. Buttons own focus and hit testing. -->
@@ -20,8 +45,7 @@
       </Border.RenderTransform>
     </Border>
     <!-- During a horizontal transfer only this single closed contour is visible. -->
-    <Path x:Name="Transfer" Visibility="Collapsed" Fill="{ThemeResource GlassSegment}"
-          Stroke="{ThemeResource GlassEdge}" StrokeThickness="1">
+    <Path x:Name="Transfer" Visibility="Collapsed" Style="{StaticResource SegmentTransfer}">
       <Path.RenderTransform><TranslateTransform x:Name="TransferPosition"/></Path.RenderTransform>
       <Path.Data>
         <PathGeometry>
@@ -32,8 +56,8 @@
         </PathGeometry>
       </Path.Data>
     </Path>
-    <Border x:Name="Marker" Opacity="0" CornerRadius="14" BorderThickness="1"
-            BorderBrush="{ThemeResource GlassEdge}" BackgroundSizing="OuterBorderEdge">
+    <Border x:Name="Marker" Opacity="0" CornerRadius="14"
+            BackgroundSizing="OuterBorderEdge">
       <Border.RenderTransform>
         <CompositeTransform x:Name="Position"/>
       </Border.RenderTransform>

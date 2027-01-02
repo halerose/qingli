@@ -51,9 +51,10 @@ public sealed partial class MainWindow
         var text = UpdatePresentation.From(state);
         bool show = PurgeStore.Shared.SelectedTab != AppTab.About && state.HasUpdate && (_dismissedUpdate != state.Info?.LatestVersion
             || state.Stage is UpdateStage.Downloading or UpdateStage.Verifying or UpdateStage.Installing);
-        BadgeNavMoreUpdate.Visibility = state.HasUpdate ? Visibility.Visible : Visibility.Collapsed;
-        MoreAboutItem.Text = AboutMenuItemText(state);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BadgeNavMoreUpdate, Loc.T("Mise à jour disponible", "Update available"));
+        BadgeNavAboutUpdate.Visibility = state.HasUpdate ? Visibility.Visible : Visibility.Collapsed;
+        string updateStatus = Loc.T("Mise à jour disponible", "Update available");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BadgeNavAboutUpdate, updateStatus);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(NavAbout, state.HasUpdate ? updateStatus : "");
         UpdateBanner.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         TxtUpdateBannerTitle.Text = text.Title;
         TxtUpdateBannerDesc.Text = text.Detail;

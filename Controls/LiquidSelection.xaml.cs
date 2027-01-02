@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -14,15 +15,42 @@ public enum LiquidKind { Segment, Navigation }
 public sealed partial class LiquidSelection : UserControl
 {
     internal const double PointerReflectionOpacity = .65;
+    private const double NavigationMarkerHeight = 34;
     private FrameworkElement? _target;
     private Rect _from, _current, _end;
     private (double Stretch, double Shift, double Extra) _shape, _initialShape;
     private long _start;
     private bool _moving;
+    private bool _useSolidSegment;
+    private bool _useHeaderSolid;
     private readonly BezierSegment[] _curves;
     private long _pressToken;
 
     public LiquidKind Kind { get; set; }
+
+    internal bool UseSolidSegment
+    {
+        get => _useSolidSegment;
+        set
+        {
+            if (_useSolidSegment == value) return;
+            _useSolidSegment = value;
+            ApplySelectionStyle();
+        }
+    }
+
+    internal bool UseHeaderSolid
+    {
+        get => _useHeaderSolid;
+        set
+        {
+            if (_useHeaderSolid == value) return;
+            _useHeaderSolid = value;
+            ApplySelectionStyle();
+        }
+    }
+
+    private Windows.UI.Text.FontWeight SelectedFontWeight => UseSolidSegment ? FontWeights.Medium : FontWeights.SemiBold;
 
     public LiquidSelection()
     {
@@ -39,8 +67,27 @@ public sealed partial class LiquidSelection : UserControl
     {
         LayoutUpdated -= OnLayoutUpdated;
         LayoutUpdated += OnLayoutUpdated;
-        Marker.Style = (Style)Resources[Kind == LiquidKind.Navigation ? "NavigationLens" : "SegmentLens"];
+        ApplySelectionStyle();
         Align(false);
+        if (DispatcherQueue is { } queue)
+        {
+            queue.TryEnqueue(() =>
+            {
+                if (IsLoaded && !_moving) Align(false);
+            });
+        }
+    }
+
+    private void ApplySelectionStyle()
+    {
+        string markerStyle = Kind == LiquidKind.Navigation ? "NavigationLens"
+            : UseHeaderSolid ? "HeaderSolidSegmentLens"
+            : UseSolidSegment ? "SolidSegmentLens" : "SegmentLens";
+        Marker.Style = (Style)Resources[markerStyle];
+        Transfer.Style = (Style)Resources[UseHeaderSolid ? "HeaderSolidSegmentTransfer"
+            : UseSolidSegment ? "SolidSegmentTransfer" : "SegmentTransfer"];
+        Reflection.Opacity = 0;
+        if (_target is Button { Content: string } selected) selected.FontWeight = SelectedFontWeight;
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -49,15 +96,49 @@ public sealed partial class LiquidSelection : UserControl
         TrackItems(null);
         TrackScroll(null);
         ResetSurface();
+        if (DispatcherQueue is { } queue)
+        {
+            queue.TryEnqueue(() =>
+            {
+                if (!IsLoaded) return;
+                LayoutUpdated -= OnLayoutUpdated;
+                LayoutUpdated += OnLayoutUpdated;
+                RefreshSelection();
+            });
+        }
     }
 
     private void OnLayoutUpdated(object? sender, object e)
     {
         if (!IsLoaded || _target is not { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 }) return;
-        var p = _target.TransformToVisual(this).TransformPoint(default);
-        var box = new Rect(p.X, p.Y, _target.ActualWidth, _target.ActualHeight);
-        if (SameRect(box, _end)) return;
+        if (SameRect(TargetBounds(_target), _end))
+        {
+            if (!_moving && Marker.Opacity < 0.99) Settle();
+            return;
+        }
         Align(false);
+    }
+
+    internal void RefreshSelection()
+    {
+        ApplySelectionStyle();
+        if (!IsLoaded) return;
+        if (_target is not { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 }) return;
+        HideHover();
+        if (_moving) Stop();
+        _from = _current = _end = default;
+        Marker.Opacity = 0;
+        Marker.Clip = null;
+        Transfer.Visibility = Visibility.Collapsed;
+        Align(false);
+        if (DispatcherQueue is { } queue)
+        {
+            queue.TryEnqueue(() =>
+            {
+                if (!IsLoaded || _moving) return;
+                if (_end.Width <= 0 || Marker.Opacity < 0.99) Align(false);
+            });
+        }
     }
 
     private static bool SameRect(Rect a, Rect b) =>
@@ -70,7 +151,7 @@ public sealed partial class LiquidSelection : UserControl
 
     private void FollowPointer(object sender, PointerRoutedEventArgs args)
     {
-        if (_moving || !LiquidMotion.Enabled || _end.Width <= 0) return;
+        if (UseSolidSegment || _moving || !LiquidMotion.Enabled || _end.Width <= 0) return;
         var point = args.GetCurrentPoint(_target).Position;
         Light.Center = Light.GradientOrigin = new Point(
             Math.Clamp(point.X / _end.Width, 0, 1), Math.Clamp(point.Y / _end.Height, 0, 1));
@@ -82,10 +163,12 @@ public sealed partial class LiquidSelection : UserControl
     public void Select(FrameworkElement? target)
     {
         if (_target == target) return;
+        bool changesNavigationGroup = Kind == LiquidKind.Navigation && _target is not null && target is not null
+            && VisualTreeHelper.GetParent(_target) != VisualTreeHelper.GetParent(target);
         if (_target is Button { Content: string } previous)
-            previous.FontWeight = Microsoft.UI.Text.FontWeights.Normal;
+            previous.FontWeight = FontWeights.Normal;
         if (target is Button { Content: string } selected)
-            selected.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            selected.FontWeight = SelectedFontWeight;
         if (_target != null)
         {
             if (_target is Button previousButton)
@@ -110,7 +193,8 @@ public sealed partial class LiquidSelection : UserControl
         target.SizeChanged += TargetResized;
         target.PointerMoved += FollowPointer;
         target.PointerExited += ClearReflection;
-        Align(true);
+        if (changesNavigationGroup) ResetSurface();
+        Align(!changesNavigationGroup);
     }
 
     private void PressChanged(DependencyObject sender, DependencyProperty property)
@@ -128,10 +212,15 @@ public sealed partial class LiquidSelection : UserControl
         if (!IsLoaded || _target is not { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 }) return;
         TrackScroll(_target);
         TrackItems(VisualTreeHelper.GetParent(this) as Panel);
-        var p = _target.TransformToVisual(this).TransformPoint(default);
-        var box = new Rect(p.X, p.Y, _target.ActualWidth, _target.ActualHeight);
-        Move(box, animate);
+        Move(TargetBounds(_target), animate);
         ApplyClip(_current);
+    }
+
+    private Rect TargetBounds(FrameworkElement target)
+    {
+        var point = target.TransformToVisual(this).TransformPoint(default);
+        double height = Kind == LiquidKind.Navigation ? Math.Min(NavigationMarkerHeight, target.ActualHeight) : target.ActualHeight;
+        return new Rect(point.X, point.Y + (target.ActualHeight - height) / 2, target.ActualWidth, height);
     }
 
     private void ApplyClip(Rect presented)
@@ -188,11 +277,15 @@ public sealed partial class LiquidSelection : UserControl
 
     private void Move(Rect box, bool animate)
     {
-        if (SameRect(box, _end)) return;
+        if (SameRect(box, _end))
+        {
+            if (!_moving && Marker.Opacity < 0.99) Settle();
+            return;
+        }
         _end = box;
         Marker.Width = box.Width;
         Marker.Height = box.Height;
-        Marker.CornerRadius = new CornerRadius(Math.Min(box.Width, box.Height) / 2);
+        Marker.CornerRadius = new CornerRadius(Kind == LiquidKind.Navigation ? 10 : Math.Min(box.Width, box.Height) / 2);
         // A count or font-weight change can resize a tab during the transfer.
         if (_moving && !animate)
         {

@@ -127,7 +127,7 @@ public static class StartupManagerService
                 {
                     Id = $"{kind}:{valueName}",
                     ValueName = valueName,
-                    DisplayName = friendlyName,
+                    DisplayName = PackagedStartupTasks.FriendlyDisplayName(friendlyName) ?? friendlyName,
                     Publisher = publisher,
                     Command = cmd,
                     ExecutablePath = exePath,
@@ -169,7 +169,7 @@ public static class StartupManagerService
                 {
                     Id = $"{kind}:{fileName}",
                     ValueName = fileName,
-                    DisplayName = displayName,
+                    DisplayName = PackagedStartupTasks.FriendlyDisplayName(displayName) ?? displayName,
                     Publisher = publisher,
                     Command = file,
                     ExecutablePath = targetPath,

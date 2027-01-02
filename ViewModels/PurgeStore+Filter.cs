@@ -289,13 +289,10 @@ public sealed partial class PurgeStore
 
     public string CacheSubtitle => !CanViewCleanCategory(CleanCategory.AppCaches) || CacheItems.Count == 0
         ? CategoryStatusText(CleanCategory.AppCaches)
-        : Mode == CleanupMode.Safe
-            ? Loc.T($"{CacheItems.Count} éléments · {ByteFormatter.Format(CacheBytes)} analysés au total",
-                $"{CacheItems.Count} items · {ByteFormatter.Format(CacheBytes)} scanned total",
-                $"{CacheItems.Count} 项 · 扫描总量 {ByteFormatter.Format(CacheBytes)}")
-            : Loc.T($"{CacheItems.Count} éléments · {ByteFormatter.Format(CacheBytes)} détectés",
-                $"{CacheItems.Count} items · {ByteFormatter.Format(CacheBytes)} scanned",
-                $"{CacheItems.Count} 项 · 扫描到 {ByteFormatter.Format(CacheBytes)}");
+        : Loc.T(
+            $"Tous les {CacheItems.Count} éléments · {ByteFormatter.Format(CacheBytes)}",
+            $"All {CacheItems.Count} items · {ByteFormatter.Format(CacheBytes)}",
+            $"全部 {CacheItems.Count} 项 · {ByteFormatter.Format(CacheBytes)}");
 
     public string DevSubtitle => !CanViewCleanCategory(CleanCategory.DevTools) || DevItems.Count == 0
         ? CategoryStatusText(CleanCategory.DevTools)
@@ -393,16 +390,25 @@ public sealed partial class PurgeStore
     public string SelectedLargeSummaryText => FormatSelected(SelectedLargeCount, SelectedLargeBytes);
     public string SelectedUninstallSummaryText => FormatSelected(SelectedUninstallCount, SelectedUninstallBytes);
 
-    private static string FormatSelected(int count, long bytes) => count == 0
-        ? Loc.T("Aucun élément sélectionné", "No items selected")
-        : Loc.Format($"{count} sélectionné{(count > 1 ? "s" : "")} ({ByteFormatter.Format(bytes)})",
-                $"{count} selected ({ByteFormatter.Format(bytes)})");
+    private static string FormatSelected(int count, long bytes)
+    {
+        if (count == 0) return "";
+        var amount = ByteFormatter.Format(bytes);
+        return count == 1
+            ? Loc.T($"1 sélectionné ({amount})", $"1 selected ({amount})", $"已选 1 项 · {amount}")
+            : Loc.T($"{count} sélectionnés ({amount})", $"{count} selected ({amount})", $"已选 {count} 项 · {amount}");
+    }
 
-    private static string FormatSelectedPermanent(int count, long bytes) => count == 0
-        ? Loc.T("Aucun élément sélectionné", "No items selected", "未选择任何项目")
-        : Loc.T($"{count} sélectionné{(count > 1 ? "s" : "")} · {ByteFormatter.Format(bytes)} supprimables définitivement",
-            $"{count} selected · {ByteFormatter.Format(bytes)} permanently deletable",
-            $"{count} 项已选 · 可永久删除 {ByteFormatter.Format(bytes)}");
+    private static string FormatSelectedPermanent(int count, long bytes)
+    {
+        if (count == 0) return "";
+        var amount = ByteFormatter.Format(bytes);
+        return count == 1
+            ? Loc.T($"1 sélectionné · {amount} supprimable définitivement",
+                $"1 selected · {amount} permanently deletable", $"已选 1 项 · {amount}")
+            : Loc.T($"{count} sélectionnés · {amount} supprimables définitivement",
+                $"{count} selected · {amount} permanently deletable", $"已选 {count} 项 · {amount}");
+    }
 
     public void SetFilter(SafetyFilter filter)
     {

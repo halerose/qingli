@@ -1,6 +1,9 @@
 using System.Net;
+using PurgeWin.Models;
 using PurgeWin.Services;
 using PurgeWin.Utilities;
+
+bool headless = Environment.GetEnvironmentVariable("PURGE_TEST_HEADLESS") == "1";
 
 if (args.Contains("--hold-partial-lease"))
 {
@@ -16,12 +19,14 @@ if (args.Contains("--hold-partial-lease"))
 
 if (args.Contains("--window-fixture"))
 {
+    if (headless) throw new InvalidOperationException("The native window fixture requires an interactive test run.");
     RunningAppTests.RunFixture(args);
     return 0;
 }
 
 if (args.Contains("--restore-fixture") || args.Contains("--restore-zero-fixture"))
 {
+    if (headless) throw new InvalidOperationException("The native restore fixture requires access to the Recycle Bin.");
     var folder = Path.GetFullPath(args[1]);
     Directory.CreateDirectory(folder);
     var path = Path.Combine(folder, "PurgeRestoreTest_" + Guid.NewGuid().ToString("N"));
@@ -71,7 +76,7 @@ void Check(string name, bool result)
     Console.WriteLine($"{(result ? "PASS" : "FAIL")}: {name}");
     if (!result) failed++;
 }
-RunningAppTests.Run(Check);
+RunningAppTests.Run(Check, headless);
 await StartupRecoveryTests.RunAsync(Check);
 var cleanRun = new CleanProgress(5);
 Check("Latest release comes from the Qingli repository",
@@ -94,20 +99,96 @@ Loc.SetLanguage("zh-CN");
 Check("Simplified Chinese language tags normalize to zh", Loc.CurrentLanguage == "zh");
 Check("Simplified Chinese translates UI strings", Loc.T("Vue d'ensemble", "Overview") == "总览");
 Check("Simplified Chinese translates the Clean navigation and subpage bar",
-    Loc.T("Nettoyer", "Clean") == "清理" && Loc.T("Plus", "More") == "更多"
+    Loc.T("Nettoyer", "Clean") == "清理" && Loc.T("Corbeille", "Recycle Bin") == "回收站"
     && Loc.T("Retour au nettoyage", "Back to Clean") == "返回清理"
-    && Loc.T("Gérer la Corbeille", "Manage Recycle Bin") == "回收站管理");
+    && Loc.T("Optimisation & Démarrage", "Optimization & Startup") == "优化与启动");
 string sampleFileSize = "4 GB";
 Check("Simplified Chinese formats scan counts", Loc.Format("3 fichiers", $"{3} files · {sampleFileSize} total") == "3 个文件 · 共 4 GB");
+int sampleApps = 12, sampleLeftovers = 46, sampleTools = 2;
+Check("Simplified Chinese uses natural cleanup category copy",
+    Loc.T("Aucun élément détecté sur ce périmètre", "No items found in this scope") == "未发现可清理项"
+    && Loc.Format($"{sampleApps} applications · {sampleLeftovers} restes possibles",
+        $"{sampleApps} apps · {sampleLeftovers} possible leftovers") == "12 个应用 · 46 项疑似残留"
+    && Loc.Format($"{sampleApps} apps · {sampleLeftovers} restes possibles · {sampleTools} outils CLI",
+        $"{sampleApps} apps · {sampleLeftovers} possible leftovers · {sampleTools} CLI tools") == "12 个应用 · 46 项疑似残留 · 2 个命令行工具");
 Check("Simplified Chinese preserves English fallback", Loc.T("Inconnu", "A string missing from the catalog") == "A string missing from the catalog");
 Check("Simplified Chinese uses standard byte units", ByteFormatter.Format(1_500_000) == "1.5 MB");
+Check("Capacity labels balance when independent rounding undershoots the total",
+    ByteFormatter.FormatCapacity(771_300_000_000, 225_300_000_000, 996_600_000_000)
+    == ("771 GB", "226 GB", "997 GB"));
+Check("Capacity labels balance when independent rounding overshoots the total",
+    ByteFormatter.FormatCapacity(771_700_000_000, 225_700_000_000, 997_400_000_000)
+    == ("772 GB", "225 GB", "997 GB"));
+Check("Capacity labels share the total precision when the two parts use different precision",
+    ByteFormatter.FormatCapacity(110_360_000_000, 9_360_000_000, 119_720_000_000)
+    == ("110 GB", "10 GB", "120 GB"));
+Check("Capacity labels preserve the regular display for mixed units and empty volumes",
+    ByteFormatter.FormatCapacity(2_205_000_000_000, 126_200_000_000, 2_331_200_000_000)
+    == ("2.2 TB", "126 GB", "2.3 TB")
+    && ByteFormatter.FormatCapacity(0, 997_000_000_000, 997_000_000_000)
+    == ("0 KB", "997 GB", "997 GB"));
+Check("Chinese mode names and actions say what happens to files",
+    CleanupModeText.SegmentLabel(CleanupMode.Careful) == "回收站"
+    && CleanupModeText.SegmentLabel(CleanupMode.Safe) == "永久删除"
+    && CleanupModeText.Label(CleanupMode.Safe) == "永久删除（本次会话生效）"
+    && CleanupModeText.OverviewEstimateLabel() == "本次将清理"
+    && CleanupModeText.OverviewAction(CleanupMode.Careful) == "移入回收站"
+    && CleanupModeText.OverviewAction(CleanupMode.Safe) == "永久删除"
+    && CleanupModeText.OverviewActionAutomation(CleanupMode.Safe, "1.6 GB") == "永久删除（1.6 GB）"
+    && CleanupModeText.OverviewItemCount(8) == "8 项"
+    && CleanupModeText.OverviewReviewLabel() == "未选择"
+    && CleanupModeText.OverviewEmptyCleanableLabel() == "无可清理项"
+    && CleanupModeText.OverviewUninstallerSubtitle(90, 46) == "疑似残留 46 项"
+    && CleanupModeText.OverviewUninstallerSubtitle(90, 0) == "90 个应用"
+    && CleanupModeText.InlineDescription(CleanupMode.Careful) == "仅移入回收站"
+    && CleanupModeText.InlineDescription(CleanupMode.Safe) == "仅永久删除白名单缓存，无法恢复"
+    && CleanupModeText.Description(CleanupMode.Careful) == "移入回收站（可尝试恢复），绝不静默永久删除"
+    && CleanupModeText.ComboOption(CleanupMode.Careful) == "移入回收站"
+    && CleanupModeText.ComboOption(CleanupMode.Safe) == "永久删除"
+    && CleanupModeText.DeleteMethodLabel() == "删除方式"
+    && OptimizationSummaryText.Format(9, 10, 1) == "9 项已启用 · 10 项已禁用 · 1 项状态未知"
+    && OptimizationSummaryText.Format(9, 10, 0) == "9 项已启用 · 10 项已禁用");
 var folderWithInterfaceName = new PurgeWin.Models.EverythingElseFolder("sample", "Settings", @"C:\Settings",
     "", "", PurgeWin.Models.EverythingElseBucket.YourFiles, 0);
 Check("Chinese interface preserves actual folder names", folderWithInterfaceName.DisplayName == "Settings");
 Loc.SetLanguage("fr");
 Check("French retains the original translation", Loc.T("Vue d'ensemble", "Overview") == "Vue d'ensemble");
+Check("French names the Recycle Bin and permanent cleanup modes",
+    CleanupModeText.SegmentLabel(CleanupMode.Careful) == "Corbeille"
+    && CleanupModeText.SegmentLabel(CleanupMode.Safe) == "Définitif"
+    && CleanupModeText.OverviewEstimateLabel() == "Prêt à nettoyer"
+    && CleanupModeText.OverviewItemCount(1) == "1 élément"
+    && CleanupModeText.OverviewAction(CleanupMode.Careful) == "Mettre à la Corbeille"
+    && CleanupModeText.OverviewReviewLabel() == "Non sélectionné"
+    && CleanupModeText.OverviewEmptyCleanableLabel() == "Aucun"
+    && CleanupModeText.OverviewUninstallerSubtitle(90, 1) == "1 reste possible"
+    && CleanupModeText.OverviewAction(CleanupMode.Safe) == "Supprimer définitivement"
+    && CleanupModeText.ComboOption(CleanupMode.Careful) == "Corbeille"
+    && CleanupModeText.ComboOption(CleanupMode.Safe) == "Supprimer définitivement"
+    && CleanupModeText.DeleteMethodLabel() == "Mode de suppression"
+    && OptimizationSummaryText.Format(9, 10, 1) == "9 activées · 10 désactivées · 1 état inconnu"
+    && OptimizationSummaryText.Format(9, 10, 0) == "9 activées · 10 désactivées");
+Check("Terabyte capacity labels balance at the French decimal precision",
+    ByteFormatter.FormatCapacity(7_660_000_000_000, 2_260_000_000_000, 9_920_000_000_000)
+    == ("7,7 To", "2,2 To", "9,9 To"));
 Loc.SetLanguage("en");
 Check("English retains the original translation", Loc.T("Vue d'ensemble", "Overview") == "Overview");
+Check("English uses the singular count for a single cleanup item",
+    CleanupModeText.OverviewEstimateLabel() == "Will clean"
+    && CleanupModeText.OverviewItemCount(1) == "1 item"
+    && CleanupModeText.SegmentLabel(CleanupMode.Careful) == "Recycle Bin"
+    && CleanupModeText.SegmentLabel(CleanupMode.Safe) == "Permanent"
+    && CleanupModeText.OverviewAction(CleanupMode.Careful) == "Move to Recycle Bin"
+    && CleanupModeText.OverviewReviewLabel() == "Not selected"
+    && CleanupModeText.OverviewEmptyCleanableLabel() == "None"
+    && CleanupModeText.OverviewUninstallerSubtitle(1, 0) == "1 app"
+    && CleanupModeText.OverviewAction(CleanupMode.Safe) == "Permanently delete"
+    && CleanupModeText.InlineDescription(CleanupMode.Careful) == "Moves to Recycle Bin only"
+    && CleanupModeText.ComboOption(CleanupMode.Careful) == "Move to Recycle Bin"
+    && CleanupModeText.ComboOption(CleanupMode.Safe) == "Delete Permanently"
+    && CleanupModeText.DeleteMethodLabel() == "Delete method"
+    && OptimizationSummaryText.Format(9, 10, 1) == "9 enabled · 10 disabled · 1 unknown"
+    && OptimizationSummaryText.Format(9, 10, 0) == "9 enabled · 10 disabled");
 Loc.SetLanguage("fr");
 var testAssemblyVersion = typeof(UpdateService).Assembly.GetName().Version;
 var expectedCurrentVersion = testAssemblyVersion?.ToString(testAssemblyVersion.Revision > 0 ? 4 : 3);
@@ -331,7 +412,7 @@ CleanStateTests.Run(Check);
 CacheLayerTests.Run(Check);
 PermanentPolicyTests.Run(Check);
 ModeAndOutcomeTests.Run(Check);
-PermanentDeleterTests.Run(Check);
+PermanentDeleterTests.Run(Check, headless);
 SafeModeTests.Run(Check);
 MaintenanceTests.Run(Check);
 await MaintenanceTests.RunActiveDownloadConcurrencyAsync(Check);
@@ -346,7 +427,7 @@ await BetaUpdateTests.RunAsync(Check);
 LiquidEasingTests.Run(Check);
 CleanupEstimateTests.Run(Check);
 LiquidSwitchTests.Run(Check);
-await FolderAndTrashTests.Run(Check);
+await FolderAndTrashTests.Run(Check, headless);
 StartupShortcutTests.Run(Check);
 await StartupApprovalTests.RunAsync(Check);
 PackagedStartupTaskTests.Run(Check);

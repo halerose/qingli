@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 
 namespace PurgeWin.Controls;
 
@@ -64,12 +66,31 @@ internal sealed class ComboBoxCoordinator
     internal void Reselect()
     {
         int index = _combo.SelectedIndex;
-        if (index < 0) return;
+        if (index < 0 || _combo.IsDropDownOpen) return;
         Silently(() =>
         {
             _combo.SelectedIndex = -1;
             _combo.SelectedIndex = index;
         });
+    }
+
+    internal void Collapse() => Collapse(_combo);
+
+    internal static void Collapse(ComboBox combo)
+    {
+        if (combo.IsDropDownOpen) combo.IsDropDownOpen = false;
+    }
+
+    internal static void CollapseAll(DependencyObject root)
+    {
+        if (root is ComboBox combo)
+        {
+            Collapse(combo);
+            return;
+        }
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+            CollapseAll(VisualTreeHelper.GetChild(root, i));
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -89,12 +110,22 @@ internal sealed class ComboBoxCoordinator
         _generation++;
         _loaded = false;
         _unloaded = true;
+        Collapse();
+        CloseTemplatePopup();
         Detach();
         _selectionQueued = false;
         _dispatchingSelection = false;
         _applyingSelection = false;
         _refreshPending = false;
         _deferredRefresh = null;
+    }
+
+    private void CloseTemplatePopup()
+    {
+        if (VisualTreeHelper.GetChildrenCount(_combo) == 0
+            || VisualTreeHelper.GetChild(_combo, 0) is not FrameworkElement root
+            || root.FindName("Popup") is not Popup { IsOpen: true } popup) return;
+        popup.IsOpen = false;
     }
 
     private void Attach()
@@ -123,8 +154,24 @@ internal sealed class ComboBoxCoordinator
 
     private void OnDropDownOpenChanged(DependencyObject sender, DependencyProperty dp)
     {
-        if (_unloaded || sender is not ComboBox { IsDropDownOpen: false }) return;
-        OnDropDownClosed(sender, EventArgs.Empty);
+        if (_unloaded || sender is not ComboBox { IsDropDownOpen: false } combo) return;
+        var queue = combo.DispatcherQueue;
+        if (queue is null || !queue.TryEnqueue(() =>
+        {
+            if (_unloaded || IsTemplatePopupOpen()) return;
+            OnDropDownClosed(sender, EventArgs.Empty);
+        }))
+        {
+            if (!_unloaded && !IsTemplatePopupOpen()) OnDropDownClosed(sender, EventArgs.Empty);
+        }
+    }
+
+    private bool IsTemplatePopupOpen()
+    {
+        if (VisualTreeHelper.GetChildrenCount(_combo) == 0
+            || VisualTreeHelper.GetChild(_combo, 0) is not FrameworkElement root
+            || root.FindName("Popup") is not Popup popup) return false;
+        return popup.IsOpen;
     }
 
     private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -146,7 +193,11 @@ internal sealed class ComboBoxCoordinator
         if (_silenceDepth > 0 || _dispatchingSelection || _unloaded) return;
         _dispatchingSelection = true;
         _applyingSelection = true;
-        try { SelectionCommitted?.Invoke(); }
+        try
+        {
+            Collapse();
+            SelectionCommitted?.Invoke();
+        }
         finally
         {
             _applyingSelection = false;

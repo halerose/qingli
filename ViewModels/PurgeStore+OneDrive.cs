@@ -39,10 +39,14 @@ public sealed partial class PurgeStore
             $"{OneDriveItems.Count} files · {ByteFormatter.Format(OneDriveLocalBytes)} on this PC · {ByteFormatter.Format(OneDriveCloudOnlyBytes)} online-only");
 
     public string SelectedOneDriveSummaryText => SelectedOneDriveCount == 0
-        ? Loc.T("Aucun élément sélectionné", "No items selected")
-        : Loc.Format(
-            $"{SelectedOneDriveCount} sélectionné{(SelectedOneDriveCount > 1 ? "s" : "")} ({ByteFormatter.Format(SelectedOneDriveBytes)})",
-            $"{SelectedOneDriveCount} selected ({ByteFormatter.Format(SelectedOneDriveBytes)})");
+        ? ""
+        : SelectedOneDriveCount == 1
+            ? Loc.T($"1 sélectionné ({ByteFormatter.Format(SelectedOneDriveBytes)})",
+                $"1 selected ({ByteFormatter.Format(SelectedOneDriveBytes)})",
+                $"已选 1 项 · {ByteFormatter.Format(SelectedOneDriveBytes)}")
+            : Loc.T($"{SelectedOneDriveCount} sélectionnés ({ByteFormatter.Format(SelectedOneDriveBytes)})",
+                $"{SelectedOneDriveCount} selected ({ByteFormatter.Format(SelectedOneDriveBytes)})",
+                $"已选 {SelectedOneDriveCount} 项 · {ByteFormatter.Format(SelectedOneDriveBytes)}");
 
     public Task ScanOneDriveAsync() => ScanSingleSlotAsync(CleanCategory.OneDrive);
 

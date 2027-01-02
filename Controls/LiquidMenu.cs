@@ -20,15 +20,21 @@ internal static class LiquidMenu
             VisualTreeHelper.GetChild(combo, 0) is not FrameworkElement root ||
             root.FindName("Popup") is not Popup { Child: FrameworkElement content }) return;
 
-        // Replace WinUI's split animation, which otherwise moves a second copy
-        // of the selected label while our clip is opening.
+        // Replace WinUI's split opening animation, which otherwise moves a second
+        // copy of the selected label while our clip is opening. Never clear the
+        // Closed storyboard: WinUI caches it at OnApplyTemplate and only calls
+        // FinishClosingDropDown (which actually closes the Popup) once it completes.
         foreach (var group in VisualStateManager.GetVisualStateGroups(root))
         {
             if (group.Name != "DropDownStates") continue;
             foreach (var state in group.States)
-                if (state.Storyboard?.Children.Any(x => x is Microsoft.UI.Xaml.Media.Animation.SplitOpenThemeAnimation
-                    or Microsoft.UI.Xaml.Media.Animation.SplitCloseThemeAnimation) == true)
+            {
+                var storyboard = state.Storyboard;
+                if (storyboard is null) continue;
+                if (storyboard.Children.Any(x => x is Microsoft.UI.Xaml.Media.Animation.SplitCloseThemeAnimation)) continue;
+                if (storyboard.Children.Any(x => x is Microsoft.UI.Xaml.Media.Animation.SplitOpenThemeAnimation))
                     state.Storyboard = null;
+            }
         }
 
         content.Loaded += OnOpened;
@@ -41,15 +47,21 @@ internal static class LiquidMenu
         }
     }
 
-    internal static void Connect(Button trigger, MenuFlyout menu, MenuFlyoutItem firstItem)
+    internal static void Connect(MenuFlyout menu, MenuFlyoutItem firstItem)
     {
         menu.AreOpenCloseAnimationsEnabled = false;
-        firstItem.Loaded += (_, _) =>
+        menu.Opened += (_, _) =>
         {
+            if (!LiquidMotion.Enabled) return;
             for (DependencyObject? parent = firstItem; parent != null; parent = VisualTreeHelper.GetParent(parent))
                 if (parent is MenuFlyoutPresenter presenter)
                 {
-                    Reveal(trigger, presenter);
+                    var visual = ElementCompositionPreview.GetElementVisual(presenter);
+                    var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
+                    fade.Duration = TimeSpan.FromMilliseconds(190);
+                    fade.InsertKeyFrame(0, .82f);
+                    fade.InsertKeyFrame(1, 1);
+                    visual.StartAnimation("Opacity", fade);
                     break;
                 }
         };

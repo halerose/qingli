@@ -59,14 +59,28 @@ public sealed partial class CacheItem : ObservableObject
         ? Visibility.Collapsed : Visibility.Visible;
     public bool IsSafeBadge => !Entry.ManualOnly && IsSafe;
     public bool IsCheckBadge => !Entry.ManualOnly && !IsSafe;
+    private bool _showSafetyBadge = true;
+    public bool ShowSafetyBadge
+    {
+        get => _showSafetyBadge;
+        set
+        {
+            if (_showSafetyBadge == value) return;
+            _showSafetyBadge = value;
+            OnPropertyChanged(nameof(ShowSafetyBadge));
+            OnPropertyChanged(nameof(SafeBadgeVisibility));
+        }
+    }
+    public Visibility SafeBadgeVisibility => IsSafeBadge && _showSafetyBadge ? Visibility.Visible : Visibility.Collapsed;
     public bool ShowStandardExplanation => !Entry.ManualOnly;
     public string ManualSteps => Entry.ManualSteps;
     public string ManualImpact => Entry.ManualImpact;
     public string ManualWhatLabel => Loc.T("De quoi s'agit-il", "What is this");
     public string ManualStepsLabel => Loc.T("Comment nettoyer", "How to clean");
     public string ManualImpactLabel => Loc.T("Ce que cela affecte", "What it affects");
-    public string RevealLabel => Loc.T("Ouvrir l'emplacement", "Open location");
-    public string ExcludeLabel => Loc.T("Exclure des analyses", "Exclude from scans");
+    public string RevealLabel => Loc.T("Ouvrir l'emplacement", "Open location", "打开位置");
+    public string ExcludeLabel => Loc.T("Exclure des analyses", "Exclude from scans", "排除此项");
+    public string ExcludeText => Loc.T("Exclure", "Exclude", "排除");
     public string SelectLabel => Loc.Format($"Sélectionner {Title}", $"Select {Title}");
     public string SizeText => Entry.Key == "user-temp"
         ? Loc.T($"{ByteFormatter.Format(Bytes)} détectés", $"{ByteFormatter.Format(Bytes)} scanned", $"扫描到 {ByteFormatter.Format(Bytes)}")
@@ -79,6 +93,7 @@ public sealed partial class CacheItem : ObservableObject
         1 => Paths[0],
         _ => $"{Paths[0]}  (+{Paths.Count - 1})"
     };
+    public string PathToolTip => string.Join("\n", Paths);
 
     public void RefreshLocalizedText()
     {
@@ -91,6 +106,7 @@ public sealed partial class CacheItem : ObservableObject
         OnPropertyChanged(nameof(ManualImpactLabel));
         OnPropertyChanged(nameof(RevealLabel));
         OnPropertyChanged(nameof(ExcludeLabel));
+        OnPropertyChanged(nameof(ExcludeText));
         OnPropertyChanged(nameof(SelectLabel));
         OnPropertyChanged(nameof(CanSelect));
         OnPropertyChanged(nameof(CanShowCheckBox));
@@ -106,6 +122,13 @@ public sealed partial class CacheItem : ObservableObject
 
     public ImageSource? IconSource =>
         ResolvedIconFile is { } file ? new BitmapImage(new Uri(file)) : null;
+
+    public string FallbackGlyph => Entry.Key switch
+    {
+        "steam-htmlcache" => "\uE774",
+        "crash-dumps" => "\uE7BA",
+        _ => "\uE8B7",
+    };
 
     public Visibility IconVisibility => HasIcon ? Visibility.Visible : Visibility.Collapsed;
     public Visibility FallbackIconVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;

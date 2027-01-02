@@ -5,7 +5,7 @@ using System.Text.Json;
 
 internal static class FolderAndTrashTests
 {
-    public static async Task Run(Action<string, bool> check)
+    public static async Task Run(Action<string, bool> check, bool headless)
     {
         var catalogJson = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "windows-cache-catalog.json"));
         var catalog = JsonSerializer.Deserialize<List<CatalogEntry>>(catalogJson) ?? [];
@@ -180,11 +180,15 @@ internal static class FolderAndTrashTests
         check("Only an explicit complete move succeeds",
             RecycleBin.ClassifyMove(0, false, false).Success && !RecycleBin.ClassifyMove(0, false, true).Success
             && !RecycleBin.ClassifyMove(0, true, false).Success && !RecycleBin.ClassifyMove(0x7C, false, false).Success);
-        var frenchError = RecycleBin.MoveToRecycleBin(missingPath);
+        if (headless) Console.WriteLine("SKIP: native move of a nonexistent path (PURGE_TEST_HEADLESS=1)");
+        string? MissingPathError() => headless
+            ? RecycleBin.DescribeMove(RecycleBin.ClassifyMove(2, false, false))
+            : RecycleBin.MoveToRecycleBin(missingPath);
+        var frenchError = MissingPathError();
         Loc.SetLanguage("en");
-        var englishError = RecycleBin.MoveToRecycleBin(missingPath);
+        var englishError = MissingPathError();
         Loc.SetLanguage("zh-CN");
-        var chineseError = RecycleBin.MoveToRecycleBin(missingPath);
+        var chineseError = MissingPathError();
         Loc.SetLanguage("fr");
         check("Move failures use friendly localized messages without native codes",
             frenchError == "Impossible de déplacer vers la Corbeille" &&

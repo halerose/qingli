@@ -56,7 +56,7 @@ public sealed partial class OneDriveFileItem : ObservableObject
 
     public string SizeText => ByteFormatter.Format(Bytes);
     public string SizeNoteText => SyncState == OneDriveSyncState.CloudOnly
-        ? Loc.T("Cloud · 0 o local", "Cloud · 0 B local")
+        ? Loc.T("Nuage · 0 Ko local", "Cloud · 0 KB local", "云端文件 · 本机占用 0 KB")
         : Loc.T("Stocké sur ce PC", "Stored on PC");
     public Brush SizeFgBrush => ThemeBrushes.Get(SyncState == OneDriveSyncState.CloudOnly ? "TextSecondary" : "TextPrimary");
 

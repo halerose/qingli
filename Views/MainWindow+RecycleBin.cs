@@ -1,33 +1,51 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Services;
+using PurgeWin.Theme;
 using PurgeWin.Utilities;
 using PurgeWin.ViewModels;
-using Windows.UI.ViewManagement;
 
 namespace PurgeWin.Views;
 
 public sealed partial class MainWindow
 {
-    private void ApplyMoreMenuAppearance()
+    private double _trashMenuMinWidth;
+    private bool _trashMenuUsesSystemStyle;
+    private bool _trashMenuAppearancePending;
+    private bool _trashMenuApplyingOpening;
+
+    private void ApplyTrashMenuAppearance()
     {
+        if (_trashMenuOpen && !_trashMenuApplyingOpening)
+        {
+            _trashMenuAppearancePending = true;
+            return;
+        }
         var resources = Application.Current.Resources;
-        bool standardTheme = !new AccessibilitySettings().HighContrast;
-        MoreMenu.MenuFlyoutPresenterStyle = standardTheme ? (Style)resources["PurgeMenuPresenter"] : null;
-        MoreRecycleBinItem.Style = standardTheme ? (Style)resources["PurgeMenuSubItem"] : null;
-        MoreOptimizationItem.Style = MoreAboutItem.Style = OpenTrashItem.Style = RestoreTrashItem.Style =
+        bool systemStyle = ThemeBrushes.IsHighContrast;
+        double minWidth = NavTrash.ActualWidth;
+        if (TrashMenu.MenuFlyoutPresenterStyle is null || systemStyle != _trashMenuUsesSystemStyle
+            || minWidth != _trashMenuMinWidth)
+        {
+            var presenterStyle = new Style(typeof(MenuFlyoutPresenter));
+            if (!systemStyle) presenterStyle.BasedOn = (Style)resources["PurgeMenuPresenter"];
+            presenterStyle.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, minWidth));
+            TrashMenu.MenuFlyoutPresenterStyle = presenterStyle;
+            _trashMenuUsesSystemStyle = systemStyle;
+            _trashMenuMinWidth = minWidth;
+        }
+        bool standardTheme = !systemStyle;
+        OpenTrashItem.Style = RestoreTrashItem.Style =
             standardTheme ? (Style)resources["PurgeMenuAction"] : null;
         TrashScopeLabel.Style = standardTheme ? (Style)resources["PurgeMenuScope"] : null;
         EmptyTrashItem.Style = standardTheme ? (Style)resources["PurgeMenuDestructiveAction"] : null;
-        MoreMenuDivider.Style = TrashMenuDivider.Style = standardTheme ? (Style)resources["PurgeMenuDivider"] : null;
+        TrashMenuDivider.Style = standardTheme ? (Style)resources["PurgeMenuDivider"] : null;
     }
 
-    private void SyncMoreMenuTexts()
+    private void SyncTrashMenuTexts()
     {
         var store = PurgeStore.Shared;
-        MoreOptimizationItem.Text = Loc.T("Optimisation & Démarrage", "Optimization & Startup");
-        MoreAboutItem.Text = AboutMenuItemText(CurrentUpdateState);
-        MoreRecycleBinItem.Text = Loc.T("Gérer la Corbeille", "Manage Recycle Bin");
         TrashScopeLabel.Text = Loc.T("Corbeille · ", "Recycle Bin · ") + store.ScopeTitle;
         OpenTrashItem.Text = Loc.T("Ouvrir dans Windows", "Open in Windows");
         RestoreTrashItem.Text = Loc.T("Restaurer les éléments…", "Restore items…");
@@ -35,19 +53,41 @@ public sealed partial class MainWindow
         RestoreTrashItem.IsEnabled = EmptyTrashItem.IsEnabled = store.HasActiveDrives && !store.IsCleaning && !store.IsScanning;
     }
 
-    private static string AboutMenuItemText(UpdateState state)
-    {
-        if (!state.HasUpdate) return Loc.T("À propos", "About");
-        string version = state.Info?.LatestVersion ?? "";
-        return Loc.Format($"À propos · Mise à jour {version} disponible", $"About · Update {version} available");
-    }
+    private bool _trashMenuOpen;
 
-    private void OnMoreMenuOpening(object? sender, object e)
+    private void OnTrashMenuOpening(object? sender, object e)
     {
+        if (_trashMenuOpen) return;
+        _trashMenuOpen = true;
         var store = PurgeStore.Shared;
         store.RefreshDisk();
-        SyncMoreMenuTexts();
-        ApplyMoreMenuAppearance();
+        SyncTrashMenuTexts();
+        _trashMenuApplyingOpening = true;
+        try { ApplyTrashMenuAppearance(); }
+        finally { _trashMenuApplyingOpening = false; }
+        UpdateTrashMenuState();
+    }
+
+    private void OnTrashMenuClosed(object? sender, object e)
+    {
+        _trashMenuOpen = false;
+        if (_trashMenuAppearancePending)
+        {
+            _trashMenuAppearancePending = false;
+            ApplyTrashMenuAppearance();
+        }
+        UpdateTrashMenuState();
+    }
+
+    private void UpdateTrashMenuState()
+    {
+        if (_trashMenuOpen) NavTrash.Background = ThemeBrushes.Get(RootGrid, "GlassNavigation");
+        else NavTrash.ClearValue(Control.BackgroundProperty);
+
+        UpdateFooterNavInk();
+        AutomationProperties.SetItemStatus(NavTrash, _trashMenuOpen
+            ? Loc.T("Développé", "Expanded", "已展开")
+            : Loc.T("Réduit", "Collapsed", "已收起"));
     }
 
     private void OnOpenTrashInWindows(object sender, RoutedEventArgs e) => ExplorerReveal.Show("shell:RecycleBinFolder");

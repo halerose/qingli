@@ -53,18 +53,20 @@ public sealed partial class PurgeStore
     private sealed class PendingScanRequest
     {
         public PendingScanRequest(ScanContext context, IEnumerable<CleanCategory> categories,
-            bool allowDuringHomeRequest, bool saveScanCache)
+            bool allowDuringHomeRequest, bool saveScanCache, bool announceCompletion)
         {
             Context = context;
             Categories = categories.Distinct().ToList();
             AllowDuringHomeRequest = allowDuringHomeRequest;
             SaveScanCache = saveScanCache;
+            AnnounceCompletion = announceCompletion;
         }
 
         public ScanContext Context { get; }
         public List<CleanCategory> Categories { get; }
         public bool AllowDuringHomeRequest { get; set; }
         public bool SaveScanCache { get; set; }
+        public bool AnnounceCompletion { get; set; }
         public TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -220,7 +222,7 @@ public sealed partial class PurgeStore
     }
 
     private PendingScanRequest EnqueuePendingScanLocked(ScanContext context, IReadOnlyList<CleanCategory> categories,
-        bool allowDuringHomeRequest, bool saveScanCache, out PendingScanRequest? replaced)
+        bool allowDuringHomeRequest, bool saveScanCache, bool announceCompletion, out PendingScanRequest? replaced)
     {
         replaced = null;
         if (_pendingScan is { } existing && ReferenceEquals(existing.Context, context))
@@ -229,16 +231,17 @@ public sealed partial class PurgeStore
                 if (!existing.Categories.Contains(category)) existing.Categories.Add(category);
             existing.AllowDuringHomeRequest |= allowDuringHomeRequest;
             existing.SaveScanCache |= saveScanCache;
+            existing.AnnounceCompletion |= announceCompletion;
             return existing;
         }
         replaced = _pendingScan;
-        var request = new PendingScanRequest(context, categories, allowDuringHomeRequest, saveScanCache);
+        var request = new PendingScanRequest(context, categories, allowDuringHomeRequest, saveScanCache, announceCompletion);
         _pendingScan = request;
         return request;
     }
 
     private async Task StartScanBatchAsync(ScanContext context, IReadOnlyList<CleanCategory> categories,
-        bool allowDuringHomeRequest = false, bool saveScanCache = true)
+        bool allowDuringHomeRequest = false, bool saveScanCache = true, bool announceCompletion = false)
     {
         var categoryList = categories.Distinct().ToList();
         if (categoryList.Count == 0) return;
@@ -253,7 +256,7 @@ public sealed partial class PurgeStore
             if (_writeOperationActive || IsCleaning || !HasActiveDrives || !_scopeSession.IsCurrent(context)) return;
             if (Volatile.Read(ref _exitRequested) != 0) return;
             if (!allowDuringHomeRequest && Volatile.Read(ref _homeCleanRequest) != 0) return;
-            request = EnqueuePendingScanLocked(context, categoryList, allowDuringHomeRequest, saveScanCache, out discarded);
+            request = EnqueuePendingScanLocked(context, categoryList, allowDuringHomeRequest, saveScanCache, announceCompletion, out discarded);
             if (!_scanOperationActive)
             {
                 _scanOperationActive = true;
@@ -414,6 +417,13 @@ public sealed partial class PurgeStore
                 }
                 suspension.Dispose();
                 await batch.Runner;
+                if (request.AnnounceCompletion && !batch.IsStopped)
+                    await OnUiAsync(() =>
+                    {
+                        if (_scopeSession.IsCurrent(batch.Context) && !IsScanning && AllScanPhasesDone && _scanNotice == ScanNotice.None)
+                            ManualScanCompleted?.Invoke();
+                        return true;
+                    });
                 request.Completion.TrySetResult(true);
                 return;
             }

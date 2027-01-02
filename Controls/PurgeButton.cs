@@ -173,10 +173,22 @@ public sealed class PurgeButton : Button
             RefreshHighContrast();
             return;
         }
-        Opacity = IsBusy ? 0.95 : (IsEnabled || Role == ButtonRole.Safe ? 1.0 : 0.45);
+        Opacity = IsBusy ? 0.95 : 1.0;
         var state = _pressed ? "Pressed" : _hover ? "Hover" : "";
         string fill, label;
         string? border = null;
+        if (!IsEnabled && Role != ButtonRole.Safe)
+        {
+            bool quiet = Role is ButtonRole.Quiet or ButtonRole.Ghost;
+            var disabledFg = ThemeBrushes.Get(this, "OnActionPrimaryDisabled");
+            Background = quiet ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) : ThemeBrushes.Get(this, "ActionPrimaryDisabled");
+            Foreground = disabledFg;
+            BorderBrush = null;
+            BorderThickness = new Thickness(0);
+            if (_busySpinner is not null) _busySpinner.Foreground = disabledFg;
+            PropagateForeground(Content as DependencyObject, disabledFg);
+            return;
+        }
         switch (Role)
         {
             case ButtonRole.Primary:
@@ -196,7 +208,15 @@ public sealed class PurgeButton : Button
             case ButtonRole.Soft:
                 fill = "FillSecondary" + state; label = "TextPrimary"; break;
             default:
-                fill = "FillSecondary" + state; label = "TextPrimary"; border = "BorderStrong"; break;
+                fill = state switch
+                {
+                    "Pressed" => "FillSecondary",
+                    "Hover" => "SurfaceCardHover",
+                    _ => "SurfaceCard"
+                };
+                label = "TextPrimary";
+                border = "BorderStrong";
+                break;
         }
         var fg = Role == ButtonRole.Destructive
             ? new SolidColorBrush(Microsoft.UI.Colors.White)

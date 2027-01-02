@@ -7,7 +7,7 @@
     </ResourceDictionary>
     <ResourceDictionary x:Key="Dark">
       <!-- Also distinct from FillSecondary and SurfaceRaised selected states. -->
-      <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#3A3937"/>
+      <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#39414D"/>
     </ResourceDictionary>
     <ResourceDictionary x:Key="HighContrast">
       <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="SystemColorHighlightTextColorBrush"/>
@@ -27,7 +27,18 @@
             </VisualState.Setters>
           </VisualState>
         </VisualStateGroup>
+        <VisualStateGroup x:Name="FocusStates">
+          <VisualState x:Name="Focused">
+            <VisualState.Setters>
+              <Setter Target="SegmentFocusRing.Visibility" Value="Visible"/>
+            </VisualState.Setters>
+          </VisualState>
+          <VisualState x:Name="Unfocused"/>
+          <VisualState x:Name="PointerFocused"/>
+        </VisualStateGroup>
       </VisualStateManager.VisualStateGroups>
+      <Border x:Name="SegmentFocusRing" CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"
+              BorderBrush="{ThemeResource FocusRingBrush}" BorderThickness="1.5" Visibility="Collapsed"/>
       <ContentPresenter x:Name="ContentPresenter" Content="{TemplateBinding Content}"
                         ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}"
                         Foreground="{TemplateBinding Foreground}"
@@ -39,10 +50,12 @@
 
   <Style x:Key="SidebarNavigationButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
     <Setter Property="c:LiquidMotion.Animate" Value="True"/>
+    <Setter Property="UseSystemFocusVisuals" Value="False"/>
     <Setter Property="HorizontalAlignment" Value="Stretch"/>
     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-    <Setter Property="Padding" Value="12,9"/>
-    <Setter Property="CornerRadius" Value="14"/>
+    <Setter Property="MinHeight" Value="38"/>
+    <Setter Property="Padding" Value="12,2,5,2"/>
+    <Setter Property="CornerRadius" Value="10"/>
     <Setter Property="Background" Value="Transparent"/>
     <Setter Property="BorderThickness" Value="0"/>
     <Setter Property="Template">
@@ -60,7 +73,22 @@
                   </VisualState.Setters>
                 </VisualState>
               </VisualStateGroup>
+              <VisualStateGroup x:Name="FocusStates">
+                <VisualState x:Name="Focused">
+                  <VisualState.Setters>
+                    <Setter Target="SidebarFocusRing.Visibility" Value="Visible"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Unfocused"/>
+                <VisualState x:Name="PointerFocused"/>
+              </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
+            <Border x:Name="SidebarSelectionPill" Height="34" VerticalAlignment="Center" IsHitTestVisible="False"
+                    Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"/>
+            <Border x:Name="SidebarFocusRing" Height="34" VerticalAlignment="Center" IsHitTestVisible="False"
+                    CornerRadius="{TemplateBinding CornerRadius}" Visibility="Collapsed"
+                    Background="{ThemeResource SidebarFocusFill}"
+                    BorderBrush="{ThemeResource FocusRingBrush}" BorderThickness="1"/>
             <ContentPresenter x:Name="ContentPresenter" Content="{TemplateBinding Content}"
                               ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}"
                               Foreground="{TemplateBinding Foreground}"
@@ -75,10 +103,12 @@
 
   <Style x:Key="LiquidSegmentButton" TargetType="Button" BasedOn="{StaticResource SidebarNavigationButton}">
     <Setter Property="Template" Value="{StaticResource LiquidSegmentButtonTemplate}"/>
+    <Setter Property="CornerRadius" Value="17"/>
     <Setter Property="HorizontalAlignment" Value="Left"/>
     <Setter Property="HorizontalContentAlignment" Value="Center"/>
     <Setter Property="Foreground" Value="{ThemeResource TextPrimary}"/>
     <Setter Property="FontSize" Value="12"/>
+    <Setter Property="MinHeight" Value="0"/>
     <Setter Property="Height" Value="28"/>
     <Setter Property="Padding" Value="12,0"/>
   </Style>

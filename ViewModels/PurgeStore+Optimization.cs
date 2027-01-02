@@ -11,6 +11,7 @@ public sealed partial class PurgeStore
     public ObservableCollection<StartupAppItem> StartupItems { get; } = new BulkObservableCollection<StartupAppItem>();
     public ObservableCollection<StartupAppItem> FilteredStartupItems { get; } = [];
     public ObservableCollection<StartupGroupItem> FilteredStartupGroups { get; } = [];
+    public BulkObservableCollection<object> FilteredStartupRows { get; } = [];
     public ObservableCollection<MaintenanceTaskItem> MaintenanceTasks { get; } =
         new(MaintenanceRunner.CreateDefaultTasks());
 
@@ -30,13 +31,12 @@ public sealed partial class PurgeStore
 
     public int EnabledStartupCount => StartupItems.Count(i => i.HasKnownState && i.IsEnabled);
     public int DisabledStartupCount => StartupItems.Count(i => i.HasKnownState && !i.IsEnabled);
+    public int UnknownStartupCount => StartupItems.Count(i => !i.HasKnownState);
     public int SelectedMaintenanceCount => MaintenanceTasks.Count(t => t.IsSelected);
 
     public string OptimizationSubtitle => StartupItems.Count == 0 && OptimizationPhase != ScanPhase.Done
         ? EmptyScanText(OptimizationPhase)
-        : Loc.Format(
-            $"{EnabledStartupCount} active{(EnabledStartupCount > 1 ? "s" : "")} au démarrage · {DisabledStartupCount} désactivée{(DisabledStartupCount > 1 ? "s" : "")} · {MaintenanceTasks.Count} outils système",
-            $"{EnabledStartupCount} enabled at login · {DisabledStartupCount} disabled · {MaintenanceTasks.Count} system tasks");
+        : OptimizationSummaryText.Format(EnabledStartupCount, DisabledStartupCount, UnknownStartupCount);
 
     public Task ScanOptimizationAsync() => IsChangingStartup
         ? Task.CompletedTask
@@ -61,6 +61,7 @@ public sealed partial class PurgeStore
         foreach (var item in items) FilteredStartupItems.Add(item);
 
         FilteredStartupGroups.Clear();
+        var rows = new List<object>();
         foreach (var group in StartupSourceGrouping.OrderedGroups)
         {
             var groupItem = new StartupGroupItem { Group = group };
@@ -70,8 +71,13 @@ public sealed partial class PurgeStore
                     groupItem.Items.Add(item);
             }
             if (groupItem.Items.Count > 0)
+            {
                 FilteredStartupGroups.Add(groupItem);
+                rows.Add(groupItem);
+                rows.AddRange(groupItem.Items);
+            }
         }
+        FilteredStartupRows.ReplaceAll(rows);
         NotifyOptimizationChanged();
     }
 
@@ -169,6 +175,7 @@ public sealed partial class PurgeStore
     {
         OnPropertyChanged(nameof(EnabledStartupCount));
         OnPropertyChanged(nameof(DisabledStartupCount));
+        OnPropertyChanged(nameof(UnknownStartupCount));
         OnPropertyChanged(nameof(SelectedMaintenanceCount));
         OnPropertyChanged(nameof(OptimizationSubtitle));
     }

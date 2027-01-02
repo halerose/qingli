@@ -633,7 +633,7 @@ internal static class SafeModeTests
         Loc.SetLanguage("zh");
         check("The zero-cleanable safe-mode hint uses the expected plain-language Chinese copy",
             PermanentCleanPlanner.Describe(PermanentSkipReason.NoPermanentContent)
-                == "当前无可永久清理内容，剩余文件仅支持在谨慎模式移入回收站");
+                == "当前无可永久清理内容，剩余文件仅支持移入回收站");
     }
 
     private static void CheckExecutionVolumeBinding(Action<string, bool> check, Sandbox sandbox)
@@ -799,8 +799,8 @@ internal static class SafeModeTests
         Loc.SetLanguage("zh");
         string zh = CleanResultText.Detail(reloadedFailure);
         check("Reloaded permanent skip reasons re-translate live across en/fr/zh without stale language text",
-            en.Contains("No content can be permanently deleted") && !HasCjk(en)
-            && fr.Contains("Aucun contenu supprimable définitivement") && !HasCjk(fr) && fr != en
+            en.Contains("No items can be permanently deleted") && !HasCjk(en)
+            && fr.Contains("Aucun contenu ne peut être supprimé définitivement") && !HasCjk(fr) && fr != en
             && zh.Contains("当前无可永久清理内容") && HasCjk(zh) && zh != en && zh != fr);
 
         var outcomeReason = new CleanFailure(@"C:\fixture\leaf", "stale", CleanFailureKind.Skipped,
@@ -1078,14 +1078,15 @@ internal static class SafeModeTests
             CheckNoMix($"Permanent failure reason {reason}", () => PermanentCleanPlanner.Describe(reason));
         foreach (var mode in new[] { CleanupMode.Careful, CleanupMode.Safe })
         {
+            CheckNoMix($"Mode {mode} segment label", () => CleanupModeText.SegmentLabel(mode));
             CheckNoMix($"Mode {mode} label", () => CleanupModeText.Label(mode));
             CheckNoMix($"Mode {mode} description", () => CleanupModeText.Description(mode));
-            CheckNoMix($"Mode {mode} overview estimate label", () => CleanupModeText.OverviewEstimateLabel(mode));
-            CheckNoMix($"Mode {mode} overview action", () => CleanupModeText.OverviewSafeAction(mode, showEstimate: true, "1 KB"));
-            CheckNoMix($"Mode {mode} overview action base", () => CleanupModeText.OverviewSafeActionBase(mode));
-            CheckNoMix($"Mode {mode} overview automation", () =>
-                CleanupModeText.OverviewSafeActionAutomation(mode, showEstimate: true, "1 KB", cleaning: false));
+            CheckNoMix($"Mode {mode} inline description", () => CleanupModeText.InlineDescription(mode));
+            CheckNoMix($"Mode {mode} overview action", () => CleanupModeText.OverviewAction(mode));
+            CheckNoMix($"Mode {mode} overview automation", () => CleanupModeText.OverviewActionAutomation(mode, "1 KB"));
         }
+        CheckNoMix("Overview estimate label", CleanupModeText.OverviewEstimateLabel);
+        CheckNoMix("Overview category item count", () => CleanupModeText.OverviewItemCount(8));
         CheckNoMix("Mode switch automation name", CleanupModeText.SwitchAutomationName);
         CheckNoMix("Mode selection status selected", () => CleanupModeText.SelectionStatus(true));
         CheckNoMix("Mode selection status not selected", () => CleanupModeText.SelectionStatus(false));

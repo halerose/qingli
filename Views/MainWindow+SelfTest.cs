@@ -18,7 +18,7 @@ public sealed partial class MainWindow
             case Windows.System.VirtualKey.R:
                 args.Handled = true;
                 if (isShift)
-                    _ = PurgeStore.Shared.ScanEverythingAsync();
+                    _ = PurgeStore.Shared.ScanEverythingAsync(announceCompletion: true);
                 else
                     TriggerCurrentTabScan();
                 break;
@@ -55,7 +55,7 @@ public sealed partial class MainWindow
             AppTab.DevTools => s.ScanDevToolsAsync(),
             AppTab.LargeFiles => s.ScanLargeFilesAsync(),
             AppTab.Uninstaller => s.ScanUninstallerAsync(),
-            _ => s.ScanEverythingAsync(),
+            _ => s.ScanEverythingAsync(announceCompletion: true),
         };
     }
 
@@ -67,7 +67,7 @@ public sealed partial class MainWindow
 
     private void OnScanAllShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        _ = PurgeStore.Shared.ScanEverythingAsync();
+        _ = PurgeStore.Shared.ScanEverythingAsync(announceCompletion: true);
         args.Handled = true;
     }
 

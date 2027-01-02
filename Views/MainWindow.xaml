@@ -6,15 +6,15 @@
     xmlns:c="using:PurgeWin.Controls"
     Title="Purge">
 
-  <Grid x:Name="RootGrid" Background="{ThemeResource SurfaceBase}" KeyDown="OnRootGridKeyDown">
+  <Grid x:Name="RootGrid" UseLayoutRounding="True" Background="{ThemeResource SurfaceBase}" KeyDown="OnRootGridKeyDown">
     <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="244"/>
+      <ColumnDefinition Width="200"/>
       <ColumnDefinition Width="1"/>
       <ColumnDefinition Width="*"/>
     </Grid.ColumnDefinitions>
 
-    <Border Background="{ThemeResource SurfaceCard}"/>
-    <Border x:Name="OverviewBackdrop" Grid.ColumnSpan="3" Background="{ThemeResource OverviewCanvas}" IsHitTestVisible="False"/>
+    <Border Background="{ThemeResource SidebarSurface}"/>
+    <Border x:Name="OverviewBackdrop" Grid.Column="2" Background="{ThemeResource OverviewCanvas}" IsHitTestVisible="False"/>
 
     <!-- Sidebar Column -->
     <Grid Grid.Column="0">
@@ -23,26 +23,22 @@
           <ResourceDictionary.MergedDictionaries>
             <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
           </ResourceDictionary.MergedDictionaries>
-          <ResourceDictionary.ThemeDictionaries>
-            <ResourceDictionary x:Key="Light">
-              <LinearGradientBrush x:Key="GlassNavigation" StartPoint="0,0" EndPoint="0,1">
-                <GradientStop Color="#FF263138" Offset="0"/>
-                <GradientStop Color="#FF161D22" Offset="1"/>
-              </LinearGradientBrush>
-              <SolidColorBrush x:Key="GlassLabel" Color="#FFFFFF"/>
-            </ResourceDictionary>
-            <ResourceDictionary x:Key="Dark">
-              <LinearGradientBrush x:Key="GlassNavigation" StartPoint="0,0" EndPoint="0,1">
-                <GradientStop Color="#4A4A4A" Offset="0"/>
-                <GradientStop Color="#3B3B3B" Offset="1"/>
-              </LinearGradientBrush>
-              <SolidColorBrush x:Key="GlassLabel" Color="#FFFFFF"/>
-            </ResourceDictionary>
-            <ResourceDictionary x:Key="HighContrast">
-              <SolidColorBrush x:Key="GlassNavigation" Color="{ThemeResource SystemColorHighlightColor}"/>
-              <SolidColorBrush x:Key="GlassLabel" Color="{ThemeResource SystemColorHighlightTextColor}"/>
-            </ResourceDictionary>
-          </ResourceDictionary.ThemeDictionaries>
+          <Style x:Key="SidebarLabel" TargetType="TextBlock" BasedOn="{StaticResource SmallUiText}">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="TextTrimming" Value="None"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+          </Style>
+          <Style x:Key="SidebarGlyph" TargetType="Path">
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Stretch" Value="Uniform"/>
+            <Setter Property="Stroke" Value="{ThemeResource OverviewMuted}"/>
+            <Setter Property="StrokeThickness" Value="1.35"/>
+            <Setter Property="StrokeStartLineCap" Value="Round"/>
+            <Setter Property="StrokeEndLineCap" Value="Round"/>
+            <Setter Property="StrokeLineJoin" Value="Round"/>
+          </Style>
         </ResourceDictionary>
       </Grid.Resources>
       <Grid.RowDefinitions>
@@ -52,7 +48,7 @@
       </Grid.RowDefinitions>
 
       <!-- Brand Mark Header -->
-      <Grid Grid.Row="0" Margin="16,36,12,16">
+      <Grid x:Name="BrandHeader" Grid.Row="0" Margin="16,42,12,16">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="*"/>
@@ -63,29 +59,34 @@
           <ProgressRing x:Name="LogoCleaningRing" Width="30" Height="30"
                         IsActive="False" Visibility="Collapsed"
                         Foreground="{ThemeResource ActionPrimary}"/>
-          <Image x:Name="BrandLogoImage" Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center"
-                 Source="ms-appx:///Assets/AppIcon.png" Stretch="Uniform"/>
+          <Border x:Name="BrandMark" Width="24" Height="24" CornerRadius="7" Background="{ThemeResource BrandMarkFill}"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
+            <Path Width="15" Height="15" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform"
+                  Stroke="{ThemeResource BrandMarkInk}" StrokeThickness="1.4" StrokeLineJoin="Round"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  Data="M 8.6,6.6 L 13.9,1.3 M 7.4,5.4 L 10.3,8.3 6.3,13.6 1.5,8.8 Z M 3.9,11.2 L 6.5,8.5 M 2.9,1.5 V 4.7 M 1.3,3.1 H 4.5"/>
+          </Border>
           <FontIcon x:Name="BrandCleanSparkle" Glyph="&#xE735;" FontSize="11" Foreground="#F59E0B"
                     HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-3,-3,0"
                     Visibility="Collapsed"/>
         </Grid>
 
-        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="0">
-          <TextBlock x:Name="TxtBrandTitle" Text="Purge" Style="{StaticResource SectionTitleText}" FontSize="17" Foreground="{ThemeResource OverviewInk}"/>
+        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock x:Name="TxtBrandTitle" Text="Purge" Style="{StaticResource SectionTitleText}" FontSize="18"
+                       Foreground="{ThemeResource OverviewInk}" VerticalAlignment="Center"/>
+            <Border x:Name="BadgePrerelease" Visibility="Collapsed" IsHitTestVisible="False"
+                    Margin="8,0,0,0" VerticalAlignment="Center" Background="{ThemeResource OverviewTile}"
+                    BorderBrush="{ThemeResource OverviewMuted}" BorderThickness="1" CornerRadius="8" Padding="5,0">
+              <TextBlock x:Name="TxtPrereleaseBadge" Text="BETA" FontSize="11" FontWeight="SemiBold"
+                         Foreground="{ThemeResource OverviewInk}"/>
+            </Border>
+          </StackPanel>
           <TextBlock x:Name="TxtBrandCleaningStatus" Text="" FontSize="10" FontWeight="SemiBold"
                      Foreground="{ThemeResource ActionPrimary}" Visibility="Collapsed"
                      TextTrimming="CharacterEllipsis"/>
         </StackPanel>
       </Grid>
-
-      <!-- Occupy the existing space above the title without changing sidebar layout or drag behavior. -->
-      <Border x:Name="BadgePrerelease" Grid.Row="0" Visibility="Collapsed" IsHitTestVisible="False"
-              HorizontalAlignment="Left" VerticalAlignment="Top" Margin="54,18,0,0"
-              Background="{ThemeResource OverviewTile}" BorderBrush="{ThemeResource OverviewMuted}"
-              BorderThickness="1" CornerRadius="8" Padding="5,0">
-        <TextBlock x:Name="TxtPrereleaseBadge" Text="BETA" FontSize="11" FontWeight="SemiBold"
-                   Foreground="{ThemeResource OverviewInk}"/>
-      </Border>
 
       <!-- Navigation Selection Lens -->
       <c:LiquidSelection x:Name="NavSelection" Grid.Row="1" Grid.RowSpan="2" Kind="Navigation" Foreground="{ThemeResource GlassLabel}"/>
@@ -94,73 +95,84 @@
       <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
         <StackPanel x:Name="NavItems" Spacing="3" Padding="12,0,12,8">
           <Button x:Name="NavOverview" Click="NavOverview_Click" Style="{StaticResource SidebarNavigationButton}">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE80F;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
-              <TextBlock Grid.Column="1" x:Name="TxtNavOverview" Text="Nettoyer" Style="{StaticResource BodyText}" FontWeight="Medium"/>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+              <Path Style="{StaticResource SidebarGlyph}" AutomationProperties.AccessibilityView="Raw"
+                    Data="M 6.9,2.2 L 8.3,6 12.1,7.6 8.3,9.2 6.9,13 5.4,9.2 1.6,7.6 5.4,6 Z M 13,1.8 V 5 M 11.4,3.4 H 14.6"/>
+              <TextBlock Grid.Column="1" x:Name="TxtNavOverview" Text="Nettoyer" Style="{StaticResource SidebarLabel}"/>
             </Grid>
           </Button>
 
           <Button x:Name="NavDiskMap" Click="NavDiskMap_Click" Style="{StaticResource SidebarNavigationButton}">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-              <FontIcon Glyph="&#xE7C3;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+              <Path Style="{StaticResource SidebarGlyph}" AutomationProperties.AccessibilityView="Raw"
+                    Data="M 3.5,2 H 12.5 Q 14,2 14,3.5 V 12.5 Q 14,14 12.5,14 H 3.5 Q 2,14 2,12.5 V 3.5 Q 2,2 3.5,2 Z M 7.5,2 V 14 M 7.5,8.5 H 14"/>
               <TextBlock Grid.Column="1" x:Name="TxtNavDiskMap" Text="Carte du disque"
-                         Style="{StaticResource BodyText}" FontWeight="Medium"/>
+                         Style="{StaticResource SidebarLabel}"/>
             </Grid>
           </Button>
 
-          <Button x:Name="NavSettings" Click="NavSettings_Click" Style="{StaticResource SidebarNavigationButton}">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE713;" FontSize="14" Foreground="{ThemeResource TextSecondary}"/>
-              <TextBlock Grid.Column="1" x:Name="TxtNavSettings" Text="Réglages" Style="{StaticResource BodyText}" FontWeight="Medium"/>
+          <Button x:Name="NavOptimization" Click="NavOptimization_Click" Style="{StaticResource SidebarNavigationButton}" Padding="12,2,0,2">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+              <Path Style="{StaticResource SidebarGlyph}" AutomationProperties.AccessibilityView="Raw"
+                    Data="M 2,4 H 14 M 6,2 V 6 M 2,8 H 14 M 10,6 V 10 M 2,12 H 14 M 5,10 V 14"/>
+              <TextBlock Grid.Column="1" x:Name="TxtNavOptimization" Text="Optimisation"
+                         Style="{StaticResource SidebarLabel}"/>
             </Grid>
           </Button>
         </StackPanel>
       </ScrollViewer>
 
-      <Button Grid.Row="2" x:Name="NavMore" Style="{StaticResource SidebarNavigationButton}" Margin="12,8,12,14">
-        <Button.Flyout>
-          <MenuFlyout x:Name="MoreMenu" Placement="Top" Opening="OnMoreMenuOpening">
-            <MenuFlyoutItem x:Name="MoreOptimizationItem" Text="Optimisation &amp; Démarrage" Click="OnMoreOptimization"/>
-            <MenuFlyoutItem x:Name="MoreAboutItem" Text="À propos" Click="OnMoreAbout"/>
-            <MenuFlyoutSeparator x:Name="MoreMenuDivider"/>
-            <MenuFlyoutSubItem x:Name="MoreRecycleBinItem" Text="Gérer la Corbeille">
-              <MenuFlyoutItem x:Name="TrashScopeLabel" Text="Corbeille du périmètre" IsEnabled="False"/>
-              <MenuFlyoutItem x:Name="OpenTrashItem" Text="Ouvrir dans Windows" Click="OnOpenTrashInWindows"/>
-              <MenuFlyoutItem x:Name="RestoreTrashItem" Text="Restaurer les éléments…" Click="OnRestoreTrash"/>
-              <MenuFlyoutSeparator x:Name="TrashMenuDivider"/>
-              <MenuFlyoutItem x:Name="EmptyTrashItem" Text="Vider la Corbeille…" Click="OnEmptyTrash"/>
-            </MenuFlyoutSubItem>
-          </MenuFlyout>
-        </Button.Flyout>
-        <Grid ColumnSpacing="8" RowSpacing="0">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-          </Grid.ColumnDefinitions>
-          <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-          </Grid.RowDefinitions>
-          <FontIcon Grid.RowSpan="2" Grid.Column="0" Glyph="&#xE712;" FontSize="14" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
-          <TextBlock Grid.Column="1" x:Name="TxtNavMore" Text="Plus" Style="{StaticResource BodyText}" FontWeight="Medium"/>
-          <TextBlock Grid.Row="1" Grid.Column="1" x:Name="TxtNavMoreSub" Text="" Style="{StaticResource MetadataText}" Visibility="Collapsed"/>
-          <Border Grid.RowSpan="2" Grid.Column="2" x:Name="BadgeNavMoreUpdate" Visibility="Collapsed"
-                  CornerRadius="8" Padding="5,1" Background="{ThemeResource ActionPrimary}" VerticalAlignment="Center">
-            <TextBlock Text="1" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource OnActionPrimary}"/>
-          </Border>
-          <FontIcon Grid.RowSpan="2" Grid.Column="3" Glyph="&#xE76C;" FontSize="10" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
-        </Grid>
-      </Button>
+      <!-- Bottom Section: Recycle Bin, Settings and About -->
+      <StackPanel Grid.Row="2">
+        <Rectangle x:Name="NavFooterDivider" Height="1" Fill="{ThemeResource OverviewRule}" Margin="12,0,12,6"/>
+        <StackPanel x:Name="NavFooterItems" Spacing="3" Padding="12,0,12,14">
+          <Button x:Name="NavTrash" Style="{StaticResource SidebarNavigationButton}" Padding="12,2,4,2">
+            <Button.Flyout>
+              <MenuFlyout x:Name="TrashMenu" Placement="Top" Opening="OnTrashMenuOpening" Closed="OnTrashMenuClosed">
+                <MenuFlyoutItem x:Name="TrashScopeLabel" Text="Corbeille du périmètre" IsEnabled="False"/>
+                <MenuFlyoutItem x:Name="OpenTrashItem" Text="Ouvrir dans Windows" Click="OnOpenTrashInWindows"/>
+                <MenuFlyoutItem x:Name="RestoreTrashItem" Text="Restaurer les éléments…" Click="OnRestoreTrash"/>
+                <MenuFlyoutSeparator x:Name="TrashMenuDivider"/>
+                <MenuFlyoutItem x:Name="EmptyTrashItem" Text="Vider la Corbeille…" Click="OnEmptyTrash"/>
+              </MenuFlyout>
+            </Button.Flyout>
+            <Grid ColumnSpacing="10">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <FontIcon Grid.Column="0" Glyph="&#xE74D;" FontSize="15" Width="16" AutomationProperties.AccessibilityView="Raw"/>
+              <TextBlock Grid.Column="1" x:Name="TxtNavTrash" Text="Corbeille" Style="{StaticResource SidebarLabel}"/>
+              <FontIcon x:Name="NavTrashChevron" Grid.Column="2" Glyph="&#xE70E;" FontSize="12" Margin="0,0,8,0" VerticalAlignment="Center"
+                        AutomationProperties.AccessibilityView="Raw"/>
+            </Grid>
+          </Button>
+
+          <Button x:Name="NavSettings" Click="NavSettings_Click" Style="{StaticResource SidebarNavigationButton}">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+              <Path Style="{StaticResource SidebarGlyph}" AutomationProperties.AccessibilityView="Raw"
+                    Data="M 6.4,1.5 H 9.6 L 10,3.3 11,3.9 12.8,3.4 14.4,6.2 13.1,7.5 V 8.5 L 14.4,9.8 12.8,12.6 11,12.1 10,12.7 9.6,14.5 H 6.4 L 6,12.7 5,12.1 3.2,12.6 1.6,9.8 2.9,8.5 V 7.5 L 1.6,6.2 3.2,3.4 5,3.9 6,3.3 Z M 10.2,8 A 2.2,2.2 0 1 0 5.8,8 A 2.2,2.2 0 1 0 10.2,8 Z"/>
+              <TextBlock Grid.Column="1" x:Name="TxtNavSettings" Text="Réglages" Style="{StaticResource SidebarLabel}"/>
+            </Grid>
+          </Button>
+
+          <Button x:Name="NavAbout" Click="NavAbout_Click" Style="{StaticResource SidebarNavigationButton}">
+            <Grid ColumnSpacing="10">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <Path Grid.Column="0" Style="{StaticResource SidebarGlyph}" AutomationProperties.AccessibilityView="Raw"
+                    Data="M 14.5,8 A 6.5,6.5 0 1 0 1.5,8 A 6.5,6.5 0 1 0 14.5,8 Z M 8,7.3 V 11.2 M 8,4.7 V 4.85"/>
+              <TextBlock Grid.Column="1" x:Name="TxtNavAbout" Text="À propos" Style="{StaticResource SidebarLabel}"/>
+              <Border Grid.Column="2" x:Name="BadgeNavAboutUpdate" Visibility="Collapsed"
+                      Width="8" Height="8" CornerRadius="4" Background="{ThemeResource OverviewInk}" VerticalAlignment="Center"/>
+            </Grid>
+          </Button>
+        </StackPanel>
+      </StackPanel>
     </Grid>
 
     <!-- Hairline Divider -->
@@ -173,47 +185,111 @@
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
-        <RowDefinition Height="Auto"/>
         <RowDefinition Height="*"/>
       </Grid.RowDefinitions>
 
       <!-- Custom drag region in detail header: leaves caption button room on right -->
       <Border Grid.Row="0" x:Name="DetailTitleBarDrag" Background="Transparent" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
 
-      <!-- Session cleanup mode switch: Careful (default) / Safe (this session) -->
-      <Border x:Name="ModeBar" Grid.Row="1" Margin="24,8,24,0" Padding="10,8"
-              Background="{ThemeResource SurfaceCard}" BorderBrush="{ThemeResource BorderSubtle}"
-              BorderThickness="1" CornerRadius="{StaticResource RadiusMd}">
-        <StackPanel Spacing="6">
-          <Grid x:Name="ModeSwitchRow" HorizontalAlignment="Left">
-            <Grid x:Name="ModeSwitchWell" Padding="3" Background="{ThemeResource GlassWell}" CornerRadius="17">
+      <Grid x:Name="ContentHeader" Grid.Row="1" Margin="24,7,24,0" RowDefinitions="Auto,Auto">
+        <Grid.Resources>
+          <Style x:Key="HeaderModeWellStyle" TargetType="Grid">
+            <Setter Property="Background" Value="{ThemeResource GlassWell}"/>
+            <Setter Property="Padding" Value="3"/>
+            <Setter Property="CornerRadius" Value="18"/>
+          </Style>
+          <Style x:Key="OverviewModeWellStyle" TargetType="Grid">
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Padding" Value="2"/>
+            <Setter Property="CornerRadius" Value="15"/>
+            <Setter Property="Background" Value="{ThemeResource OverviewModeWell}"/>
+            <Setter Property="BorderBrush" Value="{ThemeResource OverviewModeWellEdge}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+          </Style>
+          <Style x:Key="ModeSelectionCheck" TargetType="FontIcon">
+            <Setter Property="Glyph" Value="&#xE73E;"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Width" Value="12"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="AutomationProperties.AccessibilityView" Value="Raw"/>
+          </Style>
+          <DataTemplate x:Key="OverviewRecycleModeContent">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <FontIcon Style="{StaticResource ModeSelectionCheck}" Foreground="{ThemeResource OverviewOnPanel}"/>
+              <TextBlock Text="{Binding}" FontFamily="{StaticResource SmallUiFont}" FontSize="13"
+                         FontWeight="Medium" VerticalAlignment="Center"/>
+            </StackPanel>
+          </DataTemplate>
+          <DataTemplate x:Key="OverviewPermanentModeContent">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <FontIcon Style="{StaticResource ModeSelectionCheck}" Foreground="{ThemeResource OverviewModeWarningCheck}"/>
+              <TextBlock Text="{Binding}" FontFamily="{StaticResource SmallUiFont}" FontSize="13"
+                         FontWeight="Medium" VerticalAlignment="Center"/>
+            </StackPanel>
+          </DataTemplate>
+        </Grid.Resources>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" MinHeight="44">
+          <TextBlock x:Name="TxtOverviewTitle" Style="{StaticResource PageTitleText}" FontSize="26"
+                     FontFamily="{StaticResource SmallUiFont}" FontWeight="SemiBold"
+                     Foreground="{ThemeResource OverviewInk}" VerticalAlignment="Center" Margin="0,0,0,6" TextWrapping="Wrap"
+                     TextTrimming="None" AutomationProperties.HeadingLevel="Level1"/>
+          <Grid x:Name="CleanSubpageBar" Grid.Column="0" Grid.ColumnSpan="2" ColumnSpacing="12"
+                VerticalAlignment="Center" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <c:PurgeButton x:Name="BtnBackToClean" Grid.Column="0" Variant="Ghost" Size="Compact"
+                           Width="28" Height="28" Padding="0" CornerRadius="14"
+                           Click="BtnBackToClean_Click" AutomationProperties.Name="Retour au nettoyage"
+                           ToolTipService.ToolTip="Retour au nettoyage">
+              <FontIcon Glyph="&#xE72B;" FontSize="13" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
+            </c:PurgeButton>
+            <TextBlock x:Name="TxtSubpageCategory" Grid.Column="1" Style="{StaticResource PageTitleText}" FontSize="22"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <Grid Grid.Column="2" VerticalAlignment="Center" MinWidth="0">
+              <TextBlock x:Name="TxtSubpageSummary" Style="{StaticResource CalloutText}"
+                         Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"
+                         HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+              <StackPanel x:Name="SubpageStrongSummary" Orientation="Horizontal" Spacing="6"
+                          HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed">
+                <TextBlock x:Name="TxtSubpageSummaryStrong" FontFamily="{StaticResource Numbers}"
+                           FontSize="19" FontWeight="Bold" Foreground="{ThemeResource TextPrimary}"
+                           VerticalAlignment="Center"/>
+                <TextBlock x:Name="TxtSubpageSummaryLabel" Style="{StaticResource CalloutText}"
+                           Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Grid>
+            <Border x:Name="SubpageHeaderActionHost" Grid.Column="3" VerticalAlignment="Center" Margin="12,0,0,0"/>
+          </Grid>
+          <Border x:Name="HeaderModeSwitchHost" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <Grid x:Name="ModeSwitchWell" Style="{StaticResource HeaderModeWellStyle}" HorizontalAlignment="Stretch">
               <Grid.Resources>
                 <ResourceDictionary Source="ms-appx:///Theme/ButtonHover.xaml"/>
               </Grid.Resources>
               <c:LiquidSelection x:Name="ModeSelection"/>
-              <StackPanel Orientation="Horizontal" Spacing="2">
-                <Button x:Name="ModeCarefulBtn" Style="{StaticResource LiquidSegmentButton}"
-                        Foreground="{ThemeResource TextPrimary}" Click="ModeCarefulBtn_Click"/>
-                <Button x:Name="ModeSafeBtn" Style="{StaticResource LiquidSegmentButton}"
-                        Foreground="{ThemeResource TextPrimary}" Click="ModeSafeBtn_Click"/>
-              </StackPanel>
-            </Grid>
-          </Grid>
-          <Border x:Name="ModeHintStrip" CornerRadius="{StaticResource RadiusMd}"
-                  BorderBrush="{ThemeResource BorderSubtle}" BorderThickness="1" Padding="10,6">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon x:Name="ModeHintIcon" Grid.Column="0" FontSize="12" VerticalAlignment="Center"
-                        AutomationProperties.AccessibilityView="Raw"/>
-              <TextBlock x:Name="TxtModeHint" Grid.Column="1" Style="{StaticResource CalloutText}"
-                         TextWrapping="Wrap" TextTrimming="None" VerticalAlignment="Center"/>
+              <Grid x:Name="ModeSegments" ColumnDefinitions="Auto,Auto" ColumnSpacing="2">
+                <Button x:Name="ModeCarefulBtn" Style="{StaticResource LiquidSegmentButton}" FontFamily="{StaticResource SmallUiFont}"
+                        FontSize="13" HorizontalAlignment="Stretch" Height="30" Click="ModeCarefulBtn_Click"/>
+                <Button x:Name="ModeSafeBtn" Grid.Column="1" Style="{StaticResource LiquidSegmentButton}" FontFamily="{StaticResource SmallUiFont}"
+                        FontSize="13" HorizontalAlignment="Stretch" Height="30" Click="ModeSafeBtn_Click"/>
+              </Grid>
             </Grid>
           </Border>
-        </StackPanel>
-      </Border>
+        </Grid>
+        <Border x:Name="ModeHintStrip" Grid.Row="1" Margin="0,4,0,0" Visibility="Collapsed"
+                HorizontalAlignment="Right" VerticalAlignment="Top">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+            <FontIcon x:Name="ModeHintIcon" FontSize="12" VerticalAlignment="Top" Margin="0,2,0,0"
+                      AutomationProperties.AccessibilityView="Raw"/>
+            <TextBlock x:Name="TxtModeHint" Grid.Column="1" Style="{StaticResource SmallUiText}"
+                       TextWrapping="Wrap" TextTrimming="None" TextAlignment="Right"
+                       LineHeight="16" LineStackingStrategy="BlockLineHeight" AutomationProperties.LiveSetting="Polite"/>
+          </Grid>
+        </Border>
+      </Grid>
 
       <!-- Update Notification Banner -->
       <Border x:Name="UpdateBanner" Grid.Row="2" Visibility="Collapsed"
@@ -247,44 +323,12 @@
         </Grid>
       </Border>
 
-      <!-- Lightweight Clean subpage back bar -->
-      <Border x:Name="CleanSubpageBar" Grid.Row="3" Visibility="Collapsed"
-              Margin="24,8,24,0" Padding="6,3,12,3"
-              Background="{ThemeResource SurfaceCard}" BorderBrush="{ThemeResource BorderSubtle}"
-              BorderThickness="1" CornerRadius="10">
-        <Grid ColumnSpacing="10">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="*"/>
-          </Grid.ColumnDefinitions>
-          <c:PurgeButton x:Name="BtnBackToClean" Grid.Column="0" Variant="Ghost" Size="Compact"
-                         Click="BtnBackToClean_Click" AutomationProperties.Name="Retour au nettoyage">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <FontIcon Glyph="&#xE72B;" FontSize="12" AutomationProperties.AccessibilityView="Raw"/>
-              <TextBlock x:Name="TxtBackToClean" Text="Retour au nettoyage" FontWeight="SemiBold" VerticalAlignment="Center"/>
-            </StackPanel>
-          </c:PurgeButton>
-          <Border Grid.Column="1" Width="1" Height="18" Background="{ThemeResource OverviewRule}" VerticalAlignment="Center"/>
-          <Grid x:Name="SubpageBreadcrumb" Grid.Column="2" ColumnSpacing="6" VerticalAlignment="Center">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto"/>
-              <ColumnDefinition Width="Auto"/>
-              <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock x:Name="TxtBreadcrumbRoot" Grid.Column="0" Text="Nettoyer" Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center"/>
-            <TextBlock x:Name="TxtBreadcrumbSeparator" Grid.Column="1" Text="/" Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
-            <TextBlock x:Name="TxtSubpageCategory" Grid.Column="2" Text="" Style="{StaticResource RowTitleText}" Foreground="{ThemeResource TextPrimary}" VerticalAlignment="Center" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis"/>
-          </Grid>
-        </Grid>
-      </Border>
-
-      <c:DriveScopeBar Grid.Row="4"/>
-      <Grid Grid.Row="5" x:Name="DetailHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
-      <c:CleanProgressFlyout Grid.Row="5" x:Name="CleanupProgress" Margin="24,0,24,20"
+      <c:DriveScopeBar x:Name="GlobalScopeBar" Grid.Row="3" Margin="24,0,24,4"/>
+      <Grid Grid.Row="4" x:Name="DetailHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+      <c:CleanProgressFlyout Grid.Row="4" x:Name="CleanupProgress" Margin="24,0,24,20"
                              MaxWidth="520" HorizontalAlignment="Stretch" VerticalAlignment="Bottom"/>
-      <v:OnboardingOverlay Grid.RowSpan="6" x:Name="OnboardingControl" Visibility="Collapsed"/>
-      <v:CelebrationOverlay Grid.RowSpan="6" x:Name="CelebrationControl" Visibility="Collapsed"/>
+      <v:OnboardingOverlay Grid.RowSpan="5" x:Name="OnboardingControl" Visibility="Collapsed"/>
+      <v:CelebrationOverlay Grid.RowSpan="5" x:Name="CelebrationControl" Visibility="Collapsed"/>
     </Grid>
 
     <!-- Custom TitleBar Drag Region across top of window -->

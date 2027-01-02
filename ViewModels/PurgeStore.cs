@@ -276,7 +276,9 @@ public sealed partial class PurgeStore : ObservableObject
     internal bool TestWouldAutoScan => !IsScanning && !IsCleaning && HasActiveDrives && !IsCacheFresh();
 #endif
 
-    public async Task ScanEverythingAsync(bool force = true)
+    internal event Action? ManualScanCompleted;
+
+    public async Task ScanEverythingAsync(bool force = true, bool announceCompletion = false)
     {
         if (Volatile.Read(ref _homeCleanRequest) != 0) return;
         if (IsCleaning || !HasActiveDrives) return;
@@ -292,8 +294,7 @@ public sealed partial class PurgeStore : ObservableObject
         if (force || UninstallPhase != ScanPhase.Done) categories.Add(CleanCategory.Uninstaller);
         if (force || OptimizationPhase != ScanPhase.Done) categories.Add(CleanCategory.Optimization);
         if (force || EverythingElsePhase != ScanPhase.Done) categories.Add(CleanCategory.EverythingElse);
-        if (categories.Count == 0) return;
-        await StartScanBatchAsync(context, categories);
+        await StartScanBatchAsync(context, categories, announceCompletion: announceCompletion);
     }
 
     private void ClearCategoryResults(CleanCategory category)

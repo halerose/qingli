@@ -49,6 +49,7 @@ public sealed partial class StartupAppItem : ObservableObject
     public string? IconPath { get; init; }
     public byte[]? PackagedIcon { get; init; }
     public string? PackageFamilyName { get; init; }
+    public string? PackageIdentifier { get; init; }
     public required StartupSourceKind SourceKind { get; init; }
     public required bool CanToggle { get; init; }
     public bool RequiresElevation { get; init; }
@@ -83,9 +84,30 @@ public sealed partial class StartupAppItem : ObservableObject
         }
     }
 
+    public bool IsPurgeSelf => string.Equals(DisplayName.Trim(), "Purge", StringComparison.OrdinalIgnoreCase)
+        || ReferencesPurgeExecutable(ExecutablePath) || ReferencesPurgeExecutable(Command);
+
+    private static bool ReferencesPurgeExecutable(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        var text = value.Trim();
+        if (text.StartsWith('"'))
+        {
+            int end = text.IndexOf('"', 1);
+            if (end > 1) text = text[1..end];
+        }
+        else
+        {
+            int exe = text.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+            if (exe > 0) text = text[..(exe + 4)];
+        }
+        return string.Equals(Path.GetFileName(text), "Purge.exe", StringComparison.OrdinalIgnoreCase);
+    }
+
     public bool HasIcon => IconSource is not null;
-    public Visibility IconVisibility => HasIcon ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility FallbackIconVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility IconVisibility => !IsPurgeSelf && HasIcon ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility FallbackIconVisibility => !IsPurgeSelf && !HasIcon ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility PurgeBrandVisibility => IsPurgeSelf ? Visibility.Visible : Visibility.Collapsed;
     public bool IsPackagedTask => SourceKind == StartupSourceKind.PackagedTask;
     public string? RevealPath => SourceKind is StartupSourceKind.UserStartupFolder or StartupSourceKind.CommonStartupFolder
         ? Command
@@ -99,7 +121,7 @@ public sealed partial class StartupAppItem : ObservableObject
 
     public string SourceBadgeText => SourceKind switch
     {
-        StartupSourceKind.CurrentUserRun => Loc.T("Registre (Utilisateur)", "Registry (User)"),
+        StartupSourceKind.CurrentUserRun => Loc.T("Registre", "Registry", "注册表"),
         StartupSourceKind.UserStartupFolder => Loc.T("Dossier Démarrage", "Startup Folder"),
         StartupSourceKind.CommonStartupFolder => Loc.T("Dossier Système", "System Folder"),
         StartupSourceKind.PackagedTask => Loc.T("Application empaquetée", "Packaged app"),
@@ -111,27 +133,47 @@ public sealed partial class StartupAppItem : ObservableObject
         : IsEnabled
             ? Loc.T("Actif au démarrage", "Enabled at login")
             : Loc.T("Désactivé", "Disabled");
-
-    public Brush StatusBgBrush => !HasKnownState
-        ? ThemeBrushes.Get("StatusCheckFill")
-        : IsEnabled
-            ? ThemeBrushes.Get("FillSecondary")
-            : ThemeBrushes.Get("StatusUnsureFill");
+    public Visibility StatusBadgeVisibility => !HasKnownState || !IsEnabled ? Visibility.Visible : Visibility.Collapsed;
 
     public Brush StatusFgBrush => !HasKnownState
         ? ThemeBrushes.Get("StatusCheckText")
-        : IsEnabled
-            ? ThemeBrushes.Get("TextPrimary")
-            : ThemeBrushes.Get("StatusUnsureText");
+        : ThemeBrushes.Get("InfoIconInk");
 
     public string Subtitle
     {
         get
         {
-            var pub = string.IsNullOrWhiteSpace(Publisher)
-                ? SourceBadgeText
-                : $"{Publisher} · {SourceBadgeText}";
-            return string.IsNullOrWhiteSpace(ExecutablePath) ? pub : $"{pub} · {ExecutablePath}";
+            if (!string.IsNullOrWhiteSpace(Publisher)) return Publisher.Trim();
+            string? file = string.IsNullOrWhiteSpace(ExecutablePath) ? null : Path.GetFileName(ExecutablePath);
+            if (string.IsNullOrWhiteSpace(file) && !string.IsNullOrWhiteSpace(Command))
+                file = Path.GetFileName(Command);
+            return string.IsNullOrWhiteSpace(file) ? DisplayName : file;
+        }
+    }
+    public Visibility SubtitleVisibility => string.Equals(Subtitle.Trim(), DisplayName.Trim(), StringComparison.OrdinalIgnoreCase)
+        ? Visibility.Collapsed : Visibility.Visible;
+
+    public string DetailTooltip
+    {
+        get
+        {
+            var lines = new List<string> { DisplayName };
+            if (!string.IsNullOrWhiteSpace(Publisher)) lines.Add(Publisher.Trim());
+            lines.Add(SourceBadgeText);
+            if (!string.IsNullOrWhiteSpace(PackageIdentifier))
+                lines.Add(Loc.T("Paquet : ", "Package: ", "包标识：") + PackageIdentifier);
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(ValueName)
+                    && !string.Equals(ValueName, DisplayName, StringComparison.OrdinalIgnoreCase))
+                    lines.Add(Loc.T("Identifiant : ", "Identifier: ", "标识：") + ValueName);
+                if (!string.IsNullOrWhiteSpace(Command))
+                    lines.Add(Command);
+            }
+            if (!string.IsNullOrWhiteSpace(ExecutablePath)
+                && !string.Equals(ExecutablePath, Command, StringComparison.OrdinalIgnoreCase))
+                lines.Add(ExecutablePath);
+            return string.Join("\n", lines);
         }
     }
 
@@ -144,7 +186,7 @@ public sealed partial class StartupAppItem : ObservableObject
     partial void OnIsEnabledChanged(bool value)
     {
         OnPropertyChanged(nameof(StatusBadgeText));
-        OnPropertyChanged(nameof(StatusBgBrush));
+        OnPropertyChanged(nameof(StatusBadgeVisibility));
         OnPropertyChanged(nameof(StatusFgBrush));
     }
 
@@ -152,9 +194,11 @@ public sealed partial class StartupAppItem : ObservableObject
     {
         OnPropertyChanged(nameof(SourceBadgeText));
         OnPropertyChanged(nameof(StatusBadgeText));
-        OnPropertyChanged(nameof(StatusBgBrush));
+        OnPropertyChanged(nameof(StatusBadgeVisibility));
         OnPropertyChanged(nameof(StatusFgBrush));
         OnPropertyChanged(nameof(Subtitle));
+        OnPropertyChanged(nameof(SubtitleVisibility));
+        OnPropertyChanged(nameof(DetailTooltip));
         OnPropertyChanged(nameof(ToggleTooltip));
         OnPropertyChanged(nameof(StartupSettingsLabel));
         OnPropertyChanged(nameof(RevealLabel));

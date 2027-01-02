@@ -38,20 +38,32 @@ internal static class LiquidSwitchTests
                     Contrast(track, knob) >= 3 && Contrast(border, Color(theme, "SurfaceBase")) >= 3
                     && Contrast(border, Color(theme, "SurfaceCard")) >= 3);
             }
+        check("Light on track uses the softer slate palette with a deeper hover tone",
+            Color("Light", "GlassSwitchOn") == "#334155"
+            && Color("Light", "GlassSwitchOnHover") == "#1E293B"
+            && Color("Light", "GlassSwitchBorderOn") == "#334155");
         check("High contrast switch uses paired Windows window and highlight colors",
             Color("HighContrast", "GlassSwitchOff") == "{ThemeResource SystemColorWindowColor}"
             && Color("HighContrast", "GlassSwitchKnobOff") == "{ThemeResource SystemColorWindowTextColor}"
             && Color("HighContrast", "GlassSwitchBorderOff") == "{ThemeResource SystemColorWindowTextColor}"
             && Color("HighContrast", "GlassSwitchOn") == "{ThemeResource SystemColorHighlightColor}"
+            && Color("HighContrast", "GlassSwitchOnHover") == "{ThemeResource SystemColorHighlightColor}"
             && Color("HighContrast", "GlassSwitchKnobOn") == "{ThemeResource SystemColorHighlightTextColor}"
             && Color("HighContrast", "GlassSwitchBorderOn") == "{ThemeResource SystemColorWindowTextColor}");
         var styles = XDocument.Load(Path.Combine(root, "Theme", "Styles.xaml"));
         var on = styles.Descendants().Single(e => e.Name.LocalName == "VisualState" && (string?)e.Attribute(x + "Name") == "On");
-        var setters = on.Descendants().Where(e => e.Name.LocalName == "Setter")
+        var onSetters = on.Descendants().Where(e => e.Name.LocalName == "Setter")
             .ToDictionary(e => (string)e.Attribute("Target")!, e => (string)e.Attribute("Value")!);
-        check("Toggle on state changes track, outline and knob together",
-            setters.GetValueOrDefault("SwitchKnobBounds.Fill") == "{ThemeResource GlassSwitchOn}"
-            && setters.GetValueOrDefault("SwitchKnobBounds.Stroke") == "{ThemeResource GlassSwitchBorderOn}"
-            && setters.GetValueOrDefault("Knob.Background") == "{ThemeResource GlassSwitchKnobOn}");
+        check("Toggle on state reveals the slate track and switches the knob",
+            onSetters.GetValueOrDefault("SwitchOnTrack.Visibility") == "Visible"
+            && onSetters.GetValueOrDefault("Knob.Background") == "{ThemeResource GlassSwitchKnobOn}");
+        var pointerOver = styles.Descendants().Single(e => e.Name.LocalName == "VisualState"
+            && (string?)e.Attribute(x + "Name") == "PointerOver"
+            && e.Descendants().Any(d => d.Name.LocalName == "Setter" && (string?)d.Attribute("Target") == "SwitchOnTrack.Fill"));
+        var hoverSetters = pointerOver.Descendants().Where(e => e.Name.LocalName == "Setter")
+            .ToDictionary(e => (string)e.Attribute("Target")!, e => (string)e.Attribute("Value")!);
+        check("Toggle hover deepens the visible on track",
+            hoverSetters.GetValueOrDefault("SwitchOnTrack.Fill") == "{ThemeResource GlassSwitchOnHover}"
+            && hoverSetters.GetValueOrDefault("SwitchOnTrack.Stroke") == "{ThemeResource GlassSwitchOnHover}");
     }
 }

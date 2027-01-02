@@ -69,6 +69,12 @@ internal static class PackagedStartupTaskTests
             PackagedStartupTasks.IsExcluded("appup.intelarcsoftware_8j3eq9eme6ctt", "intelgraphicssoftwarestartup")
             && !PackagedStartupTasks.IsExcluded("AppUp.IntelArcSoftware_8j3eq9eme6ctt", "AnotherTask")
             && !PackagedStartupTasks.IsExcluded("Unrelated.Package_publisher", "IntelGraphicsSoftwareStartup"));
+        check("Packaged startup identifiers resolve to friendly product names",
+            PackagedStartupTasks.FriendlyDisplayName("com.overwolf.curseforge") == "CurseForge"
+            && PackagedStartupTasks.FriendlyDisplayName("  com.overwolf.curseforge  ") == "CurseForge"
+            && PackagedStartupTasks.FriendlyDisplayName("CurseForge") == "CurseForge"
+            && PackagedStartupTasks.FriendlyDisplayName("com.vendor.my_app") == "My app"
+            && PackagedStartupTasks.FriendlyDisplayName("   ") is null);
         VerifyRegistryWrite(check);
     }
 

@@ -85,13 +85,13 @@ public static class PermanentCleanPlanner
     public static string Describe(PermanentSkipReason reason) => reason switch
     {
         PermanentSkipReason.OnlyCarefulMode => Loc.T(
-            "Uniquement en mode prudent : déplacement vers la Corbeille",
-            "Only in Careful mode: moves to the Recycle Bin",
-            "仅支持在谨慎模式下移入回收站"),
+            "Déplacement vers la Corbeille uniquement",
+            "Can only be moved to the Recycle Bin",
+            "仅支持移入回收站"),
         PermanentSkipReason.ManualOrCheckFirst => Loc.T(
-            "Nettoyage manuel ou élément « À vérifier » : utilisez le mode prudent",
-            "Manual or Check first item: use Careful mode",
-            "手动清理或「清理前确认」项：请切换至谨慎模式"),
+            "Choisissez « Corbeille » pour le nettoyage manuel ou les éléments « À vérifier »",
+            "Choose Recycle Bin for manual or Check first items",
+            "处理手动清理或「清理前确认」项时，请将清理模式切换至「回收站」"),
         PermanentSkipReason.EdgeRunning => Loc.T(
             "Fermez Microsoft Edge pour autoriser la suppression définitive",
             "Close Microsoft Edge to allow permanent deletion",
@@ -117,9 +117,9 @@ public static class PermanentCleanPlanner
             "Safety check could not finish; item kept",
             "无法完成安全检查，已保留"),
         PermanentSkipReason.NoPermanentContent => Loc.T(
-            "Aucun contenu supprimable définitivement ; les fichiers restants ne peuvent être déplacés vers la Corbeille qu’en mode prudent",
-            "No content can be permanently deleted; remaining files can only be moved to the Recycle Bin in Careful mode",
-            "当前无可永久清理内容，剩余文件仅支持在谨慎模式移入回收站"),
+            "Aucun contenu ne peut être supprimé définitivement. Seul le déplacement vers la Corbeille est disponible pour les fichiers restants.",
+            "No items can be permanently deleted. Remaining files can only be moved to the Recycle Bin.",
+            "当前无可永久清理内容，剩余文件仅支持移入回收站"),
         _ => "",
     };
 

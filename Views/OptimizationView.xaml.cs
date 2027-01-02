@@ -2,7 +2,6 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using PurgeWin.Controls;
@@ -14,24 +13,29 @@ using PurgeWin.ViewModels;
 
 namespace PurgeWin.Views;
 
+public sealed partial class StartupRowTemplateSelector : DataTemplateSelector
+{
+    public DataTemplate HeaderTemplate { get; set; } = null!;
+    public DataTemplate RowTemplate { get; set; } = null!;
+
+    protected override DataTemplate SelectTemplateCore(object item) =>
+        item is StartupGroupItem ? HeaderTemplate : RowTemplate;
+
+    protected override DataTemplate SelectTemplateCore(object item, DependencyObject container) =>
+        SelectTemplateCore(item);
+}
+
 public sealed partial class OptimizationView : UserControl
 {
     private PurgeStore Store => PurgeStore.Shared;
     private bool _syncingStartupToggle;
     private bool _startupChangeFailed;
     private bool _subscribed;
-    private readonly HashSet<StartupGroupItem> _observedGroups = [];
-    private readonly CollectionViewSource _startupGroupsSource = new()
-    {
-        IsSourceGrouped = true,
-        ItemsPath = new PropertyPath("Items"),
-    };
 
     public OptimizationView()
     {
         InitializeComponent();
-        _startupGroupsSource.Source = Store.FilteredStartupGroups;
-        StartupListView.ItemsSource = _startupGroupsSource.View;
+        StartupListView.ItemsSource = Store.FilteredStartupRows;
         MaintenanceListView.ItemsSource = Store.MaintenanceTasks;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -54,11 +58,9 @@ public sealed partial class OptimizationView : UserControl
         if (_subscribed) return;
         _subscribed = true;
         Store.PropertyChanged += OnStorePropertyChanged;
-        Store.FilteredStartupItems.CollectionChanged += OnFilteredCollectionChanged;
-        Store.FilteredStartupGroups.CollectionChanged += OnStartupGroupsChanged;
+        Store.FilteredStartupRows.CollectionChanged += OnFilteredCollectionChanged;
         Store.MaintenanceTasks.CollectionChanged += OnFilteredCollectionChanged;
         foreach (var task in Store.MaintenanceTasks) task.PropertyChanged += OnItemPropertyChanged;
-        ObserveGroups();
         Loc.LanguageChanged += OnLanguageChanged;
         ThemeBrushes.ThemeChanged += OnThemeChanged;
     }
@@ -68,36 +70,11 @@ public sealed partial class OptimizationView : UserControl
         if (!_subscribed) return;
         _subscribed = false;
         Store.PropertyChanged -= OnStorePropertyChanged;
-        Store.FilteredStartupItems.CollectionChanged -= OnFilteredCollectionChanged;
-        Store.FilteredStartupGroups.CollectionChanged -= OnStartupGroupsChanged;
+        Store.FilteredStartupRows.CollectionChanged -= OnFilteredCollectionChanged;
         Store.MaintenanceTasks.CollectionChanged -= OnFilteredCollectionChanged;
         foreach (var task in Store.MaintenanceTasks) task.PropertyChanged -= OnItemPropertyChanged;
-        UnobserveGroups();
         Loc.LanguageChanged -= OnLanguageChanged;
         ThemeBrushes.ThemeChanged -= OnThemeChanged;
-    }
-
-    private void ObserveGroups()
-    {
-        foreach (var group in Store.FilteredStartupGroups)
-        {
-            if (_observedGroups.Add(group))
-                group.Items.CollectionChanged += OnFilteredCollectionChanged;
-        }
-    }
-
-    private void UnobserveGroups()
-    {
-        foreach (var group in _observedGroups)
-            group.Items.CollectionChanged -= OnFilteredCollectionChanged;
-        _observedGroups.Clear();
-    }
-
-    private void OnStartupGroupsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        UnobserveGroups();
-        ObserveGroups();
-        SyncUi();
     }
 
     private void OnStorePropertyChanged(object? sender, PropertyChangedEventArgs e) => SyncUi();
@@ -121,7 +98,7 @@ public sealed partial class OptimizationView : UserControl
     private void SyncUi()
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(SyncUi); return; }
-        PageTitle.Text = Loc.T("Optimisation", "Optimization");
+        PageTitle.Text = Loc.T("Optimisation", "Optimization & Startup", "优化与启动");
         SubtitleText.Text = Store.OptimizationSubtitle;
 
         bool isStartup = Store.OptimizationSubTab == OptimizationSubTab.StartupApps;
@@ -150,25 +127,55 @@ public sealed partial class OptimizationView : UserControl
         SearchBox.PlaceholderText = Loc.T("Rechercher une application…", "Search startup apps…");
 
         if (!isStartup)
+        {
             ToolbarHint.Text = Loc.T("Actions sûres et réversibles pour accélérer Windows et rafraîchir les caches système.",
                 "Safe, non-destructive tasks to speed up Windows and refresh system caches.");
+            ToolbarHost.Visibility = Visibility.Visible;
+        }
         else if (_startupChangeFailed)
+        {
             ToolbarHint.Text = Loc.T("Impossible de modifier ce démarrage. Actualisez la liste ou utilisez les paramètres de Windows.",
                 "Could not change this startup setting. Refresh the list or use Windows Settings.");
+            ToolbarHost.Visibility = Visibility.Visible;
+        }
         else
-            ToolbarHint.Text = Loc.T("Gérez les applications qui s’exécutent à l’ouverture de session Windows.",
-                "Manage apps that run when you sign in to Windows.");
+        {
+            ToolbarHint.Text = "";
+            ToolbarHost.Visibility = Visibility.Collapsed;
+        }
 
         StartupListView.Visibility = isStartup && Store.FilteredStartupItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         StartupListView.IsHitTestVisible = !Store.IsChangingStartup && Store.OptimizationPhase != ScanPhase.Scanning;
         MaintenanceListView.Visibility = !isStartup ? Visibility.Visible : Visibility.Collapsed;
         EmptyState.Visibility = isStartup && Store.FilteredStartupItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyTitle.Text = Store.OptimizationPhase == ScanPhase.Scanning
-            ? Loc.T("Inspection du démarrage Windows…", "Inspecting Windows startup…")
-            : Loc.T("Aucune application au démarrage", "No startup applications found");
-        EmptySubtitle.Text = Loc.T(
-            "Aucune application de démarrage correspondante.",
-            "No matching startup apps found.");
+        if (Store.OptimizationPhase == ScanPhase.Scanning)
+        {
+            EmptyTitle.Text = Loc.T("Inspection du démarrage Windows…", "Inspecting Windows startup…");
+            EmptySubtitle.Text = Loc.T("Lecture des applications au démarrage…", "Reading startup applications…", "正在读取启动应用…");
+        }
+        else if (Store.OptimizationPhase == ScanPhase.Failed)
+        {
+            EmptyTitle.Text = Loc.T("Analyse incomplète — actualisez pour réessayer", "Incomplete scan — refresh to retry");
+            EmptySubtitle.Text = Loc.T("La lecture des applications au démarrage a échoué. Utilisez Actualiser pour réessayer.",
+                "Reading startup apps failed. Use Refresh to try again.", "无法读取启动应用，请点击「刷新」重试。");
+        }
+        else if (Store.OptimizationPhase == ScanPhase.NotScanned)
+        {
+            EmptyTitle.Text = Loc.T("Pas encore analysé sur ce périmètre", "This scope has not been scanned yet");
+            EmptySubtitle.Text = Loc.T("Cliquez sur Actualiser pour lire les applications de démarrage.",
+                "Click Refresh to read startup applications.", "点击「刷新」读取登录时启动的应用。");
+        }
+        else if (Store.StartupItems.Count > 0)
+        {
+            EmptyTitle.Text = Loc.T("Aucune application au démarrage", "No startup applications found");
+            EmptySubtitle.Text = Loc.T("Aucune application de démarrage correspondante.", "No matching startup apps found.");
+        }
+        else
+        {
+            EmptyTitle.Text = Loc.T("Aucune application au démarrage", "No startup applications found");
+            EmptySubtitle.Text = Loc.T("Aucune application ne se lance automatiquement à l’ouverture de session.",
+                "No apps are set to launch at sign-in on this scope.", "此范围内没有随 Windows 登录自动启动的应用。");
+        }
     }
 
     private void OnScanClick(object sender, RoutedEventArgs e)

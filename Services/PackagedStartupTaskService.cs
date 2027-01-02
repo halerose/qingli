@@ -64,18 +64,20 @@ internal static class PackagedStartupTaskService
                 using var stateKey = OpenReadOnly(registry, $@"{identity.FamilyName}\{task.TaskId}");
                 var state = ReadStartupState(stateKey);
                 var enabled = PackagedStartupTasks.ReadEnabledState(state);
+                string rawName = ResolveName(task.DisplayName, identity)
+                    ?? ResolveName(task.ApplicationDisplayName, identity)
+                    ?? ResolveName(packageName, identity)
+                    ?? identity.Name;
                 items.Add(new StartupAppItem
                 {
                     Id = id,
                     ValueName = task.TaskId,
-                    DisplayName = ResolveName(task.DisplayName, identity)
-                        ?? ResolveName(task.ApplicationDisplayName, identity)
-                        ?? ResolveName(packageName, identity)
-                        ?? identity.Name,
+                    DisplayName = PackagedStartupTasks.FriendlyDisplayName(rawName) ?? rawName,
                     Publisher = ResolveName(publisherName, identity) ?? "",
                     Command = "",
                     PackagedIcon = await AppIconService.ReadPackagedIconAsync(package, task.ApplicationId, token),
                     PackageFamilyName = identity.FamilyName,
+                    PackageIdentifier = identity.Name,
                     SourceKind = StartupSourceKind.PackagedTask,
                     CanToggle = PackagedStartupTasks.CanToggle(state, task.IsFullTrust, blockedByPolicy),
                     HasKnownState = enabled.HasValue,

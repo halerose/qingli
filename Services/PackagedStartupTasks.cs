@@ -7,8 +7,32 @@ internal static class PackagedStartupTasks
 {
     internal const string StateValue = "State";
     private const string UserEnabledOnceValue = "UserEnabledStartupOnce";
+    private static readonly Dictionary<string, string> KnownProductNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["curseforge"] = "CurseForge",
+    };
     internal sealed record Declaration(string TaskId, string? DisplayName, string? ApplicationId,
         string? ApplicationDisplayName, bool IsFullTrust);
+
+    internal static string? FriendlyDisplayName(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        string trimmed = value.Trim();
+        if (!LooksLikePackageIdentifier(trimmed)) return trimmed;
+        var segments = trimmed.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length < 2) return trimmed;
+        string last = segments[^1];
+        if (KnownProductNames.TryGetValue(last, out var known)) return known;
+        string cleaned = last.Replace('_', ' ').Replace('-', ' ').Trim();
+        if (cleaned.Length == 0) return trimmed;
+        if (cleaned.Any(char.IsUpper) && cleaned.Any(char.IsLower)) return cleaned;
+        return char.ToUpperInvariant(cleaned[0]) + cleaned[1..];
+    }
+
+    private static bool LooksLikePackageIdentifier(string value) =>
+        value.Contains('.')
+        && !value.Contains(' ')
+        && value.All(character => char.IsLetterOrDigit(character) || character is '.' or '-' or '_');
 
     internal static IEnumerable<Declaration> ReadManifest(XDocument manifest)
     {

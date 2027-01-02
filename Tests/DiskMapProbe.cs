@@ -192,23 +192,28 @@ public sealed partial class MainWindow
                 canvas.Children.OfType<Button>().Select(t => ((SolidColorBrush)t.Background).Color).Distinct().Count() == 1
                 && ((SolidColorBrush)big.Background).Color == ThemeBrushes.Get("FillSecondary", false).Color
                 && Contrast((SolidColorBrush)big.Background, (SolidColorBrush)big.Foreground) >= 4.5;
-            results["Light sidebar highlights Disk Map with readable text"] = SidebarHighlights(NavDiskMap, TxtNavDiskMap);
+            results["Light sidebar highlights Disk Map with readable text"] = NavSidebarHighlights(NavDiskMap, TxtNavDiskMap);
             await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-root-light-zh.png"));
             ThemeBrushes.ApplyAppearance("dark", this);
             await Task.Delay(100);
             big = FindTile(documents)!;
             photos = FindTile("照片与视频")!;
             results["Initial display and theme changes do not play an entrance"] = view.MapEntranceCount == 0;
-            results["Clean, Disk Map and Settings form the primary sidebar"] =
-                TxtNavOverview.Text == "清理" && TxtNavDiskMap.Text == "磁盘地图" && TxtNavSettings.Text == "设置"
+            results["Clean, Disk Map and Optimization form the top sidebar; Recycle Bin, Settings and About form the bottom"] =
+                TxtNavOverview.Text == "清理" && TxtNavDiskMap.Text == "磁盘地图"
+                && TxtNavOptimization.Text == "优化与启动" && TxtNavTrash.Text == "回收站"
+                && TxtNavSettings.Text == "设置" && TxtNavAbout.Text == "关于"
                 && NavDiskMap.Parent is StackPanel sidebar
                 && sidebar.Children.IndexOf(NavOverview) < sidebar.Children.IndexOf(NavDiskMap)
-                && sidebar.Children.IndexOf(NavDiskMap) < sidebar.Children.IndexOf(NavSettings);
+                && sidebar.Children.IndexOf(NavDiskMap) < sidebar.Children.IndexOf(NavOptimization)
+                && NavSettings.Parent is StackPanel footer
+                && footer.Children.IndexOf(NavTrash) < footer.Children.IndexOf(NavSettings)
+                && footer.Children.IndexOf(NavSettings) < footer.Children.IndexOf(NavAbout);
             results["The sidebar opens and highlights a standalone disk-map page"] =
                 TxtNavOverview.Text == "清理" && TxtNavDiskMap.Text == "磁盘地图"
                 && AutomationProperties.GetName(NavDiskMap) == TxtNavDiskMap.Text
                 && store.SelectedTab == AppTab.DiskMap && Text("PageTitle") == TxtNavDiskMap.Text
-                && SidebarHighlights(NavDiskMap, TxtNavDiskMap) && !SidebarHighlights(NavOverview, TxtNavOverview)
+                && NavSidebarHighlights(NavDiskMap, TxtNavDiskMap) && !NavSidebarHighlights(NavOverview, TxtNavOverview)
                 && back.Visibility == Visibility.Collapsed && crumbs.Children.Count == 1;
             results["Summary and categories round up without changing the raw difference"] = store.DiskUsed == used
                 && store.EverythingElseFolders.Sum(e => e.Bytes) == found && used - found == 245_000_000_000
@@ -366,9 +371,9 @@ public sealed partial class MainWindow
 
             stage = "sidebar navigation between pages";
             Click(NavOverview, TxtNavOverview.Text);
-            await WaitForAsync(() => DetailHost.Children.OfType<OverviewView>().Any() && MarkerCovers(NavOverview));
+            await WaitForAsync(() => DetailHost.Children.OfType<OverviewView>().Any() && NavMarkerCovers(NavOverview));
             results["Sidebar navigation returns to Overview independently"] = store.SelectedTab == AppTab.Overview
-                && SidebarHighlights(NavOverview, TxtNavOverview) && !SidebarHighlights(NavDiskMap, TxtNavDiskMap);
+                && NavSidebarHighlights(NavOverview, TxtNavOverview) && !NavSidebarHighlights(NavDiskMap, TxtNavDiskMap);
             await SaveDiskMapImageAsync(RootGrid, Path.Combine(dataRoot, "layout-06-back-overview-zh.png"));
 
             stage = "other items tile and details";
@@ -704,28 +709,6 @@ public sealed partial class MainWindow
         await File.WriteAllLinesAsync(Path.Combine(dataRoot, "disk-map-clicks.txt"), clicks);
         Environment.ExitCode = results.Values.All(passed => passed) ? 0 : 1;
         Close();
-
-        // Navigation uses a single moving surface behind transparent buttons.
-        bool MarkerCovers(Button button)
-        {
-            if (NavSelection.FindName("Marker") is not Border { Visibility: Visibility.Visible, Opacity: > 0.95 } marker)
-                return false;
-            var bounds = marker.TransformToVisual(button).TransformBounds(new(0, 0, marker.ActualWidth, marker.ActualHeight));
-            return Math.Abs(bounds.X) < 1 && Math.Abs(bounds.Y) < 1
-                && Math.Abs(bounds.Width - button.ActualWidth) < 1 && Math.Abs(bounds.Height - button.ActualHeight) < 1;
-        }
-
-        bool SidebarHighlights(Button button, TextBlock label)
-        {
-            if (!MarkerCovers(button) || label.Foreground is not SolidColorBrush ink) return false;
-            return ((Border)NavSelection.FindName("Marker")).Background switch
-            {
-                LinearGradientBrush gradient => gradient.GradientStops.Count > 0
-                    && gradient.GradientStops.All(stop => stop.Color.A > 230 && Contrast(new(stop.Color), ink) >= 4.5),
-                SolidColorBrush fill => fill.Color.A > 230 && Contrast(fill, ink) >= 4.5,
-                _ => false
-            };
-        }
 
         void Click(Button button, string label)
         {
