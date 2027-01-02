@@ -17,6 +17,7 @@ public sealed partial class LargeFileItem : ObservableObject
     public string NameFr => _nameFr;
     public string? NameEn { get; init; }
     public required string FolderDisplay { get => LargeFileDisplay.WithPath(Loc.T(_folderFr, FolderDisplayEn ?? _folderFr), FolderPath); init => _folderFr = value; }
+    public string FolderLabel => Loc.T(_folderFr, FolderDisplayEn ?? _folderFr);
     public string FolderDisplayFr => _folderFr;
     public string? FolderDisplayEn { get; init; }
     public string? FolderPath { get; init; }
@@ -56,6 +57,7 @@ public sealed partial class LargeFileItem : ObservableObject
         OnPropertyChanged(nameof(BadgeText));
         OnPropertyChanged(nameof(DuplicateBadgeVisibility));
         OnPropertyChanged(nameof(NeutralBadgeVisibility));
+        OnPropertyChanged(nameof(Subtitle));
     }
 
     public bool IsDuplicate => !string.IsNullOrEmpty(DuplicateGroupId);
@@ -64,7 +66,8 @@ public sealed partial class LargeFileItem : ObservableObject
     public Visibility NeutralBadgeVisibility => IsDuplicateWarning ? Visibility.Collapsed : Visibility.Visible;
     public string SizeText => ByteFormatter.Format(Bytes);
     public string AgeText => Loc.T("Modifié ", "Modified ") + RelativeDate.Format(LastModified);
-    public string Subtitle => $"{FolderDisplay} · {AgeText}";
+    public string ModifiedLabel => RelativeDate.Format(LastModified);
+    public string Subtitle => $"{FolderLabel} · {ModifiedLabel}";
 
     public string BadgeText
     {
@@ -93,10 +96,12 @@ public sealed partial class LargeFileItem : ObservableObject
     {
         OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(FolderDisplay));
+        OnPropertyChanged(nameof(FolderLabel));
         OnPropertyChanged(nameof(SpecialLabel));
         OnPropertyChanged(nameof(SpecialExplanation));
         OnPropertyChanged(nameof(SpecialExplanationVisibility));
         OnPropertyChanged(nameof(AgeText));
+        OnPropertyChanged(nameof(ModifiedLabel));
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(BadgeText));
         OnPropertyChanged(nameof(SizeText));
@@ -106,18 +111,55 @@ public sealed partial class LargeFileItem : ObservableObject
         OnPropertyChanged(nameof(CloudActionHint));
     }
 
-    public string Glyph => Category switch
-    {
-        LargeFileCategory.Video => "\uE714",
-        LargeFileCategory.Audio => "\uE8D6",
-        LargeFileCategory.Image => "\uEB9F",
-        LargeFileCategory.Archive => "\uF012",
-        LargeFileCategory.Document => "\uE8A5",
-        LargeFileCategory.DiskImage => "\uEDA2",
-        LargeFileCategory.VirtualMachine => "\uE7F4",
-        LargeFileCategory.AiModel => "\uE945",
-        _ => "\uE7C3",
-    };
+    public string Glyph => LargeFileTypeIcons.GlyphFor(FullPath, Category);
+    public Visibility FontGlyphVisibility => LargeFileTypeIcons.IsDatabase(FullPath) ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility DatabaseGlyphVisibility => LargeFileTypeIcons.IsDatabase(FullPath) ? Visibility.Visible : Visibility.Collapsed;
 
     public static string CategoryDisplay(LargeFileCategory cat) => LargeFileCategoryText.Display(cat);
+}
+
+/// <summary>Extension-aware line icons for large file rows.</summary>
+public static class LargeFileTypeIcons
+{
+    private static readonly HashSet<string> InstallerExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".msi", ".msix", ".msixbundle", ".appx", ".appxbundle",
+    };
+    private static readonly HashSet<string> MobilePackageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".apk", ".apks", ".aab", ".xapk",
+    };
+    private static readonly HashSet<string> DatabaseExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".sql", ".db", ".sqlite", ".sqlite3", ".mdb", ".accdb", ".mdf", ".ldf", ".dbf", ".dbschema",
+    };
+    private static readonly HashSet<string> ScriptExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".bat", ".cmd", ".ps1", ".psm1", ".sh", ".vbs",
+    };
+
+    public static bool IsDatabase(string fullPath) =>
+        DatabaseExtensions.Contains(Path.GetExtension(fullPath));
+
+    public static string GlyphFor(string fullPath, LargeFileCategory category)
+    {
+        var ext = Path.GetExtension(fullPath);
+        if (InstallerExtensions.Contains(ext)) return "\uE7B8";
+        if (MobilePackageExtensions.Contains(ext)) return "\uE8EA";
+        if (DatabaseExtensions.Contains(ext)) return "\uE8F1";
+        if (ScriptExtensions.Contains(ext)) return "\uE756";
+        if (string.Equals(ext, ".pdf", StringComparison.OrdinalIgnoreCase)) return "\uEA90";
+        return category switch
+        {
+            LargeFileCategory.Video => "\uE714",
+            LargeFileCategory.Audio => "\uE8D6",
+            LargeFileCategory.Image => "\uEB9F",
+            LargeFileCategory.Archive => "\uF012",
+            LargeFileCategory.Document => "\uE8A5",
+            LargeFileCategory.DiskImage => "\uE958",
+            LargeFileCategory.VirtualMachine => "\uEDA2",
+            LargeFileCategory.AiModel => "\uE945",
+            _ => "\uE7C3",
+        };
+    }
 }

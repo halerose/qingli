@@ -454,7 +454,61 @@ internal static class DevLargeFilesTests
                 && cache.Contains("LargeFileDisplay.LegacySpecialLabelEn(d.SpecialLabel)")
                 && cache.Contains("LargeFileDisplay.RestoreFolderDisplay(d.FolderDisplay, d.FolderDisplayEn, d.FolderPath)")
                 && cache.Contains("string? FolderPath = null);"));
-            check("Large file scanning leaves duplicate detection to the on-demand check",
+            string largeFilesXaml = File.ReadAllText(Path.Combine(root, "Views", "LargeFilesView.xaml"));
+        string largeFilesCode = File.ReadAllText(Path.Combine(root, "Views", "LargeFilesView.xaml.cs"));
+        string largeFileModels = File.ReadAllText(Path.Combine(root, "Models", "LargeFileModels.cs"));
+        check("Large Files renders one white card with row dividers, header-aligned actions and extension glyphs",
+            largeFilesXaml.Contains("x:Name=\"HeaderActionsPanel\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("x:Name=\"ScopeBar\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("Height=\"32\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("ColumnSpacing=\"8\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("BorderThickness=\"0,1,0,0\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("Padding=\"24,12,24,24\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("x:Name=\"FilesCard\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("RowDivider", StringComparison.Ordinal)
+            && !largeFilesXaml.Contains("CardBorderSoft", StringComparison.Ordinal)
+            && !largeFilesXaml.Contains("BorderThickness=\"1\" CornerRadius=\"12\" Padding=\"4\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("Setter Property=\"Padding\" Value=\"0\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("ScrollViewer.VerticalScrollBarVisibility=\"Visible\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("<Style TargetType=\"ScrollBar\" BasedOn=\"{StaticResource DefaultScrollBarStyle}\">", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("<Setter Property=\"Margin\" Value=\"0,4,3,4\"/>", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("<Setter Property=\"IndicatorMode\" Value=\"MouseIndicator\"/>", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("x:Name=\"ScanBtn\" Content=\"Analyser\" Role=\"Ink\" Height=\"32\" CornerRadius=\"8\" Click=\"OnScanClick\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("x:Name=\"ModeCombo\" Height=\"32\" MinWidth=\"156\" Padding=\"10,0\" CornerRadius=\"8\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("x:Name=\"CleanSelectedBtn\" Content=\"Envoyer à la Corbeille\" Variant=\"Primary\" Height=\"32\" CornerRadius=\"8\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("<Run Text=\"{x:Bind FolderLabel, Mode=OneWay}\" Foreground=\"{ThemeResource InfoIconInk}\"/>", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("<Run Text=\"{x:Bind ModifiedLabel, Mode=OneWay}\"/>", StringComparison.Ordinal)
+            && Regex.Matches(largeFilesXaml, "Width=\"112\"").Count >= 3
+            && largeFilesXaml.Contains("Role=\"Ink\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("FontGlyphVisibility", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("DatabaseGlyphVisibility", StringComparison.Ordinal)
+            && largeFilesCode.Contains("HeaderActions => HeaderActionsPanel", StringComparison.Ordinal)
+            && largeFilesCode.Contains("FilesCard.Visibility", StringComparison.Ordinal)
+            && largeFilesCode.Contains("永久删除所选", StringComparison.Ordinal)
+            && largeFileModels.Contains("public string ModifiedLabel => RelativeDate.Format(LastModified);", StringComparison.Ordinal)
+            && largeFileModels.Contains("public string Subtitle => $\"{FolderLabel} · {ModifiedLabel}\";", StringComparison.Ordinal)
+            && !largeFileModels.Contains(" · modified ", StringComparison.Ordinal)
+            && !largeFileModels.Contains(" · modifié ", StringComparison.Ordinal)
+            && !largeFileModels.Contains("}修改", StringComparison.Ordinal));
+        string driveScopeXaml = File.ReadAllText(Path.Combine(root, "Controls", "DriveScopeBar.xaml"));
+        string driveScopeCode = File.ReadAllText(Path.Combine(root, "Controls", "DriveScopeBar.xaml.cs"));
+        check("Drive scope bar removes the trailing inline gap when the status tail is hidden",
+            driveScopeXaml.Contains("x:Name=\"ScopeTail\"", StringComparison.Ordinal)
+            && driveScopeXaml.Contains("Visibility=\"Collapsed\"", StringComparison.Ordinal)
+            && driveScopeCode.Contains("ScopeTail.Visibility = ScopeStatus.Visibility == Visibility.Visible || ScanRing.Visibility == Visibility.Visible", StringComparison.Ordinal));
+        check("Large file rows pick extension-aware line icons instead of one generic page glyph",
+            largeFileModels.Contains("LargeFileTypeIcons", StringComparison.Ordinal)
+            && largeFileModels.Contains("\".exe\"", StringComparison.Ordinal)
+            && largeFileModels.Contains("\".msi\"", StringComparison.Ordinal)
+            && largeFileModels.Contains("\".apk\"", StringComparison.Ordinal)
+            && largeFileModels.Contains("\".sql\"", StringComparison.Ordinal)
+            && largeFileModels.Contains("\".db\"", StringComparison.Ordinal)
+            && largeFileModels.Contains("\"\\uE7B8\"", StringComparison.Ordinal)
+            && largeFileModels.Contains("\"\\uE8EA\"", StringComparison.Ordinal)
+            && largeFileModels.Contains("\"\\uE756\"", StringComparison.Ordinal)
+            && largeFileModels.Contains("\"\\uE958\"", StringComparison.Ordinal)
+            && largeFilesXaml.Contains("M 2.5,4 C 2.5,2.4 5,1.4 8,1.4", StringComparison.Ordinal));
+        check("Large file scanning leaves duplicate detection to the on-demand check",
                 !scanner.Contains("MarkDuplicates")
                 && aiScanner.Contains("DuplicateCheck.FindDuplicates")
                 && cache.Contains("ClearDuplicateMarkers(LargeFileItems)")

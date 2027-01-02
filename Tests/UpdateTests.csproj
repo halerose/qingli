@@ -53,6 +53,7 @@
     <Compile Include="..\Services\PermanentPolicy.cs" Link="Services\PermanentPolicy.cs" />
     <Compile Include="..\Services\PermanentCleanPlanner.cs" Link="Services\PermanentCleanPlanner.cs" />
     <Compile Include="..\Services\CleanupModeText.cs" Link="Services\CleanupModeText.cs" />
+    <Compile Include="..\Services\OptimizationSummaryText.cs" Link="Services\OptimizationSummaryText.cs" />
     <Compile Include="..\Services\CleanResultCta.cs" Link="Services\CleanResultCta.cs" />
     <Compile Include="..\Services\NtfsTree.cs" Link="Services\NtfsTree.cs" />
     <Compile Include="..\Services\PermanentDeleter.cs" Link="Services\PermanentDeleter.cs" />

@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using PurgeWin.Controls;
 using PurgeWin.Models;
@@ -87,6 +88,23 @@ public sealed partial class MainWindow
                 var completed = await Task.WhenAny(signal.Task, Task.Delay(2000));
                 return completed == signal.Task && signal.Task.Result;
             }
+            static Popup? DropDownPopup(ComboBox combo) =>
+                VisualTreeHelper.GetChildrenCount(combo) > 0 && VisualTreeHelper.GetChild(combo, 0) is FrameworkElement templateRoot
+                    ? templateRoot.FindName("Popup") as Popup
+                    : null;
+            static bool ClosedStateStoryboardIntact(ComboBox combo) =>
+                VisualTreeHelper.GetChildrenCount(combo) > 0 && VisualTreeHelper.GetChild(combo, 0) is FrameworkElement templateRoot
+                && VisualStateManager.GetVisualStateGroups(templateRoot)
+                    .Where(group => group.Name == "DropDownStates")
+                    .SelectMany(group => group.States)
+                    .Any(state => state.Name == "Closed" && state.Storyboard is not null);
+            async Task<bool> WaitPopupClosedAsync(ComboBox combo, int attempts = 80)
+            {
+                var popup = DropDownPopup(combo);
+                return await WaitForAsync(() => !combo.IsDropDownOpen && (popup is null || !popup.IsOpen), attempts);
+            }
+            bool closedStoryboardsIntact = true;
+            void TrackTemplate(ComboBox combo) => closedStoryboardsIntact &= ClosedStateStoryboardIntact(combo);
             async Task<bool> ChooseAsync(ComboBox combo, int index)
             {
                 if (index < 0 || index >= combo.Items.Count || combo.Items[index] is not ComboBoxItem item) return false;
@@ -109,7 +127,8 @@ public sealed partial class MainWindow
                     if (combo.IsDropDownOpen) combo.IsDropDownOpen = false;
                 }
                 await WaitForAsync(() => combo.SelectedIndex == index && !combo.IsDropDownOpen, 80);
-                return combo.SelectedIndex == index && !combo.IsDropDownOpen;
+                bool popupClosed = await WaitPopupClosedAsync(combo);
+                return combo.SelectedIndex == index && popupClosed;
             }
             static T? FindDescendant<T>(DependencyObject? parent) where T : DependencyObject
             {
@@ -152,17 +171,57 @@ public sealed partial class MainWindow
             {
                 if (combo.IsDropDownOpen) combo.IsDropDownOpen = false;
                 combo.IsDropDownOpen = true;
-                return await WaitForAsync(() => combo.IsDropDownOpen && combo.Items.Count > 0
+                return await WaitForAsync(() => combo.IsDropDownOpen && DropDownPopup(combo) is { IsOpen: true } && combo.Items.Count > 0
                     && combo.ContainerFromIndex(0) is FrameworkElement { IsLoaded: true, ActualHeight: > 0 }, 120);
             }
-            async Task CloseDropDownAsync(ComboBox combo)
+            async Task<bool> CloseDropDownAsync(ComboBox combo)
             {
                 if (combo.IsDropDownOpen) combo.IsDropDownOpen = false;
                 await WaitForAsync(() => !combo.IsDropDownOpen, 80);
+                bool closed = await WaitPopupClosedAsync(combo);
                 await Task.Delay(80);
+                return closed;
             }
             static string[] InlineComboTexts(ComboBox combo) =>
                 combo.Items.OfType<ComboBoxItem>().Select(item => item.Content?.ToString() ?? "").ToArray();
+            static string? ClosedDisplayText(ComboBox combo) =>
+                Descendants(combo).OfType<TextBlock>()
+                    .Where(text => text.Visibility == Visibility.Visible && text.ActualHeight > 0 && !string.IsNullOrWhiteSpace(text.Text))
+                    .Select(text => text.Text)
+                    .FirstOrDefault();
+            async Task<string?> WaitClosedTextAsync(ComboBox combo, string expected)
+            {
+                string? current = null;
+                for (int i = 0; i < 100; i++)
+                {
+                    current = ClosedDisplayText(combo);
+                    if (current == expected) return current;
+                    await Task.Delay(25);
+                }
+                return current;
+            }
+            async Task VerifyClosedDisplayFollowsLanguageAsync(ComboBox combo, string label)
+            {
+                bool ok = true;
+                string detail = "";
+                foreach (var language in new[] { "zh", "en", "fr", "zh" })
+                {
+                    Loc.SetLanguage(language);
+                    await Task.Delay(170);
+                    var options = InlineComboTexts(combo);
+                    int index = combo.SelectedIndex;
+                    string expected = index >= 0 && index < options.Length ? options[index] : "";
+                    string? current = await WaitClosedTextAsync(combo, expected);
+                    if (index < 0 || index >= options.Length || string.IsNullOrWhiteSpace(expected) || current != expected)
+                    {
+                        ok = false;
+                        detail = $"{language}: closed={current ?? "<blank>"} expected={expected}";
+                        break;
+                    }
+                }
+                Check(ok, $"{label} closed ComboBox display follows the zh/en/fr selected option and is never blank"
+                    + (ok ? "" : $" ({detail})"));
+            }
             async Task VerifyOpenLanguageRefreshAsync(ComboBox combo, string label, string[] expectedEnglish,
                 Func<bool>? unchangedState = null)
             {
@@ -187,15 +246,15 @@ public sealed partial class MainWindow
                     bool responsive = await RespondsAsync();
                     await Task.Delay(80);
                     var whileOpen = InlineComboTexts(combo);
-                    bool untouched = combo.IsDropDownOpen && whileOpen.SequenceEqual(before)
+                    bool untouched = combo.IsDropDownOpen && DropDownPopup(combo) is { IsOpen: true } && whileOpen.SequenceEqual(before)
                         && combo.SelectedIndex == selectedBefore && (unchangedState?.Invoke() ?? true);
-                    await CloseDropDownAsync(combo);
+                    bool closedPopup = await CloseDropDownAsync(combo);
                     bool refreshed = await WaitForAsync(() => InlineComboTexts(combo).SequenceEqual(expectedEnglish)
                         && combo.SelectedIndex == selectedBefore, 100);
                     await Task.Delay(60);
-                    Check(responsive && untouched && refreshed && languageNotifications == 1
+                    Check(responsive && untouched && refreshed && closedPopup && languageNotifications == 1
                         && (unchangedState?.Invoke() ?? true) && await RespondsAsync(),
-                        $"{label} stays untouched while open during a language change and refreshes after closing");
+                        $"{label} stays untouched while open during a language change and refreshes after closing with its Popup dismissed");
                 }
                 finally
                 {
@@ -236,6 +295,11 @@ public sealed partial class MainWindow
                 "Sort ComboBox exposes its three options before interaction");
             if (sortCombo is null || tabSafe is null || tabCheck is null || tabManual is null)
                 throw new InvalidOperationException("Sort ComboBox controls were not found.");
+            TrackTemplate(sortCombo);
+            await VerifyClosedDisplayFollowsLanguageAsync(sortCombo, "App Caches sort ComboBox");
+            Check(InlineComboTexts(sortCombo).SequenceEqual(new[] { "从大到小", "名称", "修改时间" })
+                && await WaitClosedTextAsync(sortCombo, "从大到小") == "从大到小",
+                "App Caches sort ComboBox shows the Chinese options and selected value instead of French");
 
             var sortCases = new (int Index, string Label, SortOrder Sort, string[] SafeTitles, string[] CheckTitles)[]
             {
@@ -323,7 +387,8 @@ public sealed partial class MainWindow
                     $"{theme} sort dropdown options keep readable contrast ({foreground?.Color} on {backdrop})");
                 sortCombo.IsDropDownOpen = false;
                 await WaitForAsync(() => !sortCombo.IsDropDownOpen, 80);
-                Check(!sortCombo.IsDropDownOpen && await RespondsAsync(),
+                bool popupClosed = await WaitPopupClosedAsync(sortCombo);
+                Check(!sortCombo.IsDropDownOpen && popupClosed && await RespondsAsync(),
                     $"{theme} sort dropdown closes cleanly and the UI thread stays responsive");
             }
 
@@ -354,6 +419,11 @@ public sealed partial class MainWindow
             var devView = DetailHost.Children.OfType<DevToolsView>().Single();
             var devSort = devView.FindName("SortCombo") as ComboBox
                 ?? throw new InvalidOperationException("Dev Tools sort ComboBox was not found.");
+            TrackTemplate(devSort);
+            await VerifyClosedDisplayFollowsLanguageAsync(devSort, "Dev Tools sort ComboBox");
+            Check(InlineComboTexts(devSort).SequenceEqual(new[] { "从大到小", "名称", "修改时间" })
+                && await WaitClosedTextAsync(devSort, InlineComboTexts(devSort)[devSort.SelectedIndex]) == InlineComboTexts(devSort)[devSort.SelectedIndex],
+                "Dev Tools sort ComboBox shows the Chinese options and selected value instead of French");
             bool devOk = true;
             foreach (var (index, sort) in new[] { (1, SortOrder.Name), (2, SortOrder.DateModified), (0, SortOrder.Largest) })
             {
@@ -371,6 +441,18 @@ public sealed partial class MainWindow
                 ?? throw new InvalidOperationException("Large Files size ComboBox was not found.");
             var ageCombo = largeView.FindName("AgeCombo") as ComboBox
                 ?? throw new InvalidOperationException("Large Files age ComboBox was not found.");
+            TrackTemplate(sizeCombo);
+            TrackTemplate(ageCombo);
+            if (largeView.FindName("CategoryCombo") is ComboBox categoryCombo) TrackTemplate(categoryCombo);
+            await VerifyClosedDisplayFollowsLanguageAsync(sizeCombo, "Large Files size ComboBox");
+            await VerifyClosedDisplayFollowsLanguageAsync(ageCombo, "Large Files age ComboBox");
+            var sizeTexts = InlineComboTexts(sizeCombo);
+            var ageTexts = InlineComboTexts(ageCombo);
+            Check(sizeTexts.SequenceEqual(new[] { "> 5 MB", "> 50 MB", "> 250 MB", "> 1 GB" })
+                && ageTexts.SequenceEqual(new[] { "不限时间", "超过 30 天", "超过 90 天", "超过 1 年" })
+                && await WaitClosedTextAsync(sizeCombo, sizeTexts[sizeCombo.SelectedIndex]) == sizeTexts[sizeCombo.SelectedIndex]
+                && await WaitClosedTextAsync(ageCombo, ageTexts[ageCombo.SelectedIndex]) == ageTexts[ageCombo.SelectedIndex],
+                "Large Files size and age ComboBoxes show Chinese options and are never blank");
             bool largeOk = true;
             foreach (var (index, bytes) in new[] { (1, 50L * 1024 * 1024), (2, 250L * 1024 * 1024), (3, 1024L * 1024 * 1024), (0, 5L * 1024 * 1024) })
             {
@@ -392,6 +474,11 @@ public sealed partial class MainWindow
             var oneDriveView = DetailHost.Children.OfType<OneDriveView>().Single();
             var oneDriveSort = oneDriveView.FindName("SortCombo") as ComboBox
                 ?? throw new InvalidOperationException("OneDrive sort ComboBox was not found.");
+            TrackTemplate(oneDriveSort);
+            await VerifyClosedDisplayFollowsLanguageAsync(oneDriveSort, "OneDrive sort ComboBox");
+            Check(InlineComboTexts(oneDriveSort).SequenceEqual(new[] { "大小（降序）", "修改时间", "名称（A–Z）" })
+                && await WaitClosedTextAsync(oneDriveSort, InlineComboTexts(oneDriveSort)[oneDriveSort.SelectedIndex]) == InlineComboTexts(oneDriveSort)[oneDriveSort.SelectedIndex],
+                "OneDrive sort ComboBox shows the Chinese options and selected value instead of French");
             bool oneDriveOk = true;
             foreach (var (index, sort) in new[] { (1, SortOrder.DateModified), (2, SortOrder.Name), (0, SortOrder.Largest) })
             {
@@ -407,6 +494,11 @@ public sealed partial class MainWindow
             var uninstallerView = DetailHost.Children.OfType<UninstallerView>().Single();
             var uninstallerSort = uninstallerView.FindName("SortCombo") as ComboBox
                 ?? throw new InvalidOperationException("Uninstaller sort ComboBox was not found.");
+            TrackTemplate(uninstallerSort);
+            await VerifyClosedDisplayFollowsLanguageAsync(uninstallerSort, "Uninstaller sort ComboBox");
+            Check(InlineComboTexts(uninstallerSort).SequenceEqual(new[] { "大小（降序）", "大小（升序）", "名称（A 到 Z）" })
+                && await WaitClosedTextAsync(uninstallerSort, InlineComboTexts(uninstallerSort)[uninstallerSort.SelectedIndex]) == InlineComboTexts(uninstallerSort)[uninstallerSort.SelectedIndex],
+                "Uninstaller sort ComboBox shows the Chinese options and selected value instead of French");
             bool uninstallerOk = true;
             foreach (var (index, option) in new[] { (2, AppSortOption.NameAZ), (1, AppSortOption.Smallest), (0, AppSortOption.Largest) })
             {
@@ -417,6 +509,70 @@ public sealed partial class MainWindow
             Check(uninstallerOk && await RespondsAsync(),
                 "Uninstaller sort ComboBox opens, selects and collapses without freezing");
 
+            foreach (var (modeTab, zhOptions, enOptions, frOptions) in new[]
+            {
+                (AppTab.AppCaches,
+                    new[] { "移入回收站", "永久删除" },
+                    new[] { "Move to Recycle Bin", "Delete Permanently" },
+                    new[] { "Corbeille", "Supprimer définitivement" }),
+                (AppTab.DevTools,
+                    new[] { "移入回收站", "永久删除" },
+                    new[] { "Move to Recycle Bin", "Delete Permanently" },
+                    new[] { "Corbeille", "Supprimer définitivement" }),
+                (AppTab.LargeFiles,
+                    new[] { "移入回收站", "永久删除" },
+                    new[] { "Move to Recycle Bin", "Delete Permanently" },
+                    new[] { "Corbeille", "Supprimer définitivement" }),
+                (AppTab.OneDrive,
+                    new[] { "移入回收站", "永久删除" },
+                    new[] { "Move to Recycle Bin", "Delete Permanently" },
+                    new[] { "Corbeille", "Supprimer définitivement" }),
+                (AppTab.Uninstaller,
+                    new[] { "移入回收站", "永久删除" },
+                    new[] { "Move to Recycle Bin", "Delete Permanently" },
+                    new[] { "Corbeille", "Supprimer définitivement" }),
+            })
+            {
+                store.SelectedTab = modeTab;
+                await Task.Delay(280);
+                var modeView = (FrameworkElement)DetailHost.Children.Single();
+                var modeCombo = modeView.FindName("ModeCombo") as ComboBox;
+                Check(modeCombo is not null && modeCombo.Items.Count == 2 && modeCombo.Height == 32
+                    && modeCombo.CornerRadius.Equals(new CornerRadius(8)),
+                    $"{modeTab} delete-mode ComboBox is compact with 32px height and 8px corners");
+                if (modeCombo is null) continue;
+                TrackTemplate(modeCombo);
+                await VerifyClosedDisplayFollowsLanguageAsync(modeCombo, $"{modeTab} delete-mode ComboBox");
+                bool optionsMatch = true;
+                foreach (var (lang, expectedOptions) in new[] { ("zh", zhOptions), ("en", enOptions), ("fr", frOptions) })
+                {
+                    Loc.SetLanguage(lang);
+                    await Task.Delay(170);
+                    var options = InlineComboTexts(modeCombo);
+                    int index = modeCombo.SelectedIndex;
+                    string expected = index >= 0 && index < expectedOptions.Length ? expectedOptions[index] : "";
+                    string? closed = await WaitClosedTextAsync(modeCombo, expected);
+                    optionsMatch &= options.SequenceEqual(expectedOptions) && index >= 0 && closed == expected;
+                }
+                Check(optionsMatch, $"{modeTab} delete-mode ComboBox shows the zh/en/fr options and closed value");
+                Loc.SetLanguage("zh");
+                await Task.Delay(140);
+                if (store.Mode != CleanupMode.Careful)
+                {
+                    store.TrySwitchMode(CleanupMode.Careful);
+                    await Task.Delay(140);
+                }
+                long modeRevision = store.ModeRevision;
+                bool toSafe = await ChooseAsync(modeCombo, 1);
+                bool safeApplied = await WaitForAsync(() => store.Mode == CleanupMode.Safe && store.ModeRevision == modeRevision + 1, 80);
+                bool safeDisplay = modeCombo.SelectedIndex == 1 && await WaitClosedTextAsync(modeCombo, "永久删除") == "永久删除";
+                bool backToCareful = await ChooseAsync(modeCombo, 0);
+                bool carefulApplied = await WaitForAsync(() => store.Mode == CleanupMode.Careful, 80);
+                Check(toSafe && safeApplied && safeDisplay && backToCareful && carefulApplied
+                    && !modeCombo.IsDropDownOpen && await RespondsAsync(),
+                    $"{modeTab} delete-mode ComboBox switches to permanent mode and back without freezing");
+            }
+
             store.SelectedTab = AppTab.Settings;
             await Task.Delay(280);
             var settingsView = DetailHost.Children.OfType<SettingsView>().Single();
@@ -426,6 +582,9 @@ public sealed partial class MainWindow
                 ?? throw new InvalidOperationException("Settings project-age ComboBox was not found.");
             var scheduleCombo = settingsView.FindName("CmbSchedule") as ComboBox
                 ?? throw new InvalidOperationException("Settings scheduled-frequency ComboBox was not found.");
+            TrackTemplate(languageCombo);
+            TrackTemplate(staleCombo);
+            TrackTemplate(scheduleCombo);
             bool languageChosen = await ChooseAsync(languageCombo, 1);
             bool languageApplied = await WaitForAsync(() => Loc.CurrentLanguage == "en", 80);
             bool languageRestored = await ChooseAsync(languageCombo, 2);
@@ -451,9 +610,11 @@ public sealed partial class MainWindow
             // Same-tick A -> B -> A regression coverage (sort, drive, language, schedule, project age).
             store.SelectedTab = AppTab.AppCaches;
             await Task.Delay(280);
-            var scopeBar = ((Grid)VisualTreeHelper.GetParent(DetailHost)).Children.OfType<Controls.DriveScopeBar>().Single();
+            var scopeView = DetailHost.Children.OfType<AppCachesView>().Single();
+            var scopeBar = (Controls.DriveScopeBar)scopeView.FindName("ScopeBar");
             var drivePicker = scopeBar.FindName("DrivePicker") as ComboBox
                 ?? throw new InvalidOperationException("Drive scope bar ComboBox was not found.");
+            TrackTemplate(drivePicker);
             store.SetSort(SortOrder.Largest);
             await WaitForAsync(() => sortCombo.SelectedIndex == 0, 80);
             int sortNotifications = 0;
@@ -826,6 +987,53 @@ public sealed partial class MainWindow
                 Loc.SetLanguage("zh");
                 await Task.Delay(140);
             }
+
+            // Page switch and window-deactivation collapse while a dropdown is open.
+            store.SetLanguage("zh");
+            store.SelectedTab = AppTab.AppCaches;
+            await Task.Delay(300);
+            var switchView = DetailHost.Children.OfType<AppCachesView>().SingleOrDefault();
+            var switchCombo = switchView?.FindName("CmbSort") as ComboBox;
+            if (switchView is not null && switchCombo is not null)
+            {
+                if (await OpenDropDownAsync(switchCombo))
+                {
+                    bool wasOpen = switchCombo.IsDropDownOpen && DropDownPopup(switchCombo) is { IsOpen: true };
+                    store.SelectedTab = AppTab.Overview;
+                    bool collapsed = await WaitForAsync(() => !switchCombo.IsDropDownOpen, 80);
+                    bool popupClosed = await WaitPopupClosedAsync(switchCombo, 120);
+                    Check(wasOpen && collapsed && popupClosed,
+                        "Switching page while a dropdown is open collapses IsDropDownOpen and closes its Popup");
+                }
+                else
+                {
+                    Check(false, "App Caches sort dropdown opens for the page-switch probe");
+                }
+
+                store.SelectedTab = AppTab.AppCaches;
+                bool reloaded = await WaitForAsync(() =>
+                    DetailHost.Children.Count == 1 && ReferenceEquals(DetailHost.Children[0], switchView), 120);
+                await Task.Delay(180);
+                if (await OpenDropDownAsync(switchCombo))
+                {
+                    bool visuallyOpen = switchCombo.IsDropDownOpen && DropDownPopup(switchCombo) is { IsOpen: true };
+                    CollapseOpenComboBoxes();
+                    bool collapseProp = await WaitForAsync(() => !switchCombo.IsDropDownOpen, 80);
+                    bool collapsePopup = await WaitPopupClosedAsync(switchCombo, 120);
+                    Check(reloaded && visuallyOpen && collapseProp && collapsePopup,
+                        "Window deactivation collapse closes the open ComboBox and its Popup");
+                }
+                else
+                {
+                    Check(false, "App Caches sort dropdown reopens for the deactivation probe");
+                }
+            }
+            else
+            {
+                Check(false, "App Caches view is hosted for the page-switch probe");
+            }
+            Check(closedStoryboardsIntact,
+                "Every probed ComboBox keeps WinUI's Closed dropdown storyboard so Popup dismissal completes");
 
             // Unload invalidation: open dropdown, queue a deferred refresh, unload the page before the queue runs.
             store.SelectedTab = AppTab.AppCaches;

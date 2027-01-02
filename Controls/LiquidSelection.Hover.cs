@@ -101,8 +101,7 @@ public sealed partial class LiquidSelection
             return;
         }
         if (button == _hovered) return;
-        var p = button.TransformToVisual(this).TransformPoint(default);
-        _hoverTo = new Rect(p.X, p.Y, button.ActualWidth, button.ActualHeight);
+        _hoverTo = TargetBounds(button);
         _hoverFrom = Hover.Opacity == 0 ? _hoverTo : new Rect(HoverPosition.X, HoverPosition.Y, Hover.Width, Hover.Height);
         _hovered = button;
         StartHover();

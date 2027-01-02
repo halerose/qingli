@@ -1,3 +1,6 @@
+#if !PURGE_CONSOLE_TEST
+using Microsoft.UI.Xaml;
+#endif
 using PurgeWin.Utilities;
 
 namespace PurgeWin.Models;
@@ -92,11 +95,17 @@ public interface IDevGroupedItem : IDevSelectableItem
 
 public sealed record DevItemGroup(DevGroup Key, int Count, long Bytes)
 {
+    public bool ShowColumnLabels { get; init; }
     public string Title => DevGroupInfo.Title(Key);
     public string Description => DevGroupInfo.Description(Key);
     public string SummaryText => Loc.Format(
         $"{Count} éléments · {ByteFormatter.Format(Bytes)}",
         $"{Count} items · {ByteFormatter.Format(Bytes)}");
+    public string CapacityColumnLabel => Loc.T("Capacité", "Size", "容量");
+    public string ActionsColumnLabel => Loc.T("Actions", "Actions", "操作");
+#if !PURGE_CONSOLE_TEST
+    public Visibility ColumnLabelsVisibility => ShowColumnLabels ? Visibility.Visible : Visibility.Collapsed;
+#endif
 }
 
 // The ListView virtualizes each header and item independently. Selection only sees items.
@@ -109,11 +118,16 @@ internal sealed class DevFilteredList<T>(Action notifySelection) where T : class
     {
         var groups = sorted.ToLookup(item => item.Group);
         var rows = new List<object>(sorted.Count + groups.Count);
+        bool firstGroup = true;
         foreach (var key in order.Append(DevGroup.Unspecified))
         {
             var members = groups[key];
             if (!members.Any()) continue;
-            rows.Add(new DevItemGroup(key, members.Count(), members.Sum(item => item.Bytes)));
+            rows.Add(new DevItemGroup(key, members.Count(), members.Sum(item => item.Bytes))
+            {
+                ShowColumnLabels = firstGroup
+            });
+            firstGroup = false;
             rows.AddRange(members);
         }
         Items.ReplaceAll(sorted);

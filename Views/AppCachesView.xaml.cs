@@ -41,6 +41,8 @@ public sealed partial class AppCachesView : UserControl
     public AppCachesView()
     {
         InitializeComponent();
+        TabSelection.UseHeaderSolid = true;
+        _ = new CleanupModeComboController(ModeCombo, ModeRecycleItem, ModePermanentItem);
         _sortCombo = new ComboBoxCoordinator(CmbSort);
         _sortCombo.SelectionCommitted += OnSortCommitted;
         ItemsList.ItemsSource = PurgeStore.Shared.FilteredCacheItems;
@@ -83,21 +85,17 @@ public sealed partial class AppCachesView : UserControl
         var store = PurgeStore.Shared;
         var filter = store.CurrentFilter;
         var isManual = filter == SafetyFilter.ManualOnly;
-        var isCheckFirst = filter == SafetyFilter.CheckFirst;
         var safeMode = store.Mode == CleanupMode.Safe;
 
-        TxtPageTitle.Text = Loc.T("Caches d'applications", "App Caches");
-        TxtSubtitle.Text = store.CacheSubtitle;
+        foreach (var item in store.CacheItems) item.ShowSafetyBadge = filter != SafetyFilter.Safe;
 
         var safeName = Loc.T("Sûr à nettoyer", "Safe to clean");
-        string TabLabel(string name, int count, long bytes) => safeMode
-            ? Loc.T($"{name} ({count}) · {ByteFormatter.Format(bytes)} supprimables définitivement",
-                $"{name} ({count}) · {ByteFormatter.Format(bytes)} permanently deletable",
-                $"{name} ({count}) · 可永久删除 {ByteFormatter.Format(bytes)}")
-            : $"{name} ({count}) · {ByteFormatter.Format(bytes)}";
-        var safeTab = TabLabel(safeName, store.SafeCacheFilterCount, store.SafeCacheFilterBytes);
-        var checkTab = TabLabel(Loc.T("À vérifier", "Check first"), store.CheckFirstCount, store.CheckFirstBytes);
-        var manualTab = TabLabel(Loc.T("Nettoyage manuel", "Manual cleanup"), store.ManualCleanupCount, store.ManualCleanupBytes);
+        string TabLabel(string name, int count, long bytes, bool selected) => selected
+            ? $"{name} ({count} · {ByteFormatter.Format(bytes)})"
+            : $"{name} ({count})";
+        var safeTab = TabLabel(safeName, store.SafeCacheFilterCount, store.SafeCacheFilterBytes, filter == SafetyFilter.Safe);
+        var checkTab = TabLabel(Loc.T("À vérifier", "Check first"), store.CheckFirstCount, store.CheckFirstBytes, filter == SafetyFilter.CheckFirst);
+        var manualTab = TabLabel(Loc.T("Nettoyage manuel", "Manual cleanup"), store.ManualCleanupCount, store.ManualCleanupBytes, filter == SafetyFilter.ManualOnly);
         TabSafeBtn.Content = safeTab;
         TabCheckBtn.Content = checkTab;
         TabManualBtn.Content = manualTab;
@@ -111,27 +109,34 @@ public sealed partial class AppCachesView : UserControl
             SafetyFilter.CheckFirst => TabCheckBtn,
             _ => TabManualBtn
         });
+        var selectedTabInk = ThemeBrushes.Get(this, "CategoryTabSelectedInk");
+        var normalTabInk = ThemeBrushes.Get(this, "HeadingInk");
+        TabSafeBtn.Foreground = filter == SafetyFilter.Safe ? selectedTabInk : normalTabInk;
+        TabCheckBtn.Foreground = filter == SafetyFilter.CheckFirst ? selectedTabInk : normalTabInk;
+        TabManualBtn.Foreground = filter == SafetyFilter.ManualOnly ? selectedTabInk : normalTabInk;
         TabCheckBtn.IsEnabled = !safeMode;
         ToolTipService.SetToolTip(TabCheckBtn, safeMode
-            ? Loc.T("Passez en mode prudent pour traiter les éléments « À vérifier »",
-                "Switch to Careful mode to handle Check first items",
-                "如需处理「清理前确认」项，请切换至谨慎模式")
+            ? Loc.T("Choisissez « Corbeille » pour traiter les éléments « À vérifier »",
+                "Choose Recycle Bin to handle Check first items",
+                "如需处理「清理前确认」项，请将清理模式切换至「回收站」")
             : null);
 
-        HintSafe.Visibility = filter == SafetyFilter.Safe ? Visibility.Visible : Visibility.Collapsed;
-        HintCheck.Visibility = isCheckFirst ? Visibility.Visible : Visibility.Collapsed;
-        HintManual.Visibility = isManual ? Visibility.Visible : Visibility.Collapsed;
-        TxtHintSafe.Text = safeMode ? CleanupModeText.SafeModeAppCachesHint() : Loc.T(
-            "Ces caches se reconstruisent automatiquement ; seul le premier lancement est un peu plus lent après le nettoyage.",
-            "These caches rebuild automatically; only the first launch is slightly slower after cleaning.");
-        AutomationProperties.SetName(TxtHintSafe, TxtHintSafe.Text);
-        AutomationProperties.SetName(HintSafe, TxtHintSafe.Text);
-        TxtHintCheck.Text = Loc.T(
-            "Ces éléments demandent une confirmation : vérifiez pourquoi chacun est listé et la boîte de confirmation avant de nettoyer.",
-            "These items need a check: review why each one is listed and the confirmation dialog before cleaning.");
-        TxtHintManual.Text = Loc.T(
-            "Les éléments ci-dessous ne sont pas inclus dans le nettoyage en un clic ou groupé ; suivez les étapes pour les nettoyer manuellement.",
-            "Items below are not included in one-click or batch cleaning; follow the steps to clean them manually.");
+        string layerHint = filter switch
+        {
+            SafetyFilter.Safe when safeMode => CleanupModeText.SafeModeAppCachesHint(),
+            SafetyFilter.Safe => Loc.T(
+                "Ces caches se reconstruisent automatiquement ; seul le premier lancement est un peu plus lent après le nettoyage.",
+                "These caches rebuild automatically; only the first launch is slightly slower after cleaning."),
+            SafetyFilter.CheckFirst => Loc.T(
+                "Ces éléments demandent une confirmation : vérifiez pourquoi chacun est listé et la boîte de confirmation avant de nettoyer.",
+                "These items need a check: review why each one is listed and the confirmation dialog before cleaning."),
+            _ => Loc.T(
+                "Les éléments ci-dessous ne sont pas inclus dans le nettoyage en un clic ou groupé ; suivez les étapes pour les nettoyer manuellement.",
+                "Items below are not included in one-click or batch cleaning; follow the steps to clean them manually.")
+        };
+        ToolTipService.SetToolTip(BtnLayerHint, layerHint);
+        AutomationProperties.SetName(BtnLayerHint, layerHint);
+        AutomationProperties.SetHelpText(BtnLayerHint, layerHint);
 
         BtnScan.IsBusy = store.CachePhase == ScanPhase.Scanning;
         BtnScan.Content = store.CachePhase == ScanPhase.Scanning
@@ -159,7 +164,7 @@ public sealed partial class AppCachesView : UserControl
         ChkSelectAll.Visibility = isManual ? Visibility.Collapsed : Visibility.Visible;
         ChkSelectAll.Content = Loc.T("Tout sélectionner", "Select All");
         TxtSelectionSummary.Text = store.SelectedSummaryText;
-        TxtSelectionSummary.Visibility = isManual ? Visibility.Collapsed : Visibility.Visible;
+        TxtSelectionSummary.Visibility = !isManual && store.SelectedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         _sortCombo.Refresh(UpdateSortCombo, UpdateUI);
 
         _isUpdatingSelectAll = true;
@@ -247,9 +252,9 @@ public sealed partial class AppCachesView : UserControl
 
     private void UpdateSortCombo()
     {
-        ComboBoxText.Set(SortLargestItem, Loc.T("Plus volumineux", "Largest"));
-        ComboBoxText.Set(SortNameItem, Loc.T("Nom", "Name"));
-        ComboBoxText.Set(SortDateItem, Loc.T("Date de modification", "Date Modified"));
+        bool changed = ComboBoxText.Set(SortLargestItem, Loc.T("Plus volumineux", "Largest"));
+        changed |= ComboBoxText.Set(SortNameItem, Loc.T("Nom", "Name"));
+        changed |= ComboBoxText.Set(SortDateItem, Loc.T("Date de modification", "Date Modified"));
         ComboBoxText.SetAutomationName(CmbSort, Loc.T("Trier par :", "Sort by:"));
         int sortIndex = PurgeStore.Shared.CurrentSort switch
         {
@@ -258,6 +263,7 @@ public sealed partial class AppCachesView : UserControl
             _ => 0
         };
         if (CmbSort.SelectedIndex != sortIndex) CmbSort.SelectedIndex = sortIndex;
+        if (changed) _sortCombo.Reselect();
     }
 
     private void OnSortCommitted()

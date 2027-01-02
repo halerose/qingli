@@ -1,66 +1,93 @@
-﻿<!-- Purge colour tokens, warm graphite & alabaster design tokens for Purge on Windows.
-     Warm graphite neutrals. Views reference these brushes by job, never raw hex. -->
+﻿<!-- Cool neutral surfaces and semantic colours for Purge on Windows. -->
 <ResourceDictionary
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <ResourceDictionary.ThemeDictionaries>
     <ResourceDictionary x:Key="Light">
-      <SolidColorBrush x:Key="OverviewCanvas" Color="#F3F4F5"/>
-      <SolidColorBrush x:Key="OverviewPaper" Color="#FDFDFE"/>
-      <SolidColorBrush x:Key="OverviewInk" Color="#1A232A"/>
-      <SolidColorBrush x:Key="OverviewMuted" Color="#586470"/>
-      <SolidColorBrush x:Key="OverviewTile" Color="#F0F2F4"/>
-      <SolidColorBrush x:Key="OverviewRule" Color="#E8EBEE"/>
-      <SolidColorBrush x:Key="OverviewFree" Color="#E1E5E9"/>
+      <SolidColorBrush x:Key="SidebarSurface" Color="#F8F9FB"/>
+      <SolidColorBrush x:Key="BrandMarkFill" Color="#D9926D"/>
+      <SolidColorBrush x:Key="BrandMarkInk" Color="#2E1C14"/>
+      <SolidColorBrush x:Key="OverviewCanvas" Color="#F4F5F7"/>
+      <SolidColorBrush x:Key="OverviewPaper" Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="OverviewInk" Color="#111827"/>
+      <SolidColorBrush x:Key="OverviewMuted" Color="#556173"/>
+      <SolidColorBrush x:Key="OverviewMetadata" Color="#495568"/>
+      <SolidColorBrush x:Key="OverviewTile" Color="#F0F2F5"/>
+      <SolidColorBrush x:Key="OverviewRule" Color="#E5E7EB"/>
+      <SolidColorBrush x:Key="OverviewFree" Color="#E8EBF0"/>
+      <SolidColorBrush x:Key="OverviewUsed" Color="#1E293B"/>
+      <SolidColorBrush x:Key="OverviewDriveWell" Color="#EEF0F3"/>
+      <SolidColorBrush x:Key="OverviewChevron" Color="#7E8998"/>
+      <SolidColorBrush x:Key="OverviewOnPanelMuted" Color="#D0D7E2"/>
+      <SolidColorBrush x:Key="OverviewPanelWarning" Color="#F5C572"/>
       <SolidColorBrush x:Key="OverviewOnPanel" Color="#FFFFFF"/>
-      <SolidColorBrush x:Key="OverviewOrbit" Color="#16FFFFFF"/>
-      <LinearGradientBrush x:Key="OverviewPanel" StartPoint="0,0" EndPoint="0.65,1">
-        <GradientStop Color="#354047" Offset="0"/>
-        <GradientStop Color="#1A2227" Offset="1"/>
+      <SolidColorBrush x:Key="OverviewModeSelected" Color="#5A6678"/>
+      <SolidColorBrush x:Key="OverviewModeWarningCheck" Color="#FFE09C"/>
+      <SolidColorBrush x:Key="OverviewModeWell" Color="#12FFFFFF"/>
+      <SolidColorBrush x:Key="OverviewModeWellEdge" Color="#1FFFFFFF"/>
+      <LinearGradientBrush x:Key="OverviewPanel" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#2C333C" Offset="0"/>
+        <GradientStop Color="#181D24" Offset="1"/>
       </LinearGradientBrush>
-      <SolidColorBrush x:Key="GlassLabel" Color="#191919"/>
-      <SolidColorBrush x:Key="GlassWell" Color="#13000000"/>
-      <LinearGradientBrush x:Key="GlassNavigation" StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#0D000000" Offset="0"/>
-        <GradientStop Color="#16000000" Offset="1"/>
-      </LinearGradientBrush>
-      <LinearGradientBrush x:Key="GlassSegment" StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#F2FFFFFF" Offset="0"/>
-        <GradientStop Color="#B8FFFFFF" Offset="1"/>
-      </LinearGradientBrush>
-      <LinearGradientBrush x:Key="GlassEdge" StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#E0FFFFFF" Offset="0"/>
-        <GradientStop Color="#00FFFFFF" Offset="0.34"/>
-        <GradientStop Color="#07000000" Offset="0.68"/>
-        <GradientStop Color="#A0FFFFFF" Offset="1"/>
-      </LinearGradientBrush>
-      <SolidColorBrush x:Key="GlassSwitchOn" Color="#303030"/>
-      <SolidColorBrush x:Key="GlassSwitchOff" Color="#6F6F6F"/>
-      <SolidColorBrush x:Key="GlassSwitchBorderOn" Color="#303030"/>
-      <SolidColorBrush x:Key="GlassSwitchBorderOff" Color="#6F6F6F"/>
+      <SolidColorBrush x:Key="GlassLabel" Color="#0F172A"/>
+      <SolidColorBrush x:Key="GlassWell" Color="#E4E8EE"/>
+      <SolidColorBrush x:Key="GlassNavigation" Color="#E4E8ED"/>
+      <SolidColorBrush x:Key="GlassSegment" Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="GlassEdge" Color="#D8DEE7"/>
+      <SolidColorBrush x:Key="ModeHeaderSelected" Color="#EFF6FF"/>
+      <SolidColorBrush x:Key="ModeHeaderSelectedEdge" Color="#BFDBFE"/>
+      <SolidColorBrush x:Key="GlassSwitchOn" Color="#334155"/>
+      <SolidColorBrush x:Key="GlassSwitchOnHover" Color="#1E293B"/>
+      <SolidColorBrush x:Key="GlassSwitchOff" Color="#E2E8F0"/>
+      <SolidColorBrush x:Key="GlassSwitchBorderOn" Color="#334155"/>
+      <SolidColorBrush x:Key="GlassSwitchBorderOff" Color="#64748B"/>
       <SolidColorBrush x:Key="GlassSwitchKnobOn" Color="#FFFFFF"/>
-      <SolidColorBrush x:Key="GlassSwitchKnobOff" Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="GlassSwitchKnobOff" Color="#64748B"/>
+      <SolidColorBrush x:Key="SidebarFocusFill" Color="#EEF1F5"/>
       <Color x:Key="GlassReflection">#65FFFFFF</Color>
-      <SolidColorBrush x:Key="TextPrimary" Color="#2E2D2B"/>
-      <SolidColorBrush x:Key="TextSecondary" Color="#64625E"/>
-      <SolidColorBrush x:Key="TextTertiary" Color="#85827C"/>
-      <SolidColorBrush x:Key="SegmentDisabledForeground" Color="#55524E"/>
-      <SolidColorBrush x:Key="SurfaceBase" Color="#F6F5F3"/>
-      <SolidColorBrush x:Key="SurfacePrimary" Color="#F6F5F3"/>
+      <SolidColorBrush x:Key="TextPrimary" Color="#1C2431"/>
+      <SolidColorBrush x:Key="TextSecondary" Color="#556173"/>
+      <SolidColorBrush x:Key="TextTertiary" Color="#697587"/>
+      <SolidColorBrush x:Key="TextCaptionStrong" Color="#415064"/>
+      <SolidColorBrush x:Key="BodySecondary" Color="#475569"/>
+      <SolidColorBrush x:Key="SettingsDescriptionInk" Color="#526071"/>
+      <SolidColorBrush x:Key="SettingsComboBorder" Color="#CBD5E1"/>
+      <SolidColorBrush x:Key="CategoryTabSelectedInk" Color="#1E3A8A"/>
+      <SolidColorBrush x:Key="UpdateWarningIconInk" Color="#C2410C"/>
+      <SolidColorBrush x:Key="InfoIconInk" Color="#64748B"/>
+      <SolidColorBrush x:Key="GroupBadgeFill" Color="#E8EEF5"/>
+      <SolidColorBrush x:Key="GroupBadgeInk" Color="#334155"/>
+      <SolidColorBrush x:Key="LeftoverConfirmInk" Color="#475569"/>
+      <SolidColorBrush x:Key="LeftoverConfirmDot" Color="#B45309"/>
+      <SolidColorBrush x:Key="LeftoverConfirmBadgeFill" Color="#FEF9EC"/>
+      <SolidColorBrush x:Key="OneDriveCardSelectedBorder" Color="#3B82F6"/>
+      <SolidColorBrush x:Key="OneDriveCardSelectedFill" Color="#F8FBFF"/>
+      <SolidColorBrush x:Key="HeadingInk" Color="#0F172A"/>
+      <SolidColorBrush x:Key="SegmentDisabledForeground" Color="#596374"/>
+      <SolidColorBrush x:Key="SurfaceBase" Color="#F4F5F7"/>
+      <SolidColorBrush x:Key="SurfacePrimary" Color="#F4F5F7"/>
       <SolidColorBrush x:Key="SurfaceCard" Color="#FFFFFF"/>
       <SolidColorBrush x:Key="SurfaceElevated" Color="#FFFFFF"/>
       <SolidColorBrush x:Key="SurfaceRaised" Color="#FFFFFF"/>
-      <SolidColorBrush x:Key="SurfaceCardHover" Color="#F4F2EF"/>
-      <SolidColorBrush x:Key="FillSecondary" Color="#EFEDEA"/>
-      <SolidColorBrush x:Key="FillSecondaryHover" Color="#E8E6E2"/>
-      <SolidColorBrush x:Key="FillSecondaryPressed" Color="#DFDCD8"/>
-      <SolidColorBrush x:Key="BorderSubtle" Color="#E6E3DF"/>
-      <SolidColorBrush x:Key="Hairline" Color="#E6E3DF"/>
-      <SolidColorBrush x:Key="BorderStrong" Color="#D5D2CD"/>
-      <SolidColorBrush x:Key="ActionPrimary" Color="#353431"/>
-      <SolidColorBrush x:Key="ActionPrimaryHover" Color="#42403D"/>
-      <SolidColorBrush x:Key="ActionPrimaryPressed" Color="#2A2927"/>
+      <SolidColorBrush x:Key="SurfaceCardHover" Color="#F6F8FA"/>
+      <SolidColorBrush x:Key="FillSecondary" Color="#EDF0F4"/>
+      <SolidColorBrush x:Key="FillSecondaryHover" Color="#E6EAF0"/>
+      <SolidColorBrush x:Key="FillSecondaryPressed" Color="#DDE3EB"/>
+      <SolidColorBrush x:Key="BorderSubtle" Color="#E2E5EA"/>
+      <SolidColorBrush x:Key="CardBorderSoft" Color="#E9EEF5"/>
+      <SolidColorBrush x:Key="RowDivider" Color="#EEF2F6"/>
+      <SolidColorBrush x:Key="SectionRule" Color="#E2E8F0"/>
+      <SolidColorBrush x:Key="ZeroCountInk" Color="#526071"/>
+      <SolidColorBrush x:Key="ThemeCardIdleBorder" Color="#E2E8F0"/>
+      <SolidColorBrush x:Key="Hairline" Color="#E2E5EA"/>
+      <SolidColorBrush x:Key="BorderStrong" Color="#CDD4DF"/>
+      <SolidColorBrush x:Key="ActionPrimary" Color="#29323E"/>
+      <SolidColorBrush x:Key="ActionPrimaryHover" Color="#384454"/>
+      <SolidColorBrush x:Key="ActionPrimaryPressed" Color="#1D2530"/>
+      <SolidColorBrush x:Key="ActionPrimaryDisabled" Color="#ECEFF3"/>
       <SolidColorBrush x:Key="OnActionPrimary" Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="OnActionPrimaryDisabled" Color="#8B95A5"/>
+      <SolidColorBrush x:Key="FocusRingBrush" Color="#475569"/>
       <SolidColorBrush x:Key="ActionDestructive" Color="#D1312A"/>
       <SolidColorBrush x:Key="ActionDestructiveHover" Color="#BC2B25"/>
       <SolidColorBrush x:Key="ActionDestructivePressed" Color="#A92620"/>
@@ -76,8 +103,8 @@
       <SolidColorBrush x:Key="StatusManualFill" Color="#E7F0FF"/>
       <SolidColorBrush x:Key="StatusDangerText" Color="#B4302A"/>
       <SolidColorBrush x:Key="StatusDangerFill" Color="#FBE8E5"/>
-      <SolidColorBrush x:Key="StatusUnsureText" Color="#5A5853"/>
-      <SolidColorBrush x:Key="StatusUnsureFill" Color="#EFEDEA"/>
+      <SolidColorBrush x:Key="StatusUnsureText" Color="#556173"/>
+      <SolidColorBrush x:Key="StatusUnsureFill" Color="#EDF0F4"/>
       <SolidColorBrush x:Key="AccentCelebrate" Color="#D18F00"/>
       <SolidColorBrush x:Key="ChartAppCaches" Color="#56B4E9"/>
       <SolidColorBrush x:Key="ChartDevTools" Color="#0072B2"/>
@@ -96,35 +123,44 @@
       <SolidColorBrush x:Key="LeftAlone" Color="#B8564B"/>
       <SolidColorBrush x:Key="ManagedByWindows" Color="#8C8983"/>
       <!-- Checkbox accent = actionPrimary -->
-      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#353431"/>
-      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#42403D"/>
-      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="#2A2927"/>
-      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminate" Color="#353431"/>
-      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminatePointerOver" Color="#42403D"/>
+      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#29323E"/>
+      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#384454"/>
+      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="#1D2530"/>
+      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminate" Color="#29323E"/>
+      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminatePointerOver" Color="#384454"/>
       <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#FFFFFF"/>
       <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#FFFFFF"/>
       <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundIndeterminate" Color="#FFFFFF"/>
     </ResourceDictionary>
     <ResourceDictionary x:Key="Dark">
-      <SolidColorBrush x:Key="OverviewCanvas" Color="#171717"/>
-      <SolidColorBrush x:Key="OverviewPaper" Color="#222222"/>
-      <SolidColorBrush x:Key="OverviewInk" Color="#F1F1F1"/>
-      <SolidColorBrush x:Key="OverviewMuted" Color="#B9B9B9"/>
-      <SolidColorBrush x:Key="OverviewTile" Color="#303030"/>
-      <SolidColorBrush x:Key="OverviewRule" Color="#383838"/>
-      <SolidColorBrush x:Key="OverviewFree" Color="#505050"/>
+      <SolidColorBrush x:Key="SidebarSurface" Color="#1B1E24"/>
+      <SolidColorBrush x:Key="BrandMarkFill" Color="#DB9974"/>
+      <SolidColorBrush x:Key="BrandMarkInk" Color="#2E1C14"/>
+      <SolidColorBrush x:Key="OverviewCanvas" Color="#171A1F"/>
+      <SolidColorBrush x:Key="OverviewPaper" Color="#21252B"/>
+      <SolidColorBrush x:Key="OverviewInk" Color="#F1F4F8"/>
+      <SolidColorBrush x:Key="OverviewMuted" Color="#B6BFCC"/>
+      <SolidColorBrush x:Key="OverviewMetadata" Color="#C4CEDC"/>
+      <SolidColorBrush x:Key="OverviewTile" Color="#2D333D"/>
+      <SolidColorBrush x:Key="OverviewRule" Color="#343B46"/>
+      <SolidColorBrush x:Key="OverviewFree" Color="#363E49"/>
+      <SolidColorBrush x:Key="OverviewUsed" Color="#B6BFCC"/>
+      <SolidColorBrush x:Key="OverviewDriveWell" Color="#22262E"/>
+      <SolidColorBrush x:Key="OverviewChevron" Color="#919DAF"/>
+      <SolidColorBrush x:Key="OverviewOnPanelMuted" Color="#D0D7E2"/>
+      <SolidColorBrush x:Key="OverviewPanelWarning" Color="#F5C572"/>
       <SolidColorBrush x:Key="OverviewOnPanel" Color="#FFFFFF"/>
-      <SolidColorBrush x:Key="OverviewOrbit" Color="#1DFFFFFF"/>
-      <LinearGradientBrush x:Key="OverviewPanel" StartPoint="0,0" EndPoint="0.65,1">
-        <GradientStop Color="#414141" Offset="0"/>
-        <GradientStop Color="#292929" Offset="1"/>
+      <SolidColorBrush x:Key="OverviewModeSelected" Color="#5A6678"/>
+      <SolidColorBrush x:Key="OverviewModeWarningCheck" Color="#FFE09C"/>
+      <SolidColorBrush x:Key="OverviewModeWell" Color="#12FFFFFF"/>
+      <SolidColorBrush x:Key="OverviewModeWellEdge" Color="#1FFFFFFF"/>
+      <LinearGradientBrush x:Key="OverviewPanel" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#323943" Offset="0"/>
+        <GradientStop Color="#22272F" Offset="1"/>
       </LinearGradientBrush>
       <SolidColorBrush x:Key="GlassLabel" Color="#FFFFFF"/>
-      <SolidColorBrush x:Key="GlassWell" Color="#12FFFFFF"/>
-      <LinearGradientBrush x:Key="GlassNavigation" StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#28FFFFFF" Offset="0"/>
-        <GradientStop Color="#1CFFFFFF" Offset="1"/>
-      </LinearGradientBrush>
+      <SolidColorBrush x:Key="GlassWell" Color="#252A33"/>
+      <SolidColorBrush x:Key="GlassNavigation" Color="#343B46"/>
       <LinearGradientBrush x:Key="GlassSegment" StartPoint="0,0" EndPoint="0,1">
         <GradientStop Color="#35FFFFFF" Offset="0"/>
         <GradientStop Color="#24FFFFFF" Offset="1"/>
@@ -135,33 +171,60 @@
         <GradientStop Color="#08FFFFFF" Offset="0.68"/>
         <GradientStop Color="#49FFFFFF" Offset="1"/>
       </LinearGradientBrush>
+      <SolidColorBrush x:Key="ModeHeaderSelected" Color="#1E3244"/>
+      <SolidColorBrush x:Key="ModeHeaderSelectedEdge" Color="#3E6388"/>
       <SolidColorBrush x:Key="GlassSwitchOn" Color="#E6E6E6"/>
+      <SolidColorBrush x:Key="GlassSwitchOnHover" Color="#F2F4F7"/>
       <SolidColorBrush x:Key="GlassSwitchOff" Color="#525252"/>
       <SolidColorBrush x:Key="GlassSwitchBorderOn" Color="#E6E6E6"/>
       <SolidColorBrush x:Key="GlassSwitchBorderOff" Color="#BEBEBE"/>
       <SolidColorBrush x:Key="GlassSwitchKnobOn" Color="#202020"/>
       <SolidColorBrush x:Key="GlassSwitchKnobOff" Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="SidebarFocusFill" Color="#252A33"/>
       <Color x:Key="GlassReflection">#1AFFFFFF</Color>
-      <SolidColorBrush x:Key="TextPrimary" Color="#ECEAE6"/>
-      <SolidColorBrush x:Key="TextSecondary" Color="#A6A39D"/>
-      <SolidColorBrush x:Key="TextTertiary" Color="#807D78"/>
-      <SolidColorBrush x:Key="SegmentDisabledForeground" Color="#E6E3DD"/>
-      <SolidColorBrush x:Key="SurfaceBase" Color="#171615"/>
-      <SolidColorBrush x:Key="SurfacePrimary" Color="#171615"/>
-      <SolidColorBrush x:Key="SurfaceCard" Color="#1E1D1C"/>
-      <SolidColorBrush x:Key="SurfaceElevated" Color="#1E1D1C"/>
-      <SolidColorBrush x:Key="SurfaceRaised" Color="#2B2A28"/>
-      <SolidColorBrush x:Key="SurfaceCardHover" Color="#2A2927"/>
-      <SolidColorBrush x:Key="FillSecondary" Color="#282725"/>
-      <SolidColorBrush x:Key="FillSecondaryHover" Color="#2F2E2C"/>
-      <SolidColorBrush x:Key="FillSecondaryPressed" Color="#373533"/>
-      <SolidColorBrush x:Key="BorderSubtle" Color="#302F2D"/>
-      <SolidColorBrush x:Key="Hairline" Color="#302F2D"/>
-      <SolidColorBrush x:Key="BorderStrong" Color="#3D3B38"/>
-      <SolidColorBrush x:Key="ActionPrimary" Color="#ECEAE6"/>
-      <SolidColorBrush x:Key="ActionPrimaryHover" Color="#F6F4F1"/>
-      <SolidColorBrush x:Key="ActionPrimaryPressed" Color="#D8D5D0"/>
-      <SolidColorBrush x:Key="OnActionPrimary" Color="#171615"/>
+      <SolidColorBrush x:Key="TextPrimary" Color="#EDF1F7"/>
+      <SolidColorBrush x:Key="TextSecondary" Color="#B1BCCB"/>
+      <SolidColorBrush x:Key="TextTertiary" Color="#96A2B3"/>
+      <SolidColorBrush x:Key="TextCaptionStrong" Color="#C6D0DE"/>
+      <SolidColorBrush x:Key="BodySecondary" Color="#B1BCCB"/>
+      <SolidColorBrush x:Key="SettingsDescriptionInk" Color="#A9B5C5"/>
+      <SolidColorBrush x:Key="SettingsComboBorder" Color="#4B5563"/>
+      <SolidColorBrush x:Key="CategoryTabSelectedInk" Color="#BFDBFE"/>
+      <SolidColorBrush x:Key="UpdateWarningIconInk" Color="#FB923C"/>
+      <SolidColorBrush x:Key="InfoIconInk" Color="#94A3B8"/>
+      <SolidColorBrush x:Key="GroupBadgeFill" Color="#333B47"/>
+      <SolidColorBrush x:Key="GroupBadgeInk" Color="#D5DDE8"/>
+      <SolidColorBrush x:Key="LeftoverConfirmInk" Color="#D5DDE8"/>
+      <SolidColorBrush x:Key="LeftoverConfirmDot" Color="#F59E0B"/>
+      <SolidColorBrush x:Key="LeftoverConfirmBadgeFill" Color="#302A1E"/>
+      <SolidColorBrush x:Key="OneDriveCardSelectedBorder" Color="#60A5FA"/>
+      <SolidColorBrush x:Key="OneDriveCardSelectedFill" Color="#1C2836"/>
+      <SolidColorBrush x:Key="HeadingInk" Color="#F1F4F8"/>
+      <SolidColorBrush x:Key="SegmentDisabledForeground" Color="#E4EAF2"/>
+      <SolidColorBrush x:Key="SurfaceBase" Color="#171A1F"/>
+      <SolidColorBrush x:Key="SurfacePrimary" Color="#171A1F"/>
+      <SolidColorBrush x:Key="SurfaceCard" Color="#21252B"/>
+      <SolidColorBrush x:Key="SurfaceElevated" Color="#242932"/>
+      <SolidColorBrush x:Key="SurfaceRaised" Color="#292F38"/>
+      <SolidColorBrush x:Key="SurfaceCardHover" Color="#2A3039"/>
+      <SolidColorBrush x:Key="FillSecondary" Color="#292F38"/>
+      <SolidColorBrush x:Key="FillSecondaryHover" Color="#323A45"/>
+      <SolidColorBrush x:Key="FillSecondaryPressed" Color="#3B4451"/>
+      <SolidColorBrush x:Key="BorderSubtle" Color="#343B46"/>
+      <SolidColorBrush x:Key="CardBorderSoft" Color="#2F3641"/>
+      <SolidColorBrush x:Key="RowDivider" Color="#2F3641"/>
+      <SolidColorBrush x:Key="SectionRule" Color="#343B46"/>
+      <SolidColorBrush x:Key="ZeroCountInk" Color="#94A3B8"/>
+      <SolidColorBrush x:Key="ThemeCardIdleBorder" Color="#343B46"/>
+      <SolidColorBrush x:Key="Hairline" Color="#343B46"/>
+      <SolidColorBrush x:Key="BorderStrong" Color="#46505F"/>
+      <SolidColorBrush x:Key="ActionPrimary" Color="#E3EAF4"/>
+      <SolidColorBrush x:Key="ActionPrimaryHover" Color="#EDF2FA"/>
+      <SolidColorBrush x:Key="ActionPrimaryPressed" Color="#C9D3E2"/>
+      <SolidColorBrush x:Key="ActionPrimaryDisabled" Color="#2A303A"/>
+      <SolidColorBrush x:Key="OnActionPrimary" Color="#171A1F"/>
+      <SolidColorBrush x:Key="OnActionPrimaryDisabled" Color="#8E9AAC"/>
+      <SolidColorBrush x:Key="FocusRingBrush" Color="#94A3B8"/>
       <SolidColorBrush x:Key="ActionDestructive" Color="#D9372D"/>
       <SolidColorBrush x:Key="ActionDestructiveHover" Color="#E2453B"/>
       <SolidColorBrush x:Key="ActionDestructivePressed" Color="#C4302A"/>
@@ -177,8 +240,8 @@
       <SolidColorBrush x:Key="StatusManualFill" Color="#213652"/>
       <SolidColorBrush x:Key="StatusDangerText" Color="#F47468"/>
       <SolidColorBrush x:Key="StatusDangerFill" Color="#321B19"/>
-      <SolidColorBrush x:Key="StatusUnsureText" Color="#A9A6A0"/>
-      <SolidColorBrush x:Key="StatusUnsureFill" Color="#282725"/>
+      <SolidColorBrush x:Key="StatusUnsureText" Color="#B1BCCB"/>
+      <SolidColorBrush x:Key="StatusUnsureFill" Color="#292F38"/>
       <SolidColorBrush x:Key="AccentCelebrate" Color="#FFC70D"/>
       <SolidColorBrush x:Key="ChartAppCaches" Color="#6CC3F0"/>
       <SolidColorBrush x:Key="ChartDevTools" Color="#3A94D0"/>
@@ -196,45 +259,81 @@
       <SolidColorBrush x:Key="YourFiles" Color="#D4953A"/>
       <SolidColorBrush x:Key="LeftAlone" Color="#C46458"/>
       <SolidColorBrush x:Key="ManagedByWindows" Color="#6E6B66"/>
-      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#ECEAE6"/>
-      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#F6F4F1"/>
-      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="#D8D5D0"/>
-      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminate" Color="#ECEAE6"/>
-      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminatePointerOver" Color="#F6F4F1"/>
-      <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#171615"/>
-      <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#171615"/>
-      <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundIndeterminate" Color="#171615"/>
+      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#E3EAF4"/>
+      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#EDF2FA"/>
+      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="#C9D3E2"/>
+      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminate" Color="#E3EAF4"/>
+      <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminatePointerOver" Color="#EDF2FA"/>
+      <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#171A1F"/>
+      <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#171A1F"/>
+      <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundIndeterminate" Color="#171A1F"/>
     </ResourceDictionary>
     <ResourceDictionary x:Key="HighContrast">
+      <SolidColorBrush x:Key="SidebarSurface" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="BrandMarkFill" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="BrandMarkInk" Color="{ThemeResource SystemColorHighlightTextColor}"/>
       <SolidColorBrush x:Key="OverviewCanvas" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="OverviewPaper" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="OverviewInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="OverviewMuted" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="OverviewMetadata" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="OverviewTile" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="OverviewRule" Color="{ThemeResource SystemColorGrayTextColor}"/>
       <SolidColorBrush x:Key="OverviewFree" Color="{ThemeResource SystemColorGrayTextColor}"/>
+      <SolidColorBrush x:Key="OverviewUsed" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="OverviewDriveWell" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="OverviewChevron" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="OverviewOnPanelMuted" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="OverviewPanelWarning" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="OverviewOnPanel" Color="{ThemeResource SystemColorWindowTextColor}"/>
-      <SolidColorBrush x:Key="OverviewOrbit" Color="Transparent"/>
+      <SolidColorBrush x:Key="OverviewModeSelected" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="OverviewModeWarningCheck" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="OverviewModeWell" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="OverviewModeWellEdge" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="OverviewPanel" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="GlassEdge" Color="{ThemeResource SystemColorHighlightColor}"/>
-      <SolidColorBrush x:Key="GlassLabel" Color="{ThemeResource SystemColorWindowTextColor}"/>
-      <SolidColorBrush x:Key="GlassNavigation" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="ModeHeaderSelected" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ModeHeaderSelectedEdge" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+      <SolidColorBrush x:Key="GlassLabel" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+      <SolidColorBrush x:Key="GlassNavigation" Color="{ThemeResource SystemColorHighlightColor}"/>
       <SolidColorBrush x:Key="GlassSegment" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="GlassWell" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="GlassSwitchOn" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="GlassSwitchOnHover" Color="{ThemeResource SystemColorHighlightColor}"/>
       <SolidColorBrush x:Key="GlassSwitchOff" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="GlassSwitchBorderOn" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="GlassSwitchBorderOff" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="GlassSwitchKnobOn" Color="{ThemeResource SystemColorHighlightTextColor}"/>
       <SolidColorBrush x:Key="GlassSwitchKnobOff" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="SidebarFocusFill" Color="Transparent"/>
       <Color x:Key="GlassReflection">Transparent</Color>
       <SolidColorBrush x:Key="TextPrimary" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="TextSecondary" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="TextTertiary" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="TextCaptionStrong" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="BodySecondary" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="SettingsDescriptionInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="SettingsComboBorder" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="CategoryTabSelectedInk" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+      <SolidColorBrush x:Key="UpdateWarningIconInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="InfoIconInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="GroupBadgeFill" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="GroupBadgeInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="LeftoverConfirmInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="LeftoverConfirmDot" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="LeftoverConfirmBadgeFill" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="OneDriveCardSelectedBorder" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="OneDriveCardSelectedFill" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="HeadingInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="SegmentDisabledForeground" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="SurfaceCard" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="FillSecondary" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="BorderSubtle" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="CardBorderSoft" Color="{ThemeResource SystemColorGrayTextColor}"/>
+      <SolidColorBrush x:Key="RowDivider" Color="{ThemeResource SystemColorGrayTextColor}"/>
+      <SolidColorBrush x:Key="SectionRule" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ZeroCountInk" Color="{ThemeResource SystemColorGrayTextColor}"/>
+      <SolidColorBrush x:Key="ThemeCardIdleBorder" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="Hairline" Color="{ThemeResource SystemColorGrayTextColor}"/>
       <SolidColorBrush x:Key="StatusSafeFill" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="StatusSafeText" Color="{ThemeResource SystemColorWindowTextColor}"/>
@@ -257,7 +356,10 @@
       <SolidColorBrush x:Key="ActionPrimary" Color="{ThemeResource SystemColorHighlightColor}"/>
       <SolidColorBrush x:Key="ActionPrimaryHover" Color="{ThemeResource SystemColorHighlightColor}"/>
       <SolidColorBrush x:Key="ActionPrimaryPressed" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ActionPrimaryDisabled" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="OnActionPrimary" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+      <SolidColorBrush x:Key="OnActionPrimaryDisabled" Color="{ThemeResource SystemColorGrayTextColor}"/>
+      <SolidColorBrush x:Key="FocusRingBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="ActionDestructive" Color="{ThemeResource SystemColorHighlightColor}"/>
       <SolidColorBrush x:Key="ActionDestructiveHover" Color="{ThemeResource SystemColorHighlightColor}"/>
       <SolidColorBrush x:Key="ActionDestructivePressed" Color="{ThemeResource SystemColorHighlightColor}"/>

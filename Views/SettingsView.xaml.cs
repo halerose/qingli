@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PurgeWin.Controls;
 using PurgeWin.Services;
@@ -92,9 +93,13 @@ public sealed partial class SettingsView : UserControl
         foreach (var card in cards)
         {
             bool active = string.Equals(card.Tag as string, mode, StringComparison.OrdinalIgnoreCase);
-            card.BorderBrush = ThemeBrushes.Get(this, active ? "ActionPrimary" : "BorderSubtle");
+            card.BorderBrush = ThemeBrushes.Get(this, active ? "ActionPrimary" : "ThemeCardIdleBorder");
+            card.BorderThickness = new Thickness(active ? 1.5 : 1);
             card.Background = ThemeBrushes.Get(this, active ? "FillSecondary" : "SurfaceCard");
         }
+        ThemeCheckAuto.Visibility = string.Equals("system", mode, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
+        ThemeCheckLight.Visibility = string.Equals("light", mode, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
+        ThemeCheckDark.Visibility = string.Equals("dark", mode, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RefreshExclusions()
@@ -117,8 +122,8 @@ public sealed partial class SettingsView : UserControl
 
             var tb = new TextBlock
             {
-                Text = path, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
-                Foreground = ThemeBrushes.Get(this, "TextSecondary"),
+                Text = path, FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
+                Foreground = ThemeBrushes.Get(this, "BodySecondary"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
             var btn = new Button
@@ -147,31 +152,35 @@ public sealed partial class SettingsView : UserControl
     private void SyncTexts()
     {
         TxtPageTitle.Text = Loc.T("Réglages", "Settings");
-        TxtPageSub.Text = Loc.T("Apparence, langue, automatisation et historique", "Appearance, language, automation, and history");
-        BtnReplayOnboarding.Content = Loc.T("Visite d'accueil", "Welcome Tour");
+        string replayLabel = Loc.T("Visite d'accueil", "Welcome Tour", "欢迎导览");
+        TxtReplayOnboarding.Text = replayLabel;
+        AutomationProperties.SetName(BtnReplayOnboarding, replayLabel);
+        ToolTipService.SetToolTip(BtnReplayOnboarding, replayLabel);
         TxtSecAppearance.Text = Loc.T("Apparence & Langue", "Appearance & Language");
         TxtThemeAuto.Text = Loc.T("Système", "System");
         TxtThemeLight.Text = Loc.T("Clair", "Light");
         TxtThemeDark.Text = Loc.T("Sombre", "Dark");
         TxtLangTitle.Text = Loc.T("Langue de l'interface", "Interface Language");
-        TxtLangSub.Text = Loc.T("Choisissez la langue de l'interface.", "Choose the interface language.", "选择界面语言。");
         _langCombo.Refresh(UpdateLanguageCombo, SyncTexts);
 
         TxtSecAutomation.Text = Loc.T("Automatisation & Projets", "Automation & Projects");
         TxtStartupTitle.Text = Loc.T("Lancer au démarrage de Windows", "Launch at Windows Startup");
-        TxtStartupSub.Text = Loc.T("Démarre Purge automatiquement à l'ouverture de session", "Starts Purge automatically when you sign in");
         TxtScheduleTitle.Text = Loc.T("Nettoyage automatique sécurisé", "Scheduled Safe Cleaning");
         TxtScheduleSub.Text = Loc.T("Nettoie uniquement les caches marqués « Sûr » vers la Corbeille", "Cleans only items marked 'Safe' into the Recycle Bin");
         _scheduleCombo.Refresh(UpdateScheduleCombo, SyncTexts);
 
-        TxtStaleTitle.Text = Loc.T("Ancienneté des artefacts de projets", "Project Build Artifact Age");
-        TxtStaleSub.Text = Loc.T("Filtrer node_modules, target et .next selon leur dernière modification", "Filter node_modules, target, and .next by last modified date");
+        TxtStaleTitle.Text = Loc.T(
+            "Artefacts de projets modifiés depuis",
+            "Project artifacts last modified",
+            "构建产物距上次修改");
         _staleCombo.Refresh(UpdateStaleCombo, SyncTexts);
         TxtAutoUpdateTitle.Text = Loc.T("Vérifier les mises à jour au démarrage", "Check for updates on startup");
-        TxtAutoUpdateSub.Text = Loc.T("Recherche discrètement si une nouvelle version est disponible sur GitHub", "Silently checks if a newer version is available on GitHub");
         TxtCustomRootsTitle.Text = Loc.T("Dossiers de projets personnalisés", "Custom Project Folders");
-        TxtCustomRootsSub.Text = Loc.T("Dossiers supplémentaires inspectés par Outils de dev", "Extra folders scanned by Dev Tools");
-        BtnAddProjectFolder.Content = Loc.T("+ Ajouter", "+ Add Folder");
+        TxtCustomRootsSub.Text = Loc.T(
+            "Outils de dev analyse aussi ces dossiers",
+            "Dev Tools also scans these folders",
+            "开发工具页也会扫描这些文件夹");
+        TxtAddProjectFolder.Text = Loc.T("Ajouter un dossier", "Add Folder", "添加文件夹");
 
         TxtSecHistory.Text = Loc.T("Historique des nettoyages", "Cleaning History");
         TxtHistoryEmpty.Text = Loc.T("Aucun nettoyage effectué pour le moment.", "No cleanups recorded yet.");

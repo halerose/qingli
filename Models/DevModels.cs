@@ -25,8 +25,15 @@ public sealed partial class DevItem : ObservableObject, IDevGroupedItem
     public required long Bytes { get; init; }
     public required DateTime LastModified { get; init; }
     internal IReadOnlyList<CleanupTargetSize>? CleanupTargets { get; init; }
+    private static readonly HashSet<string> PurposeOnlyCacheIds = new(StringComparer.Ordinal)
+    {
+        "dev-npm", "dev-yarn", "dev-bun", "dev-go", "dev-composer",
+    };
+
     public required SafetyLevel Level { get; init; }
     public required DevSectionKind Section { get; init; }
+    public Visibility ExplanationVisibility => Section == DevSectionKind.GlobalCache && PurposeOnlyCacheIds.Contains(Id)
+        ? Visibility.Collapsed : Visibility.Visible;
     public DevGroup Group { get; init; }
     public string? Icon { get; init; }
     public string? ProjectRoot { get; init; }
@@ -48,6 +55,7 @@ public sealed partial class DevItem : ObservableObject, IDevGroupedItem
         OnPropertyChanged(nameof(IsProtected));
         OnPropertyChanged(nameof(IsSafeBadge));
         OnPropertyChanged(nameof(IsCheckBadge));
+        OnPropertyChanged(nameof(SafeBadgeVisibility));
         OnPropertyChanged(nameof(PermanentHintText));
         OnPropertyChanged(nameof(PermanentHintVisibility));
         OnPropertyChanged(nameof(SelectLabel));
@@ -64,6 +72,19 @@ public sealed partial class DevItem : ObservableObject, IDevGroupedItem
         ? Visibility.Collapsed : Visibility.Visible;
     public bool IsSafeBadge => !IsProtected && IsSafe;
     public bool IsCheckBadge => !IsProtected && !IsSafe;
+    private bool _showSafeBadge = true;
+    public bool ShowSafeBadge
+    {
+        get => _showSafeBadge;
+        set
+        {
+            if (_showSafeBadge == value) return;
+            _showSafeBadge = value;
+            OnPropertyChanged(nameof(ShowSafeBadge));
+            OnPropertyChanged(nameof(SafeBadgeVisibility));
+        }
+    }
+    public Visibility SafeBadgeVisibility => IsSafeBadge && _showSafeBadge ? Visibility.Visible : Visibility.Collapsed;
     public string SizeText => ByteFormatter.Format(Bytes);
     public string SafetyText => GitState switch
     {
@@ -81,9 +102,23 @@ public sealed partial class DevItem : ObservableObject, IDevGroupedItem
         DevSectionKind.OrphanWorktree => Loc.T("Espace IA", "AI workspace"),
         _ => Loc.T("Outil de dev", "Dev tool"),
     };
+    private bool _showSectionBadge = true;
+    public bool ShowSectionBadge
+    {
+        get => _showSectionBadge;
+        set
+        {
+            if (_showSectionBadge == value) return;
+            _showSectionBadge = value;
+            OnPropertyChanged(nameof(ShowSectionBadge));
+            OnPropertyChanged(nameof(SectionBadgeVisibility));
+        }
+    }
+    public Visibility SectionBadgeVisibility => _showSectionBadge ? Visibility.Visible : Visibility.Collapsed;
     public string GroupTitle => DevGroupInfo.Title(Group);
     public string RevealHint => Loc.T("Afficher dans l'Explorateur", "Show in File Explorer");
     public string ExcludeHint => Loc.T("Exclure des analyses", "Exclude from scans");
+    public string ExcludeText => Loc.T("Exclure", "Exclude", "排除");
     public string SelectLabel => Loc.Format($"Sélectionner {Title}", $"Select {Title}");
 
     private string? ResolvedIconFile => Services.BrandIconResolver.Resolve(Icon);
@@ -93,6 +128,7 @@ public sealed partial class DevItem : ObservableObject, IDevGroupedItem
     public Visibility IconVisibility => HasIcon ? Visibility.Visible : Visibility.Collapsed;
     public Visibility FallbackIconVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;
     public string PrimaryPath => Paths.Count > 0 ? Paths[0] : "";
+    public string PathToolTip => string.Join("\n", Paths);
 
     public void RefreshLocalizedText()
     {
@@ -100,14 +136,17 @@ public sealed partial class DevItem : ObservableObject, IDevGroupedItem
         OnPropertyChanged(nameof(Explanation));
         OnPropertyChanged(nameof(SafetyText));
         OnPropertyChanged(nameof(SectionBadge));
+        OnPropertyChanged(nameof(SectionBadgeVisibility));
         OnPropertyChanged(nameof(GroupTitle));
         OnPropertyChanged(nameof(RevealHint));
         OnPropertyChanged(nameof(ExcludeHint));
+        OnPropertyChanged(nameof(ExcludeText));
         OnPropertyChanged(nameof(SelectLabel));
         OnPropertyChanged(nameof(CanSelect));
         OnPropertyChanged(nameof(IsProtected));
         OnPropertyChanged(nameof(IsSafeBadge));
         OnPropertyChanged(nameof(IsCheckBadge));
+        OnPropertyChanged(nameof(SafeBadgeVisibility));
         OnPropertyChanged(nameof(PermanentHintText));
         OnPropertyChanged(nameof(PermanentHintVisibility));
         OnPropertyChanged(nameof(SizeText));

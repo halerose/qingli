@@ -5,7 +5,7 @@
     xmlns:c="using:PurgeWin.Controls"
     xmlns:m="using:PurgeWin.Models">
 
-    <Grid>
+    <Grid UseLayoutRounding="True">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -13,29 +13,43 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Header -->
-        <Grid Grid.Row="0" Padding="28,16,28,14" ColumnSpacing="12">
+        <!-- Unified filter row: drive scope, elastic search, category, size and age -->
+        <Grid Grid.Row="0" Padding="24,8,24,8" Background="{ThemeResource SurfacePrimary}" BorderBrush="{ThemeResource Hairline}" BorderThickness="0,1,0,0" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <c:DriveScopeBar x:Name="ScopeBar" Grid.Column="0" Inline="True" VerticalAlignment="Center"/>
+            <TextBox x:Name="SearchBox" Grid.Column="1" PlaceholderText="" Height="32" MinWidth="200" CornerRadius="8" VerticalAlignment="Center" TextChanged="OnSearchChanged"/>
+            <ComboBox Grid.Column="2" x:Name="CategoryCombo" SelectedIndex="0" Height="32" Width="112" Padding="10,0" FontSize="12"
+                      CornerRadius="8" VerticalAlignment="Center" Visibility="Collapsed"/>
+            <ComboBox Grid.Column="3" x:Name="SizeCombo" SelectedIndex="0" Height="32" Width="112" Padding="10,0" FontSize="12"
+                      CornerRadius="8" VerticalAlignment="Center">
+                <ComboBoxItem x:Name="Size5Item" Content="&gt; 5 MB"/>
+                <ComboBoxItem x:Name="Size50Item" Content="&gt; 50 MB"/>
+                <ComboBoxItem x:Name="Size250Item" Content="&gt; 250 MB"/>
+                <ComboBoxItem x:Name="Size1GbItem" Content="&gt; 1 GB"/>
+            </ComboBox>
+            <ComboBox Grid.Column="4" x:Name="AgeCombo" SelectedIndex="0" Height="32" Width="112" Padding="10,0" FontSize="12"
+                      CornerRadius="8" VerticalAlignment="Center">
+                <ComboBoxItem x:Name="AgeAllItem" Content=""/>
+                <ComboBoxItem x:Name="Age30Item" Content=""/>
+                <ComboBoxItem x:Name="Age90Item" Content=""/>
+                <ComboBoxItem x:Name="Age365Item" Content=""/>
+            </ComboBox>
+        </Grid>
+
+        <!-- Category Chips with overflow menu -->
+        <Grid x:Name="ChipHost" Grid.Row="1" Padding="24,2,24,8" SizeChanged="OnChipHostSizeChanged">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock x:Name="PageTitle" Text="Fichiers volumineux" Style="{StaticResource PageTitleText}" TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="SubtitleText" Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="TxtSafeModeNotice" Visibility="Collapsed" Style="{StaticResource MetadataText}"
-                           Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <c:PurgeButton x:Name="KeepOneBtn" Content="Rechercher les doublons" Variant="Secondary" Click="OnKeepOneClick" Visibility="Collapsed"/>
-                <c:PurgeButton x:Name="ScanBtn" Content="Analyser" Variant="Secondary" Click="OnScanClick"/>
-                <c:PurgeButton x:Name="CleanSelectedBtn" Content="Envoyer à la Corbeille" Variant="Primary" Click="OnCleanSelectedClick"/>
-            </StackPanel>
-        </Grid>
-
-        <!-- Category Chips -->
-        <ScrollViewer Grid.Row="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
-                      VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
-            <StackPanel Orientation="Horizontal" Spacing="6" Padding="28,4,28,10">
+            <StackPanel x:Name="ChipPanel" Grid.Column="0" Orientation="Horizontal" Spacing="6">
                 <c:PurgeButton x:Name="ChipAll" Content="" Size="Compact" Variant="Secondary" Click="OnChipClick" Tag="All"/>
                 <c:PurgeButton x:Name="ChipVideo" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Video"/>
                 <c:PurgeButton x:Name="ChipAudio" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Audio"/>
@@ -49,49 +63,47 @@
                 <c:PurgeButton x:Name="ChipCloud" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="OneDrive"/>
                 <c:PurgeButton x:Name="ChipOther" Content="" Size="Compact" Variant="Ghost" Click="OnChipClick" Tag="Other"/>
             </StackPanel>
-        </ScrollViewer>
-
-        <!-- Search + Size & Age Filters -->
-        <Grid Grid.Row="2" Padding="24,8" Background="{ThemeResource SurfacePrimary}" BorderBrush="{ThemeResource Hairline}" BorderThickness="0,1,0,1" ColumnSpacing="10">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MaxWidth="240"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-
-            <TextBox x:Name="SearchBox" PlaceholderText="" TextChanged="OnSearchChanged"/>
-            <TextBlock Grid.Column="1" x:Name="SelectionSummary" Style="{StaticResource PurgeCaption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-
-            <ComboBox Grid.Column="2" x:Name="SizeCombo" SelectedIndex="0" FontSize="12" CornerRadius="8">
-                <ComboBoxItem Content="&gt; 5 MB"/>
-                <ComboBoxItem Content="&gt; 50 MB"/>
-                <ComboBoxItem Content="&gt; 250 MB"/>
-                <ComboBoxItem Content="&gt; 1 GB"/>
-            </ComboBox>
-
-            <ComboBox Grid.Column="3" x:Name="AgeCombo" SelectedIndex="0" FontSize="12" CornerRadius="8">
-                <ComboBoxItem x:Name="AgeAllItem" Content=""/>
-                <ComboBoxItem x:Name="Age30Item" Content=""/>
-                <ComboBoxItem x:Name="Age90Item" Content=""/>
-                <ComboBoxItem x:Name="Age365Item" Content=""/>
-            </ComboBox>
+            <c:PurgeButton x:Name="ChipMoreButton" Grid.Column="1" Margin="6,0,0,0" Size="Compact" Variant="Ghost" Visibility="Collapsed">
+                <c:PurgeButton.Flyout>
+                    <MenuFlyout x:Name="ChipMoreFlyout"/>
+                </c:PurgeButton.Flyout>
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                    <TextBlock x:Name="TxtChipMore" Text="Plus" VerticalAlignment="Center"/>
+                    <FontIcon Glyph="&#xE70D;" FontSize="9" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
+                </StackPanel>
+            </c:PurgeButton>
         </Grid>
 
-        <!-- File List -->
-        <Grid Grid.Row="3">
-            <ListView x:Name="FilesListView" SelectionMode="None" Padding="24,14">
-                <ListView.ItemContainerStyle>
-                    <Style TargetType="ListViewItem">
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                        <Setter Property="Padding" Value="0,0,0,8"/>
-                        <Setter Property="MinHeight" Value="0"/>
-                    </Style>
-                </ListView.ItemContainerStyle>
-                <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="m:LargeFileItem">
-                        <Border Style="{StaticResource Card}" Padding="14,12">
-                            <Grid ColumnSpacing="12">
+        <!-- Safe mode notice (only shown when permanent deletion is selected) -->
+        <TextBlock x:Name="TxtSafeModeNotice" Grid.Row="2" Margin="24,0,24,8" Visibility="Collapsed" Style="{StaticResource MetadataText}"
+                   Foreground="{ThemeResource StatusCheckText}" TextWrapping="Wrap"/>
+
+        <!-- File List: one tidy white card with hairline row dividers -->
+        <Grid Grid.Row="3" Padding="24,12,24,24">
+            <Border x:Name="FilesCard" Style="{StaticResource Card}" Padding="0">
+                <ListView x:Name="FilesListView" SelectionMode="None" Padding="0" Background="Transparent"
+                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                          ScrollViewer.VerticalScrollBarVisibility="Visible">
+                    <ListView.Resources>
+                        <Style TargetType="ScrollBar" BasedOn="{StaticResource DefaultScrollBarStyle}">
+                            <Setter Property="Width" Value="8"/>
+                            <Setter Property="MinWidth" Value="8"/>
+                            <Setter Property="Margin" Value="0,4,3,4"/>
+                            <Setter Property="IndicatorMode" Value="MouseIndicator"/>
+                        </Style>
+                    </ListView.Resources>
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                            <Setter Property="Padding" Value="0"/>
+                            <Setter Property="MinHeight" Value="0"/>
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="m:LargeFileItem">
+                            <Grid ToolTipService.ToolTip="{x:Bind FullPath, Mode=OneWay}">
+                                <Border Padding="14,12" Background="Transparent">
+                                    <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
@@ -104,28 +116,37 @@
                                           MinWidth="0" VerticalAlignment="Center"/>
 
                                 <Border Grid.Column="1" Width="32" Height="32" CornerRadius="{StaticResource RadiusMd}" Background="{ThemeResource FillSecondary}" VerticalAlignment="Center">
-                                    <FontIcon Glyph="{x:Bind Glyph}" FontSize="15" Foreground="{ThemeResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Grid>
+                                        <FontIcon Glyph="{x:Bind Glyph, Mode=OneWay}" FontSize="15" Foreground="{ThemeResource TextSecondary}"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  Visibility="{x:Bind FontGlyphVisibility, Mode=OneWay}"/>
+                                        <Path Data="M 2.5,4 C 2.5,2.4 5,1.4 8,1.4 C 11,1.4 13.5,2.4 13.5,4 C 13.5,5.6 11,6.6 8,6.6 C 5,6.6 2.5,5.6 2.5,4 Z M 2.5,4 V 12 C 2.5,13.6 5,14.6 8,14.6 C 11,14.6 13.5,13.6 13.5,12 V 4 M 2.5,8 C 2.5,9.6 5,10.6 8,10.6 C 11,10.6 13.5,9.6 13.5,8"
+                                              Width="15" Height="15" Stretch="Uniform" Stroke="{ThemeResource TextSecondary}" StrokeThickness="1.3"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Visibility="{x:Bind DatabaseGlyphVisibility, Mode=OneWay}"/>
+                                    </Grid>
                                 </Border>
 
-                                <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                                    <Grid ColumnSpacing="8">
+                                <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center" MinWidth="0">
+                                    <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
                                         <Grid Grid.Column="0" VerticalAlignment="Center">
-                                            <Border CornerRadius="{StaticResource RadiusXs}" Padding="6,2" Background="{ThemeResource StatusCheckFill}"
+                                            <Border CornerRadius="{StaticResource RadiusXs}" Padding="6,2" Margin="0,0,8,0" Background="{ThemeResource StatusCheckFill}"
                                                     Visibility="{x:Bind DuplicateBadgeVisibility, Mode=OneWay}">
                                                 <TextBlock Text="{x:Bind BadgeText, Mode=OneWay}" Style="{StaticResource MicroText}" Foreground="{ThemeResource StatusCheckText}"/>
-                                            </Border>
-                                            <Border CornerRadius="{StaticResource RadiusXs}" Padding="6,2" Background="{ThemeResource FillSecondary}"
-                                                    Visibility="{x:Bind NeutralBadgeVisibility, Mode=OneWay}">
-                                                <TextBlock Text="{x:Bind BadgeText, Mode=OneWay}" Style="{StaticResource MicroText}" Foreground="{ThemeResource TextSecondary}"/>
                                             </Border>
                                         </Grid>
                                         <TextBlock Grid.Column="1" Text="{x:Bind Name, Mode=OneWay}" Style="{StaticResource PurgeBody}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                                     </Grid>
-                                    <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" Style="{StaticResource PurgeCaption}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Style="{StaticResource PurgeCaption}" TextTrimming="CharacterEllipsis">
+                                        <Run Text="{x:Bind FolderLabel, Mode=OneWay}" Foreground="{ThemeResource InfoIconInk}"/>
+                                        <Run Text=" · " Foreground="{ThemeResource InfoIconInk}"/>
+                                        <Run Text="{x:Bind ModifiedLabel, Mode=OneWay}"/>
+                                    </TextBlock>
                                     <TextBlock Text="{x:Bind SpecialExplanation, Mode=OneWay}"
                                                Visibility="{x:Bind SpecialExplanationVisibility, Mode=OneWay}"
                                                Style="{StaticResource PurgeCaption}" TextWrapping="Wrap" TextTrimming="None"/>
@@ -143,22 +164,41 @@
                                     </Button>
                                     <TextBlock Text="{x:Bind SizeText, Mode=OneWay}" Style="{StaticResource PurgeMono}" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     <Button Tag="{x:Bind FullPath}" Click="OnRevealClick" Background="Transparent" BorderThickness="0" Padding="6"
-                                            Foreground="{ThemeResource TextSecondary}"
                                             AutomationProperties.Name="{x:Bind RevealHint, Mode=OneWay}"
                                             ToolTipService.ToolTip="{x:Bind RevealHint, Mode=OneWay}">
-                                        <FontIcon Glyph="&#xE8DA;" FontSize="13"/>
+                                        <Path Style="{StaticResource RevealFolderGlyph}"
+                                              Data="M 1.7,4.6 C 1.7,3.8 2.3,3.2 3.1,3.2 H 6.1 L 7.5,4.7 H 12.9 C 13.7,4.7 14.3,5.3 14.3,6.1 V 11.9 C 14.3,12.7 13.7,13.3 12.9,13.3 H 3.1 C 2.3,13.3 1.7,12.7 1.7,11.9 Z M 5.9,10.4 L 10.2,6.1 M 6.8,6.1 H 10.2 V 9.5"/>
                                     </Button>
                                 </StackPanel>
+                                    </Grid>
+                                </Border>
+                                <Border Height="1" Margin="14,0" VerticalAlignment="Bottom" Background="{ThemeResource RowDivider}"/>
                             </Grid>
-                        </Border>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Border>
 
             <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" Visibility="Collapsed">
                 <FontIcon Glyph="&#xE8B7;" FontSize="44" Foreground="{ThemeResource TextTertiary}" HorizontalAlignment="Center"/>
                 <TextBlock x:Name="EmptyTitle" Text="Aucun fichier volumineux à afficher" Style="{StaticResource PurgeSection}" HorizontalAlignment="Center" Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap" TextAlignment="Center"/>
                 <TextBlock x:Name="EmptySubtitle" Text="" Style="{StaticResource PurgeCaption}" HorizontalAlignment="Center" Visibility="Collapsed"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Header actions are hosted on the page title row by MainWindow -->
+        <Grid x:Name="DetachedHeaderActions" Visibility="Collapsed">
+            <StackPanel x:Name="HeaderActionsPanel" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <TextBlock x:Name="SelectionSummary" Style="{StaticResource PurgeCaption}" Foreground="{ThemeResource TextSecondary}"
+                           MaxWidth="180" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+                <c:PurgeButton x:Name="KeepOneBtn" Content="Rechercher les doublons" Variant="Secondary" Click="OnKeepOneClick" Visibility="Collapsed"/>
+                <c:PurgeButton x:Name="ScanBtn" Content="Analyser" Role="Ink" Height="32" CornerRadius="8" Click="OnScanClick"/>
+                <ComboBox x:Name="ModeCombo" Height="32" MinWidth="156" Padding="10,0" CornerRadius="8" FontSize="12"
+                          VerticalAlignment="Center" AutomationProperties.Name="Mode de nettoyage">
+                    <ComboBoxItem x:Name="ModeRecycleItem" Content="Corbeille"/>
+                    <ComboBoxItem x:Name="ModePermanentItem" Content="Supprimer définitivement"/>
+                </ComboBox>
+                <c:PurgeButton x:Name="CleanSelectedBtn" Content="Envoyer à la Corbeille" Variant="Primary" Height="32" CornerRadius="8" Click="OnCleanSelectedClick"/>
             </StackPanel>
         </Grid>
     </Grid>

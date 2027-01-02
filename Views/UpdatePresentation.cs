@@ -20,8 +20,8 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
             UpdateStage.Checking => new(Loc.T("Recherche de mises à jour", "Checking for updates"),
                 Loc.T("Vérification de la dernière version…", "Checking the latest version…"),
                 Loc.T("Vérification…", "Checking…")),
-            UpdateStage.UpToDate => new(Loc.T("Purge est à jour", "Purge is up to date"),
-                Loc.Format($"Vous utilisez la version {UpdateService.CurrentVersion}.", $"You are using version {UpdateService.CurrentVersion}."), ""),
+            UpdateStage.UpToDate => new(Loc.T("À jour", "Up to date", "已是最新版本"),
+                "", ""),
             UpdateStage.NoRelease => new(Loc.T("Mises à jour du logiciel", "Software updates"),
                 Loc.T("Aucune version stable n’a encore été publiée.", "No stable release has been published yet.", "目前还没有正式发布。"), ""),
             UpdateStage.Available => new(Loc.Format($"Mise à jour {version} disponible", $"Update {version} available"),
@@ -42,7 +42,7 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
                 Loc.T("Purge va se fermer puis se rouvrir après l'installation.", "Purge will close and reopen after installation."),
                 Loc.T("Redémarrage…", "Restarting…")),
             UpdateStage.CheckFailed => new(Loc.T("Impossible de vérifier les mises à jour", "Could not check for updates", "无法检查更新"),
-                CheckErrorText(state.Error), Loc.T("Vérifier les mises à jour", "Check for updates", "检查更新")),
+                CheckErrorText(state.Error), Loc.T("Réessayer", "Retry", "重试")),
             UpdateStage.Error => new(Loc.T("Mise à jour interrompue", "Update interrupted"),
                 ErrorText(state.Error), Loc.T("Réessayer", "Retry")),
             _ => new(Loc.T("Mises à jour du logiciel", "Software updates"),
@@ -99,8 +99,8 @@ internal sealed record UpdatePresentation(string Title, string Detail, string Ac
         UpdateError.Release or UpdateError.Integrity => Loc.T("Les informations de la dernière version sont inutilisables. Réessayez plus tard.",
             "The latest release information could not be read. Try again later.",
             "无法读取最新版本信息，请稍后重试。"),
-        _ => Loc.T("Impossible de joindre GitHub pour le moment. Vérifiez votre connexion puis réessayez.",
-            "GitHub could not be reached right now. Check your connection and try again.",
-            "暂时无法连接 GitHub，请检查网络连接后重试。")
+        _ => Loc.T("Vérifiez votre connexion puis réessayez.",
+            "Check your connection and try again.",
+            "请检查网络连接后重试。")
     };
 }

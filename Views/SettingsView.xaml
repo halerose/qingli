@@ -6,8 +6,8 @@
     xmlns:s="using:PurgeWin.Services">
 
   <ScrollViewer VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Auto"
-                HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-    <StackPanel Spacing="22" Padding="28,16,28,32" HorizontalAlignment="Stretch">
+                HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" UseLayoutRounding="True">
+    <StackPanel Spacing="22" Padding="24,6,24,40" HorizontalAlignment="Stretch">
 
       <!-- Page Header -->
       <Grid ColumnSpacing="16">
@@ -15,13 +15,20 @@
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
-        <StackPanel Spacing="2">
-          <TextBlock x:Name="TxtPageTitle" Text="Réglages" Style="{StaticResource PageTitleText}"/>
-          <TextBlock x:Name="TxtPageSub" Text="Apparence, langue, automatisation et historique"
-                     Style="{StaticResource CalloutText}" Foreground="{ThemeResource TextSecondary}" TextWrapping="Wrap"/>
-        </StackPanel>
-        <c:PurgeButton Grid.Column="1" x:Name="BtnReplayOnboarding" Content="Visite d'accueil"
-                       Role="Secondary" Size="Compact" Click="OnReplayOnboardingClick" VerticalAlignment="Center"/>
+        <TextBlock x:Name="TxtPageTitle" Text="Réglages" Style="{StaticResource PageTitleText}"
+                   FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <c:PurgeButton Grid.Column="1" x:Name="BtnReplayOnboarding" Variant="Ghost" Size="Compact"
+                       Click="OnReplayOnboardingClick" VerticalAlignment="Center" AutomationProperties.Name="Visite d'accueil"
+                       ToolTipService.ToolTip="Visite d'accueil">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Path Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center"
+                  Stroke="{ThemeResource TextSecondary}" StrokeThickness="1.4"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                  Data="M 14.5,8 A 6.5,6.5 0 1 0 1.5,8 A 6.5,6.5 0 1 0 14.5,8 Z M 6.2,6.1 A 1.9,1.9 0 1 1 9,7.9 C 8.2,8.3 8,8.8 8,9.6 M 8,11.4 V 11.55"/>
+            <TextBlock x:Name="TxtReplayOnboarding" Text="Visite d'accueil" Style="{StaticResource CalloutText}" FontSize="13"
+                       Foreground="{ThemeResource BodySecondary}" VerticalAlignment="Center"/>
+          </StackPanel>
+        </c:PurgeButton>
       </Grid>
 
       <!-- Visual Appearance Cards (System / Light / Dark) + Language -->
@@ -40,39 +47,57 @@
               </Grid.ColumnDefinitions>
 
               <Button Grid.Column="0" x:Name="BtnThemeAuto" c:LiquidMotion.Animate="True" Click="OnThemeCardClick" Tag="system"
-                      HorizontalAlignment="Stretch" Padding="8" CornerRadius="10" Background="Transparent" BorderThickness="2">
-                <StackPanel Spacing="6" HorizontalAlignment="Center">
-                  <Border Height="52" Width="88" CornerRadius="6">
-                    <Border.Background>
-                      <ImageBrush ImageSource="ms-appx:///Assets/appearance-auto.png" Stretch="UniformToFill"/>
-                    </Border.Background>
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="8" CornerRadius="10" Background="Transparent" BorderThickness="1">
+                <Grid>
+                  <StackPanel Spacing="6" HorizontalAlignment="Center">
+                    <Border Height="52" Width="88" CornerRadius="6">
+                      <Border.Background>
+                        <ImageBrush ImageSource="ms-appx:///Assets/appearance-auto.png" Stretch="UniformToFill"/>
+                      </Border.Background>
+                    </Border>
+                    <TextBlock x:Name="TxtThemeAuto" Text="Système" Style="{StaticResource CalloutText}" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource GroupBadgeInk}" HorizontalAlignment="Center"/>
+                  </StackPanel>
+                  <Border x:Name="ThemeCheckAuto" Width="18" Height="18" CornerRadius="9" Background="{ThemeResource ActionPrimary}"
+                          HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2,2,0,0" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw">
+                    <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{ThemeResource OnActionPrimary}"/>
                   </Border>
-                  <TextBlock x:Name="TxtThemeAuto" Text="Système" Style="{StaticResource CalloutText}" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                </StackPanel>
+                </Grid>
               </Button>
 
               <Button Grid.Column="1" x:Name="BtnThemeLight" c:LiquidMotion.Animate="True" Click="OnThemeCardClick" Tag="light"
-                      HorizontalAlignment="Stretch" Padding="8" CornerRadius="10" Background="Transparent" BorderThickness="2">
-                <StackPanel Spacing="6" HorizontalAlignment="Center">
-                  <Border Height="52" Width="88" CornerRadius="6">
-                    <Border.Background>
-                      <ImageBrush ImageSource="ms-appx:///Assets/appearance-light.png" Stretch="UniformToFill"/>
-                    </Border.Background>
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="8" CornerRadius="10" Background="Transparent" BorderThickness="1">
+                <Grid>
+                  <StackPanel Spacing="6" HorizontalAlignment="Center">
+                    <Border Height="52" Width="88" CornerRadius="6">
+                      <Border.Background>
+                        <ImageBrush ImageSource="ms-appx:///Assets/appearance-light.png" Stretch="UniformToFill"/>
+                      </Border.Background>
+                    </Border>
+                    <TextBlock x:Name="TxtThemeLight" Text="Clair" Style="{StaticResource CalloutText}" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource GroupBadgeInk}" HorizontalAlignment="Center"/>
+                  </StackPanel>
+                  <Border x:Name="ThemeCheckLight" Width="18" Height="18" CornerRadius="9" Background="{ThemeResource ActionPrimary}"
+                          HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2,2,0,0" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw">
+                    <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{ThemeResource OnActionPrimary}"/>
                   </Border>
-                  <TextBlock x:Name="TxtThemeLight" Text="Clair" Style="{StaticResource CalloutText}" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                </StackPanel>
+                </Grid>
               </Button>
 
               <Button Grid.Column="2" x:Name="BtnThemeDark" c:LiquidMotion.Animate="True" Click="OnThemeCardClick" Tag="dark"
-                      HorizontalAlignment="Stretch" Padding="8" CornerRadius="10" Background="Transparent" BorderThickness="2">
-                <StackPanel Spacing="6" HorizontalAlignment="Center">
-                  <Border Height="52" Width="88" CornerRadius="6">
-                    <Border.Background>
-                      <ImageBrush ImageSource="ms-appx:///Assets/appearance-dark.png" Stretch="UniformToFill"/>
-                    </Border.Background>
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="8" CornerRadius="10" Background="Transparent" BorderThickness="1">
+                <Grid>
+                  <StackPanel Spacing="6" HorizontalAlignment="Center">
+                    <Border Height="52" Width="88" CornerRadius="6">
+                      <Border.Background>
+                        <ImageBrush ImageSource="ms-appx:///Assets/appearance-dark.png" Stretch="UniformToFill"/>
+                      </Border.Background>
+                    </Border>
+                    <TextBlock x:Name="TxtThemeDark" Text="Sombre" Style="{StaticResource CalloutText}" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource GroupBadgeInk}" HorizontalAlignment="Center"/>
+                  </StackPanel>
+                  <Border x:Name="ThemeCheckDark" Width="18" Height="18" CornerRadius="9" Background="{ThemeResource ActionPrimary}"
+                          HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2,2,0,0" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw">
+                    <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{ThemeResource OnActionPrimary}"/>
                   </Border>
-                  <TextBlock x:Name="TxtThemeDark" Text="Sombre" Style="{StaticResource CalloutText}" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                </StackPanel>
+                </Grid>
               </Button>
             </Grid>
 
@@ -83,12 +108,10 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock x:Name="TxtLangTitle" Text="Langue de l'interface" Style="{StaticResource RowTitleText}" TextWrapping="Wrap"/>
-                <TextBlock x:Name="TxtLangSub" Text="Basculer instantanément entre le français et l'anglais" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
-              </StackPanel>
-              <ComboBox x:Name="CmbLang" Grid.Column="1" SelectedValuePath="Tag"
-                        Height="30" CornerRadius="{StaticResource RadiusMd}" FontSize="13" VerticalAlignment="Center">
+              <TextBlock x:Name="TxtLangTitle" Text="Langue de l'interface" Style="{StaticResource RowTitleText}"
+                         FontSize="14" FontWeight="Medium" Foreground="{ThemeResource HeadingInk}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+              <ComboBox x:Name="CmbLang" Grid.Column="1" SelectedValuePath="Tag" Width="152" BorderBrush="{ThemeResource SettingsComboBorder}"
+                        Height="34" CornerRadius="{StaticResource RadiusMd}" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Right">
                 <ComboBoxItem Tag="fr" Content="Français"/>
                 <ComboBoxItem Tag="en" Content="English"/>
                 <ComboBoxItem Tag="zh" Content="简体中文"/>
@@ -103,16 +126,15 @@
         <TextBlock x:Name="TxtSecAutomation" Text="Automatisation &amp; Projets" Style="{StaticResource SectionTitleText}"/>
         <Border Style="{StaticResource Card}" Padding="16,14">
           <StackPanel Spacing="14">
+            <!-- Startup & updates -->
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock x:Name="TxtStartupTitle" Text="Lancer au démarrage de Windows" Style="{StaticResource RowTitleText}" TextWrapping="Wrap"/>
-                <TextBlock x:Name="TxtStartupSub" Text="Démarre Purge automatiquement à l'ouverture de session" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
-              </StackPanel>
-              <ToggleSwitch Style="{StaticResource LiquidSwitch}" Grid.Column="1" x:Name="TglStartup" Toggled="OnStartupToggled" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"/>
+              <TextBlock x:Name="TxtStartupTitle" Text="Lancer au démarrage de Windows" Style="{StaticResource RowTitleText}"
+                         FontSize="14" FontWeight="Medium" Foreground="{ThemeResource HeadingInk}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+              <ToggleSwitch Style="{StaticResource LiquidSwitch}" Grid.Column="1" x:Name="TglStartup" Toggled="OnStartupToggled" OnContent="" OffContent="" MinWidth="0" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
 
             <Border Height="1" Background="{ThemeResource BorderSubtle}"/>
@@ -122,12 +144,27 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock x:Name="TxtScheduleTitle" Text="Nettoyage automatique sécurisé" Style="{StaticResource RowTitleText}" TextWrapping="Wrap"/>
-                <TextBlock x:Name="TxtScheduleSub" Text="Nettoie uniquement les caches marqués « Sûr » vers la Corbeille" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
+              <TextBlock x:Name="TxtAutoUpdateTitle" Text="Vérifier les mises à jour au démarrage" Style="{StaticResource RowTitleText}"
+                         FontSize="14" FontWeight="Medium" Foreground="{ThemeResource HeadingInk}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+              <ToggleSwitch Style="{StaticResource LiquidSwitch}" Grid.Column="1" x:Name="TglAutoUpdate" Toggled="OnAutoUpdateToggled" OnContent="" OffContent="" MinWidth="0" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+            </Grid>
+
+            <Border Height="1" Margin="0,2,0,0" Background="{ThemeResource BorderSubtle}"/>
+
+            <!-- Cleaning automation -->
+            <Grid ColumnSpacing="16">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Spacing="4" VerticalAlignment="Center">
+                <TextBlock x:Name="TxtScheduleTitle" Text="Nettoyage automatique sécurisé" Style="{StaticResource RowTitleText}"
+                           FontSize="14" FontWeight="Medium" Foreground="{ThemeResource HeadingInk}" TextWrapping="Wrap"/>
+                <TextBlock x:Name="TxtScheduleSub" Text="Nettoie uniquement les caches marqués « Sûr » vers la Corbeille" Style="{StaticResource CalloutText}"
+                           FontSize="13" Foreground="{ThemeResource SettingsDescriptionInk}" TextWrapping="Wrap"/>
               </StackPanel>
-              <ComboBox x:Name="CmbSchedule" Grid.Column="1"
-                        Height="30" CornerRadius="{StaticResource RadiusMd}" FontSize="13" VerticalAlignment="Center">
+              <ComboBox x:Name="CmbSchedule" Grid.Column="1" Width="152" HorizontalAlignment="Right" BorderBrush="{ThemeResource SettingsComboBorder}"
+                        Height="34" CornerRadius="{StaticResource RadiusMd}" FontSize="13" VerticalAlignment="Center">
                 <ComboBoxItem x:Name="SchedOffItem" Content="Désactivé"/>
                 <ComboBoxItem x:Name="SchedWeeklyItem" Content="Chaque semaine"/>
                 <ComboBoxItem x:Name="SchedMonthlyItem" Content="Chaque mois"/>
@@ -142,12 +179,11 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock x:Name="TxtStaleTitle" Text="Ancienneté des artefacts de projets" Style="{StaticResource RowTitleText}" TextWrapping="Wrap"/>
-                <TextBlock x:Name="TxtStaleSub" Text="Filtrer node_modules, target et .next selon leur dernière modification" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
-              </StackPanel>
-              <ComboBox x:Name="CmbStale" Grid.Column="1"
-                        Height="30" CornerRadius="{StaticResource RadiusMd}" FontSize="13" VerticalAlignment="Center">
+              <TextBlock x:Name="TxtStaleTitle" Text="Ancienneté des artefacts de projets" Style="{StaticResource RowTitleText}"
+                         FontSize="14" FontWeight="Medium" Foreground="{ThemeResource HeadingInk}" TextWrapping="Wrap" VerticalAlignment="Center"
+                         ToolTipService.ToolTip="node_modules · target · .next" AutomationProperties.HelpText="node_modules · target · .next"/>
+              <ComboBox x:Name="CmbStale" Grid.Column="1" Width="152" HorizontalAlignment="Right" BorderBrush="{ThemeResource SettingsComboBorder}"
+                        Height="34" CornerRadius="{StaticResource RadiusMd}" FontSize="13" VerticalAlignment="Center">
                 <ComboBoxItem x:Name="StaleAllItem" Content="Tous les projets"/>
                 <ComboBoxItem x:Name="Stale30Item" Content="&gt; 30 jours"/>
                 <ComboBoxItem x:Name="Stale90Item" Content="&gt; 90 jours"/>
@@ -155,33 +191,29 @@
               </ComboBox>
             </Grid>
 
-            <Border Height="1" Background="{ThemeResource BorderSubtle}"/>
+            <Border Height="1" Margin="0,2,0,0" Background="{ThemeResource BorderSubtle}"/>
 
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock x:Name="TxtAutoUpdateTitle" Text="Vérifier les mises à jour au démarrage" Style="{StaticResource RowTitleText}" TextWrapping="Wrap"/>
-                <TextBlock x:Name="TxtAutoUpdateSub" Text="Recherche discrètement si une nouvelle version est disponible sur GitHub" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
-              </StackPanel>
-              <ToggleSwitch Style="{StaticResource LiquidSwitch}" Grid.Column="1" x:Name="TglAutoUpdate" Toggled="OnAutoUpdateToggled" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"/>
-            </Grid>
-
-            <Border Height="1" Background="{ThemeResource BorderSubtle}"/>
-
+            <!-- Project folders -->
             <StackPanel Spacing="8">
               <Grid ColumnSpacing="16">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*"/>
                   <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <StackPanel Spacing="2" VerticalAlignment="Center">
-                  <TextBlock x:Name="TxtCustomRootsTitle" Text="Dossiers de projets personnalisés" Style="{StaticResource RowTitleText}" TextWrapping="Wrap"/>
-                  <TextBlock x:Name="TxtCustomRootsSub" Text="Dossiers supplémentaires inspectés par Outils de dev" Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
+                <StackPanel Spacing="4" VerticalAlignment="Center">
+                  <TextBlock x:Name="TxtCustomRootsTitle" Text="Dossiers de projets personnalisés" Style="{StaticResource RowTitleText}"
+                             FontSize="14" FontWeight="Medium" Foreground="{ThemeResource HeadingInk}" TextWrapping="Wrap"/>
+                  <TextBlock x:Name="TxtCustomRootsSub" Text="Outils de dev analyse aussi ces dossiers" Style="{StaticResource CalloutText}"
+                             FontSize="13" Foreground="{ThemeResource SettingsDescriptionInk}" TextWrapping="Wrap"/>
                 </StackPanel>
-                <c:PurgeButton Grid.Column="1" x:Name="BtnAddProjectFolder" Content="+ Ajouter" Role="Secondary" Size="Compact" Click="OnAddProjectFolderClick" VerticalAlignment="Center"/>
+                <c:PurgeButton Grid.Column="1" x:Name="BtnAddProjectFolder" Role="Secondary" Height="34" Padding="12,0" CornerRadius="8"
+                               Click="OnAddProjectFolderClick" VerticalAlignment="Center">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Path Width="13" Height="13" Stretch="Uniform" Stroke="{ThemeResource TextPrimary}" StrokeThickness="1.35"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 7,2.2 V 11.8 M 2.2,7 H 11.8"/>
+                    <TextBlock x:Name="TxtAddProjectFolder" Text="Ajouter un dossier" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </c:PurgeButton>
               </Grid>
               <StackPanel x:Name="CustomRootsPanel" Spacing="4"/>
             </StackPanel>
@@ -190,7 +222,7 @@
       </StackPanel>
 
       <!-- Section: Historique de nettoyage -->
-      <StackPanel Spacing="8">
+      <StackPanel Spacing="8" Margin="0,20,0,0">
         <Grid RowSpacing="2">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -203,7 +235,7 @@
         <Border Style="{StaticResource Card}" Padding="16,14">
           <StackPanel Spacing="8">
             <TextBlock x:Name="TxtHistoryEmpty" Text="Aucun nettoyage effectué pour le moment."
-                       Style="{StaticResource CalloutText}" Visibility="Collapsed"/>
+                       Style="{StaticResource CalloutText}" FontSize="13" Foreground="{ThemeResource BodySecondary}" Visibility="Collapsed"/>
             <ListView x:Name="HistoryList" SelectionMode="None" MaxHeight="200">
               <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem">
@@ -243,10 +275,10 @@
         <Border Style="{StaticResource Card}" Padding="16,14">
           <StackPanel Spacing="12">
             <TextBlock x:Name="TxtExclusionsSub" Text="Les dossiers que vous avez demandé à Purge d'ignorer lors des analyses."
-                       Style="{StaticResource CalloutText}" TextWrapping="Wrap"/>
+                       Style="{StaticResource CalloutText}" FontSize="13" Foreground="{ThemeResource BodySecondary}" TextWrapping="Wrap"/>
             <TextBlock x:Name="TxtNoExclusions" Text="Aucun dossier exclu."
-                       Style="{StaticResource CalloutText}" FontWeight="Medium"
-                       Foreground="{ThemeResource TextSecondary}"/>
+                       Style="{StaticResource CalloutText}" FontSize="13" FontWeight="Medium"
+                       Foreground="{ThemeResource BodySecondary}"/>
             <StackPanel x:Name="ExclusionsPanel" Spacing="4"/>
             <Border Height="1" Background="{ThemeResource BorderSubtle}"/>
             <Grid ColumnSpacing="16">
@@ -255,7 +287,7 @@
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
               <TextBlock x:Name="TxtSelfUninstallDesc" Text="Retirer la tâche planifiée, le démarrage automatique et les réglages locaux."
-                         Style="{StaticResource CalloutText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                         Style="{StaticResource CalloutText}" FontSize="13" Foreground="{ThemeResource BodySecondary}" VerticalAlignment="Center" TextWrapping="Wrap"/>
               <c:PurgeButton Grid.Column="1" x:Name="BtnSelfUninstall" Content="Désinstaller Purge..."
                              Role="Destructive" Size="Compact" Click="OnSelfUninstallClick" VerticalAlignment="Center"/>
             </Grid>

@@ -6,6 +6,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using PurgeWin.Models;
@@ -44,13 +45,15 @@ public sealed partial class MainWindow
                 var nav = navigation.TransformToVisual(RootGrid).TransformPoint(new());
                 Check(Math.Abs(title.X - titleBefore.X) < 1 && Math.Abs(title.Y - titleBefore.Y) < 1
                     && Math.Abs(nav.Y - navBefore.Y) < 1, $"Badge leaves title and navigation in place at {width}px");
-                Check(Math.Abs(badge.X - title.X) < 1 && badge.Y + BadgePrerelease.ActualHeight <= title.Y
-                    && title.Y - badge.Y - BadgePrerelease.ActualHeight <= 12,
-                    $"Badge sits directly above the title at {width}px");
+                double titleGap = badge.X - (title.X + TxtBrandTitle.ActualWidth);
+                Check(titleGap >= 7 && titleGap <= 9
+                    && Math.Abs(badge.Y + BadgePrerelease.ActualHeight / 2 - title.Y - TxtBrandTitle.ActualHeight / 2) < 1
+                    && badge.X + BadgePrerelease.ActualWidth <= sidebar.ActualWidth - 12,
+                    $"Badge follows the measured title with an 8px gap at {width}px");
                 Check(!BadgePrerelease.IsHitTestVisible && TitleBarDragRegion.IsHitTestVisible
-                    && badge.Y + BadgePrerelease.ActualHeight <= TitleBarDragRegion.ActualHeight
+                    && badge.Y >= TitleBarDragRegion.ActualHeight
                     && RootGrid.Children.IndexOf(TitleBarDragRegion) > RootGrid.Children.IndexOf(sidebar),
-                    $"Badge remains underneath the window drag region at {width}px");
+                    $"Badge stays clear of the window drag region at {width}px");
             }
 
             foreach (var (language, expected) in new[] { ("zh", "测试版"), ("en", "BETA"), ("fr", "BETA") })
@@ -138,13 +141,13 @@ public sealed partial class MainWindow
             store.Settings.SelectedDrive = DriveVolumeItem.AllDrivesKey;
             store.Drives.Clear();
             store.Drives.Add(new() { Key = "ALL", Name = "All", VolumeLabel = "", IsAllDrives = true,
-                IsActive = true, TotalBytes = 1_500_000_000_000, FreeBytes = 647_000_000_000 });
+                IsActive = true, TotalBytes = 996_600_000_000, FreeBytes = 225_300_000_000 });
             store.Drives.Add(new() { Key = @"C:\", Name = @"C:\", VolumeLabel = "", IsAllDrives = false,
-                TotalBytes = 500_000_000_000, FreeBytes = 200_000_000_000 });
+                TotalBytes = 500_000_000_000, FreeBytes = 125_300_000_000 });
             store.Drives.Add(new() { Key = @"D:\", Name = @"D:\", VolumeLabel = "", IsAllDrives = false,
-                TotalBytes = 1_000_000_000_000, FreeBytes = 447_000_000_000 });
-            store.DiskTotal = 1_500_000_000_000;
-            store.DiskFree = 647_000_000_000;
+                TotalBytes = 496_600_000_000, FreeBytes = 100_000_000_000 });
+            store.DiskTotal = 996_600_000_000;
+            store.DiskFree = 225_300_000_000;
             store.TrashBytes = 640_000_000;
             store.LastScan = DateTime.Now;
             store.CacheItems.Add(new() { Entry = new() { Key = "fixture-safe", Tag = "safe" },
@@ -161,8 +164,6 @@ public sealed partial class MainWindow
             {
                 store.LargeFileItems.Add(new() { FullPath = $@"C:\fixture-{i}", Name = "Fixture", FolderDisplay = "Fixture",
                     Bytes = 38_400_000_000, LastModified = DateTime.Now, Category = LargeFileCategory.Other });
-                store.OneDriveItems.Add(new() { FullPath = $@"C:\fixture-cloud-{i}", Name = "Fixture", FolderDisplay = "Fixture",
-                    Bytes = 9_600_000_000, LastModified = DateTime.Now, Category = LargeFileCategory.Other });
                 store.InstalledApps.Add(new() { Key = $"fixture-{i}", DisplayName = "Fixture", Publisher = "", DisplayVersion = "",
                     AppBytes = 50_500_000_000, Leftovers = [] });
             }
@@ -174,7 +175,8 @@ public sealed partial class MainWindow
             store.TestSetSlotPhase(CleanCategory.Optimization, ScanPhase.Done);
             store.TestSetSlotPhase(CleanCategory.EverythingElse, ScanPhase.Done);
             store.RefreshAllFilteredViews();
-            AppWindow.Resize(new(1040, 800));
+            double scale = RootGrid.XamlRoot.RasterizationScale;
+            AppWindow.Resize(new((int)Math.Ceiling(1040 * scale), (int)Math.Ceiling(720 * scale)));
             await Task.Delay(250);
 
             foreach (var (language, theme) in new[] { ("en", "dark"), ("fr", "light"), ("zh", "light") })
@@ -185,26 +187,193 @@ public sealed partial class MainWindow
             }
 
             var overview = DetailHost.Children.OfType<OverviewView>().Single();
+            var scroll = (ScrollViewer)overview.FindName("OverviewScroll");
+            var categories = (Border)overview.FindName("CategoryCard");
+            var categoryBounds = categories.TransformToVisual(scroll)
+                .TransformBounds(new(0, 0, categories.ActualWidth, categories.ActualHeight));
+            Check(categoryBounds.Bottom + 24 <= scroll.ViewportHeight + 1,
+                "The category card and 24px bottom clearance are visible in the 1040 × 720 viewport");
+            var categoryHeading = (TextBlock)overview.FindName("TxtCategoryColumn");
+            var cacheTitle = (TextBlock)overview.FindName("TxtCachesTitle");
+            var cleanableHeading = (TextBlock)overview.FindName("TxtCleanableColumn");
+            var totalHeading = (TextBlock)overview.FindName("TxtTotalColumn");
+            double RightEdge(FrameworkElement cell) => cell.TransformToVisual(categories).TransformPoint(new(cell.ActualWidth, 0)).X;
+            var rowPrefixes = new[] { "Caches", "Dev", "Large", "OneDrive", "Uninstall" };
+            var chevronInk = Theme.ThemeBrushes.Get(overview, "OverviewChevron").Color;
+            Check(categoryHeading.Text == "类别" && cleanableHeading.Text == "可清理" && totalHeading.Text == "总占用"
+                && new[] { categoryHeading, cleanableHeading, totalHeading }.All(heading => heading.FontSize == 13
+                    && heading.FontWeight.Weight == Microsoft.UI.Text.FontWeights.Normal.Weight)
+                && Math.Abs(categoryHeading.TransformToVisual(categories).TransformPoint(default).X
+                    - cacheTitle.TransformToVisual(categories).TransformPoint(default).X) < 1
+                && rowPrefixes.Where(prefix => prefix != "OneDrive" || store.IsOneDriveAvailable).All(prefix =>
+                {
+                    var cleanable = (TextBlock)overview.FindName($"Txt{prefix}Cleanable");
+                    var total = (TextBlock)overview.FindName($"Txt{prefix}Size");
+                    var row = (Grid)overview.FindName($"{prefix}RowContent");
+                    var chevron = row.Children.OfType<FontIcon>().SingleOrDefault(icon => Grid.GetColumn(icon) == 5);
+                    var presenter = VisualTreeHelper.GetParent(row) as ContentPresenter;
+                    return Math.Abs(RightEdge(cleanableHeading) - RightEdge(cleanable)) < 1
+                        && Math.Abs(RightEdge(totalHeading) - RightEdge(total)) < 1
+                        && Math.Abs(RightEdge(total) - total.ActualWidth - RightEdge(cleanable) - 32) < 1
+                        && presenter?.Foreground is SolidColorBrush rowInk && rowInk.Color == chevronInk
+                        && chevron is { Glyph: "\uE76C", Visibility: Visibility.Visible }
+                        && Math.Abs(RightEdge(chevron) - RightEdge(totalHeading) - 23) < 1
+                        && cleanable.TextAlignment == TextAlignment.Right && total.TextAlignment == TextAlignment.Right;
+                })
+                && ((StackPanel)categories.Child).Children.OfType<Button>()
+                    .Where(row => row.Visibility == Visibility.Visible).All(row => Math.Abs(row.ActualHeight - 64) < 1),
+                "The five rows share aligned amount columns and one chevron column at the far right");
+            var uninstallSubtitle = (TextBlock)overview.FindName("TxtUninstallSubtitle");
+            var reviewInk = Theme.ThemeBrushes.Get(overview, "OverviewReviewInk").Color;
+            Check(new[] { "Large", "Uninstall" }.All(prefix =>
+                    overview.FindName($"Txt{prefix}Cleanable") is TextBlock { Text: "未选择", Foreground: SolidColorBrush ink }
+                        review && ink.Color == reviewInk && review.FontWeight.Weight == Microsoft.UI.Text.FontWeights.Normal.Weight
+                        && Grid.GetColumn(review) == 2)
+                && uninstallSubtitle.Text == "2 个应用",
+                "The two actions for manual review retain a distinct plain-text status");
+            Check(rowPrefixes.Where(prefix => prefix != "OneDrive").All(prefix =>
+                {
+                    var row = (Grid)overview.FindName($"{prefix}RowContent");
+                    var title = (TextBlock)overview.FindName($"Txt{prefix}Title");
+                    var subtitle = (TextBlock)overview.FindName($"Txt{prefix}Subtitle");
+                    double titleTop = title.TransformToVisual(row).TransformPoint(default).Y;
+                    double subtitleTop = subtitle.TransformToVisual(row).TransformPoint(default).Y;
+                    return subtitle.FontSize == 13 && subtitle.FontWeight.Weight == Microsoft.UI.Text.FontWeights.Normal.Weight
+                        && Math.Abs(subtitleTop - titleTop - title.ActualHeight - 4) < 1
+                        && Math.Abs(titleTop + subtitleTop + subtitle.ActualHeight - row.ActualHeight) < 1;
+                }), "All two-line entries share a centered 4px gap");
+            var leftover = new OrphanLeftoverItem { FolderName = "Fixture leftover", FullPath = @"C:\fixture-leftover",
+                LocationKind = "Local", Bytes = 40_000_000, LastModified = DateTime.Now };
+            store.OrphanLeftovers.Add(leftover);
+            store.RefreshAllFilteredViews();
+            Check(uninstallSubtitle.Text == "疑似残留 1 项", "The uninstall row puts the leftover label before the count");
+            store.OrphanLeftovers.Remove(leftover);
+            store.RefreshAllFilteredViews();
+            if (overview.FindName("RowOneDrive") is Button { Visibility: Visibility.Visible })
+            {
+                var row = (Grid)overview.FindName("OneDriveRowContent");
+                var status = (TextBlock)overview.FindName("TxtOneDriveSubtitle");
+                var title = (TextBlock)overview.FindName("TxtOneDriveTitle");
+                var cleanable = (TextBlock)overview.FindName("TxtOneDriveCleanable");
+                var total = (TextBlock)overview.FindName("TxtOneDriveSize");
+                double titleCenter = title.TransformToVisual(row).TransformPoint(new(0, title.ActualHeight / 2)).Y;
+                Check(title.Text == "OneDrive（本机）" && status.Visibility == Visibility.Collapsed
+                    && Math.Abs(titleCenter - row.ActualHeight / 2) < 1
+                    && cleanable.Text == "无可清理项" && cleanable.Text == CleanupModeText.OverviewEmptyCleanableLabel()
+                    && cleanable.Foreground is SolidColorBrush emptyInk
+                    && emptyInk.Color == Theme.ThemeBrushes.Get(overview, "TextTertiary").Color
+                    && cleanable.FontWeight.Weight == Microsoft.UI.Text.FontWeights.Normal.Weight
+                    && cleanable.TextAlignment == TextAlignment.Right
+                    && total.Text == "0 KB" && total.Opacity < 1,
+                    "Measured empty OneDrive shows a centered title, an explicit muted Cleanable label and one zero total");
+            }
+            Check(((Run)overview.FindName("DiskUsedValue")).Text == "771 GB"
+                && ((TextBlock)overview.FindName("TxtDiskFree")).Text == "可用 226 GB"
+                && overview.FindName("DiskTotalValue") is Run { Text: "共 997 GB", FontSize: 13 },
+                "The displayed storage split adds up to the total");
+            var track = (Grid)overview.FindName("CapacityTrack");
+            var fill = (Border)overview.FindName("UsedSpace");
+            Check(track.Height == 6 && track.CornerRadius.TopLeft == 3 && fill.CornerRadius.TopLeft == 3
+                && Math.Abs(fill.ActualWidth - track.ActualWidth * store.DiskUsed / store.DiskTotal) < 1.5
+                && ((TextBlock)overview.FindName("TxtDiskPercent")).Text == ByteFormatter.Percent(store.DiskUsed, store.DiskTotal),
+                "The round 6px disk bar tracks the actual ratio and the caption shows just the percentage");
+            var driveWell = (Grid)overview.FindName("DriveWell");
+            var scan = (Button)overview.FindName("BtnScanAll");
+            var scanCaption = (TextBlock)overview.FindName("TxtOverviewLastScan");
+            var drivePills = (StackPanel)overview.FindName("DrivePillsPanel");
+            var driveY = driveWell.TransformToVisual(overview).TransformPoint(default).Y;
+            var scanStart = scan.TransformToVisual(overview).TransformPoint(default);
+            Check(Math.Abs(driveWell.ActualHeight - 36) < 1 && Math.Abs(scan.ActualHeight - 36) < 1
+                && Math.Abs(driveY - scanStart.Y) < 1
+                && scanCaption.Visibility == Visibility.Collapsed && scanCaption.Margin.Right == 16
+                && scanCaption.FontSize == 13 && scanCaption.Text == "刚刚更新"
+                && overview.UseLayoutRounding && RootGrid.UseLayoutRounding
+                && ((TextBlock)overview.FindName("TxtScanAll")).Text == "扫描"
+                && drivePills.Spacing == 4
+                && drivePills.Children.OfType<Button>().All(pill => pill.Content is StackPanel { Spacing: 6 } content
+                    && content.Children[0] is TextBlock { FontSize: 13 } name
+                    && name.FontWeight.Weight == (name.Text.EndsWith(':')
+                        ? Microsoft.UI.Text.FontWeights.Medium.Weight : Microsoft.UI.Text.FontWeights.Normal.Weight)
+                    && (content.Children.Count == 1 || content.Children[1] is TextBlock { FontSize: 13 } amount
+                        && amount.FontWeight.Weight == Microsoft.UI.Text.FontWeights.Normal.Weight
+                        && Microsoft.UI.Xaml.Documents.Typography.GetNumeralAlignment(amount) == FontNumeralAlignment.Tabular))
+                && drivePills.Children.OfType<Button>().Any(pill => AutomationProperties.GetName(pill) == "C: 500 GB"
+                    && AutomationProperties.GetHelpText(pill).Contains("总容量 500 GB")),
+                "Drive choices show medium letters and tabular amounts on the same line as Scan");
+            store.LastScan = DateTime.Now.AddMinutes(-5);
+            string scanDetails = AutomationProperties.GetHelpText(scan);
+            Check(scanCaption.Visibility == Visibility.Collapsed
+                && scanDetails == $"上次扫描 {store.LastScan.Value.ToString("G", Loc.FormattingCulture)}"
+                && Equals(ToolTipService.GetToolTip(scan), scanDetails),
+                "The exact last scan time stays in the Scan tooltip and its accessibility description");
+            store.LastScan = DateTime.Now;
+            var driveEdge = driveWell.TransformToVisual(ContentHeader).TransformPoint(default);
+            var capacity = (Border)overview.FindName("CapacityPanel");
+            double CenterY(FrameworkElement element) => element.TransformToVisual(RootGrid)
+                .TransformPoint(new(0, element.ActualHeight / 2)).Y;
+            Check(Math.Abs(CenterY(TxtOverviewTitle) - CenterY(TxtBrandTitle)) < 1
+                && TxtOverviewTitle.FontWeight.Weight == Microsoft.UI.Text.FontWeights.SemiBold.Weight
+                && ContentHeader.Margin.Top == 0 && Math.Abs(driveEdge.Y - ContentHeader.ActualHeight - 8) < 1
+                && Math.Abs(driveEdge.X - TxtOverviewTitle.TransformToVisual(ContentHeader).TransformPoint(default).X) < .5
+                && Math.Abs(driveEdge.X - capacity.TransformToVisual(ContentHeader).TransformPoint(default).X) < .5
+                && driveWell.BorderThickness.Left == 1,
+                "The filter's visible outer edge starts on the same left axis as the Clean title and storage card");
             var summary = (Grid)overview.FindName("Summary");
             var cleanup = (Border)overview.FindName("CleanupPanel");
-            var capacity = (Grid)overview.FindName("CapacityDetails");
-            var capacityCard = (Border)VisualTreeHelper.GetParent(capacity);
+            var diskLabel = (TextBlock)overview.FindName("TxtDiskUsedLabel");
+            var estimateLabel = (TextBlock)overview.FindName("TxtEstimateLabel");
+            var diskNumber = (TextBlock)overview.FindName("TxtDiskUsed");
+            var estimateNumber = (TextBlock)overview.FindName("TxtEstimate");
+            double Baseline(TextBlock text) => text.TransformToVisual(summary).TransformPoint(default).Y + text.BaselineOffset;
+            double Top(FrameworkElement element) => element.TransformToVisual(summary).TransformPoint(default).Y;
+            var usageCaption = (TextBlock)overview.FindName("TxtDiskPercent");
+            var freeCaption = (TextBlock)overview.FindName("TxtDiskFree");
+            var usageGroup = (StackPanel)overview.FindName("CapacityProgressGroup");
+            var safeButton = (Button)overview.FindName("BtnCleanSafe");
+            double Bottom(FrameworkElement element) => Top(element) + element.ActualHeight;
+            Check(usageCaption.FontSize == 13 && freeCaption.FontSize == 13
+                && usageCaption.FontWeight.Weight == Microsoft.UI.Text.FontWeights.Normal.Weight
+                && freeCaption.FontWeight.Weight == Microsoft.UI.Text.FontWeights.Normal.Weight
+                && capacity.Padding.Left == cleanup.Padding.Left && capacity.Padding.Right == cleanup.Padding.Right
+                && capacity.Padding.Top == 18 && capacity.Padding.Bottom == 18
+                && cleanup.Padding.Top == 18 && cleanup.Padding.Bottom == 14
+                && usageGroup.Margin.Top == 12 && usageGroup.Margin.Bottom == 12
+                && Top(usageCaption) - Bottom(track) is >= 10 and <= 12
+                && Math.Abs(Bottom(cleanup) - Bottom(safeButton) - cleanup.Padding.Bottom - cleanup.BorderThickness.Bottom) < 1
+                && Math.Abs(Bottom(capacity) - Bottom(usageGroup) - capacity.Padding.Bottom - capacity.BorderThickness.Bottom - usageGroup.Margin.Bottom) < 1
+                && Math.Abs(Bottom(safeButton) - Bottom(usageGroup) - 16) < 1
+                && Math.Abs(Top(capacity) - Top(cleanup)) < 1 && Math.Abs(Bottom(capacity) - Bottom(cleanup)) < 1,
+                "The two summary cards keep equal height with balanced 12px/4px bottom rhythm");
             Loc.SetLanguage("fr");
             overview.Width = 620;
             await Task.Delay(500);
-            var offset = capacity.TransformToVisual(capacityCard).TransformPoint(new Windows.Foundation.Point());
-            Check(Grid.GetRow(cleanup) == 0 && capacity.RowDefinitions.All(row => row.Height.IsAuto)
-                && capacity.ActualHeight < 145 && Math.Abs(offset.Y - (capacityCard.ActualHeight - capacity.ActualHeight) / 2) < 2,
-                "French side-by-side capacity details stay grouped and vertically centered");
-            var safeButton = (Button)overview.FindName("BtnCleanSafe");
-            Check(overview.FindName("TxtEmptyWarning") is null && Equals(safeButton.Content, "Nettoyer les éléments sûrs"),
-                "French overview keeps the safe cleanup action without the retired auto-empty warning");
+            bool Aligned(TextBlock left, TextBlock right) =>
+                Math.Abs(left.TransformToVisual(summary).TransformPoint(default).Y
+                    - right.TransformToVisual(summary).TransformPoint(default).Y) < 1
+                && left.FontSize == right.FontSize && left.LineHeight == right.LineHeight
+                && left.FontWeight.Weight == right.FontWeight.Weight;
+            Check(Grid.GetRow(cleanup) == 0 && Aligned(diskLabel, estimateLabel)
+                && diskNumber.FontSize == 30 && Aligned(diskNumber, estimateNumber)
+                && Math.Abs(Baseline(diskLabel) - Baseline(estimateLabel)) < .5
+                && Math.Abs(Baseline(diskNumber) - Baseline(estimateNumber)) < .5
+                && diskNumber.FontWeight.Weight == Microsoft.UI.Text.FontWeights.SemiBold.Weight
+                && estimateNumber.FontWeight.Weight == Microsoft.UI.Text.FontWeights.SemiBold.Weight,
+                "The summary labels and the two 30px values use matching baselines");
+            Check(overview.FindName("TxtEmptyWarning") is null && Equals(safeButton.Content, "Mettre à la Corbeille")
+                && scanCaption.Visibility == Visibility.Collapsed && scanCaption.Text == "Mis à jour à l'instant"
+                && AutomationProperties.GetHelpText(scan).StartsWith("Dernière analyse ", StringComparison.Ordinal),
+                "French overview describes the recycling action and localizes the last scan tooltip");
             await SaveDiskMapImageAsync(RootGrid, Path.Combine(AppData.Folder, "overview-fr-side-by-side.png"));
             overview.Width = 524;
             await Task.Delay(500);
             Check(summary.ActualWidth <= 485 && Grid.GetRow(cleanup) == 1,
                 "At roughly 480 pixels the cards stack without the retired auto-empty warning");
             await SaveDiskMapImageAsync(RootGrid, Path.Combine(AppData.Folder, "overview-fr-480.png"));
+            overview.Width = 440;
+            await Task.Delay(250);
+            Check(Grid.GetRow((Grid)overview.FindName("ScanActions")) == 1,
+                "Scan and its caption move below the drive selector when the toolbar narrows");
+            overview.Width = double.NaN;
             await VerifyModeBarVisualsAsync(store, Check);
         }
         catch (Exception ex) { results.Add("FAIL " + ex); }
@@ -246,18 +415,31 @@ public sealed partial class MainWindow
             AppWindow.Resize(new(1040, 800));
             Theme.ThemeBrushes.ApplyAppearance("light", this);
             await Task.Delay(320);
-            check(ModeBar.Visibility == Visibility.Visible && ModeBar.ActualHeight > 0
-                && Equals(ModeCarefulBtn.Content, "谨慎模式（默认）")
-                && Equals(ModeSafeBtn.Content, "安全模式（本次会话）")
-                && AutomationProperties.GetName(ModeCarefulBtn) == "谨慎模式（默认）"
-                && AutomationProperties.GetName(ModeSafeBtn) == "安全模式（本次会话）"
+            var overview = DetailHost.Children.OfType<OverviewView>().Single();
+            var cleanup = (Border)overview.FindName("CleanupPanel");
+            var cardWarning = (FontIcon)overview.FindName("PermanentWarning");
+            var estimateLabel = (TextBlock)overview.FindName("TxtEstimateLabel");
+            var estimate = (TextBlock)overview.FindName("TxtEstimate");
+            var safeButton = (Controls.PurgeButton)overview.FindName("BtnCleanSafe");
+            check(ModeSwitchWell.Visibility == Visibility.Visible && ModeSwitchWell.ActualHeight > 0
+                && HeaderModeSwitchHost.Child is null && ReferenceEquals(overview.ModeSwitchHost.Child, ModeSwitchWell)
+                && ModeSwitchWell.RequestedTheme == ElementTheme.Dark
+                && Equals(ModeCarefulBtn.Content, "回收站")
+                && Equals(ModeSafeBtn.Content, "永久删除")
+                && AutomationProperties.GetName(ModeCarefulBtn) == "移入回收站（默认）"
+                && AutomationProperties.GetName(ModeSafeBtn) == "永久删除（本次会话生效）"
+                && AutomationProperties.GetHelpText(ModeCarefulBtn) == CleanupModeText.Description(CleanupMode.Careful)
+                && AutomationProperties.GetHelpText(ModeSafeBtn) == CleanupModeText.Description(CleanupMode.Safe)
+                && ToolTipService.GetToolTip(ModeSafeBtn) is string tip && tip.Contains("确认后不可恢复")
                 && AutomationProperties.GetItemStatus(ModeCarefulBtn) == "已选中"
                 && AutomationProperties.GetItemStatus(ModeSafeBtn) == "未选中"
-                && TxtModeHint.Text == "移入回收站（可尝试恢复），绝不静默永久删除"
-                && AutomationProperties.GetName(TxtModeHint) == TxtModeHint.Text
-                && AutomationProperties.GetName(ModeBar) == "清理模式"
+                && FindProbeDescendant<FontIcon>(ModeCarefulBtn) is { Glyph: "\uE73E", FontSize: 11 }
+                && FindProbeDescendant<FontIcon>(ModeSafeBtn) is null
+                && ModeHintStrip.Visibility == Visibility.Collapsed && cardWarning.Visibility == Visibility.Collapsed
+                && AutomationProperties.GetHelpText(safeButton) == CleanupModeText.Description(CleanupMode.Careful)
+                && AutomationProperties.GetName(ModeSwitchWell) == "清理模式"
                 && MarkerCovers(ModeCarefulBtn)
-                && ModeCarefulBtn.IsEnabled && ModeSafeBtn.IsEnabled
+                && ModeCarefulBtn.IsEnabled && ModeSafeBtn.IsEnabled && ModeCarefulBtn.IsTabStop && ModeSafeBtn.IsTabStop
                 && ModeCarefulBtn.Opacity == 1 && ModeSafeBtn.Opacity == 1,
                 "Mode bar shows the default Careful segment with localized copy, accessible names, selection status and selection marker");
             foreach (var theme in new[] { "light", "dark" })
@@ -265,12 +447,9 @@ public sealed partial class MainWindow
                 bool dark = theme == "dark";
                 Theme.ThemeBrushes.ApplyAppearance(theme, this);
                 await Task.Delay(260);
-                var textPrimary = Theme.ThemeBrushes.Get("TextPrimary", dark).Color;
-                var surfaces = new[]
-                {
-                    Theme.ThemeBrushes.Get("SurfaceBase", dark).Color,
-                    Theme.ThemeBrushes.Get("SurfaceCard", dark).Color,
-                };
+                var selectedInk = Theme.ThemeBrushes.Get("OverviewOnPanel", true).Color;
+                var unselectedInk = Theme.ThemeBrushes.Get("OverviewModeUnselected", true).Color;
+                var surfaces = BrushColors(cleanup.Background);
                 var wellColors = surfaces
                     .SelectMany(surface => BrushColors(ModeSwitchWell.Background).Select(well => CompositeColor(well, surface)))
                     .Distinct().ToArray();
@@ -278,30 +457,21 @@ public sealed partial class MainWindow
                 var selectedColors = BrushColors(marker?.Background)
                     .SelectMany(segment => wellColors.Select(well => CompositeColor(segment, well))).Distinct().ToArray();
                 var reflection = ModeSelection.FindName("Reflection") as Border;
-                var reflectionColors = BrushColors(reflection?.Background);
-                var peakReflection = reflectionColors.Count == 0
-                    ? default(Windows.UI.Color?) : reflectionColors.OrderByDescending(color => color.A).First();
-                var reflectedSelectedColors = peakReflection is { } peak
-                    ? selectedColors.Select(selected => CompositeColor(Windows.UI.Color.FromArgb(
-                        (byte)Math.Round(peak.A / 255.0 * Controls.LiquidSelection.PointerReflectionOpacity * 255),
-                        peak.R, peak.G, peak.B), selected)).Distinct().ToArray()
-                    : Array.Empty<Windows.UI.Color>();
-                var disabledForeground = Theme.ThemeBrushes.Get("SegmentDisabledForeground", dark).Color;
-                var foregrounds = new[] { ModeCarefulBtn, ModeSafeBtn }
-                    .Select(button => button.Foreground is SolidColorBrush solid ? solid.Color : default).ToArray();
+                var disabledForeground = Theme.ThemeBrushes.Get("SegmentDisabledForeground", true).Color;
                 bool statesOk = true;
                 string stateDetail = "";
                 bool disabledOk = true;
                 string disabledDetail = "";
                 foreach (var button in new[] { ModeCarefulBtn, ModeSafeBtn })
                 {
+                    var expectedInk = ReferenceEquals(button, ModeCarefulBtn) ? selectedInk : unselectedInk;
                     foreach (var state in new[] { "Normal", "PointerOver", "Pressed" })
                     {
                         VisualStateManager.GoToState(button, state, false);
                         button.UpdateLayout();
                         var presenter = FindProbeDescendant<ContentPresenter>(button);
                         if (presenter is null || presenter.Opacity < 0.999 || button.Opacity < 0.999
-                            || button.Foreground is not SolidColorBrush fg || fg.Color != textPrimary)
+                            || presenter.Foreground is not SolidColorBrush fg || fg.Color != expectedInk)
                         {
                             statesOk = false;
                             stateDetail = $"{button.Name}:{state}";
@@ -319,9 +489,8 @@ public sealed partial class MainWindow
                     var presenter = FindProbeDescendant<ContentPresenter>(button);
                     if (presenter is null || presenter.Opacity < 0.999 || button.Opacity < 0.999
                         || presenter.Foreground is not SolidColorBrush dfg || dfg.Color != disabledForeground
-                        || WorstContrast(dfg.Color, wellColors) < 4.5
-                        || WorstContrast(dfg.Color, selectedColors) < 4.5
-                        || WorstContrast(dfg.Color, reflectedSelectedColors) < 4.5)
+                            || WorstContrast(dfg.Color, wellColors) < 4.8
+                            || WorstContrast(dfg.Color, selectedColors) < 4.8)
                     {
                         disabledOk = false;
                         disabledDetail = $"{button.Name}: fg={(presenter?.Foreground as SolidColorBrush)?.Color} opacity={presenter?.Opacity}";
@@ -329,71 +498,103 @@ public sealed partial class MainWindow
                     VisualStateManager.GoToState(button, "Normal", false);
                     button.UpdateLayout();
                 }
-                check(statesOk && disabledOk && wellColors.Length > 0 && selectedColors.Length > 0
-                    && reflectedSelectedColors.Length > 0
-                    && foregrounds.All(foreground => WorstContrast(foreground, wellColors) >= 4.5
-                        && WorstContrast(foreground, selectedColors) >= 4.5
-                        && WorstContrast(foreground, reflectedSelectedColors) >= 4.5),
-                    $"{theme} mode segments keep TextPrimary and disabled full-opacity contrast over glass, top reflection and disabled tokens"
+                check(statesOk && disabledOk && ModeSelection.UseSolidSegment
+                    && ModeSwitchWell.Background is SolidColorBrush { Color.A: 18 }
+                    && ModeSwitchWell.BorderBrush is SolidColorBrush { Color.A: 31 }
+                    && ModeSwitchWell.BorderThickness.Equals(new Thickness(1))
+                    && marker is { BorderThickness.Top: 0, Background: SolidColorBrush { Color.A: 255 } fill }
+                    && fill.Color == Theme.ThemeBrushes.Get("OverviewModeSelected", true).Color
+                    && ModeSelection.FindName("Transfer") is Microsoft.UI.Xaml.Shapes.Path { Fill: SolidColorBrush transfer }
+                    && transfer.Color == fill.Color && reflection is { Opacity: 0 }
+                    && ModeCarefulBtn.FontWeight.Weight == Microsoft.UI.Text.FontWeights.Medium.Weight
+                    && WorstContrast(fill.Color, wellColors) >= 1.5
+                    && WorstContrast(selectedInk, selectedColors) >= 4.8
+                    && WorstContrast(unselectedInk, wellColors) >= 4.8
+                    && WorstContrast(selectedInk, wellColors) >= 4.5
+                    && WorstContrast(unselectedInk, selectedColors) >= 4.5,
+                    $"{theme} the selected fill stands out and both labels keep contrast during transfer"
                     + (statesOk ? "" : $" ({stateDetail})") + (disabledOk ? "" : $" (disabled {disabledDetail})"));
-                var neutralFill = Theme.ThemeBrushes.Get("FillSecondary", dark).Color;
-                var neutralText = Theme.ThemeBrushes.Get("TextSecondary", dark).Color;
-                check(ModeHintStrip.Background is SolidColorBrush hintBg && hintBg.Color == neutralFill
-                    && TxtModeHint.Foreground is SolidColorBrush hintFg && hintFg.Color == neutralText
-                    && Contrast(hintFg.Color, hintBg.Color) >= 4.5,
-                    $"{theme} Careful mode hint uses the neutral low-distraction pair with readable contrast");
+                check(ModeHintStrip.Visibility == Visibility.Collapsed
+                    && cardWarning.Visibility == Visibility.Collapsed && Equals(safeButton.Content, "移入回收站"),
+                    $"{theme} the recycling button names its action and the warning appears only for permanent deletion");
+                var buttonInk = Theme.ThemeBrushes.Get("OnActionSafe", dark).Color;
+                check(new[] { "ActionSafe", "ActionSafeHover", "ActionSafePressed" }
+                        .All(token => Contrast(buttonInk, Theme.ThemeBrushes.Get(token, dark).Color) >= 9),
+                    $"{theme} Careful mode mint action keeps at least 9:1 text contrast");
                 check(store.TrySwitchMode(CleanupMode.Safe), "Fixture can switch to Safe mode for visual checks");
                 await Task.Delay(650);
-                var amberFill = Theme.ThemeBrushes.Get("StatusCheckFill", dark).Color;
-                var amberText = Theme.ThemeBrushes.Get("StatusCheckText", dark).Color;
-                var safeFill = Theme.ThemeBrushes.Get("StatusSafeFill", dark).Color;
+                var amberText = Theme.ThemeBrushes.Get("OverviewPanelWarning", dark).Color;
                 var safeText = Theme.ThemeBrushes.Get("StatusSafeText", dark).Color;
-                bool safeHintOk = ModeHintStrip.Background is SolidColorBrush safeBg && safeBg.Color == amberFill
-                    && TxtModeHint.Foreground is SolidColorBrush safeFg && safeFg.Color == amberText
-                    && Contrast(safeFg.Color, safeBg.Color) >= 4.5
-                    && safeBg.Color != safeFill && safeFg.Color != safeText
-                    && TxtModeHint.Text == "仅对白名单安全缓存直接永久删除（确认后不可恢复），不进回收站"
+                bool safeHintOk = ModeHintStrip.Visibility == Visibility.Collapsed
+                    && cardWarning.Visibility == Visibility.Visible
+                    && cardWarning.Foreground is SolidColorBrush safeFg && safeFg.Color == amberText
+                    && WorstContrast(safeFg.Color, BrushColors(cleanup.Background)) >= 4.5 && safeFg.Color != safeText
+                    && Equals(ToolTipService.GetToolTip(cardWarning), "仅永久删除白名单缓存，无法恢复")
+                    && Equals(ToolTipService.GetToolTip(safeButton), CleanupModeText.Description(CleanupMode.Safe))
+                    && AutomationProperties.GetHelpText(safeButton) == CleanupModeText.Description(CleanupMode.Safe)
+                    && FindProbeDescendant<FontIcon>(ModeSafeBtn) is { Glyph: "\uE73E", Foreground: SolidColorBrush checkInk }
+                    && checkInk.Color == Theme.ThemeBrushes.FromHex(0xFFE09C)
+                    && WorstContrast(checkInk.Color, selectedColors) >= 4.5
+                    && FindProbeDescendant<FontIcon>(ModeCarefulBtn) is null
                     && MarkerCovers(ModeSafeBtn)
                     && AutomationProperties.GetItemStatus(ModeSafeBtn) == "已选中"
                     && AutomationProperties.GetItemStatus(ModeCarefulBtn) == "未选中";
                 check(safeHintOk,
-                    $"{theme} Safe mode hint uses the restrained amber semantic pair, never green, with readable contrast"
-                    + (safeHintOk ? "" : $" [bg={(ModeHintStrip.Background as SolidColorBrush)?.Color};fg={(TxtModeHint.Foreground as SolidColorBrush)?.Color};amber={amberFill}/{amberText};marker={MarkerCovers(ModeSafeBtn)};text={TxtModeHint.Text}]"));
-                var overview = DetailHost.Children.OfType<OverviewView>().Single();
-                var safeButton = overview.FindName("BtnCleanSafe") as Controls.PurgeButton;
-                if (safeButton is not null)
+                    $"{theme} Safe mode shows an amber warning with irreversible-deletion tooltips on the cleanup card"
+                    + (safeHintOk ? "" : $" [fg={(cardWarning.Foreground as SolidColorBrush)?.Color};amber={amberText};marker={MarkerCovers(ModeSafeBtn)}]"));
+                safeButton.TestSetState(false, false);
+                var warningBg = Theme.ThemeBrushes.Get("ActionWarning", dark).Color;
+                var warningFg = Theme.ThemeBrushes.Get("OnActionWarning", dark).Color;
+                check(safeButton.Role == Controls.ButtonRole.Warning
+                    && safeButton.Background is SolidColorBrush actionBg && actionBg.Color == warningBg
+                    && safeButton.Foreground is SolidColorBrush actionFg && actionFg.Color == warningFg
+                    && Contrast(actionBg.Color, actionFg.Color) >= 4.5,
+                    $"{theme} Safe mode overview action uses the amber warning role");
+                foreach (var (hover, pressed, token) in new[]
                 {
-                    safeButton.TestSetState(false, false);
-                    var warningBg = Theme.ThemeBrushes.Get("ActionWarning", dark).Color;
-                    var warningFg = Theme.ThemeBrushes.Get("OnActionWarning", dark).Color;
-                    check(safeButton.Role == Controls.ButtonRole.Warning
-                        && safeButton.Background is SolidColorBrush actionBg && actionBg.Color == warningBg
-                        && safeButton.Foreground is SolidColorBrush actionFg && actionFg.Color == warningFg
-                        && Contrast(actionBg.Color, actionFg.Color) >= 4.5,
-                        $"{theme} Safe mode overview action uses the warning role instead of a green safe role");
-                    foreach (var (hover, pressed, token) in new[]
-                    {
-                        (true, false, "ActionWarningHover"), (true, true, "ActionWarningPressed")
-                    })
-                    {
-                        safeButton.TestSetState(hover, pressed);
-                        var expected = Theme.ThemeBrushes.Get(token, dark).Color;
-                        check(safeButton.Background is SolidColorBrush stateBg && stateBg.Color == expected
-                            && safeButton.Foreground is SolidColorBrush stateFg
-                            && Contrast(stateBg.Color, stateFg.Color) >= 4.5,
-                            $"{theme} Safe mode overview action keeps readable contrast in {token}");
-                    }
-                    safeButton.TestSetState(false, false);
+                    (true, false, "ActionWarningHover"), (true, true, "ActionWarningPressed")
+                })
+                {
+                    safeButton.TestSetState(hover, pressed);
+                    var expected = Theme.ThemeBrushes.Get(token, dark).Color;
+                    check(safeButton.Background is SolidColorBrush stateBg && stateBg.Color == expected
+                        && safeButton.Foreground is SolidColorBrush stateFg
+                        && Contrast(stateBg.Color, stateFg.Color) >= 4.5,
+                        $"{theme} Safe mode overview action keeps readable contrast in {token}");
                 }
+                safeButton.TestSetState(false, false);
+                store.SelectedTab = AppTab.AppCaches;
+                await Task.Delay(260);
+                var subpageCacheView = DetailHost.Children.OfType<AppCachesView>().Single();
+                var subpageModeCombo = subpageCacheView.FindName("ModeCombo") as ComboBox;
+                var expectedComboAmber = Theme.ThemeBrushes.Get("StatusCheckText", dark).Color;
+                bool subpageComboOk = subpageModeCombo is { SelectedIndex: 1, Height: 32 }
+                    && subpageModeCombo.Visibility == Visibility.Visible && subpageModeCombo.ActualWidth > 0
+                    && subpageModeCombo.Foreground is SolidColorBrush comboFg && comboFg.Color == expectedComboAmber
+                    && subpageModeCombo.BorderBrush is SolidColorBrush comboEdge && comboEdge.Color == expectedComboAmber
+                    && ToolTipService.GetToolTip(subpageModeCombo) is string comboTip
+                    && comboTip == CleanupModeText.Description(CleanupMode.Safe);
+                check(HeaderModeSwitchHost.Child is null && overview.ModeSwitchHost.Child is null
+                    && ModeHintStrip.Visibility == Visibility.Visible && ModeHintStrip.Background is null
+                    && ModeHintIcon.Glyph == "\uE7BA" && TxtModeHint.Text == CleanupModeText.InlineDescription(CleanupMode.Safe)
+                    && TxtModeHint.Foreground is SolidColorBrush subpageFg
+                    && subpageFg.Color == Theme.ThemeBrushes.Get("StatusCheckText", dark).Color
+                    && Contrast(subpageFg.Color, Theme.ThemeBrushes.Get("SurfaceBase", dark).Color) >= 4.5
+                    && subpageComboOk,
+                    $"{theme} cleanup subpages show the selected permanent mode in the compact amber delete-mode ComboBox with warning");
+                store.SelectedTab = AppTab.Overview;
                 check(store.TrySwitchMode(CleanupMode.Careful), "Fixture returns to Careful mode after visual checks");
                 await Task.Delay(650);
             }
 
             bool layoutPassed = true;
             string layoutFailure = "";
+            double scale = RootGrid.XamlRoot.RasterizationScale;
+            static Windows.Foundation.Rect BoundsIn(FrameworkElement element, FrameworkElement parent) => element.TransformToVisual(parent)
+                .TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));
             foreach (int width in new[] { 1040, 860 })
             {
-                AppWindow.Resize(new(width, 720));
+                AppWindow.Resize(new((int)Math.Ceiling(width * scale), (int)Math.Ceiling(720 * scale)));
                 await Task.Delay(280);
                 foreach (var language in new[] { "zh", "en", "fr" })
                 {
@@ -407,27 +608,29 @@ public sealed partial class MainWindow
                             break;
                         }
                         await Task.Delay(140);
-                        var carefulRight = ModeCarefulBtn.TransformToVisual(ModeBar)
-                            .TransformPoint(new(ModeCarefulBtn.ActualWidth, 0)).X;
-                        var safeLeft = ModeSafeBtn.TransformToVisual(ModeBar).TransformPoint(new()).X;
-                        var safeRight = ModeSafeBtn.TransformToVisual(ModeBar)
-                            .TransformPoint(new(ModeSafeBtn.ActualWidth, 0)).X;
-                        var wellPos = ModeSwitchWell.TransformToVisual(ModeBar).TransformPoint(new());
-                        var hintPos = ModeHintStrip.TransformToVisual(ModeBar).TransformPoint(new());
-                        var hintRight = ModeHintStrip.TransformToVisual(ModeBar)
-                            .TransformPoint(new(ModeHintStrip.ActualWidth, 0)).X;
-                        var textRight = TxtModeHint.TransformToVisual(ModeHintStrip)
-                            .TransformPoint(new(TxtModeHint.ActualWidth, 0)).X;
-                        bool fits = ModeBar.Visibility == Visibility.Visible
+                        var careful = BoundsIn(ModeCarefulBtn, cleanup);
+                        var safe = BoundsIn(ModeSafeBtn, cleanup);
+                        var title = BoundsIn(TxtOverviewTitle, ContentHeader);
+                        var well = BoundsIn(ModeSwitchWell, cleanup);
+                        var amount = BoundsIn(estimate, cleanup);
+                        var action = BoundsIn(safeButton, cleanup);
+                        bool fits = ModeSwitchWell.Visibility == Visibility.Visible && TxtOverviewTitle.Visibility == Visibility.Visible
+                            && TxtOverviewTitle.Text == TxtNavOverview.Text && title.Width > 0
+                            && HeaderModeSwitchHost.Child is null && ReferenceEquals(overview.ModeSwitchHost.Child, ModeSwitchWell)
+                            && ModeHintStrip.Visibility == Visibility.Collapsed && Math.Abs(ContentHeader.ActualHeight - 44) < 1
                             && ModeCarefulBtn.ActualWidth >= ModeCarefulBtn.DesiredSize.Width - 1
                             && ModeSafeBtn.ActualWidth >= ModeSafeBtn.DesiredSize.Width - 1
-                            && carefulRight <= safeLeft + 1
-                            && safeRight <= ModeBar.ActualWidth - ModeBar.Padding.Right + 1
-                            && hintPos.Y >= wellPos.Y + ModeSwitchWell.ActualHeight - 1
-                            && hintRight <= ModeBar.ActualWidth - ModeBar.Padding.Right + 1
-                            && textRight <= ModeHintStrip.ActualWidth - ModeHintStrip.Padding.Right + 1
-                            && TxtModeHint.ActualWidth > 0 && TxtModeHint.ActualHeight > 0
-                            && ModeHintStrip.ActualHeight > 0;
+                            && ModeCarefulBtn.FontSize == 13 && ModeSafeBtn.FontSize == 13
+                            && Math.Abs(careful.Width - safe.Width) < 1 && Math.Abs(careful.Right - safe.Left) < 1
+                            && Math.Abs(careful.Left - well.Left - 3) < 1 && Math.Abs(well.Right - safe.Right - 3) < 1
+                            && Math.Abs(well.X - amount.X) < 1 && Math.Abs(well.X - BoundsIn(estimateLabel, cleanup).X) < 1
+                            && Math.Abs(well.Top - amount.Bottom - 5) < 1 && Math.Abs(action.Top - well.Bottom - 10) < 1
+                            && Math.Abs(cleanup.ActualHeight - action.Bottom - cleanup.Padding.Bottom - cleanup.BorderThickness.Bottom) < 1
+                            && well.Width > 0 && Math.Abs(well.Left - action.Left) < 1 && Math.Abs(well.Right - action.Right) < 1
+                            && Math.Abs(well.Height - 30) < 1
+                            && (mode == CleanupMode.Safe
+                                ? cardWarning.Visibility == Visibility.Visible && BoundsIn(cardWarning, cleanup).Right <= action.Right + 1
+                                : cardWarning.Visibility == Visibility.Collapsed);
                         if (!fits)
                         {
                             layoutPassed = false;
@@ -440,7 +643,7 @@ public sealed partial class MainWindow
                 if (!layoutPassed) break;
             }
             check(layoutPassed,
-                "Mode segments and wrapped hint fit at 1040px and 860px in zh/en/fr for both modes without clipping"
+                "The 30px card switch has two equal halves and aligns with the action in zh/en/fr"
                 + (layoutPassed ? "" : $" ({layoutFailure})"));
             Loc.SetLanguage("zh");
 
@@ -468,7 +671,8 @@ public sealed partial class MainWindow
                 && highContrastColors.ContainsKey("GlassWell") && highContrastColors.ContainsKey("GlassSegment")
                 && highContrastColors.ContainsKey("TextPrimary") && highContrastColors.ContainsKey("StatusCheckFill")
                 && highContrastColors.ContainsKey("StatusCheckText") && highContrastColors.ContainsKey("ActionWarning")
-                && highContrastColors.ContainsKey("OnActionWarning")
+                && highContrastColors.ContainsKey("OnActionWarning") && highContrastColors.ContainsKey("OverviewPanelWarning")
+                && highContrastColors.ContainsKey("OverviewModeWarningCheck")
                 && highContrastColors.ContainsKey("SegmentDisabledForeground")
                 && highContrastColors["GlassWell"] is SolidColorBrush
                 && highContrastColors["GlassSegment"] is SolidColorBrush
@@ -486,8 +690,8 @@ public sealed partial class MainWindow
             }
             check(ModeCarefulBtn.Foreground is SolidColorBrush hcCareful && hcCareful.Color == palette.WindowText
                 && ModeSafeBtn.Foreground is SolidColorBrush hcSafe && hcSafe.Color == palette.WindowText
-                && ModeHintStrip.Background is SolidColorBrush hcHintBg && hcHintBg.Color == palette.Window
-                && TxtModeHint.Foreground is SolidColorBrush hcHintFg && hcHintFg.Color == palette.WindowText
+                && !ModeSelection.UseSolidSegment && ModeHintStrip.Visibility == Visibility.Collapsed
+                && cardWarning.Foreground is SolidColorBrush hcHintFg && hcHintFg.Color == palette.WindowText
                 && Contrast(palette.WindowText, palette.Window) >= 4.5
                 && Theme.ThemeBrushes.Get("TextPrimary").Color == palette.WindowText
                 && Theme.ThemeBrushes.Get("SegmentDisabledForeground").Color == palette.WindowText
@@ -519,8 +723,15 @@ public sealed partial class MainWindow
         if (NavSelection.FindName("Marker") is not Border { Visibility: Visibility.Visible, Opacity: > 0.95 } marker)
             return false;
         var bounds = marker.TransformToVisual(button).TransformBounds(new(0, 0, marker.ActualWidth, marker.ActualHeight));
-        return Math.Abs(bounds.X) < 1 && Math.Abs(bounds.Y) < 1
-            && Math.Abs(bounds.Width - button.ActualWidth) < 1 && Math.Abs(bounds.Height - button.ActualHeight) < 1;
+        var expected = NavPillBounds(button);
+        return Math.Abs(bounds.X) < 1 && Math.Abs(bounds.Y - expected.Y) < 1
+            && Math.Abs(bounds.Width - expected.Width) < 1 && Math.Abs(bounds.Height - expected.Height) < 1;
+    }
+
+    private static Windows.Foundation.Rect NavPillBounds(Button button)
+    {
+        double height = Math.Min(34, button.ActualHeight);
+        return new(0, (button.ActualHeight - height) / 2, button.ActualWidth, height);
     }
 
     private bool NavSidebarHighlights(Button button, TextBlock label)
@@ -608,11 +819,17 @@ public sealed partial class MainWindow
                 foreach (var (tab, button, label) in new[]
                 {
                     (AppTab.Overview, NavOverview, TxtNavOverview),
+                    (AppTab.DiskMap, NavDiskMap, TxtNavDiskMap),
                     (AppTab.Optimization, NavOptimization, TxtNavOptimization),
+                    (AppTab.Settings, NavSettings, TxtNavSettings),
                     (AppTab.About, NavAbout, TxtNavAbout)
                 })
                 {
                     store.SelectedTab = tab;
+                    var canvas = Theme.ThemeBrushes.Get("SidebarSurface", theme == "dark").Color;
+                    check(label.Foreground is SolidColorBrush ink && Contrast(ink.Color, canvas) >= 4.5
+                        && AutomationProperties.GetItemStatus(button) == CleanupModeText.SelectionStatus(true),
+                        $"{theme} {button.Name} is readable and announced as selected from the first frame");
                     await Task.Delay(440);
                     bool passed = true;
                     string detail = "";
@@ -641,7 +858,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task VerifyHighContrastAsync(PurgeStore store, Grid sidebar, Action<bool, string> check)
+    private async Task VerifyHighContrastAsync(PurgeStore store, Action<bool, string> check)
     {
         var originalTab = store.SelectedTab;
         var originalAppearance = store.Settings.Appearance;
@@ -681,7 +898,8 @@ public sealed partial class MainWindow
                 && TransitionOf(BtnBannerDownload) is null,
                 "Switching the Windows high-contrast scheme refreshes loaded buttons without interaction");
 
-            var hcResources = sidebar.Resources.ThemeDictionaries.TryGetValue("HighContrast", out var raw)
+            var colors = new ResourceDictionary { Source = new Uri("ms-appx:///Theme/Colors.xaml") };
+            var hcResources = colors.ThemeDictionaries.TryGetValue("HighContrast", out var raw)
                 ? raw as ResourceDictionary : null;
             check(hcResources is not null && hcResources.ContainsKey("GlassNavigation") && hcResources.ContainsKey("GlassLabel"),
                 "Sidebar defines high-contrast lens and label resources");
@@ -711,9 +929,9 @@ public sealed partial class MainWindow
             CheckPair(back, false, false, palette.Window, palette.WindowText, palette.WindowText, "back normal");
             CheckPair(back, true, false, palette.Highlight, palette.HighlightText, palette.HighlightText, "back hover");
             CheckPair(back, true, true, palette.WindowText, palette.Window, palette.WindowText, "back pressed");
-            check(TxtBackToClean.Foreground is SolidColorBrush backInk && backInk.Color == palette.Window
+            check(back.Foreground is SolidColorBrush backInk && backInk.Color == palette.Window
                 && back.BorderThickness.Equals(new Thickness(1)),
-                "High contrast back label follows its paired foreground");
+                "High contrast back glyph follows its paired foreground");
 
             var primary = BtnBannerDownload;
             primary.Refresh();
@@ -745,8 +963,7 @@ public sealed partial class MainWindow
     private bool NavMarkerMatchesViewport(Button button, ScrollViewer scroll)
     {
         if (NavSelection.FindName("Marker") is not Border marker) return false;
-        var target = button.TransformToVisual(NavSelection).TransformBounds(
-            new Windows.Foundation.Rect(0, 0, button.ActualWidth, button.ActualHeight));
+        var target = button.TransformToVisual(NavSelection).TransformBounds(NavPillBounds(button));
         var viewport = scroll.TransformToVisual(NavSelection).TransformBounds(
             new Windows.Foundation.Rect(0, 0, scroll.ViewportWidth, scroll.ViewportHeight));
         double left = Math.Max(target.X, viewport.X), top = Math.Max(target.Y, viewport.Y);
@@ -817,18 +1034,22 @@ public sealed partial class MainWindow
                 "Scrolling a selected entry back into view restores its full lens");
 
             store.SelectedTab = AppTab.About;
+            check(!NavSelection.TestMoving && NavMarkerCovers(NavAbout),
+                "Selection lands immediately in the bottom group");
             await Task.Delay(480);
             scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
             await Task.Delay(380);
             check(NavMarkerCovers(NavAbout), "About is highlighted outside the scroll region");
             scroll.ChangeView(null, 0, null, true);
             await Task.Delay(180);
+            store.SelectedTab = AppTab.Overview;
+            check(!NavSelection.TestMoving && NavMarkerCovers(NavOverview),
+                "Selection lands immediately back in the top group");
             var contentTop = NavDiskMap.TransformToVisual((UIElement)scroll.Content).TransformPoint(default).Y;
             double partialOffset = Math.Clamp(contentTop + NavDiskMap.ActualHeight * 0.5 - scroll.ViewportHeight, 0, scroll.ScrollableHeight);
             scroll.ChangeView(null, partialOffset, null, true);
             await Task.Delay(200);
-            var diskMapRect = NavDiskMap.TransformToVisual(NavSelection).TransformBounds(
-                new Windows.Foundation.Rect(0, 0, NavDiskMap.ActualWidth, NavDiskMap.ActualHeight));
+            var diskMapRect = NavDiskMap.TransformToVisual(NavSelection).TransformBounds(NavPillBounds(NavDiskMap));
             var viewport = scroll.TransformToVisual(NavSelection).TransformBounds(
                 new Windows.Foundation.Rect(0, 0, scroll.ViewportWidth, scroll.ViewportHeight));
             bool partiallyVisible = diskMapRect.Y < viewport.Y + viewport.Height - 1
@@ -916,7 +1137,8 @@ public sealed partial class MainWindow
             await Task.Delay(450);
             var primary = ((StackPanel)NavOverview.Parent).Children.OfType<Button>().ToArray();
             var footer = ((StackPanel)NavSettings.Parent).Children.OfType<Button>().ToArray();
-            check(primary.SequenceEqual(new[] { NavOverview, NavDiskMap, NavOptimization })
+            check(Math.Abs(sidebar.ActualWidth - 200) < 1
+                && primary.SequenceEqual(new[] { NavOverview, NavDiskMap, NavOptimization })
                 && footer.SequenceEqual(new[] { NavTrash, NavSettings, NavAbout })
                 && TxtNavOverview.Text == "清理" && TxtNavDiskMap.Text == "磁盘地图" && TxtNavOptimization.Text == "优化与启动"
                 && TxtNavTrash.Text == "回收站" && TxtNavSettings.Text == "设置" && TxtNavAbout.Text == "关于"
@@ -936,11 +1158,29 @@ public sealed partial class MainWindow
                     && button.Focus(FocusState.Programmatic) && button.FocusState == FocusState.Programmatic;
             check(entriesAccessible,
                 "All six sidebar entries are keyboard-focusable with localized accessible names");
+            check(primary.Concat(footer.Skip(1)).All(button =>
+                    AutomationProperties.GetItemStatus(button) == CleanupModeText.SelectionStatus(button == NavOverview)),
+                "All five sidebar pages expose their selected state");
+            var footerInk = Theme.ThemeBrushes.Get(RootGrid, "SidebarFooterInk").Color;
+            var mainInk = Theme.ThemeBrushes.Get(RootGrid, "OverviewMuted").Color;
+            var sidebarSurface = Theme.ThemeBrushes.Get(RootGrid, "SidebarSurface").Color;
+            _hoveredFooterNav = null;
+            UpdateFooterNavInk();
+            check(new[] { TxtNavTrash, TxtNavSettings, TxtNavAbout }.All(label =>
+                    label.Foreground is SolidColorBrush ink && ink.Color == footerInk)
+                && TxtNavDiskMap.Foreground is SolidColorBrush primaryInk && primaryInk.Color == mainInk
+                && Contrast(footerInk, sidebarSurface) >= 4.5 && Contrast(footerInk, sidebarSurface) <= Contrast(mainInk, sidebarSurface),
+                "Footer labels use quieter ink while retaining readable contrast");
+            OnFooterNavPointerEntered(NavSettings, null!);
+            check(TxtNavSettings.Foreground is SolidColorBrush hoverInk
+                && hoverInk.Color == Theme.ThemeBrushes.Get(RootGrid, "OverviewInk").Color,
+                "Hover restores the primary ink on a footer entry");
+            OnFooterNavPointerExited(NavSettings, null!);
             var sidebarLabels = new (Button Button, TextBlock Label, string Zh, string En, string Fr)[]
             {
                 (NavOverview, TxtNavOverview, "清理", "Clean", "Nettoyer"),
                 (NavDiskMap, TxtNavDiskMap, "磁盘地图", "Disk Map", "Carte du disque"),
-                (NavOptimization, TxtNavOptimization, "优化与启动", "Optimization & Startup", "Optimisation & Démarrage"),
+                (NavOptimization, TxtNavOptimization, "优化与启动", "Optimization & Startup", "Optimisation"),
                 (NavTrash, TxtNavTrash, "回收站", "Recycle Bin", "Corbeille"),
                 (NavSettings, TxtNavSettings, "设置", "Settings", "Réglages"),
                 (NavAbout, TxtNavAbout, "关于", "About", "À propos")
@@ -958,9 +1198,22 @@ public sealed partial class MainWindow
                     foreach (var (button, label, zh, en, fr) in sidebarLabels)
                     {
                         string expected = code switch { "zh" => zh, "en" => en, _ => fr };
+                        var bounds = button.TransformToVisual(sidebar)
+                            .TransformBounds(new(0, 0, button.ActualWidth, button.ActualHeight));
+                        var icon = (FrameworkElement)((Grid)button.Content).Children[0];
+                        double iconX = icon.TransformToVisual(button).TransformPoint(default).X;
+                        double labelX = label.TransformToVisual(button).TransformPoint(default).X;
+                        var singleLine = MeasureText(label, double.PositiveInfinity, TextWrapping.NoWrap);
+                        var activeWidth = MeasureText(label, double.PositiveInfinity, TextWrapping.NoWrap,
+                            Microsoft.UI.Text.FontWeights.SemiBold).Width;
                         bool fits = button.Visibility == Visibility.Visible && button.IsEnabled
-                            && label.Text == expected
-                            && label.ActualWidth > 0 && label.ActualWidth >= TextWidth(label) - 1;
+                            && label.Text == expected && label.FontSize == 13 && label.TextTrimming == TextTrimming.None
+                            && label.FontWeight.Weight == (button == NavOverview
+                                ? Microsoft.UI.Text.FontWeights.SemiBold.Weight : Microsoft.UI.Text.FontWeights.Normal.Weight)
+                            && label.ActualWidth >= Math.Max(singleLine.Width, activeWidth) - 1
+                            && Math.Abs(label.ActualHeight - singleLine.Height) < 1
+                            && Math.Abs(bounds.Left - 12) < 1 && Math.Abs(sidebar.ActualWidth - bounds.Right - 12) < 1
+                            && Math.Abs(iconX - 12) < 1 && Math.Abs(labelX - iconX - icon.ActualWidth - 10) < 1;
                         if (!fits)
                         {
                             sidebarFit = false;
@@ -976,8 +1229,13 @@ public sealed partial class MainWindow
             Loc.SetLanguage("zh");
             await Task.Delay(250);
             check(sidebarFit,
-                "All six sidebar labels fit in zh/en/fr at 1040 and 860px without clipping"
+                "The six 13px sidebar labels stay on one line with 12px insets and a 10px icon gap in zh/en/fr"
                 + (sidebarFit ? "" : $" ({sidebarFitFailure})"));
+            var cleanGlyph = (Microsoft.UI.Xaml.Shapes.Path)((Grid)NavOverview.Content).Children[0];
+            check(cleanGlyph.Stroke is SolidColorBrush selectedIcon
+                && selectedIcon.Color == Theme.ThemeBrushes.Get(RootGrid, "SidebarSelectedGlyph").Color
+                && TxtNavOverview.Foreground is SolidColorBrush selectedText && selectedText.Color != selectedIcon.Color,
+                "The selected sidebar icon uses a softer ink than the label in light mode");
             check(TrashMenu.Items.Count == 5
                 && TrashMenu.Items[0] == TrashScopeLabel && !TrashScopeLabel.IsEnabled
                 && TrashMenu.Items[1] == OpenTrashItem && OpenTrashItem.Text == "在 Windows 中打开"
@@ -992,7 +1250,14 @@ public sealed partial class MainWindow
                 && !TrashMenu.AreOpenCloseAnimationsEnabled && NavTrash.Flyout == TrashMenu,
                 "Recycle Bin entry opens a flat menu with scope, open, restore, a divider and destructive empty last");
             check(NavSidebarHighlights(NavOverview, TxtNavOverview) && CleanSubpageBar.Visibility == Visibility.Collapsed,
-                "Clean is highlighted by the sidebar lens on the home page");
+                "Clean uses the centered 34px sidebar highlight while its row keeps its original height");
+            check(NavSelection.FindName("Marker") is Border { CornerRadius.TopLeft: 10, Height: 34 }
+                && NavTrash.CornerRadius.TopLeft == 10,
+                "The navigation highlight and active Recycle Bin share 10px corners");
+            double trashChevronRight = NavTrashChevron.TransformToVisual(NavTrash)
+                .TransformPoint(new(NavTrashChevron.ActualWidth, 0)).X;
+            check(NavTrashChevron.Margin.Right == 8 && Math.Abs(NavTrash.ActualWidth - trashChevronRight - NavTrash.Padding.Left) < 1,
+                "The upward Recycle Bin chevron and leading icon have symmetric 12px insets");
 
             async Task<MenuFlyoutPresenter?> OpenTrashMenuAsync()
             {
@@ -1010,6 +1275,12 @@ public sealed partial class MainWindow
             TrashMenu.ShowAt(NavTrash);
             var firstPresenter = await OpenTrashMenuAsync();
             bool firstRefresh = TrashScopeLabel.Text == "回收站 · " + store.ScopeTitle;
+            check(firstPresenter is not null && firstPresenter.ActualWidth >= NavTrash.ActualWidth - 1
+                && AutomationProperties.GetItemStatus(NavTrash) == "已展开"
+                && NavTrash.Background is SolidColorBrush trashFill
+                && FindNamedProbeDescendant<Border>(NavTrash, "SidebarSelectionPill") is { ActualHeight: 34 }
+                && trashFill.Color == Theme.ThemeBrushes.Get(RootGrid, "GlassNavigation").Color,
+                "Recycle Bin menu matches its trigger width and keeps the expanded entry highlighted");
             TrashMenu.Hide();
             await Task.Delay(250);
             TrashScopeLabel.Text = "stale again";
@@ -1018,7 +1289,8 @@ public sealed partial class MainWindow
             bool secondRefresh = TrashScopeLabel.Text == "回收站 · " + store.ScopeTitle;
             TrashMenu.Hide();
             await Task.Delay(250);
-            check(firstPresenter is not null && secondPresenter is not null && firstRefresh && secondRefresh,
+            check(firstPresenter is not null && secondPresenter is not null && firstRefresh && secondRefresh
+                && AutomationProperties.GetItemStatus(NavTrash) == "已收起",
                 "Recycle Bin menu refreshes the current scope on every open and resets after close");
 
             store.SelectedTab = AppTab.Overview;
@@ -1029,8 +1301,10 @@ public sealed partial class MainWindow
             await Task.Delay(500);
             check(store.SelectedTab == AppTab.Optimization && DetailHost.Children.OfType<OptimizationView>().Any()
                 && NavSidebarHighlights(NavOptimization, TxtNavOptimization) && !NavSidebarHighlights(NavOverview, TxtNavOverview)
-                && CleanSubpageBar.Visibility == Visibility.Collapsed,
-                "Optimization & Startup is a direct sidebar entry that opens its page and highlights itself");
+                && CleanSubpageBar.Visibility == Visibility.Collapsed && TxtOverviewTitle.Visibility == Visibility.Collapsed
+                && ContentHeader.Visibility == Visibility.Collapsed && HeaderModeSwitchHost.Visibility == Visibility.Collapsed
+                && ModeHintStrip.Visibility == Visibility.Collapsed,
+                "Optimization & Startup is a direct sidebar entry that opens its page and highlights itself without cleanup chrome");
             store.SelectedTab = AppTab.About;
             await Task.Delay(500);
             check(NavSidebarHighlights(NavAbout, TxtNavAbout) && CleanSubpageBar.Visibility == Visibility.Collapsed,
@@ -1047,7 +1321,7 @@ public sealed partial class MainWindow
             {
                 store.SelectedTab = tab;
                 await Task.Delay(450);
-                var view = DetailHost.Children.Single();
+                var view = (FrameworkElement)DetailHost.Children.Single();
                 bool viewMatches = tab switch
                 {
                     AppTab.AppCaches => view is AppCachesView,
@@ -1056,13 +1330,25 @@ public sealed partial class MainWindow
                     AppTab.OneDrive => view is OneDriveView,
                     _ => view is UninstallerView
                 };
+                var subpageModeCombo = view.FindName("ModeCombo") as ComboBox;
+                bool largeHeaderActionsHosted = tab is not (AppTab.LargeFiles or AppTab.OneDrive or AppTab.Uninstaller) || SubpageHeaderActionHost.Child is not null;
                 check(viewMatches && CleanSubpageBar.Visibility == Visibility.Visible
-                    && TxtBreadcrumbRoot.Text == "清理" && TxtBreadcrumbSeparator.Text == "/"
-                    && TxtSubpageCategory.Text == category && TxtBackToClean.Text == "返回清理"
+                    && TxtOverviewTitle.Visibility == Visibility.Collapsed
+                    && HeaderModeSwitchHost.Child is null
+                    && subpageModeCombo is not null && subpageModeCombo.ActualWidth > 0 && subpageModeCombo.Height == 32
+                    && subpageModeCombo.SelectedIndex == (store.Mode == CleanupMode.Safe ? 1 : 0)
+                    && largeHeaderActionsHosted
+                    && ModeHintStrip.Visibility == (store.Mode == CleanupMode.Safe ? Visibility.Visible : Visibility.Collapsed)
+                    && ContentHeader.ActualHeight <= (store.Mode == CleanupMode.Safe ? 72 : 45)
+                    && TxtSubpageCategory.Text == category
                     && AutomationProperties.GetName(BtnBackToClean) == "返回清理"
-                    && AutomationProperties.GetName(SubpageBreadcrumb) == $"清理 / {category}"
+                    && ToolTipService.GetToolTip(BtnBackToClean) is string backTip && backTip == "返回清理"
                     && NavSidebarHighlights(NavOverview, TxtNavOverview),
-                    $"{tab} shows its lightweight back bar and keeps Clean highlighted");
+                    $"{tab} shows its inline back button, single title and per-page delete-mode ComboBox on the Clean header");
+                var titleBounds = TxtSubpageCategory.TransformToVisual(ContentHeader)
+                    .TransformBounds(new Windows.Foundation.Rect(0, 0, TxtSubpageCategory.ActualWidth, TxtSubpageCategory.ActualHeight));
+                check(titleBounds.Height > 0 && titleBounds.Width > 0 && titleBounds.Right <= ContentHeader.ActualWidth - 4,
+                    $"{tab} keeps the back title inside the Clean header row");
             }
 
             store.SelectedTab = AppTab.DiskMap;
@@ -1072,40 +1358,43 @@ public sealed partial class MainWindow
                 "Disk Map highlights its own primary entry");
             store.SelectedTab = AppTab.Settings;
             await Task.Delay(500);
-            check(NavSidebarHighlights(NavSettings, TxtNavSettings) && CleanSubpageBar.Visibility == Visibility.Collapsed,
-                "Settings highlights its own bottom sidebar entry");
+            check(NavSidebarHighlights(NavSettings, TxtNavSettings) && CleanSubpageBar.Visibility == Visibility.Collapsed
+                && ContentHeader.Visibility == Visibility.Collapsed && HeaderModeSwitchHost.Visibility == Visibility.Collapsed,
+                "Settings highlights its own bottom sidebar entry without cleanup chrome");
             await VerifySidebarScrollAlignmentAsync(store, sidebar, check);
 
             store.SelectedTab = AppTab.AppCaches;
             await Task.Delay(500);
-            foreach (var (language, root, back, category) in new[]
+            foreach (var (language, back, category) in new[]
             {
-                ("en", "Clean", "Back to Clean", "App Caches"),
-                ("fr", "Nettoyer", "Retour au nettoyage", "Caches d'applications"),
-                ("zh", "清理", "返回清理", "应用缓存")
+                ("en", "Back to Clean", "App Caches"),
+                ("fr", "Retour au nettoyage", "Caches d'applications"),
+                ("zh", "返回清理", "应用缓存")
             })
             {
                 Loc.SetLanguage(language);
                 await Task.Delay(180);
-                check(CleanSubpageBar.Visibility == Visibility.Visible && TxtBreadcrumbRoot.Text == root
-                    && TxtSubpageCategory.Text == category && TxtBackToClean.Text == back
+                check(CleanSubpageBar.Visibility == Visibility.Visible
+                    && TxtSubpageCategory.Text == category
                     && AutomationProperties.GetName(BtnBackToClean) == back
-                    && AutomationProperties.GetName(SubpageBreadcrumb) == $"{root} / {category}",
+                    && ToolTipService.GetToolTip(BtnBackToClean) is string backTip && backTip == back,
                     $"Subpage back bar follows {language} in real time");
             }
             Loc.SetLanguage("zh");
             await Task.Delay(180);
-            static double TextWidth(TextBlock source)
+            static Windows.Foundation.Size MeasureText(TextBlock source, double width, TextWrapping wrap,
+                Windows.UI.Text.FontWeight? weight = null)
             {
                 var measure = new TextBlock
                 {
                     Text = source.Text, FontFamily = source.FontFamily, FontSize = source.FontSize,
-                    FontWeight = source.FontWeight, FontStyle = source.FontStyle, CharacterSpacing = source.CharacterSpacing,
-                    TextWrapping = TextWrapping.NoWrap,
+                    FontWeight = weight ?? source.FontWeight, FontStyle = source.FontStyle, CharacterSpacing = source.CharacterSpacing,
+                    TextWrapping = wrap,
                 };
-                measure.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-                return measure.DesiredSize.Width;
+                measure.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));
+                return measure.DesiredSize;
             }
+            static double TextWidth(TextBlock source) => MeasureText(source, double.PositiveInfinity, TextWrapping.NoWrap).Width;
             var subpages = new (AppTab Tab, string Zh, string En, string Fr)[]
             {
                 (AppTab.AppCaches, "应用缓存", "App Caches", "Caches d'applications"),
@@ -1114,11 +1403,11 @@ public sealed partial class MainWindow
                 (AppTab.OneDrive, "OneDrive", "OneDrive", "OneDrive"),
                 (AppTab.Uninstaller, "应用卸载", "Uninstaller", "Désinstalleur"),
             };
-            var languages = new (string Code, string Root, string Back)[]
+            var languages = new (string Code, string Back)[]
             {
-                ("zh", "清理", "返回清理"),
-                ("en", "Clean", "Back to Clean"),
-                ("fr", "Nettoyer", "Retour au nettoyage"),
+                ("zh", "返回清理"),
+                ("en", "Back to Clean"),
+                ("fr", "Retour au nettoyage"),
             };
             bool matrixPassed = true;
             string matrixFailure = "";
@@ -1126,7 +1415,7 @@ public sealed partial class MainWindow
             {
                 AppWindow.Resize(new(width, 720));
                 await Task.Delay(320);
-                foreach (var (code, root, back) in languages)
+                foreach (var (code, back) in languages)
                 {
                     Loc.SetLanguage(code);
                     await Task.Delay(130);
@@ -1135,18 +1424,17 @@ public sealed partial class MainWindow
                         store.SelectedTab = tab;
                         await Task.Delay(110);
                         string category = code switch { "zh" => zh, "en" => en, _ => fr };
-                        var breadcrumbRight = TxtSubpageCategory.TransformToVisual(CleanSubpageBar)
+                        var titleRight = TxtSubpageCategory.TransformToVisual(ContentHeader)
                             .TransformPoint(new Windows.Foundation.Point(TxtSubpageCategory.ActualWidth, 0)).X;
                         bool fits = CleanSubpageBar.Visibility == Visibility.Visible
-                            && CleanSubpageBar.ActualWidth > 0
-                            && TxtBreadcrumbRoot.Text == root && TxtBackToClean.Text == back
+                            && ContentHeader.ActualWidth > 0
+                            && AutomationProperties.GetName(BtnBackToClean) == back
+                            && ToolTipService.GetToolTip(BtnBackToClean) is string backTip && backTip == back
                             && TxtSubpageCategory.Text == category
-                            && TxtBackToClean.ActualWidth >= TextWidth(TxtBackToClean) - 1
-                            && TxtBreadcrumbRoot.ActualWidth >= TextWidth(TxtBreadcrumbRoot) - 1
                             && TxtSubpageCategory.ActualWidth >= TextWidth(TxtSubpageCategory) - 1
                             && TxtSubpageCategory.ActualWidth > 0
                             && BtnBackToClean.ActualWidth >= BtnBackToClean.DesiredSize.Width - 1
-                            && breadcrumbRight <= CleanSubpageBar.ActualWidth - CleanSubpageBar.Padding.Right + 1;
+                            && titleRight <= ContentHeader.ActualWidth - 4;
                         if (!fits)
                         {
                             matrixPassed = false;
@@ -1169,18 +1457,17 @@ public sealed partial class MainWindow
             {
                 Theme.ThemeBrushes.ApplyAppearance(theme, this);
                 await Task.Delay(260);
-                var background = ((SolidColorBrush)CleanSubpageBar.Background).Color;
-                var rootInk = ((SolidColorBrush)TxtBreadcrumbRoot.Foreground).Color;
+                var background = Theme.ThemeBrushes.Get(RootGrid, "SurfaceBase").Color;
                 var categoryInk = ((SolidColorBrush)TxtSubpageCategory.Foreground).Color;
                 var backInk = ((SolidColorBrush)BtnBackToClean.Foreground).Color;
-                check(Contrast(rootInk, background) >= 4.5 && Contrast(categoryInk, background) >= 4.5
+                check(Contrast(categoryInk, background) >= 4.5
                     && Contrast(backInk, background) >= 4.5,
-                    $"Clean subpage back bar keeps readable contrast in {theme}");
+                    $"Clean subpage header keeps readable contrast in {theme}");
             }
             Theme.ThemeBrushes.ApplyAppearance(originalAppearance, this);
             await Task.Delay(180);
             await VerifySidebarSelectionContrastAsync(store, check);
-            await VerifyHighContrastAsync(store, sidebar, check);
+            await VerifyHighContrastAsync(store, check);
 
             var backPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(BtnBackToClean);
             ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)backPeer.GetPattern(
@@ -1193,6 +1480,7 @@ public sealed partial class MainWindow
             _updateOverride = new UpdateState(UpdateStage.Available, new UpdateInfo("9.9.9", "Purge 9.9.9", "", "", null));
             RefreshUpdateUI();
             check(BadgeNavAboutUpdate.Visibility == Visibility.Visible
+                && BadgeNavAboutUpdate.Width == 8 && BadgeNavAboutUpdate.Height == 8
                 && TxtNavAbout.Text == "关于"
                 && AutomationProperties.GetName(BadgeNavAboutUpdate) == "有可用更新"
                 && UpdateBanner.Visibility == Visibility.Visible,
@@ -1534,6 +1822,8 @@ public sealed partial class MainWindow
     {
         var overview = DetailHost.Children.OfType<OverviewView>().Single();
         var button = (Button)overview.FindName("BtnCleanSafe");
+        var estimateLabel = (TextBlock)overview.FindName("TxtEstimateLabel");
+        var estimateHeading = (Grid)overview.FindName("EstimateHeading");
         var estimate = (TextBlock)overview.FindName("TxtEstimate");
         var safeCache = new CacheItem
         {
@@ -1562,45 +1852,63 @@ public sealed partial class MainWindow
             store.CacheItems.Add(safeCache);
             store.CacheItems.Add(shader);
             store.RefreshAllFilteredViews();
-            check(Equals(button.Content, "清理安全项目") && estimate.Text == "3.5 GB"
+            check(Equals(button.Content, "移入回收站") && estimateLabel.Text == "本次将清理" && estimate.Text == "3.5 GB"
                 && overview.FindName("TxtEmptyWarning") is null && button.IsEnabled
-                && AutomationProperties.GetName(button) == "清理安全项目（3.5 GB）",
-                "Overview shows the safe estimate separately and announces it with the action");
-            check(((TextBlock)overview.FindName("TxtCachesSubtitle")).Text.Contains("3.5 GB")
-                && ((TextBlock)overview.FindName("TxtCachesSize")).Text == "4.3 GB",
-                "The cache row excludes manual shaders from its safe amount but preserves the category total");
+                && AutomationProperties.GetName(button) == "移入回收站（3.5 GB）",
+                "Overview shows the estimate separately and announces it with the action");
+            var cacheSize = (TextBlock)overview.FindName("TxtCachesSize");
+            var devSize = (TextBlock)overview.FindName("TxtDevSize");
+            var cacheCleanable = (TextBlock)overview.FindName("TxtCachesCleanable");
+            var devCleanable = (TextBlock)overview.FindName("TxtDevCleanable");
+            var cachesSubtitle = (TextBlock)overview.FindName("TxtCachesSubtitle");
+            var devSubtitle = (TextBlock)overview.FindName("TxtDevSubtitle");
+            check(cachesSubtitle.Text == "2 项" && cacheCleanable.Text == "3.5 GB" && cacheSize.Text == "4.3 GB"
+                && cacheCleanable.FontWeight.Weight > cacheSize.FontWeight.Weight
+                && AutomationProperties.GetName(cacheCleanable) == "可清理 3.5 GB"
+                && AutomationProperties.GetName(cacheSize) == "总占用 4.3 GB",
+                "The cache cleanable amount excludes manual shaders while the total includes them");
             Loc.SetLanguage("en");
-            check(Equals(button.Content, "Clean Safe Items") && estimate.Text == "3.5 GB"
+            check(Equals(button.Content, "Move to Recycle Bin") && estimateLabel.Text == "Will clean" && estimate.Text == "3.5 GB"
                 && overview.FindName("TxtEmptyWarning") is null
-                && AutomationProperties.GetName(button) == "Clean Safe Items (3.5 GB)",
-                "Safe estimate remains labeled correctly in English without auto-empty wording");
+                && ((TextBlock)overview.FindName("TxtScanAll")).Text == "Scan"
+                && ((TextBlock)overview.FindName("TxtCategoryColumn")).Text == "Category"
+                && ((TextBlock)overview.FindName("TxtCleanableColumn")).Text == "Cleanable"
+                && ((TextBlock)overview.FindName("TxtTotalColumn")).Text == "Total"
+                && AutomationProperties.GetName(button) == "Move to Recycle Bin (3.5 GB)",
+                "The estimate and cleanable column are labeled in English");
             Loc.SetLanguage("fr");
-            check(Equals(button.Content, "Nettoyer les éléments sûrs") && estimate.Text == "3,5 Go"
+            check(Equals(button.Content, "Mettre à la Corbeille") && estimateLabel.Text == "Prêt à nettoyer" && estimate.Text == "3,5 Go"
                 && overview.FindName("TxtEmptyWarning") is null
-                && AutomationProperties.GetName(button) == "Nettoyer les éléments sûrs (3,5 Go)",
-                "Safe estimate remains labeled correctly in French without auto-empty wording");
+                && ((TextBlock)overview.FindName("TxtScanAll")).Text == "Analyser"
+                && ((TextBlock)overview.FindName("TxtCategoryColumn")).Text == "Catégorie"
+                && ((TextBlock)overview.FindName("TxtCleanableColumn")).Text == "Nettoyable"
+                && ((TextBlock)overview.FindName("TxtTotalColumn")).Text == "Total"
+                && AutomationProperties.GetName(button) == "Mettre à la Corbeille (3,5 Go)",
+                "The estimate and cleanable column are labeled in French");
             store.DevItems.Add(safeDev);
             store.DevItems.Add(project);
             store.RefreshAllFilteredViews();
             Loc.SetLanguage("zh");
-            check(estimate.Text == "3.9 GB" && ((TextBlock)overview.FindName("TxtDevSize")).Text == "6.8 GB"
-                && ((TextBlock)overview.FindName("TxtDevSubtitle")).Text.Contains("400 MB 计入估算")
-                && ((TextBlock)overview.FindName("TxtCleanupScopeHint")).Text.Contains("重叠路径"),
-                "Overview separates a larger dev category from the amount in one-click cleanup");
+            check(estimate.Text == "3.9 GB" && devSize.Text == "6.8 GB" && devCleanable.Text == "400 MB"
+                && devSubtitle.Text == "2 项"
+                && overview.FindName("TxtCleanupScopeHint") is null
+                && ToolTipService.GetToolTip(estimateHeading) is string hint && hint.Contains("仅「可清理」列计入估算")
+                && AutomationProperties.GetHelpText(estimateLabel) == hint,
+                "Overview distinguishes the dev total and explains the one-click estimate on demand");
             Loc.SetLanguage("en");
-            check(((TextBlock)overview.FindName("TxtDevSubtitle")).Text.Contains("counted in the estimate")
-                && ((TextBlock)overview.FindName("TxtCleanupScopeHint")).Text.Contains("items are for review"),
-                "The scope distinction is visible in English");
+            check(devCleanable.Text == "400 MB" && devSubtitle.Text == "2 items"
+                && AutomationProperties.GetHelpText(estimateLabel).Contains("Cleanable column"),
+                "The estimate explanation is available in English");
             Loc.SetLanguage("fr");
-            check(((TextBlock)overview.FindName("TxtDevSubtitle")).Text.Contains("comptés dans l'estimation")
-                && ((TextBlock)overview.FindName("TxtCleanupScopeHint")).Text.Contains("à examiner"),
-                "The scope distinction is visible in French");
+            check(devCleanable.Text == "400 Mo" && devSubtitle.Text == "2 éléments"
+                && AutomationProperties.GetHelpText(estimateLabel).Contains("colonne « Nettoyable »"),
+                "The estimate explanation is available in French");
             store.DevItems.Add(overlappingDev);
             store.RefreshAllFilteredViews();
             Loc.SetLanguage("zh");
-            check(estimate.Text == "3.9 GB" && ((TextBlock)overview.FindName("TxtDevSize")).Text == "7.7 GB"
-                && ((TextBlock)overview.FindName("TxtDevSubtitle")).Text.Contains("400 MB 计入估算")
-                && ((TextBlock)overview.FindName("TxtCleanupScopeHint")).Text.Contains("重叠路径只在一个类别中计一次"),
+            check(estimate.Text == "3.9 GB" && devSize.Text == "7.7 GB" && devCleanable.Text == "400 MB"
+                && devSubtitle.Text == "3 项"
+                && AutomationProperties.GetHelpText(estimateLabel).Contains("重叠路径只在一个类别中计一次"),
                 "Shared paths are included once and the category contributions match the total");
             store.DevItems.Remove(safeDev);
             store.DevItems.Remove(project);
@@ -1609,11 +1917,13 @@ public sealed partial class MainWindow
             store.CacheItems.Remove(safeCache);
             store.RefreshAllFilteredViews();
             Loc.SetLanguage("zh");
-            check(estimate.Text == "0 KB" && !button.IsEnabled && AutomationProperties.GetName(button) == "清理安全项目（0 KB）",
+            check(estimate.Text == "0 KB" && cacheCleanable.Text == "0 KB" && devCleanable.Text == "0 KB"
+                && !button.IsEnabled && AutomationProperties.GetName(button) == "移入回收站（0 KB）",
                 "Completed scan shows a zero estimate without enabling cleanup");
             store.TestSetSlotPhase(CleanCategory.AppCaches, ScanPhase.NotScanned);
             store.TestSetSlotPhase(CleanCategory.DevTools, ScanPhase.NotScanned);
-            check(estimate.Text == "—" && !button.IsEnabled && AutomationProperties.GetName(button) == "清理安全项目",
+            check(estimate.Text == "—" && cacheCleanable.Text == "—" && devCleanable.Text == "—"
+                && !button.IsEnabled && AutomationProperties.GetName(button) == "移入回收站",
                 "Estimate is unavailable before scanning");
             var incomplete = new CacheItem { Entry = new() { Tag = "safe" }, Paths = [], Bytes = 100, LastModified = DateTime.Now };
             store.CacheItems.Add(incomplete);
@@ -1667,12 +1977,15 @@ public sealed partial class MainWindow
                 .Select(name => (TextBlock)overview.FindName(name)).ToArray();
             var sizes = new[] { "TxtCachesSize", "TxtDevSize", "TxtLargeSize", "TxtOneDriveSize", "TxtUninstallSize" }
                 .Select(name => (TextBlock)overview.FindName(name)).ToArray();
+            var cleanable = new[] { "TxtCachesCleanable", "TxtDevCleanable", "TxtLargeCleanable", "TxtOneDriveCleanable", "TxtUninstallCleanable" }
+                .Select(name => (TextBlock)overview.FindName(name)).ToArray();
+            static string Subtitle(TextBlock element) => AutomationProperties.GetName(element) is { Length: > 0 } name ? name : element.Text;
             static bool IsStatusOnly(string text) =>
                 !string.IsNullOrWhiteSpace(text) && !text.Any(char.IsDigit) && !text.Contains('%') && !text.Contains('·');
             bool MatchesStatus()
             {
                 for (int i = 0; i < categories.Length; i++)
-                    if (!IsStatusOnly(subtitles[i].Text) || subtitles[i].Text != store.CategoryStatusText(categories[i]))
+                    if (!IsStatusOnly(Subtitle(subtitles[i])) || Subtitle(subtitles[i]) != store.CategoryStatusText(categories[i]))
                         return false;
                 return sizes.All(size => size.Text == "—") && categories.All(category => !store.CanViewCleanCategory(category));
             }
@@ -1699,7 +2012,7 @@ public sealed partial class MainWindow
                 && ((TextBlock)overview.FindName("TxtCachesSize")).Text == "—"
                 && ((TextBlock)overview.FindName("TxtDevSize")).Text == "—",
                 "Unqualified scan state cannot bypass CanView to show or enable the home estimate");
-            check(MatchesStatus() && subtitles.All(subtitle => subtitle.Text == Loc.T(
+            check(MatchesStatus() && cleanable.All(amount => amount.Text == "—") && subtitles.All(subtitle => Subtitle(subtitle) == Loc.T(
                     "Pas encore analysé sur ce périmètre", "This scope has not been scanned yet")),
                 "Every home category subtitle stays status-only before scanning");
             FileDeleter.TestMoveDetailed = _ => { moves++; return new(0, false, false); };
@@ -1774,8 +2087,8 @@ public sealed partial class MainWindow
             store.OneDrivePhase = ScanPhase.Scanning;
             store.UninstallPhase = ScanPhase.Scanning;
             await Task.Delay(120);
-            check(MatchesStatus(),
-                "All five home category subtitles stay status-only while scans stream partial results");
+            check(MatchesStatus() && cleanable.All(amount => amount.Text == Loc.T("Analyse", "Scanning", "扫描中")),
+                "All five cleanable cells identify an in-progress scan without surfacing partial totals");
             store.CancelScan();
             await Task.Delay(120);
             check(MatchesStatus() && subtitles.All(subtitle => subtitle.Text == store.ScanError),
@@ -1940,16 +2253,18 @@ public sealed partial class MainWindow
                     toggle.IsOn = isOn;
                     await Task.Delay(400);
                     var template = (FrameworkElement)VisualTreeHelper.GetChild(toggle, 0);
-                    var track = (Microsoft.UI.Xaml.Shapes.Rectangle)template.FindName("SwitchKnobBounds");
+                    var track = (Microsoft.UI.Xaml.Shapes.Rectangle)template.FindName(isOn ? "SwitchOnTrack" : "SwitchKnobBounds");
                     var knob = (Border)template.FindName("Knob");
                     uint trackColor = (theme, isOn) switch
                     {
-                        (ElementTheme.Light, true) => 0x303030,
-                        (ElementTheme.Light, false) => 0x6F6F6F,
+                        (ElementTheme.Light, true) => 0x334155,
+                        (ElementTheme.Light, false) => 0xE2E8F0,
                         (ElementTheme.Dark, true) => 0xE6E6E6,
                         _ => 0x525252
                     };
-                    uint knobColor = theme == ElementTheme.Dark && isOn ? 0x202020u : 0xFFFFFFu;
+                    uint knobColor = isOn
+                        ? (theme == ElementTheme.Dark ? 0x202020u : 0xFFFFFFu)
+                        : (theme == ElementTheme.Light ? 0x64748Bu : 0xFFFFFFu);
                     check(((SolidColorBrush)track.Fill).Color == Theme.ThemeBrushes.FromHex(trackColor)
                         && ((SolidColorBrush)knob.Background).Color == Theme.ThemeBrushes.FromHex(knobColor),
                         $"{theme} liquid switch renders its {(isOn ? "on" : "off")} track and knob colors");
@@ -1961,7 +2276,6 @@ public sealed partial class MainWindow
 
     private async Task VerifyMotionSettingsAsync(PurgeStore store, Action<bool, string> check)
     {
-        var scopeBar = ((Grid)VisualTreeHelper.GetParent(DetailHost)).Children.OfType<Controls.DriveScopeBar>().Single();
         var oldPhase = store.CachePhase;
         var oldTab = store.SelectedTab;
         try
@@ -1973,6 +2287,8 @@ public sealed partial class MainWindow
             store.SelectedTab = AppTab.AppCaches;
             UpdateLogoCleaningState();
             await Task.Delay(150);
+            var appCachesView = DetailHost.Children.OfType<AppCachesView>().Single();
+            var scopeBar = (Controls.DriveScopeBar)appCachesView.FindName("ScopeBar");
             check(_pulsing && scopeBar.TestSpinning, "Scanning starts both motion effects when animations are enabled");
             Controls.LiquidMotion.TestEnabledOverride = false;
             Controls.LiquidMotion.TestNotifySettingsChanged();
@@ -2733,14 +3049,11 @@ public sealed partial class MainWindow
             var tabSelection = view.FindName("TabSelection") as PurgeWin.Controls.LiquidSelection;
             var btnClean = (Button)view.FindName("BtnCleanSelected");
             var chkSelectAll = (CheckBox)view.FindName("ChkSelectAll");
-            var hintSafe = (Border)view.FindName("HintSafe");
-            var hintCheck = (Border)view.FindName("HintCheck");
-            var hintManual = (Border)view.FindName("HintManual");
-            var txtHintSafe = (TextBlock)view.FindName("TxtHintSafe");
-            var txtHintCheck = (TextBlock)view.FindName("TxtHintCheck");
-            var txtHintManual = (TextBlock)view.FindName("TxtHintManual");
+            var layerHintButton = (Button)view.FindName("BtnLayerHint");
+            var layerHintIcon = (FontIcon)view.FindName("LayerHintIcon");
             var txtSelectionSummary = (TextBlock)view.FindName("TxtSelectionSummary");
             var cmbSort = (ComboBox)view.FindName("CmbSort");
+            string LayerHint() => ToolTipService.GetToolTip(layerHintButton) as string ?? "";
 
             FrameworkElement? Row(CacheItem item) =>
                 ((list.ContainerFromItem(item) as ListViewItem)?.ContentTemplateRoot as FrameworkElement);
@@ -2768,27 +3081,25 @@ public sealed partial class MainWindow
                 && tabWell?.Background is not null && tabSelection is not null,
                 "App Caches exposes three enabled liquid-glass segmented tabs");
             check(store.CurrentFilter == SafetyFilter.Safe && store.FilteredCacheItems.SequenceEqual([safe])
-                && Equals(tabSafe.Content, $"可放心清理 (1) · {ByteFormatter.Format(safe.Bytes)}")
-                && Equals(tabCheck.Content, $"清理前确认 (1) · {ByteFormatter.Format(checkFirst.Bytes)}")
-                && Equals(tabManual.Content, $"需要手动处理 (1) · {ByteFormatter.Format(manual.Bytes)}")
-                && hintSafe.Visibility == Visibility.Visible && txtHintSafe.Text.Contains("自动重建")
-                && txtSelectionSummary.Visibility == Visibility.Visible
+                && Equals(tabSafe.Content, $"可放心清理 (1 · {ByteFormatter.Format(safe.Bytes)})")
+                && Equals(tabCheck.Content, "清理前确认 (1)")
+                && Equals(tabManual.Content, "需要手动处理 (1)")
+                && LayerHint().Contains("自动重建")
+                && AutomationProperties.GetName(layerHintButton) == LayerHint()
+                && AutomationProperties.GetHelpText(layerHintButton) == LayerHint()
+                && txtSelectionSummary.Visibility == Visibility.Collapsed && txtSelectionSummary.Text == ""
                 && AutomationProperties.GetName(cmbSort) == "排序方式",
-                "Safe to clean is the default tab with per-layer counts, capacity and guidance");
+                "Safe to clean is the default tab with per-layer counts, capacity and guidance in its info tooltip");
 
             await Task.Delay(120);
             RefreshLayout();
             var safeRoot = Row(safe);
             var safeCheckBox = FindDescendant<CheckBox>(safeRoot);
             var safeBadge = Badge(safe, "SafeStatusBadge");
-            var expectedSafeFill = PurgeWin.Theme.ThemeBrushes.Get("StatusSafeFill", false);
-            var expectedSafeText = PurgeWin.Theme.ThemeBrushes.Get("StatusSafeText", false);
             check(safeRoot is not null && safeCheckBox is not null,
                 "Safe items render a selection checkbox");
-            check(safeBadge is not null
-                && safeBadge.Background is SolidColorBrush sbg && sbg.Color == expectedSafeFill.Color
-                && safeBadge.Child is TextBlock { Foreground: SolidColorBrush sfg } && sfg.Color == expectedSafeText.Color,
-                "Safe items keep green semantic badges");
+            check(safe.IsSafe && safe.IsSafeBadge && safeBadge is not null && safeBadge.Visibility == Visibility.Collapsed,
+                "Safe tab omits the repeated green safe badge because every row in this view is safe");
             var safeManualBadge = FindNamed<Border>(safeRoot, "ManualStatusBadge");
             check(safeManualBadge is null || !safeManualBadge.IsLoaded || safeManualBadge.Visibility != Visibility.Visible,
                 "Safe items do not load the manual cleanup badge");
@@ -2803,9 +3114,11 @@ public sealed partial class MainWindow
             await Task.Delay(140);
             RefreshLayout();
             check(store.FilteredCacheItems.SequenceEqual([checkFirst])
-                && hintCheck.Visibility == Visibility.Visible && txtHintCheck.Text.Contains("确认")
+                && LayerHint().Contains("确认") && AutomationProperties.GetName(layerHintButton) == LayerHint()
+                && layerHintIcon.Foreground is SolidColorBrush checkHintFg
+                && checkHintFg.Color == PurgeWin.Theme.ThemeBrushes.Get("InfoIconInk", false).Color
                 && btnClean.Visibility == Visibility.Visible && chkSelectAll.Visibility == Visibility.Visible,
-                "Check first tab filters its layer, explains the confirmation, and keeps batch controls");
+                "Check first tab filters its layer, explains the confirmation in its tooltip, and keeps batch controls");
             var checkRoot = Row(checkFirst);
             var checkCheckBox = FindDescendant<CheckBox>(checkRoot);
             var checkBadge = Badge(checkFirst, "CheckStatusBadge");
@@ -2856,11 +3169,10 @@ public sealed partial class MainWindow
             await Task.Delay(160);
             RefreshLayout();
             check(store.FilteredCacheItems.SequenceEqual([manual])
-                && hintManual.Visibility == Visibility.Visible
-                && txtHintManual.Text == "以下项目不参与一键/批量清理，请按步骤手动处理。"
+                && LayerHint() == "以下项目不参与一键/批量清理，请按步骤手动处理。"
                 && btnClean.Visibility == Visibility.Collapsed && chkSelectAll.Visibility == Visibility.Collapsed
                 && txtSelectionSummary.Visibility == Visibility.Collapsed,
-                "Manual cleanup tab hides bulk cleaning controls and explains Option A");
+                "Manual cleanup tab hides bulk cleaning controls and explains Option A in its tooltip");
             store.SelectAll(true);
             check(!manual.IsSelected && store.SelectedCount == 0 && store.IsAllSelected != true,
                 "Select all on the manual tab selects no manual items");
@@ -2897,9 +3209,9 @@ public sealed partial class MainWindow
 
             foreach (var (language, labelWhat, labelSteps, labelImpact, labelOpen, tabPrefix, hintPart, labelExclude, labelSort) in new[]
             {
-                ("en", "What is this", "How to clean", "What it affects", "Open location", "Manual cleanup (1)", "not included in one-click or batch cleaning", "Exclude from scans", "Sort by:"),
-                ("fr", "De quoi s'agit-il", "Comment nettoyer", "Ce que cela affecte", "Ouvrir l'emplacement", "Nettoyage manuel (1)", "nettoyage en un clic", "Exclure des analyses", "Trier par :"),
-                ("zh", "这是什么", "怎么清理", "会影响什么", "打开所在位置", "需要手动处理 (1)", "不参与一键/批量清理", "从扫描中排除", "排序方式")
+                ("en", "What is this", "How to clean", "What it affects", "Open location", "Manual cleanup (1 · ", "not included in one-click or batch cleaning", "Exclude from scans", "Sort by:"),
+                ("fr", "De quoi s'agit-il", "Comment nettoyer", "Ce que cela affecte", "Ouvrir l'emplacement", "Nettoyage manuel (1 · ", "nettoyage en un clic", "Exclure des analyses", "Trier par :"),
+                ("zh", "这是什么", "怎么清理", "会影响什么", "打开所在位置", "需要手动处理 (1 · ", "不参与一键/批量清理", "从扫描中排除", "排序方式")
             })
             {
                 store.SetLanguage(language);
@@ -2920,7 +3232,8 @@ public sealed partial class MainWindow
                     && exclude is not null && AutomationProperties.GetName(exclude) == labelExclude
                     && AutomationProperties.GetName(cmbSort) == labelSort
                     && tabContent.StartsWith(tabPrefix) && tabContent.Contains(ByteFormatter.Format(manual.Bytes))
-                    && txtHintManual.Text.Contains(hintPart)
+                    && LayerHint().Contains(hintPart)
+                    && AutomationProperties.GetName(layerHintButton) == LayerHint()
                     && !string.IsNullOrWhiteSpace(whatText?.Text) && !string.IsNullOrWhiteSpace(stepsText?.Text)
                     && !string.IsNullOrWhiteSpace(impactText?.Text) && stepsText.Text.Contains("D3DSCache"),
                     $"Manual guidance, tab labels, automation names and hint refresh live in {language}");
@@ -2953,9 +3266,9 @@ public sealed partial class MainWindow
                     && themeBadge.Child is TextBlock { Foreground: SolidColorBrush tfg } && tfg.Color == expectedText.Color
                     && ContrastAtLeast(tfg, tbg),
                     $"Manual cleanup badge uses its {theme} color with readable contrast");
-                check(hintManual.Background is SolidColorBrush hbg && hbg.Color == expectedFill.Color
-                    && txtHintManual.Foreground is SolidColorBrush hfg && hfg.Color == expectedText.Color
-                    && ContrastAtLeast(hfg, hbg),
+                var expectedHintInk = PurgeWin.Theme.ThemeBrushes.Get("InfoIconInk", isDark);
+                check(layerHintIcon.Foreground is SolidColorBrush hfg && hfg.Color == expectedHintInk.Color
+                    && ContrastAtLeast(hfg, PurgeWin.Theme.ThemeBrushes.Get("SurfaceBase", isDark)),
                     $"Manual cleanup hint uses its {theme} color with readable contrast");
                 check(tabSafe.Foreground is SolidColorBrush tsafe && tsafe.Color == expectedTabForeground.Color
                     && tabCheck.Foreground is SolidColorBrush tcheck && tcheck.Color == expectedTabForeground.Color
@@ -3067,7 +3380,7 @@ public sealed partial class MainWindow
                     && reusedSafeRoot is not null
                     && reusedSafeCheckBox is { IsLoaded: true }
                     && AutomationProperties.GetName(reusedSafeCheckBox).StartsWith(selectPrefix, StringComparison.Ordinal)
-                    && reusedSafeBadge is { Visibility: Visibility.Visible }
+                    && reusedSafeBadge is not null && reusedSafeBadge.Visibility == Visibility.Collapsed
                     && (reusedManualBadge is null || !reusedManualBadge.IsLoaded || reusedManualBadge.Visibility != Visibility.Visible)
                     && (reusedManualGuidance is null || !reusedManualGuidance.IsLoaded || reusedManualGuidance.Visibility != Visibility.Visible)
                     && reusedReveal is not null && AutomationProperties.GetName(reusedReveal) == revealLabel
@@ -3082,7 +3395,7 @@ public sealed partial class MainWindow
                     && reusedExcludeIcon.ReadLocalValue(IconElement.ForegroundProperty) == DependencyProperty.UnsetValue
                     && reusedExcludeIcon.Foreground is SolidColorBrush reusedExcludeIconFg
                     && reusedExcludeIconFg.Color == reusedExcludeFg.Color
-                    && txtSelectionSummary.Visibility == Visibility.Visible
+                    && txtSelectionSummary.Visibility == Visibility.Collapsed
                     && btnClean.Visibility == Visibility.Visible && chkSelectAll.Visibility == Visibility.Visible,
                     $"ManualOnly to Safe reuses the ListView container and refreshes localized names in {language}");
 
@@ -3103,8 +3416,8 @@ public sealed partial class MainWindow
                     && reusedCheckBadge is { Visibility: Visibility.Visible }
                     && (reusedCheckGuidance is null || !reusedCheckGuidance.IsLoaded
                         || reusedCheckGuidance.Visibility != Visibility.Visible)
-                    && hintCheck.Visibility == Visibility.Visible
-                    && txtSelectionSummary.Visibility == Visibility.Visible,
+                    && LayerHint().Contains("确认")
+                    && txtSelectionSummary.Visibility == Visibility.Collapsed,
                     $"Safe to CheckFirst keeps reusing the ListView container in {language}");
             }
         }
@@ -3725,11 +4038,14 @@ public sealed partial class MainWindow
             await Task.Delay(220);
 
             // A. Mode bar switching, cleanup/scan lock and status wording.
+            var overview = DetailHost.Children.OfType<OverviewView>().Single();
+            var cardWarning = (FontIcon)overview.FindName("PermanentWarning");
             var revisionBefore = store.ModeRevision;
-            check(ModeBar.Visibility == Visibility.Visible
-                && Equals(ModeCarefulBtn.Content, "谨慎模式（默认）")
-                && Equals(ModeSafeBtn.Content, "安全模式（本次会话）")
-                && TxtModeHint.Text == "移入回收站（可尝试恢复），绝不静默永久删除"
+            check(ModeSwitchWell.Visibility == Visibility.Visible
+                && Equals(ModeCarefulBtn.Content, "回收站")
+                && Equals(ModeSafeBtn.Content, "永久删除")
+                && ReferenceEquals(overview.ModeSwitchHost.Child, ModeSwitchWell) && HeaderModeSwitchHost.Child is null
+                && ModeHintStrip.Visibility == Visibility.Collapsed && cardWarning.Visibility == Visibility.Collapsed
                 && ModeCarefulBtn.IsEnabled && ModeSafeBtn.IsEnabled,
                 "Mode bar starts in Careful mode with the default wording and enabled segments");
             store.IsCleaning = true;
@@ -3751,13 +4067,12 @@ public sealed partial class MainWindow
                 Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
             await Task.Delay(260);
             check(store.Mode == CleanupMode.Safe && store.ModeRevision == revisionBefore + 1
-                && TxtModeHint.Text == "仅对白名单安全缓存直接永久删除（确认后不可恢复），不进回收站"
-                && ModeHintStrip.Background is SolidColorBrush safeHintBg
-                && TxtModeHint.Foreground is SolidColorBrush safeHintFg
-                && safeHintBg.Color == PurgeWin.Theme.ThemeBrushes.Get("StatusCheckFill", false).Color
-                && safeHintFg.Color == PurgeWin.Theme.ThemeBrushes.Get("StatusCheckText", false).Color
-                && Contrast(safeHintFg.Color, safeHintBg.Color) >= 4.5,
-                "Mode bar enters Safe mode through TrySwitchMode and shows the amber non-green status hint");
+                && cardWarning.Visibility == Visibility.Visible
+                && Equals(ToolTipService.GetToolTip(cardWarning), "仅永久删除白名单缓存，无法恢复")
+                && ModeHintStrip.Visibility == Visibility.Collapsed
+                && cardWarning.Foreground is SolidColorBrush safeHintFg
+                && safeHintFg.Color == PurgeWin.Theme.ThemeBrushes.Get("OverviewPanelWarning", false).Color,
+                "The card switch invokes permanent deletion mode and shows its amber warning");
 
             // B. Safe-mode App Caches / Dev Tools allowlist gating.
             var catalogPath = Path.Combine(AppContext.BaseDirectory, "Resources", "windows-cache-catalog.json");
@@ -3834,26 +4149,28 @@ public sealed partial class MainWindow
             store.RefreshAutomaticCleanupEstimate();
             await Task.Delay(240);
             string expectedSafeSize = ByteFormatter.Format(1_600_000_000);
-            var overview = DetailHost.Children.OfType<OverviewView>().Single();
             var safeEstimate = (TextBlock)overview.FindName("TxtEstimate");
             var safeButton = (Controls.PurgeButton)overview.FindName("BtnCleanSafe");
             check(store.SafeBytes == 1_600_000_000 && store.SafeCount == 2
                 && safeEstimate.Text == expectedSafeSize
-                && Equals(safeButton.Content, $"永久删除可放心项（{expectedSafeSize}）")
+                && ((TextBlock)overview.FindName("TxtCachesCleanable")).Text == "1.2 GB"
+                && ((TextBlock)overview.FindName("TxtDevCleanable")).Text == "400 MB"
+                && Equals(safeButton.Content, "永久删除")
+                && AutomationProperties.GetName(safeButton) == $"永久删除（{expectedSafeSize}）"
                 && safeButton.Role == Controls.ButtonRole.Warning && safeButton.IsEnabled,
                 "Safe mode overview estimate counts only allowlisted safe caches and labels the warning action"
                 + $" [bytes={store.SafeBytes};count={store.SafeCount};text={safeEstimate.Text};button={safeButton.Content};enabled={safeButton.IsEnabled}]");
             Loc.SetLanguage("en");
             await Task.Delay(180);
             string expectedEnSize = ByteFormatter.Format(1_600_000_000);
-            check(Equals(safeButton.Content, $"Permanently delete ({expectedEnSize})")
-                && ((TextBlock)overview.FindName("TxtEstimateLabel")).Text == "Safe items to permanently delete",
+            check(Equals(safeButton.Content, "Permanently delete") && safeEstimate.Text == expectedEnSize
+                && ((TextBlock)overview.FindName("TxtEstimateLabel")).Text == "Will clean",
                 "Safe mode overview action is localized in English");
             Loc.SetLanguage("fr");
             await Task.Delay(180);
             string expectedFrSize = ByteFormatter.Format(1_600_000_000);
-            check(Equals(safeButton.Content, $"Supprimer définitivement ({expectedFrSize})")
-                && ((TextBlock)overview.FindName("TxtEstimateLabel")).Text == "Éléments sûrs à supprimer définitivement",
+            check(Equals(safeButton.Content, "Supprimer définitivement") && safeEstimate.Text == expectedFrSize
+                && ((TextBlock)overview.FindName("TxtEstimateLabel")).Text == "Prêt à nettoyer",
                 "Safe mode overview action is localized in French");
             Loc.SetLanguage("zh");
             await Task.Delay(180);
@@ -3864,12 +4181,14 @@ public sealed partial class MainWindow
             var tabSafe = (Button)cacheView.FindName("TabSafeBtn");
             var tabCheck = (Button)cacheView.FindName("TabCheckBtn");
             var tabManual = (Button)cacheView.FindName("TabManualBtn");
-            var cacheHint = (TextBlock)cacheView.FindName("TxtHintSafe");
+            var cacheHintButton = (Button)cacheView.FindName("BtnLayerHint");
+            var cacheHint = ToolTipService.GetToolTip(cacheHintButton) as string ?? "";
             var cacheList = (ListView)cacheView.FindName("ItemsList");
             check(!tabCheck.IsEnabled && tabSafe.IsEnabled && tabManual.IsEnabled
                 && store.CurrentFilter == SafetyFilter.Safe
-                && cacheHint.Text.Contains("切换至谨慎模式") && cacheHint.Text.Contains("白名单")
-                && AutomationProperties.GetName(cacheHint) == cacheHint.Text,
+                && cacheHint.Contains("切换至「回收站」") && cacheHint.Contains("白名单")
+                && AutomationProperties.GetName(cacheHintButton) == cacheHint
+                && AutomationProperties.GetHelpText(cacheHintButton) == cacheHint,
                 "Safe mode disables the Check first tab and explains switching to Careful mode");
             store.SetFilter(SafetyFilter.CheckFirst);
             await Task.Delay(100);
@@ -3900,7 +4219,7 @@ public sealed partial class MainWindow
             check(chromeCheck is { IsEnabled: true } && tempCheck is { IsEnabled: false } && edgeCheck is { IsEnabled: false },
                 "Safe mode disables checkboxes for non-allowlisted caches and running Edge"
                 + $" [chrome={chromeCheck?.IsEnabled};temp={tempCheck?.IsEnabled};edge={edgeCheck?.IsEnabled}]");
-            check(tempHint is { Visibility: Visibility.Visible } && tempHint.Text == "仅支持在谨慎模式下移入回收站"
+            check(tempHint is { Visibility: Visibility.Visible } && tempHint.Text == "仅支持移入回收站"
                 && edgeHint is { Visibility: Visibility.Visible } && edgeHint.Text == "关闭 Edge 后可永久清理"
                 && tempHint.Foreground is SolidColorBrush hintFg && edgeHint.Foreground is SolidColorBrush edgeHintFg
                 && hintFg.Color == PurgeWin.Theme.ThemeBrushes.Get("StatusCheckText").Color
@@ -3918,7 +4237,8 @@ public sealed partial class MainWindow
             await Task.Delay(260);
             var devView = DetailHost.Children.OfType<DevToolsView>().Single();
             var devList = (ListView)devView.FindName("DevListView");
-            var devHint = (TextBlock)devView.FindName("TabHintText");
+            var devHintButton = (Button)devView.FindName("BtnTabHint");
+            var devHint = ToolTipService.GetToolTip(devHintButton) as string ?? "";
             devList.UpdateLayout();
             await Task.Delay(160);
             var npmRoot = await RowAsync(devList, npm);
@@ -3927,8 +4247,9 @@ public sealed partial class MainWindow
             var pnpmCheck = FindProbeDescendant<CheckBox>(pnpmRoot);
             var pnpmHint = FindNamedProbeDescendant<TextBlock>(pnpmRoot, "TxtPermanentHint");
             check(npmCheck is { IsEnabled: true } && pnpmCheck is { IsEnabled: false }
-                && pnpmHint is { Visibility: Visibility.Visible } && pnpmHint.Text == "仅支持在谨慎模式下移入回收站"
-                && devHint.Text.Contains("安全模式") && devHint.Text.Contains("谨慎模式")
+                && pnpmHint is { Visibility: Visibility.Visible } && pnpmHint.Text == "仅支持移入回收站"
+                && devHint.Contains("可永久删除") && devHint.Contains("切换至「回收站」")
+                && AutomationProperties.GetName(devHintButton) == devHint
                 && npm.PermanentRestriction == PermanentSkipReason.None
                 && pnpm.PermanentRestriction == PermanentSkipReason.OnlyCarefulMode,
                 "Dev Tools Safe mode enables only allowlisted global caches and explains the pnpm restriction");
@@ -3947,7 +4268,7 @@ public sealed partial class MainWindow
             store.SelectAllDev(true);
             await Task.Delay(100);
             check(projectCheck is { IsEnabled: false }
-                && projectHint is { Visibility: Visibility.Visible } && projectHint.Text == "仅支持在谨慎模式下移入回收站"
+                && projectHint is { Visibility: Visibility.Visible } && projectHint.Text == "仅支持移入回收站"
                 && !project.IsSelected && store.SelectedDevCount == 0,
                 "Dev Tools project artifacts stay disabled, excluded from select-all and explained in Safe mode");
             store.DevFilter = DevSectionFilter.OnDemand;
@@ -3959,7 +4280,7 @@ public sealed partial class MainWindow
             var avdCheck = FindProbeDescendant<CheckBox>(avdRoot);
             var avdHint = FindNamedProbeDescendant<TextBlock>(avdRoot, "TxtPermanentHint");
             check(avdCheck is { IsEnabled: false }
-                && avdHint is { Visibility: Visibility.Visible } && avdHint.Text == "仅支持在谨慎模式下移入回收站"
+                && avdHint is { Visibility: Visibility.Visible } && avdHint.Text == "仅支持移入回收站"
                 && avd.PermanentRestriction == PermanentSkipReason.OnlyCarefulMode,
                 "Dev Tools AVD and on-demand items stay disabled and explained in Safe mode");
             check(store.TrySwitchMode(CleanupMode.Careful),
@@ -4037,7 +4358,7 @@ public sealed partial class MainWindow
                         && allText.Contains(sandboxChromeItem.Title)
                         && allText.Contains("将被永久删除的白名单项目")
                         && allText.Contains(sandboxTempItem.Title)
-                        && allText.Contains("仅支持在谨慎模式下移入回收站");
+                        && allText.Contains("仅支持移入回收站");
                     dialog.Hide();
                     return await showing;
                 };
@@ -4537,15 +4858,15 @@ public sealed partial class MainWindow
             var tabManual = (Button)cacheView.FindName("TabManualBtn");
             var btnClean = (Button)cacheView.FindName("BtnCleanSelected");
             var selectionSummary = (TextBlock)cacheView.FindName("TxtSelectionSummary");
-            var cacheSubtitle = (TextBlock)cacheView.FindName("TxtSubtitle");
+            var cacheSubtitle = TxtSubpageSummary;
             string safeSize = ByteFormatter.Format(1_500_000_000);
             string scannedCaches = ByteFormatter.Format(2_500_000_000);
             check(store.SafeCacheFilterCount == 2 && store.SafeCacheFilterBytes == 1_500_000_000
-                && cacheSubtitle.Text.Contains("扫描总量") && cacheSubtitle.Text.Contains(scannedCaches)
-                && Equals(tabSafe.Content, $"可放心清理 (2) · 可永久删除 {safeSize}")
-                && tabCheck.Content?.ToString()?.Contains("(0) · 可永久删除 ") == true
-                && tabManual.Content?.ToString()?.Contains("(0) · 可永久删除 ") == true,
-                "Safe-mode App Caches tabs count only allowlisted cleanable rows and separate scanned totals"
+                && cacheSubtitle.Text.Contains("全部 3 项") && cacheSubtitle.Text.Contains(scannedCaches)
+                && Equals(tabSafe.Content, $"可放心清理 (2 · {safeSize})")
+                && Equals(tabCheck.Content, "清理前确认 (0)")
+                && Equals(tabManual.Content, "需要手动处理 (0)"),
+                "Safe-mode App Caches tabs count only allowlisted cleanable rows and show the selected category capacity"
                 + $" [count={store.SafeCacheFilterCount};bytes={store.SafeCacheFilterBytes};tab={tabSafe.Content};check={tabCheck.Content};manual={tabManual.Content};subtitle={cacheSubtitle.Text}]");
 
             slack.IsSelected = true;
@@ -4553,7 +4874,7 @@ public sealed partial class MainWindow
             await Task.Delay(120);
             string slackBytes = ByteFormatter.Format(300_000_000);
             check(store.SelectedCount == 1 && store.SelectedBytes == 300_000_000
-                && selectionSummary.Text.Contains("可永久删除") && selectionSummary.Text.Contains(slackBytes)
+                && selectionSummary.Text.Contains("已选") && selectionSummary.Text.Contains(slackBytes)
                 && (btnClean.Content?.ToString()?.Contains(slackBytes) ?? false),
                 "Safe-mode App Caches selection size and button exclude the forbidden Slack CacheStorage subpath"
                 + $" [selected={store.SelectedBytes};summary={selectionSummary.Text};button={btnClean.Content}]");
@@ -4568,23 +4889,24 @@ public sealed partial class MainWindow
             var tabOnDemand = (Button)devView.FindName("TabOnDemandBtn");
             var cleanDev = (Button)devView.FindName("CleanSelectedBtn");
             var devSelection = (TextBlock)devView.FindName("SelectionSummary");
-            var devSubtitle = (TextBlock)devView.FindName("SubtitleText");
+            var devSubtitleStrong = TxtSubpageSummaryStrong;
+            var devSubtitleLabel = TxtSubpageSummaryLabel;
             string devSize = ByteFormatter.Format(1_100_000_000);
             string scannedDev = ByteFormatter.Format(1_700_000_000);
             check(store.DevGlobalCacheCount == 2 && store.DevGlobalCacheBytes == 1_100_000_000
-                && devSubtitle.Text.Contains("扫描总量") && devSubtitle.Text.Contains(scannedDev)
+                && devSubtitleStrong.Text == scannedDev && devSubtitleLabel.Text == "可永久删除"
                 && Equals(tabGlobal.Content, $"全局缓存 (2) · 可永久删除 {devSize}")
                 && tabProject.Content?.ToString()?.Contains("(0) · 可永久删除 ") == true
                 && tabOnDemand.Content?.ToString()?.Contains("(0) · 可永久删除 ") == true,
                 "Safe-mode Dev Tools tabs count only allowlisted per-path cleanable bytes and separate scanned totals"
-                + $" [count={store.DevGlobalCacheCount};bytes={store.DevGlobalCacheBytes};global={tabGlobal.Content};project={tabProject.Content};onDemand={tabOnDemand.Content};subtitle={devSubtitle.Text}]");
+                + $" [count={store.DevGlobalCacheCount};bytes={store.DevGlobalCacheBytes};global={tabGlobal.Content};project={tabProject.Content};onDemand={tabOnDemand.Content};subtitle={devSubtitleStrong.Text} {devSubtitleLabel.Text}]");
 
             nuget.IsSelected = true;
             store.NotifyDevSelection();
             await Task.Delay(120);
             string nugetBytes = ByteFormatter.Format(700_000_000);
             check(store.SelectedDevCount == 1 && store.SelectedDevBytes == 700_000_000
-                && devSelection.Text.Contains("可永久删除") && devSelection.Text.Contains(nugetBytes)
+                && devSelection.Text.Contains("已选") && devSelection.Text.Contains(nugetBytes)
                 && (cleanDev.Content?.ToString()?.Contains(nugetBytes) ?? false),
                 "Safe-mode Dev Tools selection size and button exclude NuGetScratch and disabled rows"
                 + $" [selected={store.SelectedDevBytes};summary={devSelection.Text};button={cleanDev.Content}]");
@@ -4608,8 +4930,8 @@ public sealed partial class MainWindow
             check(store.SafeCacheFilterCount == 3 && store.SafeCacheFilterBytes == 2_500_000_000
                 && store.DevGlobalCacheCount == 3 && store.DevGlobalCacheBytes == 1_700_000_000
                 && store.SelectedBytes == 400_000_000 && store.SelectedDevBytes == 1_000_000_000
-                && Equals(carefulSafeTab.Content, $"可放心清理 (3) · {scannedCaches}")
-                && Equals(carefulGlobalTab.Content, $"全局缓存 (3) · {scannedDev}"),
+                && Equals(carefulSafeTab.Content, $"可放心清理 (3 · {scannedCaches})")
+                && Equals(carefulGlobalTab.Content, "全局缓存 (3)"),
                 "Careful-mode tab summaries and selected sizes return to full scanned rows including excluded subpaths"
                 + $" [safeTab={carefulSafeTab.Content};devTab={carefulGlobalTab.Content};selected={store.SelectedBytes}/{store.SelectedDevBytes}]");
         }
@@ -4735,7 +5057,7 @@ public sealed partial class MainWindow
             store.NotifySelection();
             store.NotifyDevSelection();
             await Task.Delay(240);
-            const string expectedHint = "当前无可永久清理内容，剩余文件仅支持在谨慎模式移入回收站";
+            const string expectedHint = "当前无可永久清理内容，剩余文件仅支持移入回收站";
             bool restrictionOk = zeroSlack.PermanentRestriction == PermanentSkipReason.NoPermanentContent
                 && zeroNuget.PermanentRestriction == PermanentSkipReason.NoPermanentContent
                 && !zeroSlack.CanSelect && !zeroNuget.CanSelect
@@ -4769,7 +5091,7 @@ public sealed partial class MainWindow
             store.SelectAll(true);
             await Task.Delay(100);
             bool slackSelect = !zeroSlack.IsSelected && store.SelectedCount == 0 && store.SelectedBytes == 0
-                && !btnClean.IsEnabled && summary.Text == "未选择任何项目";
+                && !btnClean.IsEnabled && summary.Visibility == Visibility.Collapsed && summary.Text == "";
             check(restrictionOk && slackUi && slackSelect,
                 "A zero-cleanable app-cache row is disabled with a plain-language hint, excluded from select-all and never counted as selected"
                 + $" [restriction={zeroSlack.PermanentRestriction};hint={slackHint?.Text};check={slackCheck?.IsEnabled};selected={store.SelectedCount}/{store.SelectedBytes};button={btnClean.IsEnabled};summary={summary.Text}]");
@@ -4829,7 +5151,7 @@ public sealed partial class MainWindow
             bool nugetUi = nugetCheck is { IsEnabled: false }
                 && nugetHint is { Visibility: Visibility.Visible } && nugetHint.Text == expectedHint
                 && !zeroNuget.IsSelected && store.SelectedDevCount == 0 && store.SelectedDevBytes == 0
-                && !cleanDev.IsEnabled && devSummary.Text == "未选择任何项目"
+                && !cleanDev.IsEnabled && devSummary.Visibility == Visibility.Collapsed && devSummary.Text == ""
                 && store.DevGlobalCacheCount == 0 && store.DevGlobalCacheBytes == 0;
             check(nugetUi,
                 "A NuGet row with v3-cache = 0 and NuGetScratch = 300 MB is disabled, excluded from select-all and matches its count/button state"
@@ -6815,6 +7137,9 @@ public sealed partial class MainWindow
         var originalLanguage = Loc.CurrentLanguage;
         ManualResetEventSlim? readRelease = null;
         string? root = null;
+        int manualScanNotices = 0;
+        void CountManualScan() => manualScanNotices++;
+        store.ManualScanCompleted += CountManualScan;
         try
         {
             Loc.SetLanguage("en");
@@ -7037,7 +7362,7 @@ public sealed partial class MainWindow
             var mergeDup = store.StartDuplicateCheckAsync();
             if (!readEntered.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Duplicate read gate was not reached for scan merge.");
             var singleScan = store.ScanUninstallerAsync();
-            var fullScan = store.ScanEverythingAsync(force: true);
+            var fullScan = store.ScanEverythingAsync(announceCompletion: true);
             await Task.Delay(150);
             bool scanRequestsMerged = !singleScan.IsCompleted && !fullScan.IsCompleted
                 && store.TestHasPendingScan && !store.TestHasScanBatch;
@@ -7058,6 +7383,7 @@ public sealed partial class MainWindow
                     $" [merged={scanRequestsMerged};single={singleScan.IsCompleted};full={fullScan.IsCompleted};" +
                     $"phases={store.CachePhase}/{store.DevGlobalPhase}/{store.DevDeepPhase}/{store.LargePhase}/{store.OneDrivePhase}/{store.UninstallPhase}/{store.OptimizationPhase}/{store.EverythingElsePhase};" +
                     $"calls={appScans}/{devGlobalScans}/{devDeepScans}/{largeScans}/{oneDriveScans}/{uninstallScans}/{optimizationScans}/{everythingScans}]"));
+            check(manualScanNotices == 1, "A successful explicit full scan announces once even when queued with another scan");
 
             // A full scan can also arrive after the first batch has claimed its slots.
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -7079,10 +7405,12 @@ public sealed partial class MainWindow
                 && oneDriveScans == 2 && uninstallScans == 2 && optimizationScans == 2 && everythingScans == 2
                 && !store.TestHasPendingScan && !store.IsScanning,
                 "A full scan during an active single-category batch completes each remaining category exactly once");
+            check(manualScanNotices == 1, "An unannounced full scan does not produce a manual completion notice");
         }
         catch (Exception ex) { check(false, "Duplicate concurrency probe threw: " + ex); }
         finally
         {
+            store.ManualScanCompleted -= CountManualScan;
             try { readRelease?.Set(); } catch { }
             try { readRelease?.Dispose(); } catch { }
             DuplicateCheck.TestChunkRead = null;

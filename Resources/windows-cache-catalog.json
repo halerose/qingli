@@ -25,8 +25,8 @@
   },
   {
     "key": "crash-dumps", "display_name": "Rapports de plantage", "display_name_en": "Crash dumps", "tag": "safe", "kind": "logs", "mode": "contents",
-    "explanation": "Images mémoire écrites quand une application plante. Utiles seulement pour un diagnostic en cours ; rien ne s'appuie dessus ensuite.",
-    "explanation_en": "Memory dumps created when apps crash. Useful for ongoing diagnostics, but otherwise not needed for normal operation.",
+    "explanation": "Généré lorsqu’une application plante ; peut être utile pour le diagnostic.",
+    "explanation_en": "Created when an app crashes; may be useful for troubleshooting.",
     "paths": ["%LOCALAPPDATA%\\CrashDumps"]
   },
   {
@@ -57,14 +57,14 @@
   },
   {
     "key": "chrome", "display_name": "Google Chrome", "display_name_en": "Google Chrome", "tag": "safe", "kind": "browser", "icon": "googlechrome",
-    "explanation": "Pages, scripts et images que Chrome garde pour recharger plus vite. Vos favoris, mots de passe, historique et sessions ne sont pas touchés.",
-    "explanation_en": "Pages, scripts and images cached by Chrome for faster loading. Bookmarks, passwords, history and sessions are not touched.",
+    "explanation": "Favoris, mots de passe et sessions conservés.",
+    "explanation_en": "Bookmarks, passwords and sessions are kept.",
     "paths": ["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache", "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Code Cache", "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\GPUCache", "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\ShaderCache", "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\GrShaderCache"]
   },
   {
-    "key": "edge", "display_name": "Microsoft Edge", "display_name_en": "Microsoft Edge", "tag": "safe", "kind": "browser",
-    "explanation": "Cache web d'Edge. Il se reconstruit en naviguant ; favoris, mots de passe et historique restent en place.",
-    "explanation_en": "Edge web cache. It rebuilds as you browse; bookmarks, passwords and browsing history remain untouched.",
+    "key": "edge", "display_name": "Microsoft Edge", "display_name_en": "Microsoft Edge", "tag": "safe", "kind": "browser", "icon": "edge",
+    "explanation": "Favoris, mots de passe et historique conservés.",
+    "explanation_en": "Bookmarks, passwords and history are kept.",
     "paths": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Cache", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Code Cache", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\GPUCache", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\ShaderCache", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\GrShaderCache"]
   },
   {
@@ -92,7 +92,7 @@
     "paths": ["%LOCALAPPDATA%\\Packages\\TheBrowserCompany.Arc_*\\LocalCache\\Local\\Arc\\User Data\\*\\Cache", "%LOCALAPPDATA%\\Packages\\TheBrowserCompany.Arc_*\\LocalCache\\Local\\Arc\\User Data\\*\\Code Cache", "%LOCALAPPDATA%\\Packages\\TheBrowserCompany.Arc_*\\LocalCache\\Local\\Arc\\User Data\\*\\GPUCache"]
   },
   {
-    "key": "zen", "display_name": "Zen Browser", "display_name_en": "Zen Browser", "tag": "safe", "kind": "browser",
+    "key": "zen", "display_name": "Zen Browser", "display_name_en": "Zen Browser", "tag": "safe", "kind": "browser", "icon": "zenbrowser",
     "explanation": "Cache disque de Zen Browser (cache2). Vos espaces et profils sont conservés.",
     "explanation_en": "Zen Browser disk cache (cache2). Workspaces and profiles are preserved.",
     "paths": ["%LOCALAPPDATA%\\zen\\Profiles\\*\\cache2", "%LOCALAPPDATA%\\zen\\Profiles\\*\\startupCache"]
@@ -141,8 +141,8 @@
   },
   {
     "key": "steam-htmlcache", "display_name": "Steam (cache web)", "display_name_en": "Steam (web cache)", "tag": "safe", "kind": "games",
-    "explanation": "Le cache du navigateur intégré de Steam (boutique, communauté). Vos jeux et sauvegardes ne sont pas touchés.",
-    "explanation_en": "Steam's built-in browser cache (store and community). Games and save files are not touched.",
+    "explanation": "Cache les pages web de la boutique et de la communauté ; jeux et sauvegardes conservés.",
+    "explanation_en": "Caches store and community web pages; games and save files are kept.",
     "paths": ["%LOCALAPPDATA%\\Steam\\htmlcache"]
   },
   {
@@ -219,8 +219,8 @@
   },
   {
     "key": "electron-updaters", "display_name": "Mises à jour d'applications téléchargées", "display_name_en": "Downloaded app updates", "tag": "safe", "kind": "updater", "icon": "electron",
-    "explanation": "Installeurs que les applications (Discord, Slack, Cursor…) téléchargent pour se mettre à jour. Ils sont retéléchargés à la prochaine mise à jour.",
-    "explanation_en": "Installers downloaded by apps (Discord, Slack, Cursor…) for updates. They can be downloaded again when needed.",
+    "explanation": "Mises à jour Discord, Slack, Cursor… à retélécharger.",
+    "explanation_en": "App updates for Discord, Slack, Cursor; safe to re-download.",
     "paths": ["%LOCALAPPDATA%\\*-updater\\pending", "%LOCALAPPDATA%\\SquirrelTemp"]
   }
 ]

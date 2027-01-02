@@ -37,12 +37,12 @@
 
 ## 优化、更新与系统集成
 
-- 启动项与系统维护：`Services/StartupManagerService.cs`、`Services/StartupApproval.cs`、`Services/StartupScanPath.cs`、`Services/StartupShortcut.cs`、`Services/PackagedStartupTasks.cs`、`Services/PackagedStartupTaskService.cs`、`Services/MaintenanceRunner.cs`、`Services/MaintenanceRunner.Tasks.cs`、`Models/OptimizationModels.cs`、`Models/OptimizationGrouping.cs`
+- 启动项与系统维护：`Services/StartupManagerService.cs`、`Services/StartupApproval.cs`、`Services/StartupScanPath.cs`、`Services/StartupShortcut.cs`、`Services/PackagedStartupTasks.cs`、`Services/PackagedStartupTaskService.cs`、`Services/MaintenanceRunner.cs`、`Services/MaintenanceRunner.Tasks.cs`、`Services/OptimizationSummaryText.cs`、`Models/OptimizationModels.cs`、`Models/OptimizationGrouping.cs`
 - 应用内更新：`Services/UpdateService.cs`、`Services/UpdateCoordinator.cs`、`Services/UpdateDownloader.cs`、`Services/UpdateGitHub.cs`、`Services/UpdateRelease.cs`、`Services/UpdateInstaller.cs`、`Services/UpdateModels.cs`、`Services/UpdateRollbackCache.cs`、`Services/UpdateDirectory.cs`、`Services/UpdateFilePolicy.cs`、`Utilities/ReleaseChannel.cs`
 - 启动恢复：`Services/StartupRecovery.cs`、`Services/NativeRecovery.cs`、`Program.cs`、`App.xaml.cs`
 - 托盘、启动注册与自卸载：`Services/TrayIconService.cs`、`Services/SystemIntegration.cs`、`Services/FatalError.cs`
 - 图标、语言与工具：`Services/AppIconService.cs`、`Services/BrandIconResolver.cs`、`Assets/BrandIcons/`、`Utilities/Loc.cs`、`Utilities/Strings.zh-Hans.json`、`Utilities/ByteFormatter.cs`、`Utilities/RelativeDate.cs`、`Utilities/SizeComparisonCatalog.cs`、`Utilities/ExplorerReveal.cs`、`Utilities/ScreenshotCapturer.cs`、`Utilities/BulkObservableCollection.cs`
-- 控件与主题：`Controls/PurgeButton.cs`、`Controls/ComboBoxCoordinator.cs`、`Controls/ComboBoxText.cs`、`Controls/LiquidSelection.xaml`、`Controls/LiquidSelection.xaml.cs`、`Controls/LiquidSelection.Hover.cs`、`Controls/LiquidMenu.cs`、`Controls/LiquidMotion.cs`、`Controls/LiquidEasing.cs`、`Controls/UpdateDownloadStatus.xaml`、`Controls/UpdateDownloadStatus.xaml.cs`、`Controls/UpdatePackageIcon.xaml`、`Controls/UpdatePackageIcon.xaml.cs`、`Theme/Colors.xaml`、`Theme/Styles.xaml`、`Theme/ButtonHover.xaml`、`Theme/ThemeBrushes.cs`
+- 控件与主题：`Controls/PurgeButton.cs`、`Controls/ComboBoxCoordinator.cs`、`Controls/CleanupModeComboController.cs`、`Controls/ComboBoxText.cs`、`Controls/LiquidSelection.xaml`、`Controls/LiquidSelection.xaml.cs`、`Controls/LiquidSelection.Hover.cs`、`Controls/LiquidMenu.cs`、`Controls/LiquidMotion.cs`、`Controls/LiquidEasing.cs`、`Controls/UpdateDownloadStatus.xaml`、`Controls/UpdateDownloadStatus.xaml.cs`、`Controls/UpdatePackageIcon.xaml`、`Controls/UpdatePackageIcon.xaml.cs`、`Theme/Colors.xaml`、`Theme/Styles.xaml`、`Theme/ButtonHover.xaml`、`Theme/ThemeBrushes.cs`
 
 ## 构建、CI、脚本与测试
 

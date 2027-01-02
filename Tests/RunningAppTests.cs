@@ -39,9 +39,20 @@ internal static class RunningAppTests
         if (msg == Quit) { DestroyWindow(_main); PostQuitMessage(0); return IntPtr.Zero; }
         return DefWindowProc(hwnd, msg, w, l);
     }
-    internal static void Run(Action<string, bool> check)
+    internal static void Run(Action<string, bool> check, bool headless)
     {
         var exe = Environment.ProcessPath!;
+        var signedSystemFile = Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet"), "dotnet.exe");
+        check("Trusted Windows signature and expected publisher are recognized", RunningAppDetector.HasTrustedPublisher(signedSystemFile, [".NET"]));
+        check("An unexpected signer is rejected", !RunningAppDetector.HasTrustedPublisher(signedSystemFile, ["Unrelated Publisher"]));
+        check("An unsigned fixture is rejected", !RunningAppDetector.HasTrustedPublisher(exe, ["Microsoft Windows"]));
+        check("Unknown keys do not produce an exit action", RunningAppDetector.FindRunning(["unknown"]).Apps.Count == 0);
+        if (headless)
+        {
+            Console.WriteLine("SKIP: native window fixtures (PURGE_TEST_HEADLESS=1)");
+            return;
+        }
+
         var product = FileVersionInfo.GetVersionInfo(exe).ProductName!;
         var processName = Path.GetFileNameWithoutExtension(exe);
         var dir = Directory.CreateTempSubdirectory("purge58-window-");
@@ -59,11 +70,6 @@ internal static class RunningAppTests
         }
         try
         {
-            var signedSystemFile = Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet"), "dotnet.exe");
-            check("Trusted Windows signature and expected publisher are recognized", RunningAppDetector.HasTrustedPublisher(signedSystemFile, [".NET"]));
-            check("An unexpected signer is rejected", !RunningAppDetector.HasTrustedPublisher(signedSystemFile, ["Unrelated Publisher"]));
-            check("An unsigned fixture is rejected", !RunningAppDetector.HasTrustedPublisher(exe, ["Microsoft Windows"]));
-            check("Unknown keys do not produce an exit action", RunningAppDetector.FindRunning(["unknown"]).Apps.Count == 0);
             var background = Start("--background");
             using (var snapshot = RunningAppDetector.FindFixture(processName, product))
                 check("Background-only process has no closeable window", snapshot.Apps.Count == 0);

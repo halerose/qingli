@@ -70,7 +70,34 @@ public sealed partial class InstalledAppItem : ObservableObject
     }
     public bool HasIcon => !string.IsNullOrEmpty(IconPath) && System.IO.File.Exists(IconPath);
     public Visibility IconVisibility => HasIcon ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility FallbackIconVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility FallbackBadgeVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;
+    private static readonly HashSet<string> DatabaseTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mysql", "mariadb", "postgres", "postgresql", "sqlite", "mongodb", "mongo",
+        "oracle", "redis", "database", "mssql", "db2", "sql", "sqlserver",
+    };
+    private static readonly HashSet<string> CommandLineTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ffmpeg", "ffprobe", "ffplay", "git", "node", "python", "powershell", "pwsh",
+        "cmd", "cmder", "wsl", "curl", "nvim", "vim", "putty",
+    };
+    private static readonly char[] NameSeparators = [' ', '-', '_', '.', '(', ')', '[', ']', '/', '\\', '+', ',', ':', ';'];
+
+    private bool IsDatabaseFallback =>
+        DisplayName.Contains("sql server", StringComparison.OrdinalIgnoreCase)
+        || DisplayName.Split(NameSeparators, StringSplitOptions.RemoveEmptyEntries)
+            .Any(DatabaseTokens.Contains);
+
+    private bool IsCommandLineFallback =>
+        DisplayName.Contains("command line", StringComparison.OrdinalIgnoreCase)
+        || DisplayName.Contains("command prompt", StringComparison.OrdinalIgnoreCase)
+        || DisplayName.Contains("windows terminal", StringComparison.OrdinalIgnoreCase)
+        || DisplayName.Split(NameSeparators, StringSplitOptions.RemoveEmptyEntries)
+            .Any(CommandLineTokens.Contains);
+
+    public string FallbackGlyph => IsDatabaseFallback ? "\uE8F1" : IsCommandLineFallback ? "\uE756" : "\uECAA";
+    public Visibility FallbackFontVisibility => IsDatabaseFallback ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility FallbackDatabaseVisibility => IsDatabaseFallback ? Visibility.Visible : Visibility.Collapsed;
     public bool CanUninstall { get; init; } = true;
     public UninstallBlockReason BlockReason { get; init; } = UninstallBlockReason.None;
     private UninstallBlockReason EffectiveBlockReason => BlockReason != UninstallBlockReason.None ? BlockReason
@@ -106,17 +133,82 @@ public sealed partial class InstalledAppItem : ObservableObject
     public long TotalBytes => AppBytes + LeftoverBytes;
     public LeftoverSplitCounts LeftoverSplit => UninstallLeftoverRules.Count(Leftovers.Select(l => l.IsExactMatch));
     public string TotalSizeText => ByteFormatter.Format(TotalBytes);
+    private static readonly System.Text.RegularExpressions.Regex TrailingVersionPattern = new(
+        @"\s+(v?\d+(?:\.\d+){1,3})\s*$",
+        System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private (string Title, string Version) SplitTrailingVersion()
+    {
+        var match = TrailingVersionPattern.Match(DisplayName);
+        return match.Success
+            ? (DisplayName[..match.Index].TrimEnd(), match.Groups[1].Value)
+            : (DisplayName, "");
+    }
+
+    public string GridTitle => SplitTrailingVersion().Title;
+    public string GridVersionRun => SplitTrailingVersion().Version is { Length: > 0 } version ? "  " + version : "";
+    public string GridTooltip
+    {
+        get
+        {
+            var title = string.IsNullOrWhiteSpace(DisplayVersion)
+                ? DisplayName
+                : Loc.T($"{DisplayName} · version {DisplayVersion}", $"{DisplayName} · version {DisplayVersion}", $"{DisplayName} · 版本 {DisplayVersion}");
+            var counts = LeftoverCountsText;
+            return string.IsNullOrEmpty(counts) ? title : title + "\n" + counts;
+        }
+    }
+
+    public string LeftoverRelatedText
+    {
+        get
+        {
+            int exact = LeftoverSplit.ExactMatch;
+            if (exact <= 0) return "";
+            return Loc.T(
+                exact == 1 ? "1 reste associé" : $"{exact} restes associés",
+                exact == 1 ? "1 related leftover" : $"{exact} related leftovers",
+                $"关联残留 {exact}");
+        }
+    }
+    public string LeftoverConfirmText
+    {
+        get
+        {
+            int pending = LeftoverSplit.NeedsConfirmation;
+            if (pending <= 0) return "";
+            return Loc.T(
+                $"À confirmer : {pending}",
+                $"Needs confirmation: {pending}",
+                $"待确认 {pending} 项");
+        }
+    }
+    public string LeftoverConfirmTooltip
+    {
+        get
+        {
+            int pending = LeftoverSplit.NeedsConfirmation;
+            if (pending <= 0) return "";
+            return Loc.T(
+                pending == 1 ? "1 reste à confirmer manuellement" : $"{pending} restes à confirmer manuellement",
+                pending == 1 ? "1 leftover to confirm manually" : $"{pending} leftovers to confirm manually",
+                $"{pending} 项需手动确认的残留");
+        }
+    }
     public string LeftoverCountsText
     {
         get
         {
-            var split = LeftoverSplit;
-            return Loc.Format(
-                $"Exact : {split.ExactMatch} · à confirmer : {split.NeedsConfirmation}",
-                $"Exact: {split.ExactMatch} · confirm: {split.NeedsConfirmation}");
+            var parts = new List<string>(2);
+            if (LeftoverSplit.ExactMatch > 0) parts.Add(LeftoverRelatedText);
+            if (LeftoverSplit.NeedsConfirmation > 0) parts.Add(LeftoverConfirmText);
+            return string.Join(" · ", parts);
         }
     }
-    public Visibility LeftoverCountsVisibility => LeftoverSplit.Total > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility LeftoverConfirmVisibility => LeftoverSplit.NeedsConfirmation > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Brush LeftoverConfirmBrush => ThemeBrushes.Get("LeftoverConfirmInk");
+    public Brush LeftoverConfirmBadgeBrush => ThemeBrushes.Get("LeftoverConfirmBadgeFill");
+    public Brush LeftoverConfirmDotBrush => ThemeBrushes.Get("LeftoverConfirmDot");
 
     public string Subtitle
     {
@@ -141,9 +233,21 @@ public sealed partial class InstalledAppItem : ObservableObject
         OnPropertyChanged(nameof(UninstallAccessibleName));
         OnPropertyChanged(nameof(SelectLabel));
         OnPropertyChanged(nameof(Subtitle));
+        OnPropertyChanged(nameof(GridTitle));
+        OnPropertyChanged(nameof(GridTooltip));
         OnPropertyChanged(nameof(TotalSizeText));
         OnPropertyChanged(nameof(LeftoverCountsText));
-        OnPropertyChanged(nameof(LeftoverCountsVisibility));
+        OnPropertyChanged(nameof(LeftoverRelatedText));
+        OnPropertyChanged(nameof(LeftoverConfirmText));
+        OnPropertyChanged(nameof(LeftoverConfirmTooltip));
+        OnPropertyChanged(nameof(LeftoverConfirmVisibility));
+        OnPropertyChanged(nameof(LeftoverConfirmBrush));
+        OnPropertyChanged(nameof(LeftoverConfirmBadgeBrush));
+        OnPropertyChanged(nameof(LeftoverConfirmDotBrush));
+        OnPropertyChanged(nameof(FallbackGlyph));
+        OnPropertyChanged(nameof(FallbackFontVisibility));
+        OnPropertyChanged(nameof(FallbackDatabaseVisibility));
+        OnPropertyChanged(nameof(FallbackBadgeVisibility));
         foreach (var leftover in Leftovers) leftover.RefreshLocalizedText();
     }
 
@@ -151,6 +255,9 @@ public sealed partial class InstalledAppItem : ObservableObject
     {
         OnPropertyChanged(nameof(CardBorderBrush));
         OnPropertyChanged(nameof(CardBackgroundBrush));
+        OnPropertyChanged(nameof(LeftoverConfirmBrush));
+        OnPropertyChanged(nameof(LeftoverConfirmBadgeBrush));
+        OnPropertyChanged(nameof(LeftoverConfirmDotBrush));
         foreach (var leftover in Leftovers) leftover.RefreshTheme();
     }
 }

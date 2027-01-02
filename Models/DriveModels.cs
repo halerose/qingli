@@ -16,7 +16,7 @@ public sealed partial class DriveVolumeItem : ObservableObject
     public required bool IsAllDrives { get; init; }
     public bool IsAvailable { get; init; } = true;
     public double UsedPercent => UsedFraction * 100;
-    public string PickerTitle => IsAllDrives ? DisplayTitle : $"{DisplayTitle} · {ByteFormatter.Format(FreeBytes)} {Loc.T("libres", "free")}";
+    public string PickerTitle => IsAllDrives ? DisplayTitle : $"{Name.TrimEnd('\\')} · {ByteFormatter.Format(FreeBytes)} {Loc.T("libres", "free")}";
 
     [ObservableProperty] public partial bool IsActive { get; set; }
 

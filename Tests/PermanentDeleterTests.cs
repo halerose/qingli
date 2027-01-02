@@ -7,10 +7,10 @@ using PurgeWin.Services;
 
 internal static class PermanentDeleterTests
 {
-    public static void Run(Action<string, bool> check)
+    public static void Run(Action<string, bool> check, bool headless)
     {
         RunTest(check, "NTFS path validation", () => CheckPathValidation(check));
-        RunTest(check, "recycle query and registry policy", () => CheckRecycleQueries(check));
+        RunTest(check, "recycle query and registry policy", () => CheckRecycleQueries(check, headless));
         check("Win32 ERROR_DELETE_PENDING marks external deletion of files and directories",
             PermanentDeleter.MapSetDispositionError(NtfsNative.ERROR_DELETE_PENDING) == PermanentLeafStatus.ExternalDeletePending &&
             PermanentDeleter.MapSetDispositionErrorToDirectory(NtfsNative.ERROR_DELETE_PENDING) == PermanentDirectoryStatus.ExternalDeletePending);
@@ -102,16 +102,21 @@ internal static class PermanentDeleterTests
         check("Unavailable drive is rejected", !NtfsTree.ValidatePath(@"Z:\Cache").Success);
     }
 
-    private static void CheckRecycleQueries(Action<string, bool> check)
+    private static void CheckRecycleQueries(Action<string, bool> check, bool headless)
     {
         static bool Layout<T>(int size, int bytes, int count) where T : struct =>
             Marshal.SizeOf<T>() == size && Marshal.OffsetOf<T>("cbSize") == 0 &&
             Marshal.OffsetOf<T>("i64Size") == bytes && Marshal.OffsetOf<T>("i64NumItems") == count;
         check("x86 SHQUERYRBINFO is packed", Layout<RecycleBin.SHQUERYRBINFO32>(20, 4, 12));
         check("x64 SHQUERYRBINFO is naturally aligned", Layout<RecycleBin.SHQUERYRBINFO64>(24, 8, 16));
-        var usage = RecycleBin.Query(Path.GetPathRoot(Environment.SystemDirectory), out var hr);
-        check($"Read-only SHQueryRecycleBinW ({IntPtr.Size * 8}-bit, HRESULT 0x{hr:X8})",
-            hr == 0 && usage is { Bytes: >= 0, Count: >= 0 });
+        if (headless)
+            Console.WriteLine("SKIP: native Recycle Bin query (PURGE_TEST_HEADLESS=1)");
+        else
+        {
+            var usage = RecycleBin.Query(Path.GetPathRoot(Environment.SystemDirectory), out var hr);
+            check($"Read-only SHQueryRecycleBinW ({IntPtr.Size * 8}-bit, HRESULT 0x{hr:X8})",
+                hr == 0 && usage is { Bytes: >= 0, Count: >= 0 });
+        }
 
         foreach (var hive in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
         {

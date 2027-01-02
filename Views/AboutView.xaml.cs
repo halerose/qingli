@@ -73,12 +73,18 @@ public sealed partial class AboutView : UserControl
         var state = UpdateService.Shared.State;
         var text = UpdatePresentation.From(state);
         TxtUpdateStatus.Text = text.Detail;
+        TxtUpdateStatus.Visibility = string.IsNullOrEmpty(text.Detail) ? Visibility.Collapsed : Visibility.Visible;
         TxtUpdateHeader.Text = text.Title;
         bool showCheck = state.Stage == UpdateStage.Checking || !state.HasUpdate;
         bool showUpdateAction = state.HasUpdate && !state.IsBusy;
-        UpdateActions.Visibility = showCheck || showUpdateAction ? Visibility.Visible : Visibility.Collapsed;
+        bool checkFailed = state.Stage == UpdateStage.CheckFailed;
+        UpdateIcon.IsWarning = checkFailed;
+        UpdateActions.Visibility = Visibility.Visible;
         BtnCheckUpdate.Content = state.Stage == UpdateStage.Checking
-            ? Loc.T("Vérification…", "Checking…") : Loc.T("Vérifier les mises à jour", "Check for updates");
+            ? Loc.T("Vérification…", "Checking…")
+            : checkFailed
+                ? Loc.T("Réessayer", "Retry", "重试")
+                : Loc.T("Vérifier les mises à jour", "Check for updates");
         BtnCheckUpdate.IsBusy = state.Stage == UpdateStage.Checking;
         BtnCheckUpdate.IsEnabled = !state.IsBusy;
         BtnCheckUpdate.Visibility = showCheck ? Visibility.Visible : Visibility.Collapsed;
@@ -91,26 +97,29 @@ public sealed partial class AboutView : UserControl
 
     private void SyncTexts()
     {
+        TxtAboutTitle.Text = Loc.T("À propos de Purge", "About Purge", "关于 Purge");
         TxtVersion.Text = Loc.Format($"Version {UpdateService.CurrentVersion} pour Windows", $"Version {UpdateService.CurrentVersion} for Windows");
         LinkReleases.Content = Loc.T("Ouvrir les versions GitHub", "Open GitHub Releases", "打开 GitHub 发行页");
-        TxtTagline.Text = Loc.T("Libérez votre PC. En toute sécurité.", "Declutter your PC. Safely.");
-        TxtCard1Title.Text = Loc.T(
-            "Corbeille par défaut et mode sûr optionnel",
-            "Recycle Bin by Default & Optional Safe Mode",
-            "默认回收站与可选安全模式");
-        TxtCard1Body.Text = Loc.T(
-            "Par défaut, le mode prudent envoie les fichiers nettoyés dans la Corbeille de Windows afin que vous puissiez les restaurer. Le mode sûr, activable uniquement pour la session en cours, supprime définitivement les seuls caches sûrs de la liste blanche après une confirmation distincte, sans passer par la Corbeille. Vider la Corbeille pour libérer de l’espace reste une action séparée, limitée aux volumes du résultat affiché.",
-            "By default, Careful mode moves cleaned files to the Windows Recycle Bin so you can restore them. Safe mode, enabled only for the current session, permanently deletes only allowlisted safe caches after a separate confirmation, bypassing the Recycle Bin. Emptying the Recycle Bin to free space stays a separate action limited to the volumes from the displayed result.",
-            "默认的谨慎模式会将清理的文件移入 Windows 回收站，方便你尝试恢复。安全模式仅在本次会话中生效，只会在单独确认后永久删除白名单内的安全缓存，不进入回收站。清空回收站释放空间仍是独立操作，且仅限当前结果涉及的目标卷。");
-        TxtCard2Title.Text = Loc.T("Liste autorisée stricte", "Strict Allowlist Policy");
-        TxtCard2Body.Text = Loc.T(
-            "Seuls les répertoires et caches répertoriés dans le catalogue sont éligibles au nettoyage sécurisé ; la suppression définitive exige en plus la liste blanche positive compilée, une confirmation explicite et une vérification de volume à chaud.",
-            "Only folders and caches listed in the catalog are eligible for safe cleaning; permanent deletion additionally requires the compiled positive allowlist, explicit confirmation, and live scope checks.",
-            "只有目录和缓存清单中列出的项目才可安全清理；永久删除还必须通过编译期正面白名单、用户明确确认和实时范围校验。");
-        TxtCard3Title.Text = Loc.T("Multi-disques & confidentialité", "Multiple drives & privacy");
+        TxtCard1Title.Text = Loc.T("Suppression et récupération", "Deletion & Recovery", "删除与恢复");
+        TxtBullet1Title.Text = Loc.T("Corbeille par défaut", "Recycle Bin by default", "默认移入回收站");
+        TxtBullet1Body.Text = Loc.T(
+            "Vous pouvez essayer de les restaurer depuis la Corbeille Windows.",
+            "You can try to restore them from the Windows Recycle Bin.",
+            "可在 Windows 回收站中尝试恢复。");
+        TxtBullet2Title.Text = Loc.T("Suppression définitive sur demande", "Permanent deletion by choice", "永久删除条件");
+        TxtBullet2Body.Text = Loc.T(
+            "Seuls les caches de la liste de sécurité peuvent être supprimés définitivement, après vérification de la portée et confirmation explicite ; l'autorisation ne vaut que pour cette session.",
+            "Only caches on the safety list can be permanently deleted; scope is re-checked and confirmed separately, and authorization applies to this session only.",
+            "仅可永久删除安全清单内的缓存，核对范围并单独确认后，授权仅本次会话有效。");
+        TxtBullet3Title.Text = Loc.T("Vider la Corbeille séparément", "Emptying the Recycle Bin is separate", "独立清空回收站");
+        TxtBullet3Body.Text = Loc.T(
+            "Vide uniquement la Corbeille des volumes concernés par ce résultat.",
+            "Only empties the Recycle Bin on the target volumes of this result.",
+            "仅清空本次结果涉及的目标卷上的回收站。");
+        TxtCard3Title.Text = Loc.T("Multi-disques & confidentialité", "Multiple drives & privacy", "多磁盘扫描与隐私");
         TxtCard3Body.Text = Loc.T(
-            "L'analyse de vos disques reste locale. Aucune télémétrie n'est envoyée.",
-            "Disk analysis stays local. No telemetry is sent.", "磁盘扫描在本地进行，应用不会发送遥测数据。");
+            "Analyse des disques locale, aucune télémétrie envoyée.",
+            "Disk analysis stays local. No telemetry is sent.", "磁盘扫描在本地运行，不发送遥测数据。");
         RefreshUpdate();
     }
 }

@@ -182,7 +182,7 @@ public sealed class TrayIconService : IDisposable
             if (cmdId == CMD_SCAN)
             {
                 ShowWindow();
-                Observe(() => PurgeStore.Shared.ScanEverythingAsync(force: true), "Tray scan");
+                Observe(() => PurgeStore.Shared.ScanEverythingAsync(announceCompletion: true), "Tray scan");
                 return IntPtr.Zero;
             }
             if (cmdId == CMD_QUICK_CLEAN)

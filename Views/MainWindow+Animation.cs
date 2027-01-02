@@ -16,6 +16,7 @@ public sealed partial class MainWindow
     {
         Controls.LiquidMotion.SettingsChanged += OnMotionSettingsChanged;
         UpdateLogoCleaningState();
+        OnThemeUpdated();
     }
 
     private void OnMotionSettingsUnloaded(object sender, RoutedEventArgs e)
@@ -27,14 +28,14 @@ public sealed partial class MainWindow
     private void OnMotionSettingsChanged() => DispatcherQueue.TryEnqueue(() =>
     {
         if (RootGrid.IsLoaded) UpdateLogoCleaningState();
-        UpdateModeBar();
+        OnThemeUpdated();
     });
 
     private void PulseLogo(bool active)
     {
         if (_pulsing == active) return;
         _pulsing = active;
-        var visual = ElementCompositionPreview.GetElementVisual(BrandLogoImage);
+        var visual = ElementCompositionPreview.GetElementVisual(BrandMark);
         if (!active)
         {
             visual.StopAnimation("Scale");

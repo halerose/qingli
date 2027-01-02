@@ -17,6 +17,18 @@ public sealed partial class DriveScopeBar : UserControl
     private string _appliedLanguage = "";
     private string[] _appliedTitles = [];
     private readonly ComboBoxCoordinator _driveCombo;
+    private bool _inline;
+
+    public bool Inline
+    {
+        get => _inline;
+        set
+        {
+            _inline = value;
+            DrivePicker.MinWidth = value ? 156 : 170;
+            if (IsLoaded) Sync();
+        }
+    }
 
     public DriveScopeBar()
     {
@@ -52,7 +64,10 @@ public sealed partial class DriveScopeBar : UserControl
     {
         if (e.PropertyName is nameof(PurgeStore.ScopeStatus) or nameof(PurgeStore.ScopeTitle)
             or nameof(PurgeStore.DriveCatalogVersion) or nameof(PurgeStore.IsCleaning)
-            or nameof(PurgeStore.IsScanning) or nameof(PurgeStore.SelectedTab))
+            or nameof(PurgeStore.IsScanning) or nameof(PurgeStore.SelectedTab)
+            or nameof(PurgeStore.ScanError) or nameof(PurgeStore.CachePhase) or nameof(PurgeStore.DevPhase)
+            or nameof(PurgeStore.LargePhase) or nameof(PurgeStore.OneDrivePhase)
+            or nameof(PurgeStore.UninstallPhase) or nameof(PurgeStore.EverythingElsePhase))
         {
             Sync();
         }
@@ -103,17 +118,27 @@ public sealed partial class DriveScopeBar : UserControl
         }
         if (!IsLoaded) return;
         _driveCombo.Refresh(UpdateDrivePicker, Sync);
-        Visibility = Store.SelectedTab is AppTab.Overview or AppTab.About or AppTab.Settings ? Visibility.Collapsed : Visibility.Visible;
-        RefreshButton.IsEnabled = !Store.IsCleaning && !Store.IsScanning;
-        ScopeLabel.Text = Loc.T("Afficher", "Show");
+        bool visible = _inline || Store.SelectedTab == AppTab.DiskMap;
+        if (!visible) _driveCombo.Collapse();
+        Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         ScopeStatus.Text = Store.ScopeStatus;
+        bool exceptional = !Store.HasActiveDrives || Store.IsCleaning || Store.IsScanning
+            || !string.IsNullOrEmpty(Store.ScanError)
+            || new[] { Store.CachePhase, Store.DevPhase, Store.LargePhase, Store.OneDrivePhase,
+                Store.UninstallPhase, Store.EverythingElsePhase }.Contains(ScanPhase.Failed);
+        ScopeStatus.Visibility = exceptional && !_inline ? Visibility.Visible : Visibility.Collapsed;
         StopButton.Content = Loc.T("Arrêter", "Stop");
         StopButton.Visibility = Store.IsScanning ? Visibility.Visible : Visibility.Collapsed;
         ScanRing.Visibility = Store.IsScanning ? Visibility.Visible : Visibility.Collapsed;
         ScanRing.IsActive = Store.IsScanning;
+        ScopeTail.Visibility = ScopeStatus.Visibility == Visibility.Visible || ScanRing.Visibility == Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
         Spin(IsLoaded && Visibility == Visibility.Visible && Store.IsScanning && LiquidMotion.Enabled);
-        AutomationProperties.SetName(RefreshButton, Loc.T("Actualiser les disques et analyser ce périmètre", "Refresh drives and scan this scope"));
-        ToolTipService.SetToolTip(RefreshButton, Loc.T("Actualiser les disques et les résultats", "Refresh drives and results"));
+        string scopeTip = Store.ScopeStatus;
+        ToolTipService.SetToolTip(DrivePicker, scopeTip);
+        ToolTipService.SetToolTip(RefreshIcon, scopeTip);
+        AutomationProperties.SetName(DrivePicker, Loc.T("Disque affiché dans toutes les analyses", "Drive shown in all scans"));
+        AutomationProperties.SetHelpText(DrivePicker, scopeTip);
     }
 
     private void UpdateDrivePicker()
@@ -140,7 +165,6 @@ public sealed partial class DriveScopeBar : UserControl
         var selected = source.FirstOrDefault(d => string.Equals(d.Key, Store.Settings.SelectedDrive, StringComparison.OrdinalIgnoreCase));
         if (!ReferenceEquals(DrivePicker.SelectedItem, selected)) DrivePicker.SelectedItem = selected;
         DrivePicker.IsEnabled = !Store.IsCleaning;
-        AutomationProperties.SetName(DrivePicker, Loc.T("Disque affiché dans toutes les analyses", "Drive shown in all scans"));
     }
 
     private bool PickerSourceChanged(DriveVolumeItem[] drives)
@@ -161,6 +185,5 @@ public sealed partial class DriveScopeBar : UserControl
         Store.SetDrive(drive.Key);
     }
 
-    private async void OnRefresh(object sender, RoutedEventArgs e) => await Store.RefreshCurrentScopeAsync();
     private void OnStop(object sender, RoutedEventArgs e) => Store.CancelScan();
 }

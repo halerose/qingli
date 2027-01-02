@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using PurgeWin.Controls;
 using PurgeWin.Models;
 using PurgeWin.Services;
@@ -15,24 +16,33 @@ namespace PurgeWin.Views;
 
 public sealed partial class UninstallerView : UserControl
 {
+    private const double AppsGridSlotHeight = 150;
     private PurgeStore Store => PurgeStore.Shared;
     private bool _subscribed;
+    private bool _updatingGridMetrics;
     private readonly ComboBoxCoordinator _sortCombo;
     private readonly HashSet<Border> _hoveredCardBorders = [];
 
     public UninstallerView()
     {
         InitializeComponent();
+        DetachedHeaderActions.Children.Remove(HeaderActionsPanel);
+        _ = new CleanupModeComboController(ModeCombo, ModeRecycleItem, ModePermanentItem);
         _sortCombo = new ComboBoxCoordinator(SortCombo);
         _sortCombo.SelectionCommitted += OnSortCommitted;
+        TabSelection.UseHeaderSolid = true;
+        ViewSelection.UseHeaderSolid = true;
         AppsGridView.ItemsSource = Store.FilteredInstalledApps;
         AppsListView.ItemsSource = Store.FilteredInstalledApps;
         LeftoversListView.ItemsSource = Store.FilteredOrphanLeftovers;
         CliListView.ItemsSource = Store.FilteredCliTools;
+        AppsGridView.LayoutUpdated += (_, _) => UpdateAppsGridMetrics();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         ActualThemeChanged += (_, _) => { if (IsLoaded) OnThemeChanged(); };
     }
+
+    internal StackPanel HeaderActions => HeaderActionsPanel;
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
@@ -41,6 +51,7 @@ public sealed partial class UninstallerView : UserControl
         foreach (var orphan in Store.OrphanLeftovers) { orphan.RefreshLocalizedText(); orphan.RefreshTheme(); }
         foreach (var cli in Store.CliTools) { cli.RefreshLocalizedText(); cli.RefreshTheme(); }
         SyncUi();
+        UpdateAppsGridMetrics();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e) => Unsubscribe();
@@ -112,10 +123,10 @@ public sealed partial class UninstallerView : UserControl
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(SyncUi); return; }
         if (!IsLoaded) return;
-        PageTitle.Text = Loc.T("Désinstalleur", "Uninstaller");
-        SubtitleText.Text = Store.UninstallSubtitle;
         TxtSafeModeNotice.Text = Store.Mode == CleanupMode.Safe ? CleanupModeText.RecycleOnlyPageNotice() : "";
-        TxtSafeModeNotice.Visibility = Store.Mode == CleanupMode.Safe ? Visibility.Visible : Visibility.Collapsed;
+        bool safeNotice = Store.Mode == CleanupMode.Safe;
+        TxtSafeModeNotice.Visibility = safeNotice ? Visibility.Visible : Visibility.Collapsed;
+        SafeModeNoticeHost.Visibility = safeNotice ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetName(TxtSafeModeNotice, TxtSafeModeNotice.Text);
 
         ScanBtn.IsBusy = Store.UninstallPhase == ScanPhase.Scanning;
@@ -145,6 +156,7 @@ public sealed partial class UninstallerView : UserControl
         }
         CleanSelectedBtn.IsEnabled = Store.SelectedUninstallCount > 0 && !Store.IsScanning && !Store.IsCleaning;
 
+        TxtDeleteMethod.Text = CleanupModeText.DeleteMethodLabel();
         SelectAllCheck.Content = Loc.T("Tout sélectionner", "Select All");
         SelectAllCheck.IsChecked = Store.IsAllUninstallSelected;
 
@@ -152,14 +164,20 @@ public sealed partial class UninstallerView : UserControl
         TabLeftoversBtn.Content = $"{Loc.T("Restes possibles", "Possible Leftovers")} ({Store.OrphanLeftovers.Count})";
         TabCliBtn.Content = $"{Loc.T("Outils CLI", "CLI Tools")} ({Store.CliTools.Count})";
 
-        TabSelection.Select(Store.UninstallSubTab switch
+        var activeTab = Store.UninstallSubTab switch
         {
             UninstallerSubTab.InstalledApps => TabAppsBtn,
             UninstallerSubTab.Leftovers => TabLeftoversBtn,
             _ => TabCliBtn
-        });
+        };
+        TabSelection.Select(activeTab);
+        var selectedTabInk = ThemeBrushes.Get(this, "CategoryTabSelectedInk");
+        var normalTabInk = ThemeBrushes.Get(this, "HeadingInk");
+        TabAppsBtn.Foreground = ReferenceEquals(activeTab, TabAppsBtn) ? selectedTabInk : normalTabInk;
+        TabLeftoversBtn.Foreground = ReferenceEquals(activeTab, TabLeftoversBtn) ? selectedTabInk : normalTabInk;
+        TabCliBtn.Foreground = ReferenceEquals(activeTab, TabCliBtn) ? selectedTabInk : normalTabInk;
 
-        string searchLabel = Loc.T("Rechercher...", "Search...");
+        string searchLabel = Loc.T("Rechercher une application...", "Search apps...", "搜索应用...");
         SearchBox.PlaceholderText = searchLabel;
         AutomationProperties.SetName(SearchBox, searchLabel);
         AutomationProperties.SetName(SelectAllCheck, SelectAllCheck.Content?.ToString() ?? "");
@@ -170,6 +188,7 @@ public sealed partial class UninstallerView : UserControl
         AutomationProperties.SetName(TabCliBtn, TabCliBtn.Content?.ToString() ?? "");
 
         SelectionSummary.Text = Store.SelectedUninstallSummaryText;
+        SelectionSummary.Visibility = Store.SelectedUninstallCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         _sortCombo.Refresh(UpdateSortCombo, SyncUi);
         string gridViewLabel = Loc.T("Affichage en grille", "Grid view");
         string listViewLabel = Loc.T("Affichage en liste", "List view");
@@ -180,6 +199,7 @@ public sealed partial class UninstallerView : UserControl
 
         bool isApps = Store.UninstallSubTab == UninstallerSubTab.InstalledApps;
         bool isLeftovers = Store.UninstallSubTab == UninstallerSubTab.Leftovers;
+        if (!isApps) _sortCombo.Collapse();
         SortCombo.Visibility = isApps ? Visibility.Visible : Visibility.Collapsed;
         ViewSwitcher.Visibility = isApps ? Visibility.Visible : Visibility.Collapsed;
 
@@ -203,8 +223,8 @@ public sealed partial class UninstallerView : UserControl
             CliListView.Visibility = Visibility.Collapsed;
 
             ViewSelection.Select(Store.IsUninstallGridView ? ViewGridBtn : ViewListBtn);
-            if (ViewGridBtn.Content is FontIcon gi) gi.Foreground = ThemeBrushes.Get(Store.IsUninstallGridView ? "TextPrimary" : "TextSecondary");
-            if (ViewListBtn.Content is FontIcon li) li.Foreground = ThemeBrushes.Get(!Store.IsUninstallGridView ? "TextPrimary" : "TextSecondary");
+            if (ViewGridBtn.Content is FontIcon gi) gi.Foreground = ThemeBrushes.Get(this, Store.IsUninstallGridView ? "HeadingInk" : "InfoIconInk");
+            if (ViewListBtn.Content is FontIcon li) li.Foreground = ThemeBrushes.Get(this, !Store.IsUninstallGridView ? "HeadingInk" : "InfoIconInk");
         }
         else
         {
@@ -219,6 +239,28 @@ public sealed partial class UninstallerView : UserControl
         EmptySubtitle.Text = Loc.T(
             "Lancez une analyse pour inspecter vos applications, restes orphelins et outils CLI.",
             "Run a scan to inspect your installed apps, orphan leftovers, and CLI tools.");
+        if (AppsGridView.Visibility == Visibility.Visible) DispatcherQueue.TryEnqueue(UpdateAppsGridMetrics);
+    }
+
+    private void UpdateAppsGridMetrics()
+    {
+        if (_updatingGridMetrics || !IsLoaded) return;
+        if (AppsGridView.ItemsPanelRoot is not ItemsWrapGrid wrap) return;
+        double available = wrap.ActualWidth;
+        if (available <= 0) available = AppsGridView.ActualWidth - AppsGridView.Padding.Left - AppsGridView.Padding.Right;
+        if (available <= 0) return;
+        double itemWidth = Math.Floor(available / 4.0 * 100.0) / 100.0;
+        if (Math.Abs(wrap.ItemWidth - itemWidth) < 0.05 && Math.Abs(wrap.ItemHeight - AppsGridSlotHeight) < 0.05) return;
+        _updatingGridMetrics = true;
+        try
+        {
+            wrap.ItemWidth = itemWidth;
+            wrap.ItemHeight = AppsGridSlotHeight;
+        }
+        finally
+        {
+            _updatingGridMetrics = false;
+        }
     }
 
     private void OnScanClick(object sender, RoutedEventArgs e) => _ = Store.ScanUninstallerAsync();
@@ -263,9 +305,9 @@ public sealed partial class UninstallerView : UserControl
     private void UpdateSortCombo()
     {
         ComboBoxText.SetAutomationName(SortCombo, Loc.T("Trier par :", "Sort by:"));
-        ComboBoxText.Set(SortLargestItem, Loc.T("Taille (décroissante)", "Size (largest first)"));
-        ComboBoxText.Set(SortSmallestItem, Loc.T("Taille (croissante)", "Size (smallest first)"));
-        ComboBoxText.Set(SortNameAZItem, Loc.T("Nom (A à Z)", "Name (A to Z)"));
+        bool changed = ComboBoxText.Set(SortLargestItem, Loc.T("Taille (décroissante)", "Size (largest first)"));
+        changed |= ComboBoxText.Set(SortSmallestItem, Loc.T("Taille (croissante)", "Size (smallest first)"));
+        changed |= ComboBoxText.Set(SortNameAZItem, Loc.T("Nom (A à Z)", "Name (A to Z)"));
         int sortIndex = Store.UninstallSortOption switch
         {
             AppSortOption.Smallest => 1,
@@ -273,6 +315,7 @@ public sealed partial class UninstallerView : UserControl
             _ => 0
         };
         if (SortCombo.SelectedIndex != sortIndex) SortCombo.SelectedIndex = sortIndex;
+        if (changed) _sortCombo.Reselect();
     }
 
     private void OnSortCommitted()
@@ -317,6 +360,7 @@ public sealed partial class UninstallerView : UserControl
         {
             _hoveredCardBorders.Add(border);
             ApplyHoverVisual(border);
+            if (FindNamedButton(border, "CardUninstallButton") is { } button) SetCardActionVisible(button, true);
         }
     }
 
@@ -329,7 +373,44 @@ public sealed partial class UninstallerView : UserControl
             border.ClearValue(Border.BorderBrushProperty);
             if (border.DataContext is InstalledAppItem app)
                 ApplyRestingVisual(border, app);
+            if (FindNamedButton(border, "CardUninstallButton") is { } button) SetCardActionVisible(button, false);
         }
+    }
+
+    private void OnCardUninstallGotFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button) SetCardActionVisible(button, true);
+    }
+
+    private void OnCardUninstallLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button) return;
+        Border? card = null;
+        for (var current = VisualTreeHelper.GetParent(button) as DependencyObject; current is not null;
+             current = VisualTreeHelper.GetParent(current) as DependencyObject)
+        {
+            if (current is Border { DataContext: InstalledAppItem } border)
+            {
+                card = border;
+                break;
+            }
+        }
+        SetCardActionVisible(button, card is not null && _hoveredCardBorders.Contains(card));
+    }
+
+    private static void SetCardActionVisible(Button button, bool visible)
+    {
+        button.Opacity = visible ? 1 : 0;
+        button.IsHitTestVisible = visible;
+        button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static Button? FindNamedButton(DependencyObject parent, string name)
+    {
+        if (parent is Button button && button.Name == name) return button;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            if (FindNamedButton(VisualTreeHelper.GetChild(parent, i), name) is { } found) return found;
+        return null;
     }
 
     private static void ApplyHoverVisual(Border border)

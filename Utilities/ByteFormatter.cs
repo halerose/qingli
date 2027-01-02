@@ -8,13 +8,42 @@ public static class ByteFormatter
 
     public static string Format(long bytes)
     {
+        var (number, unit) = FormatParts(bytes);
+        return $"{number} {unit}";
+    }
+
+    internal static (string Number, string Unit) FormatParts(long bytes)
+    {
         var units = Loc.IsFrench ? UnitsFr : UnitsEn;
-        if (bytes <= 0) return Loc.IsFrench ? "0 Ko" : "0 KB";
+        if (bytes <= 0) return ("0", units[1]);
         var (unit, divisor) = SelectUnit(bytes);
-        if (unit == 0) return $"{bytes} {units[0]}";
+        if (unit == 0) return (bytes.ToString(), units[0]);
         double value = (double)bytes / divisor;
         var format = value >= 100 || unit == 1 ? "0" : "0.0";
-        return $"{value.ToString(format, Loc.FormattingCulture)} {units[unit]}";
+        return (value.ToString(format, Loc.FormattingCulture), units[unit]);
+    }
+
+    public static (string Used, string Free, string Total) FormatCapacity(long usedBytes, long freeBytes, long totalBytes)
+    {
+        if (usedBytes <= 0 || freeBytes <= 0 || totalBytes <= 0 || totalBytes - freeBytes != usedBytes)
+            return (Format(usedBytes), Format(freeBytes), Format(totalBytes));
+
+        var (unit, divisor) = SelectUnit(totalBytes);
+        if (SelectUnit(usedBytes).Unit != unit || SelectUnit(freeBytes).Unit != unit)
+            return (Format(usedBytes), Format(freeBytes), Format(totalBytes));
+
+        // Use the total's display precision across the split so the displayed values add up.
+        int decimals = unit <= 1 || totalBytes / divisor >= 100 ? 0 : 1;
+        decimal total = Round(totalBytes);
+        decimal used = Round(usedBytes);
+        return (Display(used), Display(total - used), Display(total));
+
+        decimal Round(long bytes) => Math.Round((decimal)bytes / divisor, decimals, MidpointRounding.AwayFromZero);
+        string Display(decimal value)
+        {
+            var number = value.ToString(decimals == 0 ? "0" : "0.0", Loc.FormattingCulture);
+            return $"{number} {(Loc.IsFrench ? UnitsFr : UnitsEn)[unit]}";
+        }
     }
 
     public static string FormatRoundedUp(long bytes)

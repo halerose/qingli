@@ -1,6 +1,7 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using PurgeWin.Controls;
@@ -20,12 +21,16 @@ public sealed partial class OneDriveView : UserControl
     public OneDriveView()
     {
         InitializeComponent();
+        DetachedHeaderActions.Children.Remove(HeaderActionsPanel);
+        _ = new CleanupModeComboController(ModeCombo, ModeRecycleItem, ModePermanentItem);
         _sortCombo = new ComboBoxCoordinator(SortCombo);
         _sortCombo.SelectionCommitted += OnSortCommitted;
         FilesListView.ItemsSource = Store.FilteredOneDriveItems;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
+
+    internal StackPanel HeaderActions => HeaderActionsPanel;
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
@@ -57,8 +62,6 @@ public sealed partial class OneDriveView : UserControl
     {
         if (DispatcherQueue is { } q && !q.HasThreadAccess) { q.TryEnqueue(SyncUi); return; }
         if (!IsLoaded) return;
-        PageTitle.Text = "OneDrive";
-        SubtitleText.Text = Store.OneDriveSubtitle;
         TxtSafeModeNotice.Text = Store.Mode == CleanupMode.Safe ? CleanupModeText.RecycleOnlyPageNotice() : "";
         TxtSafeModeNotice.Visibility = Store.Mode == CleanupMode.Safe ? Visibility.Visible : Visibility.Collapsed;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(TxtSafeModeNotice, TxtSafeModeNotice.Text);
@@ -77,11 +80,8 @@ public sealed partial class OneDriveView : UserControl
 
         CleanSelectedBtn.IsBusy = Store.IsCleaning;
         CleanSelectedBtn.Content = Store.IsCleaning
-            ? Loc.T("Traitement...", "Processing...")
-            : Store.SelectedOneDriveCount > 0
-                ? Loc.Format($"Corbeille ({ByteFormatter.Format(Store.SelectedOneDriveBytes)})",
-                        $"Move to Trash ({ByteFormatter.Format(Store.SelectedOneDriveBytes)})")
-                : Loc.T("Envoyer à la Corbeille", "Move to Recycle Bin");
+            ? Loc.T("Traitement...", "Processing...", "正在处理…")
+            : Loc.T("Nettoyer la sélection", "Clean Selected", "清理所选");
         CleanSelectedBtn.IsEnabled = Store.SelectedOneDriveCount > 0 && !Store.IsScanning && !Store.IsCleaning;
 
         var totalCount = Store.OneDriveItems.Count;
@@ -89,29 +89,46 @@ public sealed partial class OneDriveView : UserControl
         var cloudCount = Store.OneDriveCloudOnlyCount;
         var pinnedCount = Store.OneDrivePinnedCount;
 
+        string FileCountText(int count) => Loc.T(
+            $"{count} fichier{(count > 1 ? "s" : "")}",
+            $"{count} file{(count > 1 ? "s" : "")}",
+            $"{count} 个文件");
+        void SetFileCount(TextBlock block, int count)
+        {
+            block.Text = FileCountText(count);
+            block.Foreground = ThemeBrushes.Get(this, "BodySecondary");
+        }
         TxtAllCardLabel.Text = Loc.T("Tout OneDrive", "All OneDrive");
         TxtAllCardBytes.Text = ByteFormatter.Format(Store.OneDriveTotalBytes);
-        TxtAllCardSub.Text = Loc.Format(
-            $"{totalCount} fichier{(totalCount > 1 ? "s" : "")} au total",
-            $"{totalCount} file{(totalCount > 1 ? "s" : "")} total");
+        SetFileCount(TxtAllCardSub, totalCount);
+        SetCardIconTip(AllCardIcon, Loc.T(
+            "Tous les fichiers OneDrive du périmètre analysé",
+            "All OneDrive files in the scanned scope",
+            "已扫描范围内的全部 OneDrive 文件"));
 
         TxtLocalCardLabel.Text = Loc.T("Sur ce PC", "On this PC");
         TxtLocalCardBytes.Text = ByteFormatter.Format(Store.OneDriveLocalBytes);
-        TxtLocalCardSub.Text = Loc.Format(
-            $"{localCount} fichier{(localCount > 1 ? "s" : "")} · libérable{(localCount > 1 ? "s" : "")}",
-            $"{localCount} file{(localCount > 1 ? "s" : "")} · can be freed");
+        SetFileCount(TxtLocalCardSub, localCount);
+        SetCardIconTip(LocalCardIcon, Loc.T(
+            "Stocké sur ce PC · espace libérable",
+            "Stored on this PC · space can be freed",
+            "存储在本机 · 可释放空间"));
 
         TxtCloudCardLabel.Text = Loc.T("En ligne", "Online-only");
         TxtCloudCardBytes.Text = ByteFormatter.Format(Store.OneDriveCloudOnlyBytes);
-        TxtCloudCardSub.Text = Loc.Format(
-            $"{cloudCount} fichier{(cloudCount > 1 ? "s" : "")} · 0 o sur PC",
-            $"{cloudCount} file{(cloudCount > 1 ? "s" : "")} · 0 B on PC");
+        SetFileCount(TxtCloudCardSub, cloudCount);
+        SetCardIconTip(CloudCardIcon, Loc.T(
+            "Fichiers uniquement en ligne · aucun espace local utilisé",
+            "Online-only files · no local space used",
+            "仅联机文件 · 不占用本机空间"));
 
         TxtPinnedCardLabel.Text = Loc.T("Épinglés", "Pinned");
         TxtPinnedCardBytes.Text = ByteFormatter.Format(Store.OneDrivePinnedBytes);
-        TxtPinnedCardSub.Text = Loc.Format(
-            $"{pinnedCount} fichier{(pinnedCount > 1 ? "s" : "")} · hors ligne",
-            $"{pinnedCount} file{(pinnedCount > 1 ? "s" : "")} · kept offline");
+        SetFileCount(TxtPinnedCardSub, pinnedCount);
+        SetCardIconTip(PinnedCardIcon, Loc.T(
+            "Épinglé et conservé hors ligne",
+            "Pinned and kept offline",
+            "固定保留 · 可离线使用"));
 
         UpdateFilterCardsVisualState();
         UpdateStorageBar();
@@ -120,25 +137,69 @@ public sealed partial class OneDriveView : UserControl
         SelectAllCheck.IsChecked = Store.IsAllOneDriveSelected;
         SearchBox.PlaceholderText = Loc.T("Rechercher un fichier...", "Search files...");
         SelectionSummary.Text = Store.SelectedOneDriveSummaryText;
+        bool hasItems = Store.FilteredOneDriveItems.Count > 0;
+        bool hasAnyFiles = Store.OneDriveItems.Count > 0;
+        bool hasSearch = !string.IsNullOrWhiteSpace(SearchBox.Text);
+        bool showToolbar = hasAnyFiles || hasSearch;
+        bool showBatch = hasItems || Store.SelectedOneDriveCount > 0;
+        if (!showToolbar)
+        {
+            _sortCombo.Collapse();
+            ComboBoxCoordinator.Collapse(ModeCombo);
+        }
+        else if (!showBatch)
+        {
+            ComboBoxCoordinator.Collapse(ModeCombo);
+        }
+        ListToolbar.Visibility = showToolbar ? Visibility.Visible : Visibility.Collapsed;
+        SelectAllCheck.IsEnabled = hasItems;
+        BatchActions.Visibility = showBatch ? Visibility.Visible : Visibility.Collapsed;
+        SelectionSummary.Visibility = Store.SelectedOneDriveCount > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         _sortCombo.Refresh(UpdateSortCombo, SyncUi);
 
-        EmptyTitle.Text = Loc.T("Aucun fichier OneDrive dans cette vue", "No OneDrive files in this view");
-        EmptySubtitle.Text = Loc.T(
-            "Sélectionnez un autre filtre ci-dessus ou lancez une analyse OneDrive.",
-            "Select another filter card above or run a OneDrive scan.");
+        var emptyPhase = Store.OneDrivePhase;
+        if (emptyPhase == ScanPhase.NotScanned)
+        {
+            EmptyTitle.Text = Loc.T("OneDrive n’a pas encore été analysé", "OneDrive hasn’t been scanned yet", "尚未扫描 OneDrive");
+            EmptySubtitle.Text = Loc.T(
+                "Cliquez sur « Analyser » en haut à droite pour rechercher les fichiers OneDrive sur ce PC.",
+                "Click Scan in the top right to check for OneDrive files on this PC.",
+                "点击右上角「扫描」检查本机 OneDrive 文件。");
+            EmptySubtitle.Visibility = Visibility.Visible;
+        }
+        else if (!hasAnyFiles)
+        {
+            EmptyTitle.Text = emptyPhase == ScanPhase.Scanning
+                ? Loc.T("Analyse en cours…", "Scanning…", "正在扫描…")
+                : Loc.T("Aucun fichier OneDrive à nettoyer sur ce disque", "No cleanable OneDrive files on this disk", "当前磁盘没有可清理的 OneDrive 文件");
+            EmptySubtitle.Text = "";
+            EmptySubtitle.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            EmptyTitle.Text = Loc.T("Aucun fichier OneDrive trouvé", "No OneDrive files found", "未找到 OneDrive 文件");
+            EmptySubtitle.Text = "";
+            EmptySubtitle.Visibility = Visibility.Collapsed;
+        }
 
-        EmptyState.Visibility = Store.FilteredOneDriveItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        FilesListView.Visibility = Store.FilteredOneDriveItems.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        EmptyState.Visibility = hasItems ? Visibility.Collapsed : Visibility.Visible;
+        FilesListView.Visibility = hasItems ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static void SetCardIconTip(FrameworkElement icon, string text)
+    {
+        ToolTipService.SetToolTip(icon, text);
+        AutomationProperties.SetName(icon, text);
+        AutomationProperties.SetHelpText(icon, text);
     }
 
     private void UpdateFilterCardsVisualState()
     {
-        var activeBorder = ThemeBrushes.Get(this, "ActionPrimary");
-        var subtleBorder = ThemeBrushes.Get(this, "Hairline");
-        var activeBg = ThemeBrushes.Get(this, "FillSecondary");
-        var normalBg = ThemeBrushes.Get(this, "SurfaceElevated");
-
+        var activeBorder = ThemeBrushes.Get(this, "OneDriveCardSelectedBorder");
+        var activeFill = ThemeBrushes.Get(this, "OneDriveCardSelectedFill");
+        var subtleBorder = ThemeBrushes.Get(this, "BorderSubtle");
+        var cardBackground = ThemeBrushes.Get(this, "SurfaceCard");
         (Border Card, OneDriveFilter Filter)[] cards =
         [
             (CardAll, OneDriveFilter.All),
@@ -150,26 +211,33 @@ public sealed partial class OneDriveView : UserControl
         foreach (var (card, filter) in cards)
         {
             bool active = Store.OneDriveStateFilter == filter;
+            card.BorderThickness = new Thickness(active ? 1.5 : 1);
             card.BorderBrush = active ? activeBorder : subtleBorder;
-            card.Background = active ? activeBg : normalBg;
+            card.Background = active ? activeFill : cardBackground;
         }
     }
 
     private void UpdateStorageBar()
     {
-        double total = Math.Max(1, Store.OneDriveTotalBytes);
-        double localOnly = Math.Max(0, Store.OneDriveLocalBytes - Store.OneDrivePinnedBytes);
-        double pinned = Math.Max(0, Store.OneDrivePinnedBytes);
-        double cloud = Math.Max(0, Store.OneDriveCloudOnlyBytes);
-
         if (Store.OneDriveTotalBytes <= 0)
         {
             ColBarLocal.Width = new GridLength(0);
             ColBarPinned.Width = new GridLength(0);
-            ColBarCloud.Width = new GridLength(1, GridUnitType.Star);
+            ColBarCloud.Width = new GridLength(0);
+            StorageBarTrack.Visibility = Visibility.Collapsed;
+            StorageBar.Visibility = Visibility.Collapsed;
             return;
         }
 
+        double total = Store.OneDriveTotalBytes;
+        double localOnly = Math.Max(0, Store.OneDriveLocalBytes - Store.OneDrivePinnedBytes);
+        double pinned = Math.Max(0, Store.OneDrivePinnedBytes);
+        double cloud = Math.Max(0, Store.OneDriveCloudOnlyBytes);
+        StorageBar.Visibility = Visibility.Visible;
+        StorageBar.Height = 6;
+        StorageBar.CornerRadius = new CornerRadius(3);
+        StorageBar.Background = ThemeBrushes.Get(this, "FillSecondary");
+        StorageBarTrack.Visibility = Visibility.Visible;
         ColBarLocal.Width = new GridLength(localOnly / total, GridUnitType.Star);
         ColBarPinned.Width = new GridLength(pinned / total, GridUnitType.Star);
         ColBarCloud.Width = new GridLength(Math.Max(0.001, cloud / total), GridUnitType.Star);
@@ -209,13 +277,15 @@ public sealed partial class OneDriveView : UserControl
     {
         Store.OneDriveSearchQuery = SearchBox.Text ?? "";
         Store.ApplyOneDriveFilter();
+        SyncUi();
     }
 
     private void UpdateSortCombo()
     {
-        ComboBoxText.Set(SortSizeItem, Loc.T("Taille (décroissante)", "Size (largest)"));
-        ComboBoxText.Set(SortDateItem, Loc.T("Date de modification", "Date Modified"));
-        ComboBoxText.Set(SortNameItem, Loc.T("Nom (A–Z)", "Name (A–Z)"));
+        ComboBoxText.SetAutomationName(SortCombo, Loc.T("Trier par :", "Sort by:"));
+        bool changed = ComboBoxText.Set(SortSizeItem, Loc.T("Taille (décroissante)", "Size (largest)"));
+        changed |= ComboBoxText.Set(SortDateItem, Loc.T("Date de modification", "Date Modified"));
+        changed |= ComboBoxText.Set(SortNameItem, Loc.T("Nom (A–Z)", "Name (A–Z)"));
         int sortIndex = Store.OneDriveSort switch
         {
             SortOrder.DateModified => 1,
@@ -223,6 +293,7 @@ public sealed partial class OneDriveView : UserControl
             _ => 0
         };
         if (SortCombo.SelectedIndex != sortIndex) SortCombo.SelectedIndex = sortIndex;
+        if (changed) _sortCombo.Reselect();
     }
 
     private void OnSortCommitted()

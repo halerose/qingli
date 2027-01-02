@@ -17,6 +17,8 @@ public static class AppIconService
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Purge", "AppIcons");
 
+    private const string IconCacheVersion = "v2";
+
     private static readonly Dictionary<string, string> BrandAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["code"] = "vscode", ["visualstudiocode"] = "vscode",
@@ -40,7 +42,7 @@ public static class AppIconService
 
     public static string? GetAppIconPath(string appKey, string appName, string? displayIcon, string? installLoc)
     {
-        string hash = ComputeHash(appKey + "|" + appName);
+        string hash = ComputeHash(IconCacheVersion + "|" + appKey + "|" + appName);
         string cachedPng = Path.Combine(CacheDir, $"{hash}.png");
         if (File.Exists(cachedPng)) return cachedPng;
 
@@ -64,7 +66,8 @@ public static class AppIconService
 
         // 4. Fallback: Check BrandIcons catalogue
         string? brand = FindBrandIcon(appName);
-        if (brand != null && File.Exists(brand)) return brand;
+        if (brand != null && File.Exists(brand))
+            return TryExtractAndSave(brand, cachedPng) ? cachedPng : brand;
 
         return null;
     }
@@ -77,7 +80,7 @@ public static class AppIconService
             return null;
 
         // Keep executable icons separate from previously cached shortcut icons.
-        var cachePath = Path.Combine(CacheDir, $"{ComputeHash("startup-file:" + localPath)}.png");
+        var cachePath = Path.Combine(CacheDir, $"{ComputeHash(IconCacheVersion + "|startup-file:" + localPath)}.png");
         return File.Exists(cachePath) || TryExtractAndSave(localPath, cachePath) ? cachePath : null;
     }
 
@@ -151,7 +154,7 @@ public static class AppIconService
         var bounds = Rectangle.FromLTRB(Math.Max(0, left - 1), Math.Max(0, top - 1),
             Math.Min(logo.Width, right + 2), Math.Min(logo.Height, bottom + 2));
         const int canvasSize = 96;
-        const int artworkSize = 90;
+        const int artworkSize = 84;
         double scale = (double)artworkSize / Math.Max(bounds.Width, bounds.Height);
         int width = Math.Max(1, (int)Math.Round(bounds.Width * scale));
         int height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
@@ -198,29 +201,60 @@ public static class AppIconService
         try
         {
             var ext = Path.GetExtension(sourcePath).ToLowerInvariant();
-            if (ext is ".png")
+            if (ext is ".png" or ".jpg" or ".jpeg" or ".bmp")
             {
-                File.Copy(sourcePath, targetPng, true);
-                return true;
+                using var stream = new MemoryStream(File.ReadAllBytes(sourcePath));
+                using var bitmap = new Bitmap(stream);
+                return SaveNormalizedIcon(bitmap, targetPng);
             }
             if (ext is ".ico")
             {
                 using var ico = new Icon(sourcePath, 64, 64);
-                using var bmp = ico.ToBitmap();
-                bmp.Save(targetPng, ImageFormat.Png);
-                return true;
+                using var bitmap = ico.ToBitmap();
+                return SaveNormalizedIcon(bitmap, targetPng);
             }
 
             using var extracted = Icon.ExtractAssociatedIcon(sourcePath);
-            if (extracted != null)
+            if (extracted is null) return false;
+            using var extractedBitmap = extracted.ToBitmap();
+            return SaveNormalizedIcon(extractedBitmap, targetPng);
+        }
+        catch { return false; }
+    }
+
+    private static bool SaveNormalizedIcon(Bitmap source, string targetPng)
+    {
+        int left = source.Width, top = source.Height, right = -1, bottom = -1;
+        for (int y = 0; y < source.Height; y++)
+        {
+            for (int x = 0; x < source.Width; x++)
             {
-                using var bmp = extracted.ToBitmap();
-                bmp.Save(targetPng, ImageFormat.Png);
-                return true;
+                if (source.GetPixel(x, y).A < 16) continue;
+                left = Math.Min(left, x);
+                top = Math.Min(top, y);
+                right = Math.Max(right, x);
+                bottom = Math.Max(bottom, y);
             }
         }
-        catch { }
-        return false;
+        var bounds = right >= left && bottom >= top
+            ? Rectangle.FromLTRB(left, top, right + 1, bottom + 1)
+            : new Rectangle(0, 0, source.Width, source.Height);
+        const int canvasSize = 64;
+        const int artworkSize = 56;
+        double scale = (double)artworkSize / Math.Max(bounds.Width, bounds.Height);
+        int width = Math.Max(1, (int)Math.Round(bounds.Width * scale));
+        int height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
+        var destination = new Rectangle((canvasSize - width) / 2, (canvasSize - height) / 2, width, height);
+        using var image = new Bitmap(canvasSize, canvasSize, PixelFormat.Format32bppPArgb);
+        using (var graphics = Graphics.FromImage(image))
+        {
+            graphics.CompositingMode = CompositingMode.SourceCopy;
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            graphics.DrawImage(source, destination, bounds, GraphicsUnit.Pixel);
+        }
+        image.Save(targetPng, ImageFormat.Png);
+        return true;
     }
 
     private static string? FindMainExe(string dir, string appName)
